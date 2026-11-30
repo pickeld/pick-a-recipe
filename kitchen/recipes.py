@@ -126,7 +126,8 @@ def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | 
         }
         if not parsed["food"] and parsed["raw"]:
             reparsed = parse_ingredient_line(parsed["raw"])
-            parsed.update({k: v for k, v in reparsed.items() if k != "optional"})
+            # A bare {raw, section} row (editor line under a heading) reads like a plain line.
+            parsed.update({k: v for k, v in reparsed.items() if k != "optional" or "optional" not in item})
         section = str(item.get("section") or section or "")
     else:
         return None
@@ -613,7 +614,8 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
                 if text:
                     steps.append({
                         "position": len(steps), "text": text[:4000],
-                        "section": str(item.get("section") or "")[:120] if isinstance(item, dict) else "",
+                        "section": " ".join(str(item.get("section") or "").split())[:120]
+                        if isinstance(item, dict) else "",
                     })
             _write_steps(conn, recipe_id, steps, ingredients)
         elif "ingredients" in patch:
@@ -1144,6 +1146,21 @@ def _iso_or_empty(value: str) -> str:
     return value or ""
 
 
+def _schema_steps(steps: list[dict]) -> list[dict]:
+    """HowToSteps, with each run of sectioned steps wrapped in a Schema.org HowToSection."""
+    out: list[dict] = []
+    for step in steps:
+        item = {"@type": "HowToStep", "text": step["text"]}
+        section = step.get("section") or ""
+        if not section:
+            out.append(item)
+        elif out and out[-1].get("@type") == "HowToSection" and out[-1]["name"] == section:
+            out[-1]["itemListElement"].append(item)
+        else:
+            out.append({"@type": "HowToSection", "name": section, "itemListElement": [item]})
+    return out
+
+
 def recipe_to_schema(recipe_id: str) -> dict:
     """Schema.org Recipe for export, merged over the document we stored."""
     data = get_recipe(recipe_id)
@@ -1170,7 +1187,7 @@ def recipe_to_schema(recipe_id: str) -> dict:
              "raw": i["raw"], "optional": i["optional"], "section": i["section"]}
             for i in data["ingredients"]
         ],
-        "recipeInstructions": [{"@type": "HowToStep", "text": s["text"]} for s in data["steps"]],
+        "recipeInstructions": _schema_steps(data["steps"]),
     })
     if data["language"]:
         schema["inLanguage"] = data["language"]

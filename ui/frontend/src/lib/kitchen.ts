@@ -3,6 +3,7 @@
  * shopping, Sous Chef and importers.
  */
 import { ApiError, request } from '@/lib/api'
+import type { StepLike } from '@/lib/step-sections'
 
 // ===== Types =====
 
@@ -137,8 +138,8 @@ export interface RecipeDraft {
   total_time?: string
   source_url?: string
   tags?: string[]
-  ingredients: string[]
-  steps: string[]
+  ingredients: IngredientInput[]
+  steps: StepInput[]
   source_kind?: 'manual' | 'ai' | 'import'
 }
 
@@ -151,9 +152,13 @@ export interface RecipePatch {
   total_time?: string
   source_url?: string
   tags?: string[]
-  ingredients?: string[]
-  steps?: string[]
+  ingredients?: IngredientInput[]
+  steps?: StepInput[]
 }
+
+/** A plain line, or a line under a section heading. */
+export type IngredientInput = string | { raw: string; section: string }
+export type StepInput = string | { text: string; section: string }
 
 export interface Collection {
   id: number
@@ -281,7 +286,7 @@ export interface SchemaRecipe {
   recipeYield?: string
   recipeIngredient?: string[]
   recipeIngredients?: { food: string; quantity: string; unit: string; notes: string; raw: string; section?: string }[]
-  recipeInstructions?: { text: string }[]
+  recipeInstructions?: StepLike[]
   [key: string]: unknown
 }
 

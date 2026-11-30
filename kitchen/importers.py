@@ -182,10 +182,18 @@ def mealie_to_schema(detail: dict, host: str = "") -> dict:
     if not (structured and len(structured) == len(ingredients)):
         lines = headed_lines
     steps = []
+    step_section = ""
     for s in detail.get("recipeInstructions") or []:
         text = s.get("text") if isinstance(s, dict) else s
+        # Like ingredient titles, a step title starts a block that runs until the next one.
+        title = _text(s.get("title"), 120) if isinstance(s, dict) else ""
+        if title:
+            step_section = title
         if _text(text):
-            steps.append({"@type": "HowToStep", "text": str(text).strip()})
+            step = {"@type": "HowToStep", "text": str(text).strip()}
+            if step_section:
+                step["section"] = step_section
+            steps.append(step)
     servings = _number(detail.get("recipeServings"))
     schema = {
         "name": _text(detail.get("name"), 200),
@@ -324,6 +332,7 @@ def tandoor_to_schema(detail: dict) -> dict:
         1 for step in detail.get("steps") or []
         if any(isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or [])
     )
+    step_section = ""
     for step in detail.get("steps") or []:
         section = _text(step.get("name"), 120) if with_ingredients > 1 else ""
         for ing in step.get("ingredients") or []:
@@ -346,9 +355,24 @@ def tandoor_to_schema(detail: dict) -> dict:
                     {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
                 )
         text = _text(step.get("instruction") or step.get("instructions_markdown"), 4000)
-        if text:
-            name = _text(step.get("name"), 120)
-            steps.append({"@type": "HowToStep", "text": f"{name}: {text}" if name and name not in text else text})
+        name = _text(step.get("name"), 120)
+        # A header step (or a named step with no text and no ingredients) is the
+        # heading of the steps after it.
+        bare = name and not text and not any(
+            isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or []
+        )
+        if step.get("show_as_header") or bare:
+            step_section = name
+            if not text:
+                continue
+            item = {"@type": "HowToStep", "text": text}
+        elif text:
+            item = {"@type": "HowToStep", "text": f"{name}: {text}" if name and name not in text else text}
+        else:
+            continue
+        if step_section:
+            item["section"] = step_section
+        steps.append(item)
     prep = int(detail.get("working_time") or 0)
     wait = int(detail.get("waiting_time") or 0)
     servings = _number(detail.get("servings"))
@@ -455,6 +479,8 @@ invent anything that is not visible. If the images do not show a recipe, set is_
 and explain in rejection_reason. Every ingredient needs food, quantity, unit ("" if none),
 notes, raw (the line as written) and section (the heading of its ingredient group as written,
 e.g. "Sauce", or "" if the recipe has one list; never merge the same ingredient across groups).
+Every step needs text and section (the heading of its group of steps as written, e.g.
+"Marinate", or ""); keep the steps in their order and never make a heading a step of its own.
 datePublished may be "". Keep the recipe's own language.
 """
 
@@ -463,18 +489,26 @@ Transcribe it into the recipe JSON schema. Keep the original wording and quantit
 invent anything. If it is not a recipe, set is_recipe=false and explain in rejection_reason.
 Every ingredient needs food, quantity, unit ("" if none), notes, raw and section (the heading
 of its ingredient group as written, e.g. "Sauce", or "" if the recipe has one list; never merge
-the same ingredient across groups). datePublished may be "". Keep the recipe's own language.
+the same ingredient across groups). Every step needs text and section (the heading of its
+group of steps as written, e.g. "Marinate", or ""); keep the steps in their order and never
+make a heading a step of its own. datePublished may be "". Keep the recipe's own language.
 """
 
 
 def _extraction_to_schema(text: str) -> dict:
-    from recipe_schema import group_ingredients_by_section, parse_recipe_extraction, recipe_dict_from_extraction
+    from recipe_schema import (
+        clean_steps,
+        group_ingredients_by_section,
+        parse_recipe_extraction,
+        recipe_dict_from_extraction,
+    )
 
     extraction = parse_recipe_extraction(text)
     if not extraction.is_recipe:
         raise ImportFailed(extraction.rejection_reason or "That does not look like a recipe")
     schema = recipe_dict_from_extraction(extraction)
     schema["recipeIngredients"] = group_ingredients_by_section(schema.get("recipeIngredients") or [])
+    schema["recipeInstructions"] = clean_steps(schema.get("recipeInstructions") or [])
     schema.pop("datePublished", None)
     return clean_schema(schema)
 

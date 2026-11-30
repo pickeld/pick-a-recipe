@@ -12,6 +12,18 @@ from helpers import coerce_num, parse_iso_duration, extract_servings, parse_nutr
 logger = setup_logger(__name__)
 
 
+def _header_step(name: str, order: int) -> dict:
+    return {
+        "instruction": "",
+        "ingredients": [],
+        "order": order,
+        "time": 0,
+        "name": name[:128],
+        "show_as_header": True,
+        "show_ingredients_table": False,
+    }
+
+
 class Tandoor(RecipeExporter):
     """Export recipes to Tandoor Recipes."""
 
@@ -105,10 +117,24 @@ class Tandoor(RecipeExporter):
         - name: string (optional step name/header, max 128 chars)
         - show_as_header: boolean
         - show_ingredients_table: boolean
+
+        A step section (flat "section" on a step, or a HowToSection group) becomes
+        a show_as_header step before the first step of each run.
         """
         steps = []
         instructions_src = recipe_data.get("recipeInstructions", [])
-        order = 0
+        current_section = ""
+
+        def add(text: str, name: str = "") -> None:
+            steps.append({
+                "instruction": text,
+                "ingredients": [],
+                "order": len(steps),
+                "time": 0,
+                "name": name[:128] if name else "",
+                "show_as_header": False,
+                "show_ingredients_table": False,
+            })
 
         for step in instructions_src:
             text = ""
@@ -121,68 +147,34 @@ class Tandoor(RecipeExporter):
                 
                 # Handle HowToSection which groups steps
                 if step.get("@type") == "HowToSection":
-                    section_name = step.get("name", "")
+                    section_name = str(step.get("name") or "").strip()
                     item_list = step.get("itemListElement", [])
-                    
-                    # Add section header as a step
                     if section_name:
-                        section_step = {
-                            "instruction": "",
-                            "ingredients": [],
-                            "order": order,
-                            "time": 0,
-                            "name": section_name[:128],
-                            "show_as_header": True,
-                            "show_ingredients_table": False,
-                        }
-                        steps.append(section_step)
-                        order += 1
+                        steps.append(_header_step(section_name, len(steps)))
+                    current_section = ""
                     
-                    # Process nested steps
                     for nested_step in item_list:
                         if isinstance(nested_step, dict):
                             nested_text = (nested_step.get("text") or "").strip()
                             if nested_text:
-                                step_obj = {
-                                    "instruction": nested_text,
-                                    "ingredients": [],
-                                    "order": order,
-                                    "time": 0,
-                                    "name": "",
-                                    "show_as_header": False,
-                                    "show_ingredients_table": False,
-                                }
-                                steps.append(step_obj)
-                                order += 1
+                                add(nested_text)
                         elif isinstance(nested_step, str) and nested_step.strip():
-                            step_obj = {
-                                "instruction": nested_step.strip(),
-                                "ingredients": [],
-                                "order": order,
-                                "time": 0,
-                                "name": "",
-                                "show_as_header": False,
-                                "show_ingredients_table": False,
-                            }
-                            steps.append(step_obj)
-                            order += 1
+                            add(nested_step.strip())
                     continue  # Already processed section items
+
+                section = " ".join(str(step.get("section") or "").split())
+                if text and section and section.casefold() != current_section.casefold():
+                    steps.append(_header_step(section, len(steps)))
+                if text:
+                    current_section = section
                     
             elif isinstance(step, str):
                 text = step.strip()
+                if text:
+                    current_section = ""
 
             if text:
-                step_obj = {
-                    "instruction": text,
-                    "ingredients": [],
-                    "order": order,
-                    "time": 0,
-                    "name": step_name[:128] if step_name else "",
-                    "show_as_header": False,
-                    "show_ingredients_table": False,
-                }
-                steps.append(step_obj)
-                order += 1
+                add(text, step_name)
 
         return steps
 
@@ -357,9 +349,11 @@ class Tandoor(RecipeExporter):
                 "show_ingredients_table": False,
             }]
 
-        # Attach all ingredients to the first step (Tandoor's model)
+        # Attach all ingredients to the first real step (Tandoor's model); a header
+        # step only shows a heading.
         if steps and ingredients:
-            steps[0]["ingredients"] = ingredients
+            first = next((s for s in steps if not s.get("show_as_header")), steps[0])
+            first["ingredients"] = ingredients
         elif not ingredients:
             logger.warning("[Tandoor] No ingredients found in recipe data")
 

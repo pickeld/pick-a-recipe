@@ -1,0 +1,38 @@
+{
+  "id": "he-caption-step-sections",
+  "kind": "video",
+  "language": "he",
+  "packet": {
+    "source_url": "https://example.com/reel/chicken-tahini",
+    "description": "פרגיות בטחינה\n\nלהכנת המרינדה:\nמערבבים שמן זית, לימון ופפריקה.\nמשרים את הפרגיות שעה.\n\nלהכנת הרוטב:\nמערבבים טחינה עם מים ולימון.\n\nצולים את הפרגיות ומגישים עם הרוטב.",
+    "on_screen_text": "500 גרם פרגיות\n2 כפות שמן זית\n1 לימון\n1 כפית פפריקה\n4 כפות טחינה",
+    "audio_transcript": "משרים את הפרגיות ואז צולים."
+  },
+  "expected": {
+    "is_recipe": true,
+    "rejection_reason": "",
+    "name": "פרגיות בטחינה",
+    "description": "פרגיות צלויות במרינדת לימון ופפריקה עם רוטב טחינה.",
+    "datePublished": "2026-01-01",
+    "recipeYield": "4 מנות",
+    "recipeInstructions": [
+      {"text": "מערבבים שמן זית, לימון ופפריקה.", "section": "מרינדה"},
+      {"text": "משרים את הפרגיות שעה.", "section": "מרינדה"},
+      {"text": "מערבבים טחינה עם מים ולימון.", "section": "רוטב"},
+      {"text": "צולים את הפרגיות ומגישים עם הרוטב.", "section": ""}
+    ],
+    "recipeIngredients": [
+      {"food": "פרגיות", "quantity": "500", "unit": "גרם", "notes": "", "raw": "500 גרם פרגיות", "section": ""},
+      {"food": "שמן זית", "quantity": "2", "unit": "כפות", "notes": "", "raw": "2 כפות שמן זית", "section": ""},
+      {"food": "לימון", "quantity": "1", "unit": "", "notes": "", "raw": "1 לימון", "section": ""},
+      {"food": "פפריקה", "quantity": "1", "unit": "כפית", "notes": "", "raw": "1 כפית פפריקה", "section": ""},
+      {"food": "טחינה", "quantity": "4", "unit": "כפות", "notes": "", "raw": "4 כפות טחינה", "section": ""}
+    ]
+  },
+  "assert_step_sections": [
+    ["מרינדה", "מערבבים שמן זית, לימון ופפריקה."],
+    ["מרינדה", "משרים את הפרגיות שעה."],
+    ["רוטב", "מערבבים טחינה עם מים ולימון."],
+    ["", "צולים את הפרגיות ומגישים עם הרוטב."]
+  ]
+}

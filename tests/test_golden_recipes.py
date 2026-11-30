@@ -84,6 +84,23 @@ class GoldenFixtureTests(unittest.TestCase):
                         for i in recipe["recipeIngredients"]
                     ]
                     self.assertEqual(got, fixture["assert_sections"])
+                if fixture.get("assert_step_sections"):
+                    got = [
+                        [s.get("section", ""), s["text"]]
+                        for s in recipe["recipeInstructions"]
+                    ]
+                    self.assertEqual(got, fixture["assert_step_sections"])
+
+    def test_web_step_sections_come_from_how_to_section(self):
+        fixture = next(f for f in _load_fixtures() if f["id"] == "web-en-step-sections")
+        # The packet's HowToSection groups, run through postprocess alone, give
+        # the same flat steps the model is asked for.
+        recipe = postprocess_recipe(
+            {"name": "x", "recipeInstructions": fixture["packet"]["structured_recipe"]["recipeInstructions"]},
+            fixture["packet"]["source_url"],
+        )
+        got = [[s.get("section", ""), s["text"]] for s in recipe["recipeInstructions"]]
+        self.assertEqual(got, fixture["assert_step_sections"])
 
 
 class ChefPacketTests(unittest.TestCase):
@@ -182,6 +199,27 @@ class ChefPacketTests(unittest.TestCase):
             [(i["section"], i["food"], i["quantity"]) for i in result["recipeIngredients"]],
             [("Sauce", "onion", "1"), ("Marinade", "onion", "1")],
         )
+
+    def test_apply_confirmed_recipe_keeps_step_sections_from_the_edit_form(self):
+        existing = postprocess_recipe(
+            {"name": "Skewers", "recipeInstructions": [{"text": "Marinate."}, {"text": "Grill."}]},
+            "https://example.com/v",
+        )
+        # The edit form sends rows as typed, including untrimmed and empty ones.
+        result = apply_confirmed_recipe(
+            existing,
+            {"recipeInstructions": [
+                {"@type": "HowToStep", "text": "Marinate. ", "section": "Marinade "},
+                {"@type": "HowToStep", "text": "", "section": "New section"},
+                {"@type": "HowToStep", "text": "Grill.", "section": "Grill"},
+                {"@type": "HowToStep", "text": "Serve."},
+            ]},
+        )
+        self.assertEqual(result["recipeInstructions"], [
+            {"@type": "HowToStep", "text": "Marinate.", "section": "Marinade"},
+            {"@type": "HowToStep", "text": "Grill.", "section": "Grill"},
+            {"@type": "HowToStep", "text": "Serve."},
+        ])
 
     def test_apply_confirmed_recipe_drops_guessed_macros_on_miss(self):
         existing = {

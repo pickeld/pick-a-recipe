@@ -450,8 +450,10 @@ common spices) and at most 3 other ingredients. Match the user's taste, shown by
 Return the recipe JSON schema. Set is_recipe=true and rejection_reason="".
 Every ingredient needs food, quantity, unit (use "" when not applicable), notes, raw and
 section ("" unless the dish has separate components such as a sauce or marinade).
+Every step needs text and section ("" unless the dish has separate components; then the
+component it prepares, with the steps in cooking order).
 Give realistic quantities. recipeYield is like "4 servings". datePublished may be "".
-Write name, description, steps, foods, notes and sections in {language}.
+Write name, description, steps, foods, notes and sections (of ingredients and steps) in {language}.
 """
 
 

@@ -413,6 +413,14 @@ SECTION_RULES = """\
 """
 
 
+STEP_SECTION_RULES = """\
+- If the source groups steps under headings (e.g. "For the sauce:", "Marinate", "Assembly"), give each step under a heading that heading as "section", copied as written apart from translation. Strip the trailing ':' and words like "For the". A heading runs until the next heading; steps before the first heading get "section": "".
+- NEVER reorder steps to group them; keep the source order exactly, even when a heading comes back later.
+- If the steps have no headings, use "section": "" for every step. Do NOT invent headings such as "Preparation" or "Instructions".
+- Never output a heading as a step of its own. Step headings need not match the ingredient sections.
+"""
+
+
 def get_recipe_system_prompt() -> str:
     target_lang = _get_target_lang()
     language_rule = _language_rule(target_lang)
@@ -433,7 +441,7 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
-- "recipeInstructions" (array of objects: {{ "text": "<step>" }})
+- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" }})
 
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
@@ -459,7 +467,7 @@ Ingredients:
 
 General rules:
 - Keep instructions chronological; one step per object.
-- Only output the JSON object (no explanations).
+{STEP_SECTION_RULES}- Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 """
 
@@ -488,7 +496,7 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
-- "recipeInstructions" (array of objects: {{ "text": "<step>" }})
+- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" }})
 
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
@@ -512,6 +520,7 @@ Ingredients:
 
 General rules:
 - Keep instructions chronological; one step per object.
+{STEP_SECTION_RULES}- If structured_recipe has HowToSection entries in recipeInstructions, use each section's name as the section of its steps.
 - Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 - If the input already contains Schema.org data, preserve accurate numeric quantities — do not invent or alter them.

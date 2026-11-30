@@ -250,6 +250,112 @@ class PostprocessSectionTests(unittest.TestCase):
         self.assertEqual(recipe["recipeIngredients"][0]["section"], "For the sauce")
 
 
+class StepSectionSchemaTests(unittest.TestCase):
+    def test_step_section_is_required_for_openai_and_gemini(self):
+        step = RECIPE_JSON_SCHEMA["$defs"]["HowToStep"]
+        self.assertEqual(step["required"], ["text", "section"])
+        self.assertEqual(step["properties"]["section"], {"type": "string"})
+        gemini = to_gemini_json_schema(RecipeExtraction)["$defs"]["HowToStep"]
+        self.assertIn("section", gemini["required"])
+        self.assertNotIn("default", gemini["properties"]["section"])
+
+    def test_step_without_section_still_validates(self):
+        extraction = parse_recipe_extraction(json.dumps(_valid_recipe()))
+        self.assertEqual(extraction.recipeInstructions[0].section, "")
+        payload = _valid_recipe(recipeInstructions=[{"text": "Simmer.", "section": "Sauce"}])
+        extraction = parse_recipe_extraction(json.dumps(payload))
+        self.assertEqual(recipe_dict_from_extraction(extraction)["recipeInstructions"][0]["section"], "Sauce")
+
+
+def _steps(steps):
+    from chef import postprocess_recipe
+    return postprocess_recipe({"name": "x", "recipeInstructions": steps}, "https://example.com")["recipeInstructions"]
+
+
+def _runs(steps):
+    return [(s.get("section", ""), s["text"]) for s in steps]
+
+
+class PostprocessStepSectionTests(unittest.TestCase):
+    def test_steps_without_sections_keep_their_exact_shape(self):
+        self.assertEqual(
+            _steps([{"text": " A "}, {"text": "B", "section": ""}, "C", {"text": "  "}, ""]),
+            [
+                {"@type": "HowToStep", "text": "A"},
+                {"@type": "HowToStep", "text": "B"},
+                {"@type": "HowToStep", "text": "C"},
+            ],
+        )
+
+    def test_a_section_that_returns_later_stays_a_separate_run(self):
+        steps = _steps([
+            {"text": "Chop.", "section": "Sauce"},
+            {"text": "Layer.", "section": "Assemble"},
+            {"text": "Simmer.", "section": "Sauce"},
+        ])
+        self.assertEqual(_runs(steps), [("Sauce", "Chop."), ("Assemble", "Layer."), ("Sauce", "Simmer.")])
+
+    def test_unsectioned_steps_are_not_moved(self):
+        steps = _steps([
+            {"text": "Marinate.", "section": "Marinade"},
+            {"text": "Grill.", "section": "Grill"},
+            {"text": "Serve.", "section": ""},
+        ])
+        self.assertEqual([s["text"] for s in steps], ["Marinate.", "Grill.", "Serve."])
+        self.assertNotIn("section", steps[2])
+
+    def test_a_run_takes_its_first_spelling(self):
+        steps = _steps([
+            {"text": "A", "section": "Sauce"},
+            {"text": "B", "section": "sauce"},
+            {"text": "C", "section": "Grill"},
+        ])
+        self.assertEqual(_runs(steps), [("Sauce", "A"), ("Sauce", "B"), ("Grill", "C")])
+
+    def test_a_single_section_covering_every_step_is_cleared(self):
+        steps = _steps([{"text": "A", "section": "Preparation"}, {"text": "B", "section": "preparation"}])
+        self.assertEqual(steps, [{"@type": "HowToStep", "text": "A"}, {"@type": "HowToStep", "text": "B"}])
+
+    def test_how_to_section_input_is_flattened_not_dropped(self):
+        steps = _steps([
+            "Preheat the oven.",
+            {"@type": "HowToSection", "name": " For the  sauce ", "itemListElement": [
+                "Chop the onion.",
+                {"@type": "HowToStep", "text": "Simmer 10 minutes."},
+                {"@type": "HowToStep", "text": ""},
+            ]},
+            {"@type": "HowToSection", "name": "Assembly", "itemListElement": [{"text": "Layer."}]},
+        ])
+        self.assertEqual(_runs(steps), [
+            ("", "Preheat the oven."),
+            ("For the sauce", "Chop the onion."),
+            ("For the sauce", "Simmer 10 minutes."),
+            ("Assembly", "Layer."),
+        ])
+
+    def test_step_name_is_not_a_section(self):
+        steps = _steps([{"@type": "HowToStep", "name": "Boil", "text": "Boil water."}, {"text": "Add pasta."}])
+        self.assertEqual(steps, [{"@type": "HowToStep", "text": "Boil water."}, {"@type": "HowToStep", "text": "Add pasta."}])
+
+    def test_clean_steps_is_idempotent(self):
+        from recipe_schema import clean_steps
+
+        source = [
+            {"text": "A", "section": "Sauce"},
+            {"text": "B", "section": "SAUCE"},
+            {"text": "C"},
+            {"@type": "HowToSection", "name": "Grill", "itemListElement": ["D"]},
+        ]
+        once = clean_steps(source)
+        self.assertEqual(clean_steps(once), once)
+        self.assertEqual(clean_steps([]), [])
+        self.assertEqual(clean_steps(None), [])
+
+    def test_section_is_capped_and_collapsed(self):
+        steps = _steps([{"text": "A", "section": "x" * 300}, {"text": "B"}])
+        self.assertEqual(steps[0]["section"], "x" * 120)
+
+
 class NutritionGuardrailTests(unittest.TestCase):
     def test_drops_impossible_calories(self):
         cleaned = sanitize_nutrition_fields({"calories": "90000 kcal", "proteinContent": "20 g"})

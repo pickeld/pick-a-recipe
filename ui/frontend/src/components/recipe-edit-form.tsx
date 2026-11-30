@@ -5,29 +5,19 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
 import { addIngredient, addSection, groupIngredients, renameSection } from '@/lib/ingredient-sections'
+import { emitSteps, stepsFrom, type StepRow } from '@/lib/step-sections'
 import type {
-  HowToStep,
-  Instruction,
   RecipeData,
   StructuredIngredient,
 } from '@/types'
 
-function instructionLines(instructions: Instruction[] | undefined): string[] {
-  const lines: string[] = []
-  for (const inst of instructions ?? []) {
-    if (typeof inst === 'string') {
-      if (inst.trim()) lines.push(inst)
-      continue
-    }
-    if (inst['@type'] === 'HowToSection') {
-      for (const step of inst.itemListElement) {
-        if (step.text.trim()) lines.push(step.text)
-      }
-      continue
-    }
-    if (inst.text.trim()) lines.push(inst.text)
-  }
-  return lines.length > 0 ? lines : ['']
+function emptyStep(): StepRow {
+  return { text: '', section: '' }
+}
+
+function stepRows(recipe: RecipeData): StepRow[] {
+  const rows = stepsFrom(recipe.recipeInstructions)
+  return rows.length > 0 ? rows : [emptyStep()]
 }
 
 function emptyIngredient(): StructuredIngredient {
@@ -80,26 +70,18 @@ function emitRecipe(
   description: string,
   recipeYield: string,
   ingredients: StructuredIngredient[],
-  steps: string[],
+  steps: StepRow[],
 ): RecipeData {
-  const recipeInstructions: HowToStep[] = steps
-    .map((text) => text.trim())
-    .filter(Boolean)
-    .map((text) => ({ '@type': 'HowToStep', text }))
+  // Rows go out as typed, empty ones too: the form is controlled, so trimming
+  // or dropping here would eat a trailing space or a just-added row. The server
+  // trims and drops empty rows when the recipe is confirmed.
   return {
     ...recipe,
     name,
     description,
     recipeYield,
-    recipeIngredients: ingredients.map((ing) => ({
-      food: ing.food.trim(),
-      quantity: ing.quantity.trim(),
-      unit: ing.unit.trim(),
-      notes: ing.notes.trim(),
-      raw: ing.raw.trim(),
-      section: (ing.section ?? '').trim(),
-    })),
-    recipeInstructions,
+    recipeIngredients: ingredients,
+    recipeInstructions: emitSteps(steps),
   }
 }
 
@@ -113,7 +95,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
   const description = recipe.description ?? ''
   const recipeYield = recipe.recipeYield ?? ''
   const ingredients = ingredientsFrom(recipe)
-  const steps = instructionLines(recipe.recipeInstructions)
+  const steps = stepRows(recipe)
   const chips = nutritionChips(recipe)
 
   const push = (
@@ -121,7 +103,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
     nextDescription: string,
     nextYield: string,
     nextIngredients: StructuredIngredient[],
-    nextSteps: string[],
+    nextSteps: StepRow[],
   ) => {
     onChange(
       emitRecipe(recipe, nextName, nextDescription, nextYield, nextIngredients, nextSteps),
@@ -297,59 +279,94 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">Steps</h3>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                push(name, description, recipeYield, ingredients, [...steps, ''])
-              }
-            >
-              <PlusIcon />
-              Add
-            </Button>
+            <div className="flex gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  push(name, description, recipeYield, ingredients, addSection(steps, emptyStep()))
+                }
+              >
+                <PlusIcon />
+                Add section
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  push(name, description, recipeYield, ingredients, addIngredient(steps, emptyStep()))
+                }
+              >
+                <PlusIcon />
+                Add
+              </Button>
+            </div>
           </div>
-          <ol className="space-y-2">
-            {steps.map((step, i) => (
-              <li key={i} className="flex gap-1.5">
-                <span className="mt-2 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                  {i + 1}
-                </span>
-                <Textarea
-                  className="min-h-16 flex-1"
-                  dir="auto"
-                  value={step}
-                  rows={2}
-                  onChange={(e) => {
-                    const next = steps.map((row, idx) =>
-                      idx === i ? e.target.value : row,
+          <div className="space-y-2">
+            {groupIngredients(steps).map((group, g) => (
+              <div key={group.start} className="space-y-2">
+                {(group.section || g > 0) && (
+                  <Input
+                    className="h-8 text-xs font-semibold tracking-wide uppercase"
+                    placeholder="Section"
+                    aria-label="Step section name"
+                    dir="auto"
+                    value={group.section}
+                    onChange={(e) => {
+                      const next = renameSection(steps, group.start, group.rows.length, e.target.value)
+                      push(name, description, recipeYield, ingredients, next)
+                    }}
+                  />
+                )}
+                <ol className="space-y-2">
+                  {group.rows.map((step, offset) => {
+                    const i = group.start + offset
+                    return (
+                      <li key={i} className="flex gap-1.5">
+                        <span className="mt-2 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
+                          {i + 1}
+                        </span>
+                        <Textarea
+                          className="min-h-16 flex-1"
+                          dir="auto"
+                          value={step.text}
+                          rows={2}
+                          onChange={(e) => {
+                            const next = steps.map((row, idx) =>
+                              idx === i ? { ...row, text: e.target.value } : row,
+                            )
+                            push(name, description, recipeYield, ingredients, next)
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="mt-1"
+                          onClick={() => {
+                            const next = steps.filter((_, idx) => idx !== i)
+                            push(
+                              name,
+                              description,
+                              recipeYield,
+                              ingredients,
+                              next.length > 0 ? next : [emptyStep()],
+                            )
+                          }}
+                          title="Remove step"
+                        >
+                          <Trash2Icon />
+                          <span className="sr-only">Remove step</span>
+                        </Button>
+                      </li>
                     )
-                    push(name, description, recipeYield, ingredients, next)
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="mt-1"
-                  onClick={() => {
-                    const next = steps.filter((_, idx) => idx !== i)
-                    push(
-                      name,
-                      description,
-                      recipeYield,
-                      ingredients,
-                      next.length > 0 ? next : [''],
-                    )
-                  }}
-                  title="Remove step"
-                >
-                  <Trash2Icon />
-                  <span className="sr-only">Remove step</span>
-                </Button>
-              </li>
+                  })}
+                </ol>
+              </div>
             ))}
-          </ol>
+          </div>
         </div>
 
         {chips.length > 0 && (

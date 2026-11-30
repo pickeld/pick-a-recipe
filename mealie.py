@@ -9,6 +9,7 @@ from config import config
 
 from recipe_exporter import RecipeExporter
 from helpers import coerce_num, extract_servings, setup_logger
+from recipe_schema import clean_steps
 
 logger = setup_logger(__name__)
 
@@ -241,19 +242,19 @@ class Mealie(RecipeExporter):
         instructions_src = original_recipe_schema.get(
             "recipeInstructions") or []
         instructions = []
-        for step in instructions_src:
-            text = ""
-            if isinstance(step, dict):
-                text = (step.get("text") or "").strip()
-            elif isinstance(step, str):
-                text = step.strip()
-            if text:
-                instructions.append({
-                    "title": "",
-                    "summary": "",
-                    "text": text,
-                    "ingredientReferences": []
-                })
+        current_section = ""
+        # clean_steps also flattens HowToSection groups into sectioned steps.
+        for step in clean_steps(instructions_src):
+            section = step.get("section", "")
+            # Mealie shows a step title as a heading above that step: once per run.
+            title = section if section and section != current_section else ""
+            current_section = section
+            instructions.append({
+                "title": title,
+                "summary": "",
+                "text": step["text"],
+                "ingredientReferences": []
+            })
 
         # Get source URL from recipe data
         source_url = (

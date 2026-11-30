@@ -131,7 +131,7 @@ function ReviewPanel({ staged, onDone }: { staged: StagedImport; onDone: () => v
           initial={editorInitial}
           submitLabel={t('common.save')}
           onSubmit={async (values) => {
-            setOverride({ ...(staged.draft ?? {}), ...valuesToSchema(values) })
+            setOverride(valuesToSchema(values, override ?? staged.draft ?? { name: '' }))
             setEditing(false)
           }}
         />

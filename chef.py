@@ -14,6 +14,7 @@ from recipe_schema import (
     YieldNutritionEstimate,
     apply_yield_nutrition_guardrails,
     clean_section,
+    clean_steps,
     ensure_is_recipe,
     ensure_target_language,
     group_ingredients_by_section,
@@ -52,7 +53,9 @@ def build_recipe_user_payload(
         ),
         "section_rule": (
             "Take ingredient block headings (e.g. Sauce, Marinade) from whichever source has them, "
-            "usually description, even when quantities come from on_screen_text."
+            "usually description, even when quantities come from on_screen_text. "
+            "Take step block headings (e.g. Prepare the sauce, Marinate) the same way; "
+            "keep the steps in source order and never invent headings."
         ),
     }
     if previous_attempt_error:
@@ -142,16 +145,7 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
             flattened.append(line)
     data["recipeIngredient"] = flattened
 
-    steps = data.get("recipeInstructions") or []
-    clean_steps = []
-    for step in steps:
-        if isinstance(step, dict):
-            text = str(step.get("text", "")).strip()
-        else:
-            text = str(step).strip()
-        if text:
-            clean_steps.append({"@type": "HowToStep", "text": text})
-    data["recipeInstructions"] = clean_steps
+    data["recipeInstructions"] = clean_steps(data.get("recipeInstructions") or [])
 
     if not str(data.get("recipeYield") or "").strip():
         data.pop("recipeYield", None)
