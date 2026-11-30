@@ -155,6 +155,7 @@ export function RecipePreviewHost() {
               />
             )}
             <RecipeEditForm
+              key={preview.uploadId}
               recipe={preview.recipe}
               onChange={(recipe) =>
                 setPreview((current) => (current ? { ...current, recipe } : current))

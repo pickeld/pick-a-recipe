@@ -9,6 +9,7 @@ from config import config
 
 from recipe_exporter import RecipeExporter
 from helpers import coerce_num, extract_servings, setup_logger
+from recipe_schema import clean_steps
 
 logger = setup_logger(__name__)
 
@@ -193,9 +194,14 @@ class Mealie(RecipeExporter):
                         "originalText": line.strip(),
                     })
         else:
+            current_section = ""
             for item in ing_struct:
                 if not isinstance(item, dict):
                     continue
+                section = (item.get("section") or "").strip()
+                # Mealie shows a row's title as a heading above that row.
+                title = section if section and section != current_section else None
+                current_section = section
                 raw = (item.get("raw") or item.get("normalized") or "").strip()
                 qty_s = (item.get("quantity") or "").strip()
                 qty_num = coerce_num(qty_s) if qty_s else None
@@ -221,7 +227,7 @@ class Mealie(RecipeExporter):
                 
                 # Build ingredient with proper unit/food objects (with IDs)
                 ingredient = {
-                    "title": None,
+                    "title": title,
                     "note": note,
                     "unit": unit_obj,  # Now has proper ID from Mealie
                     "food": food_obj,  # Now has proper ID from Mealie
@@ -236,19 +242,21 @@ class Mealie(RecipeExporter):
         instructions_src = original_recipe_schema.get(
             "recipeInstructions") or []
         instructions = []
-        for step in instructions_src:
-            text = ""
-            if isinstance(step, dict):
-                text = (step.get("text") or "").strip()
-            elif isinstance(step, str):
-                text = step.strip()
-            if text:
-                instructions.append({
-                    "title": "",
-                    "summary": "",
-                    "text": text,
-                    "ingredientReferences": []
-                })
+        current_section = ""
+        # clean_steps also flattens HowToSection groups into sectioned steps.
+        for step in clean_steps(instructions_src):
+            section = step.get("section", "")
+            # Mealie shows a step title as a heading above that step: once per run.
+            # A title can't end a run, so an unsectioned step after one reads back
+            # as part of it.
+            title = section if section and section != current_section else ""
+            current_section = section
+            instructions.append({
+                "title": title,
+                "summary": "",
+                "text": step["text"],
+                "ingredientReferences": []
+            })
 
         # Get source URL from recipe data
         source_url = (

@@ -43,7 +43,8 @@ def manual_schema(data: dict) -> dict:
         "recipeIngredients": [i for i in ingredients if isinstance(i, dict)],
         "recipeIngredient": [i for i in ingredients if isinstance(i, str)],
         "recipeInstructions": [
-            {"@type": "HowToStep", "text": s.get("text") if isinstance(s, dict) else str(s)}
+            {"@type": "HowToStep", "text": s.get("text"), "section": s.get("section") or ""}
+            if isinstance(s, dict) else {"@type": "HowToStep", "text": str(s)}
             for s in steps
         ],
     }

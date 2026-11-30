@@ -405,6 +405,22 @@ def _language_rule(target_lang: str) -> str:
             "Do NOT translate it.")
 
 
+SECTION_RULES = """\
+  - If the source splits ingredients into blocks under headings (e.g. "For the sauce:", "Marinade", "— Topping —"), give every item in a block that block's heading as "section", copied as written apart from translation. Strip the trailing ':' and words like "For the".
+  - Keep the source order: each block's items together, blocks in source order.
+  - If the source has no headings, use "section": "" for every item. Do NOT invent sections.
+  - Merge only true duplicates within the same section (identical section+food+quantity+unit+notes). Never merge or sum the same ingredient across different sections: 1 onion in Sauce and 1 onion in Marinade are two items.
+"""
+
+
+STEP_SECTION_RULES = """\
+- If the source groups steps under headings (e.g. "For the sauce:", "Marinate", "Assembly"), give each step under a heading that heading as "section", copied as written apart from translation. Strip the trailing ':' and words like "For the". A heading runs until the next heading; steps before the first heading get "section": "".
+- NEVER reorder steps to group them; keep the source order exactly, even when a heading comes back later.
+- If the steps have no headings, use "section": "" for every step. Do NOT invent headings such as "Preparation" or "Instructions".
+- Never output a heading as a step of its own. Step headings need not match the ingredient sections.
+"""
+
+
 def get_recipe_system_prompt() -> str:
     target_lang = _get_target_lang()
     language_rule = _language_rule(target_lang)
@@ -425,7 +441,7 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
-- "recipeInstructions" (array of objects: {{ "text": "<step>" }})
+- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" }})
 
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
@@ -434,7 +450,8 @@ Ingredients:
     "quantity": "<number or range as string, or empty string if unknown>",
     "unit": "<unit abbreviation or name in {target_lang}, or empty string if none>",
     "notes": "<prep/brand/extra notes in {target_lang}, or empty string>",
-    "raw": "<full ingredient line as shown in recipe, for display fallback>"
+    "raw": "<full ingredient line as shown in recipe, for display fallback>",
+    "section": "<heading of the ingredient block this item belongs to, in {target_lang} (e.g. Sauce, Marinade, Dough), or empty string if the recipe has a single ingredient list>"
   }}
   Rules:
   - "food" MUST be the core ingredient name only (e.g., "flour", "chicken breast", "olive oil").
@@ -446,11 +463,11 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., קצוץ / chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-  - Merge true duplicates (identical food+quantity+unit+notes).
+{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
 
 General rules:
 - Keep instructions chronological; one step per object.
-- Only output the JSON object (no explanations).
+{STEP_SECTION_RULES}- Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 """
 
@@ -479,7 +496,7 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
-- "recipeInstructions" (array of objects: {{ "text": "<step>" }})
+- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" }})
 
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
@@ -488,7 +505,8 @@ Ingredients:
     "quantity": "<number or range as string, or empty string if unknown>",
     "unit": "<unit abbreviation or name in {target_lang}, or empty string if none>",
     "notes": "<prep/brand/extra notes in {target_lang}, or empty string>",
-    "raw": "<full ingredient line as shown in recipe, for display fallback>"
+    "raw": "<full ingredient line as shown in recipe, for display fallback>",
+    "section": "<heading of the ingredient block this item belongs to, in {target_lang} (e.g. Sauce, Marinade, Dough), or empty string if the recipe has a single ingredient list>"
   }}
   Rules:
   - "food" MUST be the core ingredient name only (e.g., "flour", "chicken breast", "olive oil").
@@ -498,10 +516,11 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-  - Merge true duplicates (identical food+quantity+unit+notes).
+{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
 
 General rules:
 - Keep instructions chronological; one step per object.
+{STEP_SECTION_RULES}- If structured_recipe has HowToSection entries in recipeInstructions, use each section's name as the section of its steps.
 - Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 - If the input already contains Schema.org data, preserve accurate numeric quantities — do not invent or alter them.

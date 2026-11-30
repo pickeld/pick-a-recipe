@@ -1,0 +1,53 @@
+{
+  "id": "web-en-step-sections",
+  "kind": "web",
+  "language": "en",
+  "packet": {
+    "source_url": "https://example.com/recipes/lasagna",
+    "structured_recipe": {
+      "@type": "Recipe",
+      "name": "Weeknight lasagna",
+      "recipeIngredient": ["500 g minced beef", "700 g passata", "12 lasagna sheets", "250 g ricotta"],
+      "recipeInstructions": [
+        {"@type": "HowToStep", "text": "Heat the oven to 190 C."},
+        {"@type": "HowToSection", "name": "Make the sauce", "itemListElement": [
+          {"@type": "HowToStep", "text": "Brown the beef."},
+          {"@type": "HowToStep", "text": "Add the passata and simmer for 20 minutes."}
+        ]},
+        {"@type": "HowToSection", "name": "Assemble", "itemListElement": [
+          {"@type": "HowToStep", "text": "Layer sauce, sheets and ricotta three times."},
+          {"@type": "HowToStep", "text": "Bake for 35 minutes."}
+        ]}
+      ]
+    },
+    "page_text": "Weeknight lasagna\nHeat the oven to 190 C.\nMake the sauce\nBrown the beef.\nAdd the passata and simmer for 20 minutes.\nAssemble\nLayer sauce, sheets and ricotta three times.\nBake for 35 minutes."
+  },
+  "expected": {
+    "is_recipe": true,
+    "rejection_reason": "",
+    "name": "Weeknight lasagna",
+    "description": "A quick beef lasagna with ricotta.",
+    "datePublished": "2026-01-01",
+    "recipeYield": "6 servings",
+    "recipeInstructions": [
+      {"text": "Heat the oven to 190 C.", "section": ""},
+      {"text": "Brown the beef.", "section": "Make the sauce"},
+      {"text": "Add the passata and simmer for 20 minutes.", "section": "Make the sauce"},
+      {"text": "Layer sauce, sheets and ricotta three times.", "section": "Assemble"},
+      {"text": "Bake for 35 minutes.", "section": "Assemble"}
+    ],
+    "recipeIngredients": [
+      {"food": "minced beef", "quantity": "500", "unit": "g", "notes": "", "raw": "500 g minced beef", "section": ""},
+      {"food": "passata", "quantity": "700", "unit": "g", "notes": "", "raw": "700 g passata", "section": ""},
+      {"food": "lasagna sheets", "quantity": "12", "unit": "", "notes": "", "raw": "12 lasagna sheets", "section": ""},
+      {"food": "ricotta", "quantity": "250", "unit": "g", "notes": "", "raw": "250 g ricotta", "section": ""}
+    ]
+  },
+  "assert_step_sections": [
+    ["", "Heat the oven to 190 C."],
+    ["Make the sauce", "Brown the beef."],
+    ["Make the sauce", "Add the passata and simmer for 20 minutes."],
+    ["Assemble", "Layer sauce, sheets and ricotta three times."],
+    ["Assemble", "Bake for 35 minutes."]
+  ]
+}

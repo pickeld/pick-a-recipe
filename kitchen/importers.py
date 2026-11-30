@@ -140,7 +140,7 @@ def clean_schema(schema: dict) -> dict:
 
 # ===== Mealie =====
 
-def _mealie_ingredient(ing: Any) -> dict | str | None:
+def _mealie_ingredient(ing: Any, section: str = "") -> dict | str | None:
     if isinstance(ing, str):
         return ing
     if not isinstance(ing, dict):
@@ -155,18 +155,41 @@ def _mealie_ingredient(ing: Any) -> dict | str | None:
     qty = _number(ing.get("quantity"))
     if not raw:
         raw = " ".join(p for p in (qty, unit, food, note) if p)
-    return {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw}
+    return {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
 
 
 def mealie_to_schema(detail: dict, host: str = "") -> dict:
-    ingredients = [x for x in (_mealie_ingredient(i) for i in detail.get("recipeIngredient") or []) if x]
+    from recipe_schema import clean_steps
+
+    ingredients = []
+    # Every row as {raw, section}, for when the structured list is unusable
+    # (disable-amount rows come back as strings): the section travels with each row.
+    section_rows: list[dict] = []
+    section = ""
+    for ing in detail.get("recipeIngredient") or []:
+        # A Mealie title is a heading that starts at its row and runs until the next one.
+        title = _text(ing.get("title"), 120) if isinstance(ing, dict) else ""
+        if title:
+            section = title
+        parsed = _mealie_ingredient(ing, section)
+        if parsed:
+            ingredients.append(parsed)
+            section_rows.append(parsed if isinstance(parsed, dict) else _raw_row(parsed, section))
     structured = [i for i in ingredients if isinstance(i, dict)]
     lines = [i if isinstance(i, str) else i["raw"] for i in ingredients]
     steps = []
+    step_section = ""
     for s in detail.get("recipeInstructions") or []:
         text = s.get("text") if isinstance(s, dict) else s
+        # Like ingredient titles, a step title starts a block that runs until the next one.
+        title = _text(s.get("title"), 120) if isinstance(s, dict) else ""
+        if title:
+            step_section = title
         if _text(text):
-            steps.append({"@type": "HowToStep", "text": str(text).strip()})
+            step = {"@type": "HowToStep", "text": str(text).strip()}
+            if step_section:
+                step["section"] = step_section
+            steps.append(step)
     servings = _number(detail.get("recipeServings"))
     schema = {
         "name": _text(detail.get("name"), 200),
@@ -176,7 +199,7 @@ def mealie_to_schema(detail: dict, host: str = "") -> dict:
         "cookTime": text_duration(detail.get("performTime") or detail.get("cookTime")),
         "totalTime": text_duration(detail.get("totalTime")),
         "recipeIngredient": lines,
-        "recipeInstructions": steps,
+        "recipeInstructions": clean_steps(steps),
         "keywords": _names(detail.get("tags")),
         "recipeCategory": _names(detail.get("recipeCategory")),
         "url": _text(detail.get("orgURL"), 2000),
@@ -184,6 +207,8 @@ def mealie_to_schema(detail: dict, host: str = "") -> dict:
     # Only use the structured list when every line parsed; a partial one would drop lines.
     if structured and len(structured) == len(ingredients):
         schema["recipeIngredients"] = structured
+    elif any(r["section"] for r in section_rows):
+        schema["recipeIngredients"] = section_rows
     nutrition = detail.get("nutrition")
     if isinstance(nutrition, dict) and any(nutrition.values()):
         schema["nutrition"] = {k: str(v) for k, v in nutrition.items() if v not in (None, "")}
@@ -293,13 +318,39 @@ def remote_client(kind: str):
 
 # ===== Tandoor =====
 
+def _raw_row(raw: str, section: str) -> dict:
+    """A row for the server to parse from its text, kept in its section."""
+    return {"food": "", "quantity": "", "unit": "", "notes": "", "raw": raw, "section": section}
+
+
 def tandoor_to_schema(detail: dict) -> dict:
+    from recipe_schema import clean_steps, group_ingredients_by_section
+
     lines: list[str] = []
+    # Every line with its section, for when some row has no food and the structured
+    # list can't be used: the rows then go as {raw, section} for the server to parse.
+    line_rows: list[dict] = []
     structured: list[dict] = []
     steps = []
+    # Step names label ingredient blocks only when every step that carries ingredients
+    # is named and there are at least two different names; a lone or repeated name
+    # ("Instructions", the dish name) is not a block, and mixing named and unnamed
+    # steps would move the unnamed ones' rows ahead.
+    names = [
+        _text(step.get("name"), 120)
+        for step in detail.get("steps") or []
+        if any(isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or [])
+    ]
+    use_step_names = all(names) and len({n.casefold() for n in names}) > 1
+    step_section = ""
     for step in detail.get("steps") or []:
+        section = _text(step.get("name"), 120) if use_step_names else ""
         for ing in step.get("ingredients") or []:
-            if not isinstance(ing, dict) or ing.get("is_header"):
+            if not isinstance(ing, dict):
+                continue
+            if ing.get("is_header"):
+                food_name = (ing.get("food") or {}).get("name") if isinstance(ing.get("food"), dict) else ""
+                section = _text(ing.get("note") or food_name, 120)
                 continue
             food = _text((ing.get("food") or {}).get("name") if isinstance(ing.get("food"), dict) else "", 200)
             unit = _text((ing.get("unit") or {}).get("name") if isinstance(ing.get("unit"), dict) else "", 40)
@@ -309,12 +360,30 @@ def tandoor_to_schema(detail: dict) -> dict:
             if not raw:
                 continue
             lines.append(raw)
+            line_rows.append({"raw": raw, "section": section})
             if food:
-                structured.append({"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw})
+                structured.append(
+                    {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
+                )
         text = _text(step.get("instruction") or step.get("instructions_markdown"), 4000)
-        if text:
-            name = _text(step.get("name"), 120)
-            steps.append({"@type": "HowToStep", "text": f"{name}: {text}" if name and name not in text else text})
+        name = _text(step.get("name"), 120)
+        # show_as_header defaults to true in Tandoor (it only means "show the name
+        # as a title"), so it can't mark a heading. A heading is a named step with
+        # nothing else in it, like the ones our exporter writes.
+        heading = name and not text and not (
+            any(isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or [])
+            or step.get("step_recipe") or step.get("step_recipe_data") or step.get("file")
+            or _number(step.get("time"))
+        )
+        if heading:
+            step_section = name
+            continue
+        if not text:
+            continue
+        item = {"@type": "HowToStep", "text": f"{name}: {text}" if name and name not in text else text}
+        if step_section:
+            item["section"] = step_section
+        steps.append(item)
     prep = int(detail.get("working_time") or 0)
     wait = int(detail.get("waiting_time") or 0)
     servings = _number(detail.get("servings"))
@@ -326,12 +395,16 @@ def tandoor_to_schema(detail: dict) -> dict:
         "cookTime": text_duration(wait),
         "totalTime": text_duration(prep + wait),
         "recipeIngredient": lines,
-        "recipeInstructions": steps,
+        "recipeInstructions": clean_steps(steps),
         "keywords": _names(detail.get("keywords")),
         "url": _text(detail.get("source_url"), 2000),
     }
     if structured and len(structured) == len(lines):
-        schema["recipeIngredients"] = structured
+        schema["recipeIngredients"] = group_ingredients_by_section(structured)
+    elif any(r["section"] for r in line_rows):
+        rows = group_ingredients_by_section([_raw_row(r["raw"], r["section"]) for r in line_rows])
+        schema["recipeIngredients"] = rows
+        schema["recipeIngredient"] = [r["raw"] for r in rows]
     n = detail.get("nutrition")
     if isinstance(n, dict):
         mapped = {
@@ -419,24 +492,38 @@ _VISION_PROMPT = """These images show one recipe (a cookbook page, a card, a scr
 Transcribe it into the recipe JSON schema. Keep the original wording and quantities; do not
 invent anything that is not visible. If the images do not show a recipe, set is_recipe=false
 and explain in rejection_reason. Every ingredient needs food, quantity, unit ("" if none),
-notes and raw (the line as written). datePublished may be "". Keep the recipe's own language.
+notes, raw (the line as written) and section (the heading of its ingredient group as written,
+e.g. "Sauce", or "" if the recipe has one list; never merge the same ingredient across groups).
+Every step needs text and section (the heading of its group of steps as written, e.g.
+"Marinate", or ""); keep the steps in their order and never make a heading a step of its own.
+datePublished may be "". Keep the recipe's own language.
 """
 
 _TEXT_PROMPT = """The text below was extracted from a document that contains one recipe.
 Transcribe it into the recipe JSON schema. Keep the original wording and quantities; do not
 invent anything. If it is not a recipe, set is_recipe=false and explain in rejection_reason.
-Every ingredient needs food, quantity, unit ("" if none), notes and raw. datePublished may be "".
-Keep the recipe's own language.
+Every ingredient needs food, quantity, unit ("" if none), notes, raw and section (the heading
+of its ingredient group as written, e.g. "Sauce", or "" if the recipe has one list; never merge
+the same ingredient across groups). Every step needs text and section (the heading of its
+group of steps as written, e.g. "Marinate", or ""); keep the steps in their order and never
+make a heading a step of its own. datePublished may be "". Keep the recipe's own language.
 """
 
 
 def _extraction_to_schema(text: str) -> dict:
-    from recipe_schema import parse_recipe_extraction, recipe_dict_from_extraction
+    from recipe_schema import (
+        clean_steps,
+        group_ingredients_by_section,
+        parse_recipe_extraction,
+        recipe_dict_from_extraction,
+    )
 
     extraction = parse_recipe_extraction(text)
     if not extraction.is_recipe:
         raise ImportFailed(extraction.rejection_reason or "That does not look like a recipe")
     schema = recipe_dict_from_extraction(extraction)
+    schema["recipeIngredients"] = group_ingredients_by_section(schema.get("recipeIngredients") or [])
+    schema["recipeInstructions"] = clean_steps(schema.get("recipeInstructions") or [])
     schema.pop("datePublished", None)
     return clean_schema(schema)
 

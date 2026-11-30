@@ -126,7 +126,8 @@ def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | 
         }
         if not parsed["food"] and parsed["raw"]:
             reparsed = parse_ingredient_line(parsed["raw"])
-            parsed.update({k: v for k, v in reparsed.items() if k != "optional"})
+            # A bare {raw, section} row (editor line under a heading) reads like a plain line.
+            parsed.update({k: v for k, v in reparsed.items() if k != "optional" or "optional" not in item})
         section = str(item.get("section") or section or "")
     else:
         return None
@@ -156,6 +157,34 @@ def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | 
     }
 
 
+def _is_heading_line(item: str, items: list[Any], start: int) -> bool:
+    """A plain "For the sauce:" line heads the rows after it.
+
+    It must have no quantity ("2 cups flour:" is an ingredient) and be followed by
+    a real row, so a lone "Water:" or a trailing "Garnish:" stays an ingredient.
+    """
+    if not _looks_like_heading(item):
+        return False
+    for index in range(start, len(items)):
+        nxt = items[index]
+        text = nxt.get("raw") or nxt.get("food") if isinstance(nxt, dict) else nxt
+        if " ".join(str(text or "").split()):
+            return not (isinstance(nxt, str) and _looks_like_heading(nxt))
+    return False
+
+
+def _looks_like_heading(item: str) -> bool:
+    line = " ".join(str(item or "").split())
+    # A line that starts with a number is an amount even when the parser can't
+    # read it ("2-3 cups flour:", "1-1/2 cups:").
+    if not line.endswith(":") or len(line) < 2 or _NUMBER_START.match(line):
+        return False
+    return not parse_ingredient_line(line)["quantity"]
+
+
+_NUMBER_START = re.compile(r"[\d\u00bc-\u00be\u2150-\u215e]")
+
+
 def normalize_ingredients(schema: dict) -> list[dict]:
     structured = schema.get("recipeIngredients")
     source: Iterable[Any]
@@ -164,14 +193,21 @@ def normalize_ingredients(schema: dict) -> list[dict]:
     else:
         source = _as_list(schema.get("recipeIngredient"))
     out: list[dict] = []
-    for item in source:
-        norm = normalize_ingredient(item, len(out))
+    section = ""
+    items = list(source)
+    for index, item in enumerate(items):
+        if isinstance(item, str) and _is_heading_line(item, items, index + 1):
+            section = " ".join(item.split())[:-1].strip()[:120]
+            continue
+        norm = normalize_ingredient(item, len(out), section)
         if norm:
             out.append(norm)
     return out[:200]
 
 
 def normalize_steps(schema: dict) -> list[dict]:
+    from recipe_schema import is_step_section
+
     steps: list[dict] = []
 
     def add(text: str, section: str = "") -> None:
@@ -187,7 +223,8 @@ def normalize_steps(schema: dict) -> list[dict]:
         if isinstance(item, str):
             add(item)
         elif isinstance(item, dict):
-            if item.get("@type") == "HowToSection" or "itemListElement" in item:
+            # A HowToStep with HowToDirection/HowToTip children keeps its own text.
+            if is_step_section(item):
                 section = str(item.get("name") or "")
                 for sub in _as_list(item.get("itemListElement")):
                     add(sub.get("text") if isinstance(sub, dict) else sub, section)
@@ -607,7 +644,8 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
                 if text:
                     steps.append({
                         "position": len(steps), "text": text[:4000],
-                        "section": str(item.get("section") or "")[:120] if isinstance(item, dict) else "",
+                        "section": " ".join(str(item.get("section") or "").split())[:120]
+                        if isinstance(item, dict) else "",
                     })
             _write_steps(conn, recipe_id, steps, ingredients)
         elif "ingredients" in patch:
@@ -1138,6 +1176,21 @@ def _iso_or_empty(value: str) -> str:
     return value or ""
 
 
+def _schema_steps(steps: list[dict]) -> list[dict]:
+    """HowToSteps, with each run of sectioned steps wrapped in a Schema.org HowToSection."""
+    out: list[dict] = []
+    for step in steps:
+        item = {"@type": "HowToStep", "text": step["text"]}
+        section = step.get("section") or ""
+        if not section:
+            out.append(item)
+        elif out and out[-1].get("@type") == "HowToSection" and out[-1]["name"] == section:
+            out[-1]["itemListElement"].append(item)
+        else:
+            out.append({"@type": "HowToSection", "name": section, "itemListElement": [item]})
+    return out
+
+
 def recipe_to_schema(recipe_id: str) -> dict:
     """Schema.org Recipe for export, merged over the document we stored."""
     data = get_recipe(recipe_id)
@@ -1164,7 +1217,7 @@ def recipe_to_schema(recipe_id: str) -> dict:
              "raw": i["raw"], "optional": i["optional"], "section": i["section"]}
             for i in data["ingredients"]
         ],
-        "recipeInstructions": [{"@type": "HowToStep", "text": s["text"]} for s in data["steps"]],
+        "recipeInstructions": _schema_steps(data["steps"]),
     })
     if data["language"]:
         schema["inLanguage"] = data["language"]

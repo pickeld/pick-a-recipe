@@ -84,18 +84,31 @@ _LANG_SCRIPT = {
 }
 
 
+def _require_every_property(schema: dict[str, Any]) -> None:
+    """Advertise every field as required while validation keeps its defaults."""
+    props = schema.get("properties") or {}
+    schema["required"] = list(props.keys())
+    for value in props.values():
+        if isinstance(value, dict):
+            value.pop("default", None)
+
+
 class HowToStep(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     text: str
+    section: str = ""
 
 
 class Ingredient(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # The section default only helps providers that don't enforce the schema
+    # (Anthropic tools, OpenAI-compatible backends); every schema still requires it.
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     food: str
     quantity: str
     unit: str
     notes: str
     raw: str
+    section: str = ""
 
 
 class RecipeExtraction(BaseModel):
@@ -289,6 +302,98 @@ def parse_frame_selection(text: str, max_idx: int) -> int | None:
     if 0 <= selection.index < max_idx:
         return selection.index
     return None
+
+
+def clean_section(value: Any) -> str:
+    return " ".join(str(value or "").split())[:120]
+
+
+def group_ingredients_by_section(items: list[Any]) -> list[Any]:
+    """Make each section's rows contiguous, keeping source order.
+
+    Unsectioned rows go first: consumers print a heading only when the section
+    changes, so an unsectioned row after a heading would read as part of it.
+    """
+    order: list[str] = []
+    groups: dict[str, list[Any]] = {}
+    spelling: dict[str, str] = {}
+    for item in items:
+        section = clean_section(item.get("section")) if isinstance(item, dict) else ""
+        # "Sauce" and "sauce" are one block (the merge key casefolds too); the first spelling wins.
+        key = section.casefold()
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+            spelling[key] = section
+        if isinstance(item, dict) and item.get("section", "") != spelling[key]:
+            item = {**item, "section": spelling[key]}
+        groups[key].append(item)
+    if "" in groups:
+        order.remove("")
+        order.insert(0, "")
+    return [item for key in order for item in groups[key]]
+
+
+def is_step_section(item: Any) -> bool:
+    # A HowToStep may list HowToDirection/HowToTip children and keep its own text.
+    if not isinstance(item, dict):
+        return False
+    if item.get("@type") == "HowToSection":
+        return True
+    return isinstance(item.get("itemListElement"), list) and not str(item.get("text") or "").strip()
+
+
+def clean_steps(steps: Any) -> list[dict[str, str]]:
+    """Normalize recipeInstructions to flat HowToSteps with an optional section.
+
+    Accepts strings, {text, section} dicts and Schema.org HowToSection groups
+    (flattened, each child taking the section name). Steps are never reordered:
+    a section that returns later stays a separate run. A single section that
+    covers every step is no section. The "section" key is omitted when empty, so
+    recipes without step sections keep their exact shape.
+    """
+    flat: list[tuple[str, str]] = []
+
+    def add(item: Any, section: str) -> None:
+        if isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            if not section:
+                section = clean_section(item.get("section"))
+        elif isinstance(item, str):
+            text = item.strip()
+        else:
+            return
+        if text:
+            flat.append((text, section))
+
+    for step in steps if isinstance(steps, list) else []:
+        if is_step_section(step):
+            name = clean_section(step.get("name"))
+            children = step.get("itemListElement")
+            for child in children if isinstance(children, list) else []:
+                add(child, name)
+        else:
+            add(step, "")
+
+    previous = ""
+    for index, (text, section) in enumerate(flat):
+        # "Sauce" then "sauce" is one run; the first spelling wins.
+        if section and previous and section.casefold() == previous.casefold():
+            section = previous
+            flat[index] = (text, section)
+        previous = section
+
+    sections = {section for _, section in flat}
+    if len(sections) == 1:
+        flat = [(text, "") for text, _ in flat]
+
+    out: list[dict[str, str]] = []
+    for text, section in flat:
+        step = {"@type": "HowToStep", "text": text}
+        if section:
+            step["section"] = section
+        out.append(step)
+    return out
 
 
 def recipe_dict_from_extraction(extraction: RecipeExtraction) -> dict[str, Any]:

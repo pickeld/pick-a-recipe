@@ -1,12 +1,13 @@
+import { Fragment } from 'react'
+import { groupIngredients } from '@/lib/ingredient-sections'
 import { textDirection } from '@/lib/kitchen-format'
+import { stepsFrom } from '@/lib/step-sections'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import type {
   RecipeData,
   Instruction,
-  HowToStep,
-  HowToSection,
 } from '@/types'
 
 function parseDuration(iso: string | null | undefined): string {
@@ -27,66 +28,47 @@ function toStringArray(val: string[] | string | null | undefined): string[] {
   return [val]
 }
 
-function isHowToSection(inst: Instruction): inst is HowToSection {
-  return typeof inst === 'object' && inst['@type'] === 'HowToSection'
-}
-
-function isHowToStep(inst: Instruction): inst is HowToStep {
-  return typeof inst === 'object' && inst['@type'] === 'HowToStep'
-}
-
 interface StepListProps {
   instructions: Instruction[]
   dir?: 'rtl' | 'ltr'
 }
 
-function instructionTexts(instructions: Instruction[] | undefined): string[] {
-  return (instructions ?? []).flatMap((inst) => {
-    if (isHowToSection(inst)) return inst.itemListElement.map((s) => s.text)
-    return [isHowToStep(inst) ? inst.text : inst]
-  })
+function StepNumber({ n }: { n: number }) {
+  return (
+    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
+      {n}
+    </span>
+  )
 }
 
 function StepList({ instructions, dir }: StepListProps) {
-  let counter = 0
+  const rows = stepsFrom(instructions).filter((row) => row.text.trim())
   return (
     <ol className="space-y-2" dir={dir}>
-      {instructions.map((inst, i) => {
-        if (isHowToSection(inst)) {
-          return (
-            <li key={i}>
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {inst.name}
-              </p>
-              <ol className="space-y-1.5 ps-2">
-                {inst.itemListElement.map((step, j) => {
-                  counter++
-                  const n = counter
-                  return (
-                    <li key={j} className="flex gap-2">
-                      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                        {n}
-                      </span>
-                      <span>{step.text}</span>
-                    </li>
-                  )
-                })}
-              </ol>
-            </li>
-          )
-        }
-        counter++
-        const n = counter
-        const text = isHowToStep(inst) ? inst.text : inst
-        return (
-          <li key={i} className="flex gap-2">
-            <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-              {n}
-            </span>
-            <span>{text}</span>
+      {groupIngredients(rows).map((group) =>
+        group.section ? (
+          <li key={group.start}>
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {group.section}
+            </p>
+            <ol className="space-y-1.5 ps-2">
+              {group.rows.map((step, offset) => (
+                <li key={offset} className="flex gap-2">
+                  <StepNumber n={group.start + offset + 1} />
+                  <span>{step.text}</span>
+                </li>
+              ))}
+            </ol>
           </li>
-        )
-      })}
+        ) : (
+          group.rows.map((step, offset) => (
+            <li key={group.start + offset} className="flex gap-2">
+              <StepNumber n={group.start + offset + 1} />
+              <span>{step.text}</span>
+            </li>
+          ))
+        ),
+      )}
     </ol>
   )
 }
@@ -108,7 +90,7 @@ export function RecipeView({ recipe }: RecipeViewProps) {
     recipe.name,
     ...flatIngredients.slice(0, 5),
     ...structuredIngredients.slice(0, 5).map((i) => i.food),
-    ...instructionTexts(recipe.recipeInstructions).slice(0, 3),
+    ...stepsFrom(recipe.recipeInstructions).slice(0, 3).map((s) => s.text),
   )
 
   const categories = toStringArray(recipe.recipeCategory)
@@ -189,16 +171,25 @@ export function RecipeView({ recipe }: RecipeViewProps) {
             <h3 className="mb-2 text-sm font-semibold">Ingredients</h3>
             {hasStructured ? (
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2" dir={contentDir}>
-                {structuredIngredients.map((ing, i) => (
-                  <div key={i} className="flex gap-1 text-sm">
-                    <span className="font-medium text-foreground">
-                      {[ing.quantity, ing.unit].filter(Boolean).join('\u00a0')}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {ing.food}
-                      {ing.notes ? ` (${ing.notes})` : ''}
-                    </span>
-                  </div>
+                {groupIngredients(structuredIngredients).map((group) => (
+                  <Fragment key={group.start}>
+                    {group.section && (
+                      <p className="col-span-full mt-3 mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                        {group.section}
+                      </p>
+                    )}
+                    {group.rows.map((ing, offset) => (
+                      <div key={group.start + offset} className="flex gap-1 text-sm">
+                        <span className="font-medium text-foreground">
+                          {[ing.quantity, ing.unit].filter(Boolean).join('\u00a0')}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {ing.food}
+                          {ing.notes ? ` (${ing.notes})` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </Fragment>
                 ))}
               </div>
             ) : (

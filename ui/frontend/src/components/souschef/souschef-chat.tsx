@@ -304,7 +304,7 @@ export function SousChefChat({ open, onClose }: { open: boolean; onClose: () => 
         initial={draftValues}
         submitLabel={t('souschef.saveDraft')}
         onSubmit={async (values) => {
-          const { id } = await kitchen.saveDraft({ ...draft, ...valuesToSchema(values) })
+          const { id } = await kitchen.saveDraft(valuesToSchema(values, draft ?? { name: '' }))
           setDraft(null)
           void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
           toast.success(t('souschef.draftSaved'))

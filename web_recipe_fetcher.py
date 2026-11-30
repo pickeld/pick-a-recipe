@@ -259,10 +259,14 @@ def _extract_page_text(html: str) -> str:
     cleaned = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", html, flags=re.DOTALL | re.IGNORECASE)
     # Remove HTML comments
     cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.DOTALL)
+    # Block tags become line breaks so headings such as "For the sauce" stay on
+    # their own line even in minified HTML.
+    cleaned = re.sub(r"</?(?:h[1-6]|li|p|div|br|tr)\b[^>]*>", "\n", cleaned, flags=re.IGNORECASE)
     # Remove tags
     cleaned = re.sub(r"<[^>]+>", " ", cleaned)
     # Collapse whitespace
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r" ?\n ?", "\n", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     cleaned = cleaned.strip()
     # Cap length so we don't blow the LLM context window

@@ -98,6 +98,8 @@ export interface StructuredIngredient {
   notes: string
   /** Display string */
   raw: string
+  /** Ingredient block heading ("Sauce", "Marinade"); "" or missing means none */
+  section?: string
 }
 
 export interface HowToStep {
@@ -105,12 +107,14 @@ export interface HowToStep {
   text: string
   name?: string | null
   description?: string | null
+  /** Step block heading ("Prepare the sauce"); missing means none */
+  section?: string
 }
 
 export interface HowToSection {
   '@type': 'HowToSection'
   name: string
-  itemListElement: { '@type': 'HowToStep'; text: string }[]
+  itemListElement: ({ '@type': 'HowToStep'; text: string } | string)[]
 }
 
 export type Instruction = string | HowToStep | HowToSection

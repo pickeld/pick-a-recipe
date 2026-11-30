@@ -400,7 +400,223 @@ def test_mealie_and_tandoor_conversion(kitchen):
     assert tandoor["totalTime"] == "PT1H15M"
     assert tandoor["recipeYield"] == "6 servings"
     assert len(tandoor["recipeIngredient"]) == 2
+    assert [i["section"] for i in tandoor["recipeIngredients"]] == ["Base", "Base"]
     assert tandoor["nutrition"]["proteinContent"] == "8"
+
+
+def test_tandoor_header_rows_reset_per_step(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Skewers",
+        "steps": [
+            {"name": "", "instruction": "Mix.", "ingredients": [
+                {"amount": 1, "food": {"name": "salt"}},
+                {"is_header": True, "note": "Sauce", "food": None},
+                {"amount": 1, "food": {"name": "onion"}},
+                {"is_header": True, "note": "", "food": {"name": "Marinade"}},
+                {"amount": 1, "food": {"name": "onion"}},
+            ]},
+            {"name": "Glaze", "instruction": "Brush.", "ingredients": [
+                {"amount": 1, "unit": {"name": "tbsp"}, "food": {"name": "honey"}},
+            ]},
+            {"name": "", "instruction": "Serve.", "ingredients": [
+                {"amount": 1, "food": {"name": "lemon"}},
+            ]},
+        ],
+    })
+    # Header rows reset per step. Named and unnamed steps are mixed, so "Glaze" is
+    # not used as a block (test_tandoor_step_names_need_two_named_ingredient_steps).
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("", "salt"), ("", "honey"), ("", "lemon"), ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_tandoor_single_step_name_is_not_a_section(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Hummus",
+        "steps": [{"name": "Instructions", "instruction": "Blend.", "ingredients": [
+            {"amount": 400, "unit": {"name": "g"}, "food": {"name": "chickpeas"}},
+            {"amount": 1, "food": {"name": "lemon"}},
+        ]}],
+    })
+    assert [i["section"] for i in schema["recipeIngredients"]] == ["", ""]
+
+
+def test_tandoor_export_round_trips_sections(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from tandoor import Tandoor
+
+    payload = Tandoor.__new__(Tandoor)._to_tandoor_payload({
+        "name": "Skewers",
+        "recipeIngredients": [
+            {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Sauce"},
+            {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Marinade"},
+        ],
+        "recipeInstructions": [{"text": "Grill."}],
+    })
+    schema = tandoor_to_schema(payload)
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_mealie_titles_carry_forward_as_sections(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Skewers",
+        "recipeIngredient": [
+            {"quantity": 1, "food": {"name": "salt"}, "title": None},
+            {"quantity": 1, "food": {"name": "onion"}, "title": "Sauce"},
+            {"quantity": 2, "food": {"name": "tomato"}, "title": ""},
+            {"quantity": 1, "food": {"name": "onion"}, "title": "Marinade"},
+        ],
+    })
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("", "salt"), ("Sauce", "onion"), ("Sauce", "tomato"), ("Marinade", "onion"),
+    ]
+
+
+def test_mealie_disable_amount_rows_keep_headings(kitchen):
+    from kitchen.importers import mealie_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = mealie_to_schema({
+        "name": "Skewers",
+        "recipeIngredient": [
+            {"disableAmount": True, "note": "1 onion", "title": "Sauce"},
+            {"disableAmount": True, "note": "2 tomatoes"},
+            {"disableAmount": True, "note": "1 onion", "title": "Marinade"},
+        ],
+    })
+    # The rows carry their section, so no "Title:" line has to be guessed back.
+    assert schema["recipeIngredient"] == ["1 onion", "2 tomatoes", "1 onion"]
+    assert [(i["section"], i["raw"]) for i in schema["recipeIngredients"]] == [
+        ("Sauce", "1 onion"), ("Sauce", "2 tomatoes"), ("Marinade", "1 onion"),
+    ]
+    rows = normalize_ingredients(schema)
+    assert [(i["section"], i["raw"], i["food"]) for i in rows] == [
+        ("Sauce", "1 onion", "onion"), ("Sauce", "2 tomatoes", "tomatoes"), ("Marinade", "1 onion", "onion"),
+    ]
+
+
+def test_mealie_titles_that_look_like_amounts_stay_titles(kitchen):
+    from kitchen.importers import mealie_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = mealie_to_schema({
+        "name": "Cake",
+        "recipeIngredient": [
+            {"disableAmount": True, "note": "flour", "title": "1. Dough"},
+            {"disableAmount": True, "note": "sugar", "title": "2 eggs glaze"},
+        ],
+    })
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("1. Dough", "flour"), ("2 eggs glaze", "sugar"),
+    ]
+
+
+def test_mealie_rows_without_titles_stay_plain_lines(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Soup",
+        "recipeIngredient": [{"disableAmount": True, "note": "1 onion"}, {"disableAmount": True, "note": "salt"}],
+    })
+    assert schema["recipeIngredient"] == ["1 onion", "salt"]
+    assert "recipeIngredients" not in schema
+
+
+def test_tandoor_fallback_header_titles_that_look_like_amounts(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = tandoor_to_schema({
+        "name": "Bread",
+        "steps": [
+            {"instruction": "Mix.", "ingredients": [
+                {"is_header": True, "note": "1. Sauce"},
+                {"amount": 1, "food": {"name": "flour"}},
+                {"amount": 0, "no_amount": True, "food": None, "note": "water"},
+            ]},
+            {"instruction": "Glaze.", "ingredients": [
+                {"is_header": True, "note": "½ batch"},
+                {"amount": 2, "food": {"name": "eggs"}},
+            ]},
+        ],
+    })
+    assert schema["recipeIngredient"] == ["1 flour", "water", "2 eggs"]
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("1. Sauce", "1 flour"), ("1. Sauce", "water"), ("½ batch", "2 eggs"),
+    ]
+
+
+@pytest.mark.parametrize("line", ["2-3 cups flour:", "1-2 tbsp oil:", "1-1/2 cups flour:", "2\u20133 cups flour:", "\u00bd cup sugar:"])
+def test_number_led_colon_lines_are_ingredients(kitchen, line):
+    from kitchen.recipes import normalize_ingredients
+
+    rows = normalize_ingredients({"recipeIngredient": [line, "1 tsp salt"]})
+    assert [(i["section"], i["raw"]) for i in rows] == [("", line), ("", "1 tsp salt")]
+
+
+def test_word_colon_line_still_heads_imported_rows(kitchen):
+    from kitchen.recipes import normalize_ingredients
+
+    rows = normalize_ingredients({"recipeIngredient": ["For the sauce:", "1 onion", "להגשה:", "פטרוזיליה"]})
+    assert [(i["section"], i["raw"]) for i in rows] == [("For the sauce", "1 onion"), ("להגשה", "פטרוזיליה")]
+
+
+def test_mealie_structured_lines_have_no_heading_lines(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Skewers",
+        "recipeIngredient": [{"quantity": 1, "food": {"name": "onion"}, "title": "Sauce"}],
+    })
+    assert schema["recipeIngredient"] == ["1 onion"]
+
+
+def test_pipeline_recipe_keeps_ingredient_sections(kitchen):
+    from kitchen.library import save_pipeline_recipe
+    from kitchen.recipes import get_recipe
+
+    schema = _schema(url="https://example.com/skewers")
+    schema["recipeIngredients"] = [
+        {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Sauce"},
+        {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Marinade"},
+    ]
+    rid = save_pipeline_recipe(schema, None)
+    assert [(i["section"], i["food"]) for i in get_recipe(rid)["ingredients"]] == [
+        ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_ingredient_lines_ending_with_colon_start_a_section(kitchen):
+    from kitchen.recipes import normalize_ingredients
+
+    rows = normalize_ingredients({"recipeIngredient": ["1 tsp salt", "Sauce:", "1 onion", "Marinade :", "1 onion"]})
+    assert [(r["section"], r["food"]) for r in rows] == [
+        ("", "salt"), ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_document_import_groups_sections(kitchen):
+    from kitchen.importers import _extraction_to_schema
+
+    def ing(food, section):
+        return {"food": food, "quantity": "1", "unit": "", "notes": "", "raw": f"1 {food}", "section": section}
+
+    schema = _extraction_to_schema(json.dumps({
+        "is_recipe": True, "rejection_reason": "", "name": "Skewers", "description": "",
+        "datePublished": "", "recipeYield": "", "recipeInstructions": [{"text": "Grill."}],
+        "recipeIngredients": [ing("tomato", "Sauce"), ing("chicken", "Marinade"), ing("garlic", "Sauce")],
+    }))
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("Sauce", "tomato"), ("Sauce", "garlic"), ("Marinade", "chicken"),
+    ]
 
 
 def _paprika_entry(name, photo=None):
@@ -457,3 +673,441 @@ def test_remote_images_stay_on_configured_host():
     assert _same_host("http://mealie.lan:9000/api/media/x.webp", "http://mealie.lan:9000")
     assert not _same_host("http://evil.test/x.webp", "http://mealie.lan:9000")
     assert not _same_host("file:///etc/passwd", "http://mealie.lan:9000")
+
+
+def test_section_grouping_ignores_case():
+    from recipe_schema import group_ingredients_by_section
+
+    rows = group_ingredients_by_section([
+        {"food": "onion", "section": "Sauce"},
+        {"food": "salt", "section": ""},
+        {"food": "garlic", "section": "sauce"},
+    ])
+    assert [(r["section"], r["food"]) for r in rows] == [("", "salt"), ("Sauce", "onion"), ("Sauce", "garlic")]
+
+
+# ===== Step sections ("Prepare the sauce", "Marinate") =====
+
+def _sectioned_steps():
+    return [
+        {"@type": "HowToStep", "text": "Heat the oven."},
+        {"@type": "HowToStep", "text": "Chop the onion.", "section": "Sauce"},
+        {"@type": "HowToStep", "text": "Simmer 10 minutes.", "section": "Sauce"},
+        {"@type": "HowToStep", "text": "Layer and bake.", "section": "Assemble"},
+    ]
+
+
+def _step_runs(steps):
+    return [(s.get("section", ""), s["text"]) for s in steps]
+
+
+def test_normalize_steps_reads_flat_sections(kitchen):
+    from kitchen.recipes import normalize_steps
+
+    rows = normalize_steps({"recipeInstructions": _sectioned_steps()})
+    assert [(r["section"], r["text"]) for r in rows] == [
+        ("", "Heat the oven."), ("Sauce", "Chop the onion."), ("Sauce", "Simmer 10 minutes."),
+        ("Assemble", "Layer and bake."),
+    ]
+
+
+def test_tandoor_export_round_trips_step_sections(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from tandoor import Tandoor
+
+    payload = Tandoor.__new__(Tandoor)._to_tandoor_payload({
+        "name": "Lasagna",
+        "recipeIngredients": [
+            {"food": "ricotta", "quantity": "250", "unit": "g", "notes": "", "raw": "250 g ricotta"},
+            {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Sauce"},
+        ],
+        "recipeInstructions": _sectioned_steps(),
+    })
+    schema = tandoor_to_schema(payload)
+    assert _step_runs(schema["recipeInstructions"]) == _step_runs(_sectioned_steps())
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [("", "ricotta"), ("Sauce", "onion")]
+
+
+def _tandoor_step(name, instruction, **extra):
+    # Tandoor's Step.show_as_header defaults to true: it only shows the name as a title.
+    return {"name": name, "instruction": instruction, "show_as_header": True, "ingredients": [], "time": 0, **extra}
+
+
+def test_tandoor_import_heading_steps(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Bowl",
+        "steps": [
+            _tandoor_step("Rice", ""),
+            _tandoor_step("", "Rinse the rice.", ingredients=[{"amount": 1, "food": {"name": "rice"}}]),
+            _tandoor_step("Topping", "Fry the egg."),
+            _tandoor_step("Serve", "Top the rice.", show_as_header=False),
+            _tandoor_step("Notes", ""),
+            _tandoor_step("", "Eat warm."),
+        ],
+    })
+    assert _step_runs(schema["recipeInstructions"]) == [
+        ("Rice", "Rinse the rice."),
+        ("Rice", "Topping: Fry the egg."),
+        ("Rice", "Serve: Top the rice."),
+        ("Notes", "Eat warm."),
+    ]
+
+
+def test_tandoor_default_show_as_header_steps_import_as_before(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    single = tandoor_to_schema({"name": "Cake", "steps": [_tandoor_step("Instructions", "Mix and bake.")]})
+    assert single["recipeInstructions"] == [{"@type": "HowToStep", "text": "Instructions: Mix and bake."}]
+
+    named = tandoor_to_schema({"name": "Pizza", "steps": [
+        _tandoor_step("Dough", "Knead the dough."),
+        _tandoor_step("", "Let it rise."),
+        _tandoor_step("Sauce", "Simmer the tomatoes."),
+        _tandoor_step("", "Spread and bake."),
+    ]})
+    assert named["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Dough: Knead the dough."},
+        {"@type": "HowToStep", "text": "Let it rise."},
+        {"@type": "HowToStep", "text": "Sauce: Simmer the tomatoes."},
+        {"@type": "HowToStep", "text": "Spread and bake."},
+    ]
+
+
+def test_tandoor_steps_with_a_sub_recipe_file_or_time_are_not_headings(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({"name": "Bowl", "steps": [
+        _tandoor_step("Pickles", "", step_recipe=12),
+        _tandoor_step("Rest", "", time=30),
+        _tandoor_step("Photo", "", file={"id": 1}),
+        _tandoor_step("Base", "", step_recipe_data={"name": "Stock"}),
+        _tandoor_step("", "Cook the rice."),
+        _tandoor_step("", "Serve."),
+    ]})
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Cook the rice."},
+        {"@type": "HowToStep", "text": "Serve."},
+    ]
+
+
+def test_tandoor_heading_that_covers_every_step_is_no_section(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({"name": "Cake", "steps": [
+        _tandoor_step("Instructions", ""), _tandoor_step("", "Mix."), _tandoor_step("", "Bake."),
+    ]})
+    assert schema["recipeInstructions"] == [{"@type": "HowToStep", "text": "Mix."}, {"@type": "HowToStep", "text": "Bake."}]
+
+
+def test_unsectioned_step_after_a_run_reimports_inside_it(kitchen):
+    """Accepted (plan §8.5): Tandoor and Mealie can't mark the end of a section."""
+    from kitchen.importers import mealie_to_schema, tandoor_to_schema
+    from mealie import Mealie
+    from tandoor import Tandoor
+
+    steps = [
+        {"@type": "HowToStep", "text": "Heat the oven."},
+        {"@type": "HowToStep", "text": "Chop.", "section": "Sauce"},
+        {"@type": "HowToStep", "text": "Serve."},
+    ]
+    expected = [("", "Heat the oven."), ("Sauce", "Chop."), ("Sauce", "Serve.")]
+    tandoor = Tandoor.__new__(Tandoor)._to_tandoor_payload({"name": "Dish", "recipeInstructions": steps})
+    assert _step_runs(tandoor_to_schema(tandoor)["recipeInstructions"]) == expected
+    mealie = Mealie.__new__(Mealie)._build_update_payload(
+        {"name": "Dish", "recipeIngredients": [], "recipeInstructions": steps}, {}, {}, {},
+    )
+    imported = mealie_to_schema({"name": "Dish", "recipeInstructions": mealie["recipeInstructions"]})
+    assert _step_runs(imported["recipeInstructions"]) == expected
+
+
+def test_import_preview_counts_steps_inside_sections(kitchen):
+    from kitchen.import_api import _preview
+    from kitchen.recipes import recipe_to_schema, save_from_schema
+
+    schema = _schema()
+    schema["recipeInstructions"] = _sectioned_steps()
+    exported = recipe_to_schema(save_from_schema(schema))
+    assert any(s.get("@type") == "HowToSection" for s in exported["recipeInstructions"])
+    assert _preview(0, exported)["steps"] == len(_sectioned_steps())
+    assert _preview(0, _schema())["steps"] == 2
+
+
+def test_tandoor_named_step_with_ingredients_and_no_text_is_not_a_heading(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Bowl",
+        "steps": [
+            {"name": "Ingredients", "instruction": "", "ingredients": [{"amount": 1, "food": {"name": "rice"}}]},
+            {"name": "", "instruction": "Cook the rice.", "ingredients": []},
+        ],
+    })
+    assert schema["recipeInstructions"] == [{"@type": "HowToStep", "text": "Cook the rice."}]
+
+
+def test_tandoor_steps_without_headers_are_unchanged(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Bowl",
+        "steps": [
+            {"name": "Water", "instruction": "Bring to a boil.", "ingredients": []},
+            {"name": "", "instruction": "Add rice.", "ingredients": []},
+        ],
+    })
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Water: Bring to a boil."},
+        {"@type": "HowToStep", "text": "Add rice."},
+    ]
+
+
+def test_mealie_export_round_trips_step_sections(kitchen):
+    from kitchen.importers import mealie_to_schema
+    from mealie import Mealie
+
+    payload = Mealie.__new__(Mealie)._build_update_payload(
+        {"name": "Lasagna", "recipeIngredients": [], "recipeInstructions": _sectioned_steps()}, {}, {}, {},
+    )
+    schema = mealie_to_schema({"name": "Lasagna", "recipeInstructions": payload["recipeInstructions"]})
+    assert _step_runs(schema["recipeInstructions"]) == _step_runs(_sectioned_steps())
+
+
+def test_mealie_steps_without_titles_are_unchanged(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({"name": "Soup", "recipeInstructions": [
+        {"title": "", "text": "Chop."}, {"title": None, "text": "Boil."}, "Serve.",
+    ]})
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Chop."},
+        {"@type": "HowToStep", "text": "Boil."},
+        {"@type": "HowToStep", "text": "Serve."},
+    ]
+
+
+def test_export_without_step_sections_is_plain_how_to_steps(kitchen):
+    from kitchen.recipes import recipe_to_schema, save_from_schema
+
+    rid = save_from_schema(_schema())
+    assert recipe_to_schema(rid)["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Boil the pasta for 10 minutes."},
+        {"@type": "HowToStep", "text": "Fry the garlic in olive oil, add the tomatoes and simmer 15 minutes."},
+    ]
+
+
+def test_export_groups_step_sections_and_reimport_keeps_them(kitchen):
+    from kitchen.recipes import get_recipe, recipe_to_schema, save_from_schema
+
+    schema = _schema()
+    schema["recipeInstructions"] = _sectioned_steps()
+    rid = save_from_schema(schema)
+    exported = recipe_to_schema(rid)
+    assert exported["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Heat the oven."},
+        {"@type": "HowToSection", "name": "Sauce", "itemListElement": [
+            {"@type": "HowToStep", "text": "Chop the onion."},
+            {"@type": "HowToStep", "text": "Simmer 10 minutes."},
+        ]},
+        {"@type": "HowToSection", "name": "Assemble", "itemListElement": [
+            {"@type": "HowToStep", "text": "Layer and bake."},
+        ]},
+    ]
+    again = get_recipe(save_from_schema(json.loads(json.dumps(exported))))
+    assert [(s["section"], s["text"]) for s in again["steps"]] == _step_runs(_sectioned_steps())
+
+
+def test_manual_schema_keeps_step_sections():
+    from kitchen.recipes_api import manual_schema
+
+    schema = manual_schema({"name": "x", "steps": ["Heat.", {"text": "Chop.", "section": "Sauce"}]})
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Heat."},
+        {"@type": "HowToStep", "text": "Chop.", "section": "Sauce"},
+    ]
+
+
+def test_document_import_keeps_step_sections(kitchen):
+    from kitchen.importers import _extraction_to_schema
+
+    schema = _extraction_to_schema(json.dumps({
+        "is_recipe": True, "rejection_reason": "", "name": "Skewers", "description": "",
+        "datePublished": "", "recipeYield": "",
+        "recipeInstructions": [
+            {"text": "Mix the marinade.", "section": "Marinade"},
+            {"text": "Grill.", "section": ""},
+            {"text": "Serve."},
+        ],
+        "recipeIngredients": [],
+    }))
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Mix the marinade.", "section": "Marinade"},
+        {"@type": "HowToStep", "text": "Grill."},
+        {"@type": "HowToStep", "text": "Serve."},
+    ]
+
+
+def test_editor_update_keeps_ingredient_and_step_sections(kitchen):
+    from kitchen.recipes import get_recipe, save_from_schema, update_recipe
+
+    rid = save_from_schema(_schema())
+    # What the kitchen editor sends once the text has "## Heading" lines.
+    update_recipe(rid, {
+        "ingredients": [
+            {"raw": "1 tsp salt", "section": ""},
+            {"raw": "1 onion", "section": "Sauce"},
+            {"raw": "1 tbsp chili flakes (optional)", "section": "Sauce"},
+        ],
+        "steps": [
+            {"text": "Heat the oven.", "section": ""},
+            {"text": "Chop the onion.", "section": "Sauce"},
+        ],
+    })
+    recipe = get_recipe(rid)
+    assert [(i["section"], i["food"], i["quantity"]) for i in recipe["ingredients"]] == [
+        ("", "salt", "1"), ("Sauce", "onion", "1"), ("Sauce", "chili flakes", "1"),
+    ]
+    assert recipe["ingredients"][2]["optional"]
+    assert [(s["section"], s["text"]) for s in recipe["steps"]] == [("", "Heat the oven."), ("Sauce", "Chop the onion.")]
+
+
+def test_editor_update_with_plain_lines_is_unchanged(kitchen):
+    from kitchen.recipes import get_recipe, save_from_schema, update_recipe
+
+    rid = save_from_schema(_schema())
+    before = get_recipe(rid)
+    update_recipe(rid, {
+        "ingredients": [i["raw"] for i in before["ingredients"]],
+        "steps": [s["text"] for s in before["steps"]],
+    })
+    after = get_recipe(rid)
+    strip = ("id", "updated_at")
+    assert [{k: v for k, v in i.items() if k not in strip} for i in after["ingredients"]] == \
+        [{k: v for k, v in i.items() if k not in strip} for i in before["ingredients"]]
+    assert after["steps"] == before["steps"]
+
+
+def test_normalize_steps_keeps_text_of_step_with_child_items(kitchen):
+    from kitchen.recipes import normalize_steps
+
+    steps = normalize_steps({"recipeInstructions": [
+        {"@type": "HowToStep", "text": "Knead the dough.",
+         "itemListElement": [{"@type": "HowToTip", "text": "Use floured hands."}]},
+        {"@type": "HowToSection", "name": "Sauce", "itemListElement": [{"@type": "HowToStep", "text": "Simmer."}]},
+        {"itemListElement": [{"text": "Serve."}]},
+    ]})
+    assert [(s["section"], s["text"]) for s in steps] == [
+        ("", "Knead the dough."), ("Sauce", "Simmer."), ("", "Serve."),
+    ]
+
+
+def test_colon_line_is_a_heading_only_before_rows_and_without_amount(kitchen):
+    from kitchen.recipes import normalize_ingredients
+
+    def rows(lines):
+        return [(i["section"], i["raw"]) for i in normalize_ingredients({"recipeIngredient": lines})]
+
+    # Recipes without sections keep their "X:" lines as ingredients, as before #75.
+    assert rows(["Water:"]) == [("", "Water:")]
+    assert rows(["400 g pasta", "Salt:"]) == [("", "400 g pasta"), ("", "Salt:")]
+    assert rows(["1 egg", "Garnish:"]) == [("", "1 egg"), ("", "Garnish:")]
+    assert rows(["2 cups flour:", "1 tsp salt"]) == [("", "2 cups flour:"), ("", "1 tsp salt")]
+    # Two headings in a row: the first heads nothing, so it stays an ingredient.
+    assert rows(["Sauce:", "Dough:", "1 cup flour"]) == [("", "Sauce:"), ("Dough", "1 cup flour")]
+    # Real headings still work, in any language.
+    assert rows(["For the sauce:", "1 onion", "להכנת הרוטב:", "2 עגבניות"]) == [
+        ("For the sauce", "1 onion"), ("להכנת הרוטב", "2 עגבניות"),
+    ]
+
+
+def test_tandoor_rows_without_food_keep_ingredient_headings(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = tandoor_to_schema({
+        "name": "Pizza",
+        "steps": [{"name": "", "instruction": "Make it.", "ingredients": [
+            {"is_header": True, "note": "Sauce"},
+            {"amount": 2, "food": {"name": "tomato"}},
+            {"amount": 0, "no_amount": True, "food": None, "note": "salt to taste"},
+            {"is_header": True, "note": "Dough"},
+            {"amount": 500, "unit": {"name": "g"}, "food": {"name": "flour"}},
+        ]}],
+    })
+    assert schema["recipeIngredient"] == ["2 tomato", "salt to taste", "500 g flour"]
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("Sauce", "2 tomato"), ("Sauce", "salt to taste"), ("Dough", "500 g flour"),
+    ]
+
+
+def test_tandoor_step_names_need_two_named_ingredient_steps(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    def sections(steps):
+        schema = tandoor_to_schema({"name": "X", "steps": steps})
+        return [(i["section"], i["food"]) for i in schema["recipeIngredients"]]
+
+    same = [
+        {"name": "Pasta", "instruction": "Boil.", "ingredients": [{"amount": 1, "food": {"name": "pasta"}}]},
+        {"name": "pasta", "instruction": "Serve.", "ingredients": [{"amount": 1, "food": {"name": "cheese"}}]},
+    ]
+    assert sections(same) == [("", "pasta"), ("", "cheese")]
+    mixed = [
+        {"name": "Sauce", "instruction": "Simmer.", "ingredients": [{"amount": 1, "food": {"name": "tomato"}}]},
+        {"name": "", "instruction": "Boil.", "ingredients": [{"amount": 1, "food": {"name": "pasta"}}]},
+    ]
+    assert sections(mixed) == [("", "tomato"), ("", "pasta")]
+    named = [
+        {"name": "Sauce", "instruction": "Simmer.", "ingredients": [{"amount": 1, "food": {"name": "tomato"}}]},
+        {"name": "Dough", "instruction": "Knead.", "ingredients": [{"amount": 1, "food": {"name": "flour"}}]},
+    ]
+    assert sections(named) == [("Sauce", "tomato"), ("Dough", "flour")]
+
+
+def test_mealie_single_step_title_is_not_a_section(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Soup",
+        "recipeIngredient": [{"quantity": 1, "food": {"name": "onion"}}],
+        "recipeInstructions": [{"title": "Instructions", "text": "Chop."}, {"title": "", "text": "Simmer."}],
+    })
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Chop."}, {"@type": "HowToStep", "text": "Simmer."},
+    ]
+
+
+def test_tandoor_fallback_heading_does_not_run_into_unsectioned_rows(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = tandoor_to_schema({
+        "name": "Pizza",
+        "steps": [
+            {"name": "", "instruction": "Knead.", "ingredients": [
+                {"is_header": True, "note": "Dough"},
+                {"amount": 1, "unit": {"name": "g"}, "food": {"name": "flour"}},
+            ]},
+            {"name": "", "instruction": "Top.", "ingredients": [
+                {"amount": 1, "unit": {"name": "g"}, "food": {"name": "tomato"}},
+                {"amount": 0, "no_amount": True, "food": None, "note": "salt to taste"},
+            ]},
+        ],
+    })
+    assert schema["recipeIngredient"] == ["1 g tomato", "salt to taste", "1 g flour"]
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("", "1 g tomato"), ("", "salt to taste"), ("Dough", "1 g flour"),
+    ]
+
+
+def test_editor_rows_ending_in_colon_save_as_typed(kitchen):
+    from kitchen.recipes import get_recipe, save_from_schema, update_recipe
+    from kitchen.recipes_api import manual_schema
+
+    # The editor sends ":" lines as explicit rows, so the server keeps them as typed.
+    rows = [{"raw": "For the sauce:", "section": ""}, {"raw": "1 onion", "section": ""}]
+    rid = save_from_schema(manual_schema({"name": "Soup", "ingredients": rows, "steps": ["Cook."]}), source_kind="manual")
+    assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]
+    update_recipe(rid, {"name": "Soup 2", "ingredients": rows})
+    assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]

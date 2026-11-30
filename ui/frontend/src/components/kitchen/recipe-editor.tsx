@@ -4,6 +4,11 @@ import { Loader2 } from 'lucide-react'
 
 import type { Recipe, RecipePatch, SchemaRecipe } from '@/lib/kitchen'
 import { isoToMinutes, minutesToIso } from '@/lib/kitchen-format'
+import {
+  ingredientInputs, ingredientLine, ingredientRows, ingredientText, rowsToText, schemaIngredients, schemaSteps,
+  stepInputs, textToRows,
+} from '@/lib/section-text'
+import { stepsFrom } from '@/lib/step-sections'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -43,15 +48,15 @@ export function valuesFromRecipe(r: Recipe): EditorValues {
     total: minutes(r.total_time),
     source_url: r.source_url,
     tags: r.tags,
-    ingredients: r.ingredients.map((i) => i.raw).join('\n'),
-    steps: r.steps.map((s) => s.text).join('\n'),
+    ingredients: ingredientText(r.ingredients.map((i) => ({ text: i.raw, section: i.section }))),
+    steps: rowsToText(r.steps),
   }
 }
 
 export function valuesFromSchema(s: SchemaRecipe): EditorValues {
-  const lines = s.recipeIngredients?.length
-    ? s.recipeIngredients.map((i) => i.raw || [i.quantity, i.unit, i.food, i.notes].filter(Boolean).join(' '))
-    : s.recipeIngredient ?? []
+  const ingredients = s.recipeIngredients?.length
+    ? ingredientText(s.recipeIngredients.map((i) => ({ text: ingredientLine(i), section: i.section })))
+    : (s.recipeIngredient ?? []).join('\n')
   const servings = /\d+(?:[.,]\d+)?/.exec(String(s.recipeYield ?? ''))?.[0] ?? ''
   const keywords = s.keywords
   const tags = Array.isArray(keywords) ? keywords.map(String) : typeof keywords === 'string' ? keywords.split(',').map((k) => k.trim()).filter(Boolean) : []
@@ -64,12 +69,10 @@ export function valuesFromSchema(s: SchemaRecipe): EditorValues {
     total: minutes(s.totalTime as string | undefined),
     source_url: typeof s.url === 'string' ? s.url : '',
     tags,
-    ingredients: lines.join('\n'),
-    steps: (s.recipeInstructions ?? []).map((x) => (typeof x === 'string' ? x : x.text)).join('\n'),
+    ingredients,
+    steps: rowsToText(stepsFrom(s.recipeInstructions)),
   }
 }
-
-const lines = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean)
 
 export function valuesToPatch(v: EditorValues): RecipePatch & { servings: number | null } {
   const servings = Number(v.servings.replace(',', '.'))
@@ -82,14 +85,20 @@ export function valuesToPatch(v: EditorValues): RecipePatch & { servings: number
     total_time: minutesToIso(Number(v.total) || (Number(v.prep) || 0) + (Number(v.cook) || 0)),
     source_url: v.source_url.trim(),
     tags: v.tags,
-    ingredients: lines(v.ingredients),
-    steps: lines(v.steps),
+    ingredients: ingredientInputs(v.ingredients),
+    steps: stepInputs(v.steps),
   }
 }
 
-export function valuesToSchema(v: EditorValues): SchemaRecipe {
+/**
+ * The editor values over ``base`` (the draft the editor opened). The server
+ * prefers structured recipeIngredients, so base's structured rows are kept for
+ * every line whose text and section are unchanged; only edited lines are re-parsed.
+ */
+export function valuesToSchema(v: EditorValues, base: SchemaRecipe = { name: '' }): SchemaRecipe {
   const p = valuesToPatch(v)
   return {
+    ...base,
     name: p.name ?? '',
     description: p.description,
     recipeYield: p.servings ? String(p.servings) : '',
@@ -98,8 +107,9 @@ export function valuesToSchema(v: EditorValues): SchemaRecipe {
     totalTime: p.total_time,
     url: p.source_url,
     keywords: p.tags,
-    recipeIngredient: p.ingredients,
-    recipeInstructions: (p.steps ?? []).map((text) => ({ text })),
+    recipeIngredient: ingredientRows(v.ingredients).map((r) => r.text),
+    recipeIngredients: schemaIngredients(v.ingredients, base.recipeIngredients),
+    recipeInstructions: schemaSteps(v.steps),
   }
 }
 
@@ -134,7 +144,7 @@ export function RecipeEditor({
       setError(t('editor.nameRequired'))
       return
     }
-    if (!lines(values.ingredients).length && !lines(values.steps).length) {
+    if (!ingredientRows(values.ingredients).length && !textToRows(values.steps).length) {
       setError(t('editor.contentRequired'))
       return
     }
