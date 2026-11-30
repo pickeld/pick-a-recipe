@@ -247,6 +247,8 @@ class Mealie(RecipeExporter):
         for step in clean_steps(instructions_src):
             section = step.get("section", "")
             # Mealie shows a step title as a heading above that step: once per run.
+            # A title can't end a run, so an unsectioned step after one reads back
+            # as part of it.
             title = section if section and section != current_section else ""
             current_section = section
             instructions.append({

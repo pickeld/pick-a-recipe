@@ -658,26 +658,110 @@ def test_tandoor_export_round_trips_step_sections(kitchen):
     assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [("", "ricotta"), ("Sauce", "onion")]
 
 
-def test_tandoor_import_header_steps(kitchen):
+def _tandoor_step(name, instruction, **extra):
+    # Tandoor's Step.show_as_header defaults to true: it only shows the name as a title.
+    return {"name": name, "instruction": instruction, "show_as_header": True, "ingredients": [], "time": 0, **extra}
+
+
+def test_tandoor_import_heading_steps(kitchen):
     from kitchen.importers import tandoor_to_schema
 
     schema = tandoor_to_schema({
         "name": "Bowl",
         "steps": [
-            {"name": "Rice", "instruction": "", "show_as_header": True, "ingredients": []},
-            {"name": "", "instruction": "Rinse the rice.", "ingredients": [{"amount": 1, "food": {"name": "rice"}}]},
-            {"name": "Topping", "instruction": "Fry the egg.", "show_as_header": True, "ingredients": []},
-            {"name": "Serve", "instruction": "Top the rice.", "ingredients": []},
-            {"name": "Notes", "instruction": "", "ingredients": []},
-            {"name": "", "instruction": "Eat warm.", "ingredients": []},
+            _tandoor_step("Rice", ""),
+            _tandoor_step("", "Rinse the rice.", ingredients=[{"amount": 1, "food": {"name": "rice"}}]),
+            _tandoor_step("Topping", "Fry the egg."),
+            _tandoor_step("Serve", "Top the rice.", show_as_header=False),
+            _tandoor_step("Notes", ""),
+            _tandoor_step("", "Eat warm."),
         ],
     })
     assert _step_runs(schema["recipeInstructions"]) == [
         ("Rice", "Rinse the rice."),
-        ("Topping", "Fry the egg."),
-        ("Topping", "Serve: Top the rice."),
+        ("Rice", "Topping: Fry the egg."),
+        ("Rice", "Serve: Top the rice."),
         ("Notes", "Eat warm."),
     ]
+
+
+def test_tandoor_default_show_as_header_steps_import_as_before(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    single = tandoor_to_schema({"name": "Cake", "steps": [_tandoor_step("Instructions", "Mix and bake.")]})
+    assert single["recipeInstructions"] == [{"@type": "HowToStep", "text": "Instructions: Mix and bake."}]
+
+    named = tandoor_to_schema({"name": "Pizza", "steps": [
+        _tandoor_step("Dough", "Knead the dough."),
+        _tandoor_step("", "Let it rise."),
+        _tandoor_step("Sauce", "Simmer the tomatoes."),
+        _tandoor_step("", "Spread and bake."),
+    ]})
+    assert named["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Dough: Knead the dough."},
+        {"@type": "HowToStep", "text": "Let it rise."},
+        {"@type": "HowToStep", "text": "Sauce: Simmer the tomatoes."},
+        {"@type": "HowToStep", "text": "Spread and bake."},
+    ]
+
+
+def test_tandoor_steps_with_a_sub_recipe_file_or_time_are_not_headings(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({"name": "Bowl", "steps": [
+        _tandoor_step("Pickles", "", step_recipe=12),
+        _tandoor_step("Rest", "", time=30),
+        _tandoor_step("Photo", "", file={"id": 1}),
+        _tandoor_step("Base", "", step_recipe_data={"name": "Stock"}),
+        _tandoor_step("", "Cook the rice."),
+        _tandoor_step("", "Serve."),
+    ]})
+    assert schema["recipeInstructions"] == [
+        {"@type": "HowToStep", "text": "Cook the rice."},
+        {"@type": "HowToStep", "text": "Serve."},
+    ]
+
+
+def test_tandoor_heading_that_covers_every_step_is_no_section(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({"name": "Cake", "steps": [
+        _tandoor_step("Instructions", ""), _tandoor_step("", "Mix."), _tandoor_step("", "Bake."),
+    ]})
+    assert schema["recipeInstructions"] == [{"@type": "HowToStep", "text": "Mix."}, {"@type": "HowToStep", "text": "Bake."}]
+
+
+def test_unsectioned_step_after_a_run_reimports_inside_it(kitchen):
+    """Accepted (plan §8.5): Tandoor and Mealie can't mark the end of a section."""
+    from kitchen.importers import mealie_to_schema, tandoor_to_schema
+    from mealie import Mealie
+    from tandoor import Tandoor
+
+    steps = [
+        {"@type": "HowToStep", "text": "Heat the oven."},
+        {"@type": "HowToStep", "text": "Chop.", "section": "Sauce"},
+        {"@type": "HowToStep", "text": "Serve."},
+    ]
+    expected = [("", "Heat the oven."), ("Sauce", "Chop."), ("Sauce", "Serve.")]
+    tandoor = Tandoor.__new__(Tandoor)._to_tandoor_payload({"name": "Dish", "recipeInstructions": steps})
+    assert _step_runs(tandoor_to_schema(tandoor)["recipeInstructions"]) == expected
+    mealie = Mealie.__new__(Mealie)._build_update_payload(
+        {"name": "Dish", "recipeIngredients": [], "recipeInstructions": steps}, {}, {}, {},
+    )
+    imported = mealie_to_schema({"name": "Dish", "recipeInstructions": mealie["recipeInstructions"]})
+    assert _step_runs(imported["recipeInstructions"]) == expected
+
+
+def test_import_preview_counts_steps_inside_sections(kitchen):
+    from kitchen.import_api import _preview
+    from kitchen.recipes import recipe_to_schema, save_from_schema
+
+    schema = _schema()
+    schema["recipeInstructions"] = _sectioned_steps()
+    exported = recipe_to_schema(save_from_schema(schema))
+    assert any(s.get("@type") == "HowToSection" for s in exported["recipeInstructions"])
+    assert _preview(0, exported)["steps"] == len(_sectioned_steps())
+    assert _preview(0, _schema())["steps"] == 2
 
 
 def test_tandoor_named_step_with_ingredients_and_no_text_is_not_a_heading(kitchen):

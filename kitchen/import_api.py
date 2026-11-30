@@ -20,7 +20,7 @@ from flask import jsonify, request
 
 from helpers import setup_logger
 from kitchen import images, importers
-from kitchen.recipes import RecipeInvalid, find_existing, save_from_schema
+from kitchen.recipes import RecipeInvalid, find_existing, normalize_steps, save_from_schema
 from kitchen.web import KitchenError, body, current_user, is_admin, notify, protected_blueprint
 
 logger = setup_logger(__name__)
@@ -54,7 +54,7 @@ def _preview(index: int, schema: dict) -> dict:
         "index": index,
         "name": schema.get("name") or "",
         "ingredients": len(schema.get("recipeIngredient") or schema.get("recipeIngredients") or []),
-        "steps": len(schema.get("recipeInstructions") or []),
+        "steps": len(normalize_steps(schema)),
         "url": schema.get("url") or "",
         "duplicate_of": duplicate,
     }

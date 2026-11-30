@@ -335,9 +335,12 @@ def group_ingredients_by_section(items: list[Any]) -> list[Any]:
 
 
 def _is_step_section(item: Any) -> bool:
-    return isinstance(item, dict) and (
-        item.get("@type") == "HowToSection" or "itemListElement" in item
-    )
+    # A HowToStep may list HowToDirection/HowToTip children and keep its own text.
+    if not isinstance(item, dict):
+        return False
+    if item.get("@type") == "HowToSection":
+        return True
+    return isinstance(item.get("itemListElement"), list) and not str(item.get("text") or "").strip()
 
 
 def clean_steps(steps: Any) -> list[dict[str, str]]:

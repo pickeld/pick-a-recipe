@@ -351,6 +351,39 @@ class PostprocessStepSectionTests(unittest.TestCase):
         self.assertEqual(clean_steps([]), [])
         self.assertEqual(clean_steps(None), [])
 
+    def test_a_step_with_child_items_keeps_its_own_text(self):
+        from recipe_schema import clean_steps
+
+        source = [
+            {"@type": "HowToStep", "text": "Knead the dough.", "itemListElement": [
+                {"@type": "HowToDirection", "text": "Fold."}, {"@type": "HowToTip", "text": "Oil your hands."},
+            ]},
+            {"text": "Rest.", "itemListElement": []},
+            {"text": "Shape.", "itemListElement": None},
+            {"text": "Bake.", "itemListElement": {"text": "x"}},
+            {"itemListElement": None},
+        ]
+        steps = clean_steps(source)
+        self.assertEqual(steps, [
+            {"@type": "HowToStep", "text": "Knead the dough."},
+            {"@type": "HowToStep", "text": "Rest."},
+            {"@type": "HowToStep", "text": "Shape."},
+            {"@type": "HowToStep", "text": "Bake."},
+        ])
+        self.assertEqual(clean_steps(steps), steps)
+
+    def test_an_untyped_group_without_text_is_a_section(self):
+        from recipe_schema import clean_steps
+
+        source = [
+            {"text": "Preheat."},
+            {"name": "Sauce", "itemListElement": ["Chop.", {"text": "Simmer."}]},
+            {"@type": "HowToSection", "name": "Empty", "itemListElement": []},
+        ]
+        steps = clean_steps(source)
+        self.assertEqual(_runs(steps), [("", "Preheat."), ("Sauce", "Chop."), ("Sauce", "Simmer.")])
+        self.assertEqual(clean_steps(steps), steps)
+
     def test_section_is_capped_and_collapsed(self):
         steps = _steps([{"text": "A", "section": "x" * 300}, {"text": "B"}])
         self.assertEqual(steps[0]["section"], "x" * 120)

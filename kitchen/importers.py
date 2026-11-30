@@ -321,7 +321,7 @@ def remote_client(kind: str):
 # ===== Tandoor =====
 
 def tandoor_to_schema(detail: dict) -> dict:
-    from recipe_schema import group_ingredients_by_section
+    from recipe_schema import clean_steps, group_ingredients_by_section
 
     lines: list[str] = []
     structured: list[dict] = []
@@ -356,20 +356,20 @@ def tandoor_to_schema(detail: dict) -> dict:
                 )
         text = _text(step.get("instruction") or step.get("instructions_markdown"), 4000)
         name = _text(step.get("name"), 120)
-        # A header step (or a named step with no text and no ingredients) is the
-        # heading of the steps after it.
-        bare = name and not text and not any(
-            isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or []
+        # show_as_header defaults to true in Tandoor (it only means "show the name
+        # as a title"), so it can't mark a heading. A heading is a named step with
+        # nothing else in it, like the ones our exporter writes.
+        heading = name and not text and not (
+            any(isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or [])
+            or step.get("step_recipe") or step.get("step_recipe_data") or step.get("file")
+            or _number(step.get("time"))
         )
-        if step.get("show_as_header") or bare:
+        if heading:
             step_section = name
-            if not text:
-                continue
-            item = {"@type": "HowToStep", "text": text}
-        elif text:
-            item = {"@type": "HowToStep", "text": f"{name}: {text}" if name and name not in text else text}
-        else:
             continue
+        if not text:
+            continue
+        item = {"@type": "HowToStep", "text": f"{name}: {text}" if name and name not in text else text}
         if step_section:
             item["section"] = step_section
         steps.append(item)
@@ -384,7 +384,7 @@ def tandoor_to_schema(detail: dict) -> dict:
         "cookTime": text_duration(wait),
         "totalTime": text_duration(prep + wait),
         "recipeIngredient": lines,
-        "recipeInstructions": steps,
+        "recipeInstructions": clean_steps(steps),
         "keywords": _names(detail.get("keywords")),
         "url": _text(detail.get("source_url"), 2000),
     }

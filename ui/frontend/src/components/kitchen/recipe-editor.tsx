@@ -5,7 +5,8 @@ import { Loader2 } from 'lucide-react'
 import type { Recipe, RecipePatch, SchemaRecipe } from '@/lib/kitchen'
 import { isoToMinutes, minutesToIso } from '@/lib/kitchen-format'
 import {
-  ingredientInputs, ingredientRows, rowsToText, schemaIngredients, schemaSteps, stepInputs, textToRows,
+  ingredientInputs, ingredientLine, ingredientRows, ingredientText, rowsToText, schemaIngredients, schemaSteps,
+  stepInputs, textToRows,
 } from '@/lib/section-text'
 import { stepsFrom } from '@/lib/step-sections'
 import { Button } from '@/components/ui/button'
@@ -47,17 +48,14 @@ export function valuesFromRecipe(r: Recipe): EditorValues {
     total: minutes(r.total_time),
     source_url: r.source_url,
     tags: r.tags,
-    ingredients: rowsToText(r.ingredients.map((i) => ({ text: i.raw, section: i.section }))),
+    ingredients: ingredientText(r.ingredients.map((i) => ({ text: i.raw, section: i.section }))),
     steps: rowsToText(r.steps),
   }
 }
 
 export function valuesFromSchema(s: SchemaRecipe): EditorValues {
   const ingredients = s.recipeIngredients?.length
-    ? rowsToText(s.recipeIngredients.map((i) => ({
-        text: i.raw || [i.quantity, i.unit, i.food, i.notes].filter(Boolean).join(' '),
-        section: i.section,
-      })))
+    ? ingredientText(s.recipeIngredients.map((i) => ({ text: ingredientLine(i), section: i.section })))
     : (s.recipeIngredient ?? []).join('\n')
   const servings = /\d+(?:[.,]\d+)?/.exec(String(s.recipeYield ?? ''))?.[0] ?? ''
   const keywords = s.keywords
@@ -94,12 +92,11 @@ export function valuesToPatch(v: EditorValues): RecipePatch & { servings: number
 
 /**
  * The editor values over ``base`` (the draft the editor opened). The server
- * prefers structured recipeIngredients, so base's structured list is kept only
- * while the ingredient text is unchanged; edited lines replace it.
+ * prefers structured recipeIngredients, so base's structured rows are kept for
+ * every line whose text and section are unchanged; only edited lines are re-parsed.
  */
 export function valuesToSchema(v: EditorValues, base: SchemaRecipe = { name: '' }): SchemaRecipe {
   const p = valuesToPatch(v)
-  const unchanged = valuesFromSchema(base).ingredients === v.ingredients
   return {
     ...base,
     name: p.name ?? '',
@@ -111,9 +108,7 @@ export function valuesToSchema(v: EditorValues, base: SchemaRecipe = { name: '' 
     url: p.source_url,
     keywords: p.tags,
     recipeIngredient: ingredientRows(v.ingredients).map((r) => r.text),
-    recipeIngredients: unchanged && base.recipeIngredients?.length
-      ? base.recipeIngredients
-      : schemaIngredients(v.ingredients),
+    recipeIngredients: schemaIngredients(v.ingredients, base.recipeIngredients),
     recipeInstructions: schemaSteps(v.steps),
   }
 }

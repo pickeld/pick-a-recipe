@@ -163,6 +163,8 @@ class Tandoor(RecipeExporter):
                     continue  # Already processed section items
 
                 section = " ".join(str(step.get("section") or "").split())
+                # Tandoor has no "end of section": an unsectioned step after a run
+                # gets no header and reads back as part of that run (accepted).
                 if text and section and section.casefold() != current_section.casefold():
                     steps.append(_header_step(section, len(steps)))
                 if text:

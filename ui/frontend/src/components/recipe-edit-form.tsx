@@ -1,10 +1,13 @@
+import { useState } from 'react'
 import { PlusIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Separator } from '@/components/ui/separator'
-import { addIngredient, addSection, groupIngredients, renameSection } from '@/lib/ingredient-sections'
+import {
+  addGroup, addRow, groupRows, idsFromSections, reconcileIds, removeRow, renameGroup, showsHeading, type Grouped,
+} from '@/lib/section-groups'
 import { emitSteps, stepsFrom, type StepRow } from '@/lib/step-sections'
 import type {
   RecipeData,
@@ -98,6 +101,12 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
   const steps = stepRows(recipe)
   const chips = nutritionChips(recipe)
 
+  // Group ids per row: local only, so a heading being edited keeps its group.
+  const [ingredientIdState, setIngredientIds] = useState(() => idsFromSections(ingredients))
+  const [stepIdState, setStepIds] = useState(() => idsFromSections(steps))
+  const ingredientIds = reconcileIds(ingredients, ingredientIdState)
+  const stepIds = reconcileIds(steps, stepIdState)
+
   const push = (
     nextName: string,
     nextDescription: string,
@@ -109,6 +118,16 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
       emitRecipe(recipe, nextName, nextDescription, nextYield, nextIngredients, nextSteps),
     )
   }
+  const pushIngredients = (next: Grouped<StructuredIngredient>) => {
+    setIngredientIds(next.ids)
+    push(name, description, recipeYield, next.rows, steps)
+  }
+  const pushSteps = (next: Grouped<StepRow>) => {
+    setStepIds(next.ids)
+    push(name, description, recipeYield, ingredients, next.rows)
+  }
+  const ingredientState = { rows: ingredients, ids: ingredientIds }
+  const stepState = { rows: steps, ids: stepIds }
 
   return (
     <div className="space-y-4">
@@ -159,9 +178,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  push(name, description, recipeYield, addSection(ingredients, emptyIngredient()), steps)
-                }
+                onClick={() => pushIngredients(addGroup(ingredientState, emptyIngredient()))}
               >
                 <PlusIcon />
                 Add section
@@ -170,9 +187,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  push(name, description, recipeYield, addIngredient(ingredients, emptyIngredient()), steps)
-                }
+                onClick={() => pushIngredients(addRow(ingredientState, emptyIngredient()))}
               >
                 <PlusIcon />
                 Add
@@ -180,19 +195,19 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
             </div>
           </div>
           <div className="space-y-2">
-            {groupIngredients(ingredients).map((group, g) => (
-              <div key={group.start} className="space-y-2">
-                {(group.section || g > 0) && (
+            {groupRows(ingredients, ingredientIds).map((group) => (
+              <div key={group.id} className="space-y-2">
+                {showsHeading(group) && (
                   <Input
                     className="h-8 text-xs font-semibold tracking-wide uppercase"
                     placeholder="Section"
                     aria-label="Section name"
                     dir="auto"
                     value={group.section}
-                    onChange={(e) => {
-                      const next = renameSection(ingredients, group.start, group.rows.length, e.target.value)
-                      push(name, description, recipeYield, next, steps)
-                    }}
+                    onChange={(e) => pushIngredients({
+                      rows: renameGroup(ingredients, ingredientIds, group.id, e.target.value),
+                      ids: ingredientIds,
+                    })}
                   />
                 )}
                 {group.rows.map((ing, offset) => {
@@ -251,16 +266,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                         variant="ghost"
                         size="icon-sm"
                         className="col-span-1"
-                        onClick={() => {
-                          const next = ingredients.filter((_, idx) => idx !== i)
-                          push(
-                            name,
-                            description,
-                            recipeYield,
-                            next.length > 0 ? next : [emptyIngredient()],
-                            steps,
-                          )
-                        }}
+                        onClick={() => pushIngredients(removeRow(ingredientState, i, emptyIngredient()))}
                         title="Remove ingredient"
                       >
                         <Trash2Icon />
@@ -284,9 +290,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  push(name, description, recipeYield, ingredients, addSection(steps, emptyStep()))
-                }
+                onClick={() => pushSteps(addGroup(stepState, emptyStep()))}
               >
                 <PlusIcon />
                 Add section
@@ -295,9 +299,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  push(name, description, recipeYield, ingredients, addIngredient(steps, emptyStep()))
-                }
+                onClick={() => pushSteps(addRow(stepState, emptyStep()))}
               >
                 <PlusIcon />
                 Add
@@ -305,19 +307,19 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
             </div>
           </div>
           <div className="space-y-2">
-            {groupIngredients(steps).map((group, g) => (
-              <div key={group.start} className="space-y-2">
-                {(group.section || g > 0) && (
+            {groupRows(steps, stepIds).map((group) => (
+              <div key={group.id} className="space-y-2">
+                {showsHeading(group) && (
                   <Input
                     className="h-8 text-xs font-semibold tracking-wide uppercase"
                     placeholder="Section"
                     aria-label="Step section name"
                     dir="auto"
                     value={group.section}
-                    onChange={(e) => {
-                      const next = renameSection(steps, group.start, group.rows.length, e.target.value)
-                      push(name, description, recipeYield, ingredients, next)
-                    }}
+                    onChange={(e) => pushSteps({
+                      rows: renameGroup(steps, stepIds, group.id, e.target.value),
+                      ids: stepIds,
+                    })}
                   />
                 )}
                 <ol className="space-y-2">
@@ -345,16 +347,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                           variant="ghost"
                           size="icon-sm"
                           className="mt-1"
-                          onClick={() => {
-                            const next = steps.filter((_, idx) => idx !== i)
-                            push(
-                              name,
-                              description,
-                              recipeYield,
-                              ingredients,
-                              next.length > 0 ? next : [emptyStep()],
-                            )
-                          }}
+                          onClick={() => pushSteps(removeRow(stepState, i, emptyStep()))}
                           title="Remove step"
                         >
                           <Trash2Icon />
