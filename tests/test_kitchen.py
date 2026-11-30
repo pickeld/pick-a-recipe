@@ -492,12 +492,81 @@ def test_mealie_disable_amount_rows_keep_headings(kitchen):
             {"disableAmount": True, "note": "1 onion", "title": "Marinade"},
         ],
     })
-    assert "recipeIngredients" not in schema
-    assert schema["recipeIngredient"] == ["Sauce:", "1 onion", "2 tomatoes", "Marinade:", "1 onion"]
-    rows = normalize_ingredients(schema)
-    assert [(i["section"], i["raw"]) for i in rows] == [
+    # The rows carry their section, so no "Title:" line has to be guessed back.
+    assert schema["recipeIngredient"] == ["1 onion", "2 tomatoes", "1 onion"]
+    assert [(i["section"], i["raw"]) for i in schema["recipeIngredients"]] == [
         ("Sauce", "1 onion"), ("Sauce", "2 tomatoes"), ("Marinade", "1 onion"),
     ]
+    rows = normalize_ingredients(schema)
+    assert [(i["section"], i["raw"], i["food"]) for i in rows] == [
+        ("Sauce", "1 onion", "onion"), ("Sauce", "2 tomatoes", "tomatoes"), ("Marinade", "1 onion", "onion"),
+    ]
+
+
+def test_mealie_titles_that_look_like_amounts_stay_titles(kitchen):
+    from kitchen.importers import mealie_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = mealie_to_schema({
+        "name": "Cake",
+        "recipeIngredient": [
+            {"disableAmount": True, "note": "flour", "title": "1. Dough"},
+            {"disableAmount": True, "note": "sugar", "title": "2 eggs glaze"},
+        ],
+    })
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("1. Dough", "flour"), ("2 eggs glaze", "sugar"),
+    ]
+
+
+def test_mealie_rows_without_titles_stay_plain_lines(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Soup",
+        "recipeIngredient": [{"disableAmount": True, "note": "1 onion"}, {"disableAmount": True, "note": "salt"}],
+    })
+    assert schema["recipeIngredient"] == ["1 onion", "salt"]
+    assert "recipeIngredients" not in schema
+
+
+def test_tandoor_fallback_header_titles_that_look_like_amounts(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = tandoor_to_schema({
+        "name": "Bread",
+        "steps": [
+            {"instruction": "Mix.", "ingredients": [
+                {"is_header": True, "note": "1. Sauce"},
+                {"amount": 1, "food": {"name": "flour"}},
+                {"amount": 0, "no_amount": True, "food": None, "note": "water"},
+            ]},
+            {"instruction": "Glaze.", "ingredients": [
+                {"is_header": True, "note": "½ batch"},
+                {"amount": 2, "food": {"name": "eggs"}},
+            ]},
+        ],
+    })
+    assert schema["recipeIngredient"] == ["1 flour", "water", "2 eggs"]
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("1. Sauce", "1 flour"), ("1. Sauce", "water"), ("½ batch", "2 eggs"),
+    ]
+
+
+@pytest.mark.parametrize("line", ["2-3 cups flour:", "1-2 tbsp oil:", "1-1/2 cups flour:", "2\u20133 cups flour:", "\u00bd cup sugar:"])
+def test_number_led_colon_lines_are_ingredients(kitchen, line):
+    from kitchen.recipes import normalize_ingredients
+
+    rows = normalize_ingredients({"recipeIngredient": [line, "1 tsp salt"]})
+    assert [(i["section"], i["raw"]) for i in rows] == [("", line), ("", "1 tsp salt")]
+
+
+def test_word_colon_line_still_heads_imported_rows(kitchen):
+    from kitchen.recipes import normalize_ingredients
+
+    rows = normalize_ingredients({"recipeIngredient": ["For the sauce:", "1 onion", "להגשה:", "פטרוזיליה"]})
+    assert [(i["section"], i["raw"]) for i in rows] == [("For the sauce", "1 onion"), ("להגשה", "פטרוזיליה")]
 
 
 def test_mealie_structured_lines_have_no_heading_lines(kitchen):
@@ -966,8 +1035,7 @@ def test_tandoor_rows_without_food_keep_ingredient_headings(kitchen):
             {"amount": 500, "unit": {"name": "g"}, "food": {"name": "flour"}},
         ]}],
     })
-    assert "recipeIngredients" not in schema
-    assert schema["recipeIngredient"] == ["Sauce:", "2 tomato", "salt to taste", "Dough:", "500 g flour"]
+    assert schema["recipeIngredient"] == ["2 tomato", "salt to taste", "500 g flour"]
     assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
         ("Sauce", "2 tomato"), ("Sauce", "salt to taste"), ("Dough", "500 g flour"),
     ]
@@ -1027,7 +1095,7 @@ def test_tandoor_fallback_heading_does_not_run_into_unsectioned_rows(kitchen):
             ]},
         ],
     })
-    assert schema["recipeIngredient"] == ["1 g tomato", "salt to taste", "Dough:", "1 g flour"]
+    assert schema["recipeIngredient"] == ["1 g tomato", "salt to taste", "1 g flour"]
     assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
         ("", "1 g tomato"), ("", "salt to taste"), ("Dough", "1 g flour"),
     ]

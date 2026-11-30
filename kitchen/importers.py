@@ -162,27 +162,21 @@ def mealie_to_schema(detail: dict, host: str = "") -> dict:
     from recipe_schema import clean_steps
 
     ingredients = []
-    # Same rows as plain lines, with each heading as a "Title:" line, for when the
-    # structured list is unusable (disable-amount rows come back as strings).
-    headed_lines: list[str] = []
+    # Every row as {raw, section}, for when the structured list is unusable
+    # (disable-amount rows come back as strings): the section travels with each row.
+    section_rows: list[dict] = []
     section = ""
-    pending_heading = ""
     for ing in detail.get("recipeIngredient") or []:
         # A Mealie title is a heading that starts at its row and runs until the next one.
         title = _text(ing.get("title"), 120) if isinstance(ing, dict) else ""
         if title:
-            section = pending_heading = title
+            section = title
         parsed = _mealie_ingredient(ing, section)
         if parsed:
-            if pending_heading:
-                headed_lines.append(f"{pending_heading}:")
-                pending_heading = ""
             ingredients.append(parsed)
-            headed_lines.append(parsed if isinstance(parsed, str) else parsed["raw"])
+            section_rows.append(parsed if isinstance(parsed, dict) else _raw_row(parsed, section))
     structured = [i for i in ingredients if isinstance(i, dict)]
     lines = [i if isinstance(i, str) else i["raw"] for i in ingredients]
-    if not (structured and len(structured) == len(ingredients)):
-        lines = headed_lines
     steps = []
     step_section = ""
     for s in detail.get("recipeInstructions") or []:
@@ -213,6 +207,8 @@ def mealie_to_schema(detail: dict, host: str = "") -> dict:
     # Only use the structured list when every line parsed; a partial one would drop lines.
     if structured and len(structured) == len(ingredients):
         schema["recipeIngredients"] = structured
+    elif any(r["section"] for r in section_rows):
+        schema["recipeIngredients"] = section_rows
     nutrition = detail.get("nutrition")
     if isinstance(nutrition, dict) and any(nutrition.values()):
         schema["nutrition"] = {k: str(v) for k, v in nutrition.items() if v not in (None, "")}
@@ -322,16 +318,9 @@ def remote_client(kind: str):
 
 # ===== Tandoor =====
 
-def _headed_lines(rows: list[dict]) -> list[str]:
-    """Plain lines with a "Title:" line where the section changes (rows are grouped)."""
-    out: list[str] = []
-    current = ""
-    for row in rows:
-        if row["section"] and row["section"] != current:
-            out.append(f"{row['section']}:")
-        current = row["section"]
-        out.append(row["raw"])
-    return out
+def _raw_row(raw: str, section: str) -> dict:
+    """A row for the server to parse from its text, kept in its section."""
+    return {"food": "", "quantity": "", "unit": "", "notes": "", "raw": raw, "section": section}
 
 
 def tandoor_to_schema(detail: dict) -> dict:
@@ -339,7 +328,7 @@ def tandoor_to_schema(detail: dict) -> dict:
 
     lines: list[str] = []
     # Every line with its section, for when some row has no food and the structured
-    # list can't be used: then the lines carry headings as "Title:" lines.
+    # list can't be used: the rows then go as {raw, section} for the server to parse.
     line_rows: list[dict] = []
     structured: list[dict] = []
     steps = []
@@ -412,8 +401,10 @@ def tandoor_to_schema(detail: dict) -> dict:
     }
     if structured and len(structured) == len(lines):
         schema["recipeIngredients"] = group_ingredients_by_section(structured)
-    else:
-        schema["recipeIngredient"] = _headed_lines(group_ingredients_by_section(line_rows))
+    elif any(r["section"] for r in line_rows):
+        rows = group_ingredients_by_section([_raw_row(r["raw"], r["section"]) for r in line_rows])
+        schema["recipeIngredients"] = rows
+        schema["recipeIngredient"] = [r["raw"] for r in rows]
     n = detail.get("nutrition")
     if isinstance(n, dict):
         mapped = {

@@ -175,7 +175,14 @@ def _is_heading_line(item: str, items: list[Any], start: int) -> bool:
 
 def _looks_like_heading(item: str) -> bool:
     line = " ".join(str(item or "").split())
-    return line.endswith(":") and len(line) > 1 and not parse_ingredient_line(line)["quantity"]
+    # A line that starts with a number is an amount even when the parser can't
+    # read it ("2-3 cups flour:", "1-1/2 cups:").
+    if not line.endswith(":") or len(line) < 2 or _NUMBER_START.match(line):
+        return False
+    return not parse_ingredient_line(line)["quantity"]
+
+
+_NUMBER_START = re.compile(r"[\d\u00bc-\u00be\u2150-\u215e]")
 
 
 def normalize_ingredients(schema: dict) -> list[dict]:
