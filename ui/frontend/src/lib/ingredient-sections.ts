@@ -35,6 +35,10 @@ export function addIngredient<T extends Sectioned>(items: T[], empty: T): T[] {
   return [...items, { ...empty, section }]
 }
 
+/** A new block gets a title no other block uses, so it never merges into its neighbour. */
 export function addSection<T extends Sectioned>(items: T[], empty: T, title = NEW_SECTION_TITLE): T[] {
-  return [...items, { ...empty, section: title }]
+  const taken = new Set(items.map((item) => item.section ?? ''))
+  let unique = title
+  for (let n = 2; taken.has(unique); n++) unique = `${title} ${n}`
+  return [...items, { ...empty, section: unique }]
 }

@@ -425,9 +425,23 @@ def test_tandoor_sections_reset_per_step_and_fall_back_to_step_name(kitchen):
             ]},
         ],
     })
+    # Unsectioned rows go first, so "lemon" cannot read as part of the Glaze block.
     assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
-        ("", "salt"), ("Sauce", "onion"), ("Marinade", "onion"), ("Glaze", "honey"), ("", "lemon"),
+        ("", "salt"), ("", "lemon"), ("Sauce", "onion"), ("Marinade", "onion"), ("Glaze", "honey"),
     ]
+
+
+def test_tandoor_single_step_name_is_not_a_section(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Hummus",
+        "steps": [{"name": "Instructions", "instruction": "Blend.", "ingredients": [
+            {"amount": 400, "unit": {"name": "g"}, "food": {"name": "chickpeas"}},
+            {"amount": 1, "food": {"name": "lemon"}},
+        ]}],
+    })
+    assert [i["section"] for i in schema["recipeIngredients"]] == ["", ""]
 
 
 def test_tandoor_export_round_trips_sections(kitchen):
@@ -463,6 +477,36 @@ def test_mealie_titles_carry_forward_as_sections(kitchen):
     assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
         ("", "salt"), ("Sauce", "onion"), ("Sauce", "tomato"), ("Marinade", "onion"),
     ]
+
+
+def test_mealie_disable_amount_rows_keep_headings(kitchen):
+    from kitchen.importers import mealie_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = mealie_to_schema({
+        "name": "Skewers",
+        "recipeIngredient": [
+            {"disableAmount": True, "note": "1 onion", "title": "Sauce"},
+            {"disableAmount": True, "note": "2 tomatoes"},
+            {"disableAmount": True, "note": "1 onion", "title": "Marinade"},
+        ],
+    })
+    assert "recipeIngredients" not in schema
+    assert schema["recipeIngredient"] == ["Sauce:", "1 onion", "2 tomatoes", "Marinade:", "1 onion"]
+    rows = normalize_ingredients(schema)
+    assert [(i["section"], i["raw"]) for i in rows] == [
+        ("Sauce", "1 onion"), ("Sauce", "2 tomatoes"), ("Marinade", "1 onion"),
+    ]
+
+
+def test_mealie_structured_lines_have_no_heading_lines(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Skewers",
+        "recipeIngredient": [{"quantity": 1, "food": {"name": "onion"}, "title": "Sauce"}],
+    })
+    assert schema["recipeIngredient"] == ["1 onion"]
 
 
 def test_pipeline_recipe_keeps_ingredient_sections(kitchen):
@@ -559,3 +603,14 @@ def test_remote_images_stay_on_configured_host():
     assert _same_host("http://mealie.lan:9000/api/media/x.webp", "http://mealie.lan:9000")
     assert not _same_host("http://evil.test/x.webp", "http://mealie.lan:9000")
     assert not _same_host("file:///etc/passwd", "http://mealie.lan:9000")
+
+
+def test_section_grouping_ignores_case():
+    from recipe_schema import group_ingredients_by_section
+
+    rows = group_ingredients_by_section([
+        {"food": "onion", "section": "Sauce"},
+        {"food": "salt", "section": ""},
+        {"food": "garlic", "section": "sauce"},
+    ])
+    assert [(r["section"], r["food"]) for r in rows] == [("", "salt"), ("Sauce", "onion"), ("Sauce", "garlic")]

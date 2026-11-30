@@ -160,16 +160,27 @@ def _mealie_ingredient(ing: Any, section: str = "") -> dict | str | None:
 
 def mealie_to_schema(detail: dict, host: str = "") -> dict:
     ingredients = []
+    # Same rows as plain lines, with each heading as a "Title:" line, for when the
+    # structured list is unusable (disable-amount rows come back as strings).
+    headed_lines: list[str] = []
     section = ""
+    pending_heading = ""
     for ing in detail.get("recipeIngredient") or []:
         # A Mealie title is a heading that starts at its row and runs until the next one.
-        if isinstance(ing, dict) and _text(ing.get("title"), 120):
-            section = _text(ing.get("title"), 120)
+        title = _text(ing.get("title"), 120) if isinstance(ing, dict) else ""
+        if title:
+            section = pending_heading = title
         parsed = _mealie_ingredient(ing, section)
         if parsed:
+            if pending_heading:
+                headed_lines.append(f"{pending_heading}:")
+                pending_heading = ""
             ingredients.append(parsed)
+            headed_lines.append(parsed if isinstance(parsed, str) else parsed["raw"])
     structured = [i for i in ingredients if isinstance(i, dict)]
     lines = [i if isinstance(i, str) else i["raw"] for i in ingredients]
+    if not (structured and len(structured) == len(ingredients)):
+        lines = headed_lines
     steps = []
     for s in detail.get("recipeInstructions") or []:
         text = s.get("text") if isinstance(s, dict) else s
@@ -302,11 +313,19 @@ def remote_client(kind: str):
 # ===== Tandoor =====
 
 def tandoor_to_schema(detail: dict) -> dict:
+    from recipe_schema import group_ingredients_by_section
+
     lines: list[str] = []
     structured: list[dict] = []
     steps = []
+    # A step name only labels its ingredients when several steps carry ingredients;
+    # a lone step's name ("Instructions", the dish name) is not an ingredient block.
+    with_ingredients = sum(
+        1 for step in detail.get("steps") or []
+        if any(isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or [])
+    )
     for step in detail.get("steps") or []:
-        section = _text(step.get("name"), 120)
+        section = _text(step.get("name"), 120) if with_ingredients > 1 else ""
         for ing in step.get("ingredients") or []:
             if not isinstance(ing, dict):
                 continue
@@ -346,7 +365,7 @@ def tandoor_to_schema(detail: dict) -> dict:
         "url": _text(detail.get("source_url"), 2000),
     }
     if structured and len(structured) == len(lines):
-        schema["recipeIngredients"] = structured
+        schema["recipeIngredients"] = group_ingredients_by_section(structured)
     n = detail.get("nutrition")
     if isinstance(n, dict):
         mapped = {

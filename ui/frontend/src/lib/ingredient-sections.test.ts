@@ -38,4 +38,11 @@ describe('ingredient sections', () => {
     assert.equal(withSection[1].section, NEW_SECTION_TITLE)
     assert.equal(groupIngredients(withSection).length, 2)
   })
+
+  it('gives each added section its own title so they never merge', () => {
+    const empty = row('')
+    const twice = addSection(addSection([row('salt')], empty), empty)
+    assert.deepEqual(twice.map((r) => r.section ?? ''), ['', NEW_SECTION_TITLE, `${NEW_SECTION_TITLE} 2`])
+    assert.equal(groupIngredients(twice).length, 3)
+  })
 })

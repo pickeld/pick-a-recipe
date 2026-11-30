@@ -315,11 +315,17 @@ def group_ingredients_by_section(items: list[Any]) -> list[Any]:
     """
     order: list[str] = []
     groups: dict[str, list[Any]] = {}
+    spelling: dict[str, str] = {}
     for item in items:
-        key = clean_section(item.get("section")) if isinstance(item, dict) else ""
+        section = clean_section(item.get("section")) if isinstance(item, dict) else ""
+        # "Sauce" and "sauce" are one block (the merge key casefolds too); the first spelling wins.
+        key = section.casefold()
         if key not in groups:
             groups[key] = []
             order.append(key)
+            spelling[key] = section
+        if isinstance(item, dict) and item.get("section", "") != spelling[key]:
+            item = {**item, "section": spelling[key]}
         groups[key].append(item)
     if "" in groups:
         order.remove("")
