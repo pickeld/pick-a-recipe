@@ -159,6 +159,8 @@ def _mealie_ingredient(ing: Any, section: str = "") -> dict | str | None:
 
 
 def mealie_to_schema(detail: dict, host: str = "") -> dict:
+    from recipe_schema import clean_steps
+
     ingredients = []
     # Same rows as plain lines, with each heading as a "Title:" line, for when the
     # structured list is unusable (disable-amount rows come back as strings).
@@ -203,7 +205,7 @@ def mealie_to_schema(detail: dict, host: str = "") -> dict:
         "cookTime": text_duration(detail.get("performTime") or detail.get("cookTime")),
         "totalTime": text_duration(detail.get("totalTime")),
         "recipeIngredient": lines,
-        "recipeInstructions": steps,
+        "recipeInstructions": clean_steps(steps),
         "keywords": _names(detail.get("tags")),
         "recipeCategory": _names(detail.get("recipeCategory")),
         "url": _text(detail.get("orgURL"), 2000),
@@ -324,17 +326,25 @@ def tandoor_to_schema(detail: dict) -> dict:
     from recipe_schema import clean_steps, group_ingredients_by_section
 
     lines: list[str] = []
+    # The same lines with each heading as a "Title:" line, for when some row has no
+    # food and the structured list can't be used.
+    headed_lines: list[str] = []
+    line_section = ""
     structured: list[dict] = []
     steps = []
-    # A step name only labels its ingredients when several steps carry ingredients;
-    # a lone step's name ("Instructions", the dish name) is not an ingredient block.
-    with_ingredients = sum(
-        1 for step in detail.get("steps") or []
+    # Step names label ingredient blocks only when every step that carries ingredients
+    # is named and there are at least two different names; a lone or repeated name
+    # ("Instructions", the dish name) is not a block, and mixing named and unnamed
+    # steps would move the unnamed ones' rows ahead.
+    names = [
+        _text(step.get("name"), 120)
+        for step in detail.get("steps") or []
         if any(isinstance(i, dict) and not i.get("is_header") for i in step.get("ingredients") or [])
-    )
+    ]
+    use_step_names = all(names) and len({n.casefold() for n in names}) > 1
     step_section = ""
     for step in detail.get("steps") or []:
-        section = _text(step.get("name"), 120) if with_ingredients > 1 else ""
+        section = _text(step.get("name"), 120) if use_step_names else ""
         for ing in step.get("ingredients") or []:
             if not isinstance(ing, dict):
                 continue
@@ -350,6 +360,10 @@ def tandoor_to_schema(detail: dict) -> dict:
             if not raw:
                 continue
             lines.append(raw)
+            if section and section != line_section:
+                headed_lines.append(f"{section}:")
+            line_section = section
+            headed_lines.append(raw)
             if food:
                 structured.append(
                     {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
@@ -390,6 +404,8 @@ def tandoor_to_schema(detail: dict) -> dict:
     }
     if structured and len(structured) == len(lines):
         schema["recipeIngredients"] = group_ingredients_by_section(structured)
+    else:
+        schema["recipeIngredient"] = headed_lines
     n = detail.get("nutrition")
     if isinstance(n, dict):
         mapped = {

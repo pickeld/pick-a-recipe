@@ -157,6 +157,26 @@ def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | 
     }
 
 
+def _is_heading_line(item: str, rest: list[Any]) -> bool:
+    """A plain "For the sauce:" line heads the rows after it.
+
+    It must have no quantity ("2 cups flour:" is an ingredient) and be followed by
+    a real row, so a lone "Water:" or a trailing "Garnish:" stays an ingredient.
+    """
+    if not _looks_like_heading(item):
+        return False
+    for nxt in rest:
+        text = nxt.get("raw") or nxt.get("food") if isinstance(nxt, dict) else nxt
+        if " ".join(str(text or "").split()):
+            return not (isinstance(nxt, str) and _looks_like_heading(nxt))
+    return False
+
+
+def _looks_like_heading(item: str) -> bool:
+    line = " ".join(str(item or "").split())
+    return line.endswith(":") and len(line) > 1 and not parse_ingredient_line(line)["quantity"]
+
+
 def normalize_ingredients(schema: dict) -> list[dict]:
     structured = schema.get("recipeIngredients")
     source: Iterable[Any]
@@ -166,12 +186,11 @@ def normalize_ingredients(schema: dict) -> list[dict]:
         source = _as_list(schema.get("recipeIngredient"))
     out: list[dict] = []
     section = ""
-    for item in source:
-        if isinstance(item, str):
-            line = " ".join(item.split())
-            if line.endswith(":") and len(line) > 1:
-                section = line[:-1].strip()[:120]
-                continue
+    items = list(source)
+    for index, item in enumerate(items):
+        if isinstance(item, str) and _is_heading_line(item, items[index + 1:]):
+            section = " ".join(item.split())[:-1].strip()[:120]
+            continue
         norm = normalize_ingredient(item, len(out), section)
         if norm:
             out.append(norm)

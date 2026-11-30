@@ -11,7 +11,9 @@ export interface TextRow {
 
 const HEADING = /^##(?!#)\s*(.*)$/
 
-const isColonHeading = (line: string) => line.length > 1 && line.endsWith(':')
+// "2 cups flour:" starts with an amount, so it is an ingredient, as on the server.
+const isColonHeading = (line: string) =>
+  line.length > 1 && line.endsWith(':') && !/^[\d½¼¾⅓⅔⅛⅜⅝⅞]/.test(line)
 
 /** A line that is a heading, or an escaped one, on its own (before looking at the next line). */
 function headingShaped(line: string, colonHeadings: boolean): boolean {

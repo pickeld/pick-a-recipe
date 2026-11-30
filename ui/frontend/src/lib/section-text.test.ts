@@ -158,3 +158,23 @@ describe('structured ingredients over the base draft', () => {
     assert.deepEqual(schemaIngredients('1 onion\n2 tomatoes\n', []), [])
   })
 })
+
+describe('colon headings with an amount', () => {
+  it('reads "2 cups flour:" as an ingredient, like the server', () => {
+    assert.deepEqual(textToRows('2 cups flour:\n1 tsp salt', true), [
+      { text: '2 cups flour:', section: '' },
+      { text: '1 tsp salt', section: '' },
+    ])
+    assert.deepEqual(textToRows('For the sauce:\n1 onion', true), [{ text: '1 onion', section: 'For the sauce' }])
+  })
+
+  it('round-trips a stored "2 cups flour:" row without escaping it', () => {
+    const rows = [
+      { text: '2 cups flour:', section: '' },
+      { text: '1 tsp salt', section: '' },
+    ]
+    const text = rowsToText(rows, true)
+    assert.equal(text, '2 cups flour:\n1 tsp salt')
+    assert.deepEqual(textToRows(text, true), rows)
+  })
+})
