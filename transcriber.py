@@ -357,10 +357,10 @@ This includes:
 
 Return a JSON object with:
 - "title": recipe name or empty string
-- "ingredients_text": ingredient lines, one per line (empty if none)
+- "ingredients_text": ingredient lines, one per line (empty if none). Keep ingredient group headings (e.g. "Sauce:", "Marinade:") on their own line, above their items.
 - "instructions_text": cooking steps (empty if none)
 - "other_text": any remaining on-screen text
-If text appears multiple times, include it once.
+If the same overlay appears in several frames, include it once. But keep a line that appears under two different headings (e.g. "1 onion" under Sauce and under Marinade) once per heading.
 {language_rule}"""
 
 

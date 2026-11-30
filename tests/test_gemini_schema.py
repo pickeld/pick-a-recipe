@@ -64,6 +64,8 @@ class GeminiSchemaContractTests(unittest.TestCase):
         self.assertIn("is_recipe", required)
         self.assertIn("recipeIngredients", required)
         self.assertIn("recipeInstructions", required)
+        ingredient = schema["$defs"]["Ingredient"]
+        self.assertIn("section", ingredient.get("required") or [])
 
     def test_raw_model_would_have_triggered_the_bug(self):
         # Documents *why* the helper exists: extra="forbid" emits the key that

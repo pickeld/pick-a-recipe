@@ -140,7 +140,7 @@ def clean_schema(schema: dict) -> dict:
 
 # ===== Mealie =====
 
-def _mealie_ingredient(ing: Any) -> dict | str | None:
+def _mealie_ingredient(ing: Any, section: str = "") -> dict | str | None:
     if isinstance(ing, str):
         return ing
     if not isinstance(ing, dict):
@@ -155,11 +155,19 @@ def _mealie_ingredient(ing: Any) -> dict | str | None:
     qty = _number(ing.get("quantity"))
     if not raw:
         raw = " ".join(p for p in (qty, unit, food, note) if p)
-    return {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw}
+    return {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
 
 
 def mealie_to_schema(detail: dict, host: str = "") -> dict:
-    ingredients = [x for x in (_mealie_ingredient(i) for i in detail.get("recipeIngredient") or []) if x]
+    ingredients = []
+    section = ""
+    for ing in detail.get("recipeIngredient") or []:
+        # A Mealie title is a heading that starts at its row and runs until the next one.
+        if isinstance(ing, dict) and _text(ing.get("title"), 120):
+            section = _text(ing.get("title"), 120)
+        parsed = _mealie_ingredient(ing, section)
+        if parsed:
+            ingredients.append(parsed)
     structured = [i for i in ingredients if isinstance(i, dict)]
     lines = [i if isinstance(i, str) else i["raw"] for i in ingredients]
     steps = []
@@ -298,8 +306,13 @@ def tandoor_to_schema(detail: dict) -> dict:
     structured: list[dict] = []
     steps = []
     for step in detail.get("steps") or []:
+        section = _text(step.get("name"), 120)
         for ing in step.get("ingredients") or []:
-            if not isinstance(ing, dict) or ing.get("is_header"):
+            if not isinstance(ing, dict):
+                continue
+            if ing.get("is_header"):
+                food_name = (ing.get("food") or {}).get("name") if isinstance(ing.get("food"), dict) else ""
+                section = _text(ing.get("note") or food_name, 120)
                 continue
             food = _text((ing.get("food") or {}).get("name") if isinstance(ing.get("food"), dict) else "", 200)
             unit = _text((ing.get("unit") or {}).get("name") if isinstance(ing.get("unit"), dict) else "", 40)
@@ -310,7 +323,9 @@ def tandoor_to_schema(detail: dict) -> dict:
                 continue
             lines.append(raw)
             if food:
-                structured.append({"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw})
+                structured.append(
+                    {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
+                )
         text = _text(step.get("instruction") or step.get("instructions_markdown"), 4000)
         if text:
             name = _text(step.get("name"), 120)
@@ -419,24 +434,28 @@ _VISION_PROMPT = """These images show one recipe (a cookbook page, a card, a scr
 Transcribe it into the recipe JSON schema. Keep the original wording and quantities; do not
 invent anything that is not visible. If the images do not show a recipe, set is_recipe=false
 and explain in rejection_reason. Every ingredient needs food, quantity, unit ("" if none),
-notes and raw (the line as written). datePublished may be "". Keep the recipe's own language.
+notes, raw (the line as written) and section (the heading of its ingredient group as written,
+e.g. "Sauce", or "" if the recipe has one list; never merge the same ingredient across groups).
+datePublished may be "". Keep the recipe's own language.
 """
 
 _TEXT_PROMPT = """The text below was extracted from a document that contains one recipe.
 Transcribe it into the recipe JSON schema. Keep the original wording and quantities; do not
 invent anything. If it is not a recipe, set is_recipe=false and explain in rejection_reason.
-Every ingredient needs food, quantity, unit ("" if none), notes and raw. datePublished may be "".
-Keep the recipe's own language.
+Every ingredient needs food, quantity, unit ("" if none), notes, raw and section (the heading
+of its ingredient group as written, e.g. "Sauce", or "" if the recipe has one list; never merge
+the same ingredient across groups). datePublished may be "". Keep the recipe's own language.
 """
 
 
 def _extraction_to_schema(text: str) -> dict:
-    from recipe_schema import parse_recipe_extraction, recipe_dict_from_extraction
+    from recipe_schema import group_ingredients_by_section, parse_recipe_extraction, recipe_dict_from_extraction
 
     extraction = parse_recipe_extraction(text)
     if not extraction.is_recipe:
         raise ImportFailed(extraction.rejection_reason or "That does not look like a recipe")
     schema = recipe_dict_from_extraction(extraction)
+    schema["recipeIngredients"] = group_ingredients_by_section(schema.get("recipeIngredients") or [])
     schema.pop("datePublished", None)
     return clean_schema(schema)
 

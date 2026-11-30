@@ -164,8 +164,14 @@ def normalize_ingredients(schema: dict) -> list[dict]:
     else:
         source = _as_list(schema.get("recipeIngredient"))
     out: list[dict] = []
+    section = ""
     for item in source:
-        norm = normalize_ingredient(item, len(out))
+        if isinstance(item, str):
+            line = " ".join(item.split())
+            if line.endswith(":") and len(line) > 1:
+                section = line[:-1].strip()[:120]
+                continue
+        norm = normalize_ingredient(item, len(out), section)
         if norm:
             out.append(norm)
     return out[:200]

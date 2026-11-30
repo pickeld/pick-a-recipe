@@ -13,8 +13,10 @@ from recipe_schema import (
     ValidationError,
     YieldNutritionEstimate,
     apply_yield_nutrition_guardrails,
+    clean_section,
     ensure_is_recipe,
     ensure_target_language,
+    group_ingredients_by_section,
     parse_recipe_extraction,
     parse_yield_nutrition,
     recipe_dict_from_extraction,
@@ -48,6 +50,10 @@ def build_recipe_user_payload(
             "Use audio_transcript only to fill gaps. "
             "Never invent a quantity or unit; use empty strings if not clearly present."
         ),
+        "section_rule": (
+            "Take ingredient block headings (e.g. Sauce, Marinade) from whichever source has them, "
+            "usually description, even when quantities come from on_screen_text."
+        ),
     }
     if previous_attempt_error:
         payload["previous_attempt_error"] = previous_attempt_error
@@ -71,7 +77,9 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
 
     ingredients = data.get("recipeIngredients") or []
     clean = []
-    seen_foods: dict[str, int] = {}
+    # Keyed on (section, food): the same food in two blocks ("Sauce", "Marinade")
+    # stays two rows.
+    seen_foods: dict[tuple[str, str], int] = {}
 
     for i in ingredients:
         if not isinstance(i, dict):
@@ -80,12 +88,14 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
         qty = " ".join(str(i.get("quantity", "")).split()).strip()
         unit = " ".join(str(i.get("unit", "")).split()).strip()
         notes = " ".join(str(i.get("notes", "")).split()).strip()
+        section = clean_section(i.get("section"))
         raw_from_llm = (i.get("raw") or "").strip()
         if not food:
             continue
 
-        food_key = food.casefold()
+        food_key = (section.casefold(), food.casefold())
         raw_line = raw_from_llm or " ".join(p for p in [qty, unit, food, notes] if p).strip()
+        row = {"food": food, "quantity": qty, "unit": unit, "notes": notes, "raw": raw_line, "section": section}
 
         if food_key in seen_foods:
             existing_idx = seen_foods[food_key]
@@ -110,15 +120,16 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
                             else:
                                 existing["notes"] = notes
                     else:
-                        clean.append({"food": food, "quantity": qty, "unit": unit, "notes": notes, "raw": raw_line})
+                        clean.append(row)
                 except ValueError:
-                    clean.append({"food": food, "quantity": qty, "unit": unit, "notes": notes, "raw": raw_line})
+                    clean.append(row)
             else:
-                clean.append({"food": food, "quantity": qty, "unit": unit, "notes": notes, "raw": raw_line})
+                clean.append(row)
         else:
             seen_foods[food_key] = len(clean)
-            clean.append({"food": food, "quantity": qty, "unit": unit, "notes": notes, "raw": raw_line})
+            clean.append(row)
 
+    clean = group_ingredients_by_section(clean)
     data["recipeIngredients"] = clean
     logger.info(f"[Chef] Processed {len(clean)} ingredients")
     normalize_ingredient_units(clean)

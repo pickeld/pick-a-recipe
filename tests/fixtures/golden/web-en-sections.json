@@ -1,0 +1,41 @@
+{
+  "id": "web-en-sections",
+  "kind": "web",
+  "language": "en",
+  "packet": {
+    "source_url": "https://example.com/recipes/tofu-bowl",
+    "structured_recipe": {
+      "name": "Tofu bowl",
+      "recipeIngredient": ["400 g tofu", "2 tbsp soy sauce", "1 garlic clove", "1 tbsp soy sauce", "1 garlic clove", "1 tbsp honey"]
+    },
+    "page_text": "Tofu bowl\n\nFor the marinade\n\n400 g tofu\n\n2 tbsp soy sauce\n\n1 garlic clove\n\nFor the glaze\n\n1 tbsp soy sauce\n\n1 garlic clove\n\n1 tbsp honey\n\nMarinate the tofu, bake it, then brush with the glaze."
+  },
+  "expected": {
+    "is_recipe": true,
+    "rejection_reason": "",
+    "name": "Tofu bowl",
+    "description": "Baked marinated tofu brushed with a sweet soy glaze.",
+    "datePublished": "2026-01-01",
+    "recipeYield": "2 servings",
+    "recipeInstructions": [
+      {"text": "Marinate the tofu in soy sauce and garlic."},
+      {"text": "Bake the tofu, then brush it with the glaze."}
+    ],
+    "recipeIngredients": [
+      {"food": "tofu", "quantity": "400", "unit": "g", "notes": "", "raw": "400 g tofu", "section": "Marinade"},
+      {"food": "soy sauce", "quantity": "2", "unit": "tbsp", "notes": "", "raw": "2 tbsp soy sauce", "section": "Marinade"},
+      {"food": "garlic", "quantity": "1", "unit": "clove", "notes": "", "raw": "1 garlic clove", "section": "Marinade"},
+      {"food": "soy sauce", "quantity": "1", "unit": "tbsp", "notes": "", "raw": "1 tbsp soy sauce", "section": "Glaze"},
+      {"food": "garlic", "quantity": "1", "unit": "clove", "notes": "", "raw": "1 garlic clove", "section": "Glaze"},
+      {"food": "honey", "quantity": "1", "unit": "tbsp", "notes": "", "raw": "1 tbsp honey", "section": "Glaze"}
+    ]
+  },
+  "assert_sections": [
+    ["Marinade", "tofu", "400"],
+    ["Marinade", "soy sauce", "2"],
+    ["Marinade", "garlic", "1"],
+    ["Glaze", "soy sauce", "1"],
+    ["Glaze", "garlic", "1"],
+    ["Glaze", "honey", "1"]
+  ]
+}

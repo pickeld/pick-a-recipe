@@ -98,6 +98,8 @@ export interface StructuredIngredient {
   notes: string
   /** Display string */
   raw: string
+  /** Ingredient block heading ("Sauce", "Marinade"); "" or missing means none */
+  section?: string
 }
 
 export interface HowToStep {

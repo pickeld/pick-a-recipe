@@ -1,3 +1,5 @@
+import { Fragment } from 'react'
+import { groupIngredients } from '@/lib/ingredient-sections'
 import { textDirection } from '@/lib/kitchen-format'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -189,16 +191,25 @@ export function RecipeView({ recipe }: RecipeViewProps) {
             <h3 className="mb-2 text-sm font-semibold">Ingredients</h3>
             {hasStructured ? (
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2" dir={contentDir}>
-                {structuredIngredients.map((ing, i) => (
-                  <div key={i} className="flex gap-1 text-sm">
-                    <span className="font-medium text-foreground">
-                      {[ing.quantity, ing.unit].filter(Boolean).join('\u00a0')}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {ing.food}
-                      {ing.notes ? ` (${ing.notes})` : ''}
-                    </span>
-                  </div>
+                {groupIngredients(structuredIngredients).map((group) => (
+                  <Fragment key={group.start}>
+                    {group.section && (
+                      <p className="col-span-full mt-3 mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                        {group.section}
+                      </p>
+                    )}
+                    {group.rows.map((ing, offset) => (
+                      <div key={group.start + offset} className="flex gap-1 text-sm">
+                        <span className="font-medium text-foreground">
+                          {[ing.quantity, ing.unit].filter(Boolean).join('\u00a0')}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {ing.food}
+                          {ing.notes ? ` (${ing.notes})` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </Fragment>
                 ))}
               </div>
             ) : (

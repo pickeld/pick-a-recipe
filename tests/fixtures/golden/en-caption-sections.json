@@ -1,0 +1,40 @@
+{
+  "id": "en-caption-sections",
+  "kind": "video",
+  "language": "en",
+  "packet": {
+    "source_url": "https://example.com/reel/chicken-skewers",
+    "description": "Chicken skewers with onion sauce\n\nMarinade:\n500 g chicken thighs\n1 onion, grated\n2 tbsp yogurt\n\nSauce:\n1 onion\n2 tbsp olive oil\n1 tsp paprika\n\nGrill the skewers and serve with the sauce.",
+    "on_screen_text": "500 g chicken\n1 onion\n2 tbsp yogurt\n1 onion\n2 tbsp olive oil\n1 tsp paprika",
+    "audio_transcript": "Marinate the chicken overnight, then grill."
+  },
+  "expected": {
+    "is_recipe": true,
+    "rejection_reason": "",
+    "name": "Chicken skewers with onion sauce",
+    "description": "Grilled marinated chicken skewers with a quick onion sauce.",
+    "datePublished": "2026-01-01",
+    "recipeYield": "4 servings",
+    "recipeInstructions": [
+      {"text": "Marinate the chicken with grated onion and yogurt overnight."},
+      {"text": "Cook the onion in olive oil with paprika for the sauce."},
+      {"text": "Grill the skewers and serve with the sauce."}
+    ],
+    "recipeIngredients": [
+      {"food": "chicken thighs", "quantity": "500", "unit": "g", "notes": "", "raw": "500 g chicken thighs", "section": "Marinade"},
+      {"food": "onion", "quantity": "1", "unit": "", "notes": "grated", "raw": "1 onion, grated", "section": "Marinade"},
+      {"food": "yogurt", "quantity": "2", "unit": "tbsp", "notes": "", "raw": "2 tbsp yogurt", "section": "Marinade"},
+      {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Sauce"},
+      {"food": "olive oil", "quantity": "2", "unit": "tbsp", "notes": "", "raw": "2 tbsp olive oil", "section": "Sauce"},
+      {"food": "paprika", "quantity": "1", "unit": "tsp", "notes": "", "raw": "1 tsp paprika", "section": "Sauce"}
+    ]
+  },
+  "assert_sections": [
+    ["Marinade", "chicken thighs", "500"],
+    ["Marinade", "onion", "1"],
+    ["Marinade", "yogurt", "2"],
+    ["Sauce", "onion", "1"],
+    ["Sauce", "olive oil", "2"],
+    ["Sauce", "paprika", "1"]
+  ]
+}

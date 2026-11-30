@@ -400,7 +400,109 @@ def test_mealie_and_tandoor_conversion(kitchen):
     assert tandoor["totalTime"] == "PT1H15M"
     assert tandoor["recipeYield"] == "6 servings"
     assert len(tandoor["recipeIngredient"]) == 2
+    assert [i["section"] for i in tandoor["recipeIngredients"]] == ["Base", "Base"]
     assert tandoor["nutrition"]["proteinContent"] == "8"
+
+
+def test_tandoor_sections_reset_per_step_and_fall_back_to_step_name(kitchen):
+    from kitchen.importers import tandoor_to_schema
+
+    schema = tandoor_to_schema({
+        "name": "Skewers",
+        "steps": [
+            {"name": "", "instruction": "Mix.", "ingredients": [
+                {"amount": 1, "food": {"name": "salt"}},
+                {"is_header": True, "note": "Sauce", "food": None},
+                {"amount": 1, "food": {"name": "onion"}},
+                {"is_header": True, "note": "", "food": {"name": "Marinade"}},
+                {"amount": 1, "food": {"name": "onion"}},
+            ]},
+            {"name": "Glaze", "instruction": "Brush.", "ingredients": [
+                {"amount": 1, "unit": {"name": "tbsp"}, "food": {"name": "honey"}},
+            ]},
+            {"name": "", "instruction": "Serve.", "ingredients": [
+                {"amount": 1, "food": {"name": "lemon"}},
+            ]},
+        ],
+    })
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("", "salt"), ("Sauce", "onion"), ("Marinade", "onion"), ("Glaze", "honey"), ("", "lemon"),
+    ]
+
+
+def test_tandoor_export_round_trips_sections(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from tandoor import Tandoor
+
+    payload = Tandoor.__new__(Tandoor)._to_tandoor_payload({
+        "name": "Skewers",
+        "recipeIngredients": [
+            {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Sauce"},
+            {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Marinade"},
+        ],
+        "recipeInstructions": [{"text": "Grill."}],
+    })
+    schema = tandoor_to_schema(payload)
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_mealie_titles_carry_forward_as_sections(kitchen):
+    from kitchen.importers import mealie_to_schema
+
+    schema = mealie_to_schema({
+        "name": "Skewers",
+        "recipeIngredient": [
+            {"quantity": 1, "food": {"name": "salt"}, "title": None},
+            {"quantity": 1, "food": {"name": "onion"}, "title": "Sauce"},
+            {"quantity": 2, "food": {"name": "tomato"}, "title": ""},
+            {"quantity": 1, "food": {"name": "onion"}, "title": "Marinade"},
+        ],
+    })
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("", "salt"), ("Sauce", "onion"), ("Sauce", "tomato"), ("Marinade", "onion"),
+    ]
+
+
+def test_pipeline_recipe_keeps_ingredient_sections(kitchen):
+    from kitchen.library import save_pipeline_recipe
+    from kitchen.recipes import get_recipe
+
+    schema = _schema(url="https://example.com/skewers")
+    schema["recipeIngredients"] = [
+        {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Sauce"},
+        {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion", "section": "Marinade"},
+    ]
+    rid = save_pipeline_recipe(schema, None)
+    assert [(i["section"], i["food"]) for i in get_recipe(rid)["ingredients"]] == [
+        ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_ingredient_lines_ending_with_colon_start_a_section(kitchen):
+    from kitchen.recipes import normalize_ingredients
+
+    rows = normalize_ingredients({"recipeIngredient": ["1 tsp salt", "Sauce:", "1 onion", "Marinade :", "1 onion"]})
+    assert [(r["section"], r["food"]) for r in rows] == [
+        ("", "salt"), ("Sauce", "onion"), ("Marinade", "onion"),
+    ]
+
+
+def test_document_import_groups_sections(kitchen):
+    from kitchen.importers import _extraction_to_schema
+
+    def ing(food, section):
+        return {"food": food, "quantity": "1", "unit": "", "notes": "", "raw": f"1 {food}", "section": section}
+
+    schema = _extraction_to_schema(json.dumps({
+        "is_recipe": True, "rejection_reason": "", "name": "Skewers", "description": "",
+        "datePublished": "", "recipeYield": "", "recipeInstructions": [{"text": "Grill."}],
+        "recipeIngredients": [ing("tomato", "Sauce"), ing("chicken", "Marinade"), ing("garlic", "Sauce")],
+    }))
+    assert [(i["section"], i["food"]) for i in schema["recipeIngredients"]] == [
+        ("Sauce", "tomato"), ("Sauce", "garlic"), ("Marinade", "chicken"),
+    ]
 
 
 def _paprika_entry(name, photo=None):

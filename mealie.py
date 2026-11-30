@@ -193,9 +193,14 @@ class Mealie(RecipeExporter):
                         "originalText": line.strip(),
                     })
         else:
+            current_section = ""
             for item in ing_struct:
                 if not isinstance(item, dict):
                     continue
+                section = (item.get("section") or "").strip()
+                # Mealie shows a row's title as a heading above that row.
+                title = section if section and section != current_section else None
+                current_section = section
                 raw = (item.get("raw") or item.get("normalized") or "").strip()
                 qty_s = (item.get("quantity") or "").strip()
                 qty_num = coerce_num(qty_s) if qty_s else None
@@ -221,7 +226,7 @@ class Mealie(RecipeExporter):
                 
                 # Build ingredient with proper unit/food objects (with IDs)
                 ingredient = {
-                    "title": None,
+                    "title": title,
                     "note": note,
                     "unit": unit_obj,  # Now has proper ID from Mealie
                     "food": food_obj,  # Now has proper ID from Mealie

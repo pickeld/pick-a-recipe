@@ -30,8 +30,12 @@ class Tandoor(RecipeExporter):
         """
         Build Tandoor ingredient list from structured recipe data.
         
-        Expects recipeIngredients from LLM with: food, quantity, unit, notes, raw
+        Expects recipeIngredients from LLM with: food, quantity, unit, notes, raw, section
         Tandoor API requires: food ({"name": str}), unit ({"name": str} or null), amount (float)
+
+        A new non-empty section is emitted as an is_header row (title in note, no
+        food) before its first ingredient; headers shift the order of every later row,
+        so the sequence stays strictly increasing.
         """
         ing_struct = recipe_data.get("recipeIngredients") or []
         
@@ -40,7 +44,9 @@ class Tandoor(RecipeExporter):
             return []
         
         ingredients = []
-        for order, item in enumerate(ing_struct):
+        headers = 0
+        current_section = ""
+        for index, item in enumerate(ing_struct):
             if not isinstance(item, dict):
                 continue
 
@@ -57,13 +63,28 @@ class Tandoor(RecipeExporter):
                 logger.warning(f"[Tandoor] Skipping ingredient with no food name: {item}")
                 continue
 
+            section = (item.get("section") or "").strip()
+            if section and section != current_section:
+                ingredients.append({
+                    "amount": 0,
+                    "unit": None,
+                    "food": None,
+                    "note": section[:256],
+                    "order": index + headers,
+                    "is_header": True,
+                    "no_amount": True,
+                    "original_text": section[:512],
+                })
+                headers += 1
+            current_section = section
+
             amount = coerce_num(qty_s)
             ingredients.append({
                 "amount": amount if amount > 0 else 0,
                 "unit": {"name": unit_name} if unit_name else None,
                 "food": {"name": food_name[:128]},
                 "note": notes,
-                "order": order,
+                "order": index + headers,
                 "is_header": False,
                 "no_amount": amount == 0,
                 "original_text": raw[:512] if raw else "",

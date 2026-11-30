@@ -147,6 +147,19 @@ class OpenAISchemaTests(unittest.TestCase):
         self.assertIn("recipeIngredients", required)
         self.assertNotIn("default", RECIPE_JSON_SCHEMA)
 
+    def test_ingredient_section_is_required(self):
+        ingredient = RECIPE_JSON_SCHEMA["$defs"]["Ingredient"]
+        self.assertIn("section", ingredient["required"])
+        self.assertEqual(ingredient["properties"]["section"], {"type": "string"})
+
+    def test_section_defaults_to_empty_when_a_provider_omits_it(self):
+        extraction = parse_recipe_extraction(json.dumps(_valid_recipe()))
+        self.assertEqual(extraction.recipeIngredients[0].section, "")
+        payload = _valid_recipe()
+        payload["recipeIngredients"][0]["section"] = "Sauce"
+        extraction = parse_recipe_extraction(json.dumps(payload))
+        self.assertEqual(recipe_dict_from_extraction(extraction)["recipeIngredients"][0]["section"], "Sauce")
+
 
 class GeminiSchemaTests(unittest.TestCase):
     def test_strips_additional_properties_recursively(self):
@@ -167,6 +180,74 @@ class GeminiSchemaTests(unittest.TestCase):
         # Field contract is otherwise preserved.
         self.assertEqual(schema.get("type"), "object")
         self.assertIn("recipeIngredients", schema.get("required") or [])
+
+    def test_ingredient_section_is_required(self):
+        ingredient = to_gemini_json_schema(RecipeExtraction)["$defs"]["Ingredient"]
+        self.assertIn("section", ingredient["required"])
+        self.assertNotIn("default", ingredient["properties"]["section"])
+
+
+def _ing(food, quantity="1", unit="", section=None, notes=""):
+    item = {"food": food, "quantity": quantity, "unit": unit, "notes": notes, "raw": ""}
+    if section is not None:
+        item["section"] = section
+    return item
+
+
+def _postprocess(items):
+    from chef import postprocess_recipe
+    return postprocess_recipe({"name": "x", "recipeIngredients": items}, "https://example.com")
+
+
+def _rows(recipe):
+    return [(i["section"], i["food"], i["quantity"]) for i in recipe["recipeIngredients"]]
+
+
+class PostprocessSectionTests(unittest.TestCase):
+    def test_same_food_in_two_sections_is_not_merged(self):
+        recipe = _postprocess([_ing("onion", section="Sauce"), _ing("onion", section="Marinade")])
+        self.assertEqual(_rows(recipe), [("Sauce", "onion", "1"), ("Marinade", "onion", "1")])
+        self.assertEqual(recipe["recipeIngredient"], ["1 onion", "1 onion"])
+
+    def test_same_food_within_a_section_is_still_summed(self):
+        recipe = _postprocess([
+            _ing("olive oil", "1", "tbsp", section="Sauce"),
+            _ing("olive oil", "2", "tbsp", section="sauce"),
+        ])
+        self.assertEqual(_rows(recipe), [("Sauce", "olive oil", "3")])
+
+    def test_identical_rows_within_a_section_are_dropped(self):
+        recipe = _postprocess([_ing("salt", section="Dough"), _ing("salt", section="Dough", notes="flaky")])
+        self.assertEqual(_rows(recipe), [("Dough", "salt", "1")])
+        self.assertEqual(recipe["recipeIngredients"][0]["notes"], "flaky")
+
+    def test_interleaved_sections_are_grouped_stably(self):
+        recipe = _postprocess([
+            _ing("tomato", section="Sauce"),
+            _ing("chicken", section="Marinade"),
+            _ing("garlic", section="Sauce"),
+            _ing("yogurt", section="Marinade"),
+        ])
+        self.assertEqual(_rows(recipe), [
+            ("Sauce", "tomato", "1"), ("Sauce", "garlic", "1"),
+            ("Marinade", "chicken", "1"), ("Marinade", "yogurt", "1"),
+        ])
+
+    def test_missing_section_key_defaults_to_empty(self):
+        recipe = _postprocess([_ing("pasta", "200", "g"), _ing("pasta", "100", "g")])
+        self.assertEqual(_rows(recipe), [("", "pasta", "300")])
+
+    def test_unsectioned_rows_come_first(self):
+        recipe = _postprocess([
+            _ing("chicken", section="Marinade"),
+            _ing("salt", section=""),
+            _ing("lemon"),
+        ])
+        self.assertEqual(_rows(recipe), [("", "salt", "1"), ("", "lemon", "1"), ("Marinade", "chicken", "1")])
+
+    def test_section_whitespace_is_collapsed(self):
+        recipe = _postprocess([_ing("onion", section="  For   the sauce ")])
+        self.assertEqual(recipe["recipeIngredients"][0]["section"], "For the sauce")
 
 
 class NutritionGuardrailTests(unittest.TestCase):

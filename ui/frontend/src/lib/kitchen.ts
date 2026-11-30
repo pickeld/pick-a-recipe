@@ -280,7 +280,7 @@ export interface SchemaRecipe {
   description?: string
   recipeYield?: string
   recipeIngredient?: string[]
-  recipeIngredients?: { food: string; quantity: string; unit: string; notes: string; raw: string }[]
+  recipeIngredients?: { food: string; quantity: string; unit: string; notes: string; raw: string; section?: string }[]
   recipeInstructions?: { text: string }[]
   [key: string]: unknown
 }

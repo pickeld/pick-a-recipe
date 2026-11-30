@@ -78,6 +78,12 @@ class GoldenFixtureTests(unittest.TestCase):
                         i for i in extraction.recipeIngredients if i.food == food
                     )
                     self.assertEqual(found.quantity, qty)
+                if fixture.get("assert_sections"):
+                    got = [
+                        [i["section"], i["food"], i["quantity"]]
+                        for i in recipe["recipeIngredients"]
+                    ]
+                    self.assertEqual(got, fixture["assert_sections"])
 
 
 class ChefPacketTests(unittest.TestCase):
@@ -105,6 +111,7 @@ class ChefPacketTests(unittest.TestCase):
         self.assertEqual(payload["on_screen_text"], "200 g flour")
         self.assertEqual(payload["audio_transcript"], "audio says 500 g flour")
         self.assertIn("Never invent", payload["quantity_rule"])
+        self.assertIn("headings", payload["section_rule"])
         self.assertEqual(payload["previous_attempt_error"], "not valid JSON")
         self.assertIn("Do not invent quantities", payload["correction_hint"])
 
@@ -148,6 +155,33 @@ class ChefPacketTests(unittest.TestCase):
         self.assertIsNotNone(result.get("nutrition"))
         kcal = float(str(result["nutrition"]["calories"]).split()[0])
         self.assertLess(kcal, 9000)
+
+    def test_apply_confirmed_recipe_keeps_same_food_in_two_sections(self):
+        existing = postprocess_recipe(
+            {
+                "name": "Skewers",
+                "recipeIngredients": [
+                    {"food": "onion", "quantity": "2", "unit": "", "notes": "", "raw": "2 onions"},
+                ],
+                "recipeInstructions": [{"text": "Grill."}],
+            },
+            "https://example.com/v",
+        )
+        result = apply_confirmed_recipe(
+            existing,
+            {
+                "recipeIngredients": [
+                    {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion",
+                     "section": "Sauce"},
+                    {"food": "onion", "quantity": "1", "unit": "", "notes": "", "raw": "1 onion",
+                     "section": "Marinade"},
+                ],
+            },
+        )
+        self.assertEqual(
+            [(i["section"], i["food"], i["quantity"]) for i in result["recipeIngredients"]],
+            [("Sauce", "onion", "1"), ("Marinade", "onion", "1")],
+        )
 
     def test_apply_confirmed_recipe_drops_guessed_macros_on_miss(self):
         existing = {

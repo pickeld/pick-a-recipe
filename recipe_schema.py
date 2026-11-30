@@ -89,13 +89,25 @@ class HowToStep(BaseModel):
     text: str
 
 
+def _require_every_property(schema: dict[str, Any]) -> None:
+    """Advertise every field as required while validation keeps its defaults."""
+    props = schema.get("properties") or {}
+    schema["required"] = list(props.keys())
+    for value in props.values():
+        if isinstance(value, dict):
+            value.pop("default", None)
+
+
 class Ingredient(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # The section default only helps providers that don't enforce the schema
+    # (Anthropic tools, OpenAI-compatible backends); every schema still requires it.
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     food: str
     quantity: str
     unit: str
     notes: str
     raw: str
+    section: str = ""
 
 
 class RecipeExtraction(BaseModel):
@@ -289,6 +301,30 @@ def parse_frame_selection(text: str, max_idx: int) -> int | None:
     if 0 <= selection.index < max_idx:
         return selection.index
     return None
+
+
+def clean_section(value: Any) -> str:
+    return " ".join(str(value or "").split())[:120]
+
+
+def group_ingredients_by_section(items: list[Any]) -> list[Any]:
+    """Make each section's rows contiguous, keeping source order.
+
+    Unsectioned rows go first: consumers print a heading only when the section
+    changes, so an unsectioned row after a heading would read as part of it.
+    """
+    order: list[str] = []
+    groups: dict[str, list[Any]] = {}
+    for item in items:
+        key = clean_section(item.get("section")) if isinstance(item, dict) else ""
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(item)
+    if "" in groups:
+        order.remove("")
+        order.insert(0, "")
+    return [item for key in order for item in groups[key]]
 
 
 def recipe_dict_from_extraction(extraction: RecipeExtraction) -> dict[str, Any]:
