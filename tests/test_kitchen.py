@@ -916,3 +916,17 @@ def test_editor_update_with_plain_lines_is_unchanged(kitchen):
     assert [{k: v for k, v in i.items() if k not in strip} for i in after["ingredients"]] == \
         [{k: v for k, v in i.items() if k not in strip} for i in before["ingredients"]]
     assert after["steps"] == before["steps"]
+
+
+def test_normalize_steps_keeps_text_of_step_with_child_items(kitchen):
+    from kitchen.recipes import normalize_steps
+
+    steps = normalize_steps({"recipeInstructions": [
+        {"@type": "HowToStep", "text": "Knead the dough.",
+         "itemListElement": [{"@type": "HowToTip", "text": "Use floured hands."}]},
+        {"@type": "HowToSection", "name": "Sauce", "itemListElement": [{"@type": "HowToStep", "text": "Simmer."}]},
+        {"itemListElement": [{"text": "Serve."}]},
+    ]})
+    assert [(s["section"], s["text"]) for s in steps] == [
+        ("", "Knead the dough."), ("Sauce", "Simmer."), ("", "Serve."),
+    ]

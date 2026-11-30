@@ -179,6 +179,8 @@ def normalize_ingredients(schema: dict) -> list[dict]:
 
 
 def normalize_steps(schema: dict) -> list[dict]:
+    from recipe_schema import is_step_section
+
     steps: list[dict] = []
 
     def add(text: str, section: str = "") -> None:
@@ -194,7 +196,8 @@ def normalize_steps(schema: dict) -> list[dict]:
         if isinstance(item, str):
             add(item)
         elif isinstance(item, dict):
-            if item.get("@type") == "HowToSection" or "itemListElement" in item:
+            # A HowToStep with HowToDirection/HowToTip children keeps its own text.
+            if is_step_section(item):
                 section = str(item.get("name") or "")
                 for sub in _as_list(item.get("itemListElement")):
                     add(sub.get("text") if isinstance(sub, dict) else sub, section)

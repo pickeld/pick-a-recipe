@@ -334,7 +334,7 @@ def group_ingredients_by_section(items: list[Any]) -> list[Any]:
     return [item for key in order for item in groups[key]]
 
 
-def _is_step_section(item: Any) -> bool:
+def is_step_section(item: Any) -> bool:
     # A HowToStep may list HowToDirection/HowToTip children and keep its own text.
     if not isinstance(item, dict):
         return False
@@ -367,7 +367,7 @@ def clean_steps(steps: Any) -> list[dict[str, str]]:
             flat.append((text, section))
 
     for step in steps if isinstance(steps, list) else []:
-        if _is_step_section(step):
+        if is_step_section(step):
             name = clean_section(step.get("name"))
             children = step.get("itemListElement")
             for child in children if isinstance(children, list) else []:
