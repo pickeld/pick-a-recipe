@@ -1008,3 +1008,38 @@ def test_mealie_single_step_title_is_not_a_section(kitchen):
     assert schema["recipeInstructions"] == [
         {"@type": "HowToStep", "text": "Chop."}, {"@type": "HowToStep", "text": "Simmer."},
     ]
+
+
+def test_tandoor_fallback_heading_does_not_run_into_unsectioned_rows(kitchen):
+    from kitchen.importers import tandoor_to_schema
+    from kitchen.recipes import normalize_ingredients
+
+    schema = tandoor_to_schema({
+        "name": "Pizza",
+        "steps": [
+            {"name": "", "instruction": "Knead.", "ingredients": [
+                {"is_header": True, "note": "Dough"},
+                {"amount": 1, "unit": {"name": "g"}, "food": {"name": "flour"}},
+            ]},
+            {"name": "", "instruction": "Top.", "ingredients": [
+                {"amount": 1, "unit": {"name": "g"}, "food": {"name": "tomato"}},
+                {"amount": 0, "no_amount": True, "food": None, "note": "salt to taste"},
+            ]},
+        ],
+    })
+    assert schema["recipeIngredient"] == ["1 g tomato", "salt to taste", "Dough:", "1 g flour"]
+    assert [(i["section"], i["raw"]) for i in normalize_ingredients(schema)] == [
+        ("", "1 g tomato"), ("", "salt to taste"), ("Dough", "1 g flour"),
+    ]
+
+
+def test_editor_rows_ending_in_colon_save_as_typed(kitchen):
+    from kitchen.recipes import get_recipe, save_from_schema, update_recipe
+    from kitchen.recipes_api import manual_schema
+
+    # The editor sends ":" lines as explicit rows, so the server keeps them as typed.
+    rows = [{"raw": "For the sauce:", "section": ""}, {"raw": "1 onion", "section": ""}]
+    rid = save_from_schema(manual_schema({"name": "Soup", "ingredients": rows, "steps": ["Cook."]}), source_kind="manual")
+    assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]
+    update_recipe(rid, {"name": "Soup 2", "ingredients": rows})
+    assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]

@@ -98,7 +98,7 @@ const en = {
     tags: 'Tags',
     tagsHint: 'Press Enter or comma to add',
     ingredients: 'Ingredients',
-    ingredientsHint: 'One per line. A "## Sauce" line (or a line ending with ":") starts a section; "##" alone ends it.',
+    ingredientsHint: 'One per line. A "## Sauce" line starts a section; "##" alone ends it.',
     steps: 'Steps',
     stepsHint: 'One step per line. A "## Prepare the sauce" line starts a section; "##" alone ends it.',
     nameRequired: 'Give the recipe a name',

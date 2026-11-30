@@ -322,14 +322,25 @@ def remote_client(kind: str):
 
 # ===== Tandoor =====
 
+def _headed_lines(rows: list[dict]) -> list[str]:
+    """Plain lines with a "Title:" line where the section changes (rows are grouped)."""
+    out: list[str] = []
+    current = ""
+    for row in rows:
+        if row["section"] and row["section"] != current:
+            out.append(f"{row['section']}:")
+        current = row["section"]
+        out.append(row["raw"])
+    return out
+
+
 def tandoor_to_schema(detail: dict) -> dict:
     from recipe_schema import clean_steps, group_ingredients_by_section
 
     lines: list[str] = []
-    # The same lines with each heading as a "Title:" line, for when some row has no
-    # food and the structured list can't be used.
-    headed_lines: list[str] = []
-    line_section = ""
+    # Every line with its section, for when some row has no food and the structured
+    # list can't be used: then the lines carry headings as "Title:" lines.
+    line_rows: list[dict] = []
     structured: list[dict] = []
     steps = []
     # Step names label ingredient blocks only when every step that carries ingredients
@@ -360,10 +371,7 @@ def tandoor_to_schema(detail: dict) -> dict:
             if not raw:
                 continue
             lines.append(raw)
-            if section and section != line_section:
-                headed_lines.append(f"{section}:")
-            line_section = section
-            headed_lines.append(raw)
+            line_rows.append({"raw": raw, "section": section})
             if food:
                 structured.append(
                     {"food": food, "quantity": qty, "unit": unit, "notes": note, "raw": raw, "section": section}
@@ -405,7 +413,7 @@ def tandoor_to_schema(detail: dict) -> dict:
     if structured and len(structured) == len(lines):
         schema["recipeIngredients"] = group_ingredients_by_section(structured)
     else:
-        schema["recipeIngredient"] = headed_lines
+        schema["recipeIngredient"] = _headed_lines(group_ingredients_by_section(line_rows))
     n = detail.get("nutrition")
     if isinstance(n, dict):
         mapped = {

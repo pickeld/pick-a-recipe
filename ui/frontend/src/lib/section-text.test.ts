@@ -48,10 +48,11 @@ describe('editor section text', () => {
     ])
   })
 
-  it('reads "Sauce:" as a heading for ingredients only', () => {
+  it('keeps "X:" lines as rows for ingredients and steps', () => {
     assert.deepEqual(ingredientRows('1 tsp salt\nSauce:\n1 onion'), [
       { text: '1 tsp salt', section: '' },
-      { text: '1 onion', section: 'Sauce' },
+      { text: 'Sauce:', section: '' },
+      { text: '1 onion', section: '' },
     ])
     assert.deepEqual(textToRows('Mix the following:\nflour'), [
       { text: 'Mix the following:', section: '' },
@@ -85,16 +86,34 @@ describe('stored rows that look like headings', () => {
     assert.deepEqual(stepInputs(rowsToText(steps[0])), ['## Dough Mix flour and water.', 'Knead.'])
   })
 
-  it('round-trips ingredient rows ending in a colon', () => {
+  it('round-trips ingredient rows ending in a colon, unescaped', () => {
     const cases = [
       [{ text: 'For the sauce:', section: '' }, { text: '1 onion', section: '' }],
       [{ text: '1 tsp salt', section: '' }, { text: 'להגשה:', section: '' }, { text: 'פטרוזיליה', section: '' }],
       [{ text: 'Note:', section: 'Sauce' }, { text: '1 onion', section: 'Sauce' }, { text: 'Garnish:', section: '' }],
       [{ text: '## Dough 500 g flour', section: '' }, { text: '\\Sauce:', section: '' }, { text: 'x', section: '' }],
+      [{ text: '\\2 cups flour:', section: '' }, { text: '1 cup', section: '' }],
     ]
     for (const rows of cases) assert.deepEqual(ingredientRows(ingredientText(rows)), rows)
-    assert.equal(ingredientText(cases[0]), '\\For the sauce:\n1 onion')
-    assert.deepEqual(ingredientInputs(ingredientText(cases[0])), ['For the sauce:', '1 onion'])
+    assert.equal(ingredientText(cases[0]), 'For the sauce:\n1 onion')
+  })
+
+  it('sends ":" lines as explicit rows so the server does not turn them into headings', () => {
+    assert.deepEqual(ingredientInputs('For the sauce:\n1 onion'), [
+      { raw: 'For the sauce:', section: '' },
+      { raw: '1 onion', section: '' },
+    ])
+    assert.deepEqual(ingredientInputs('One onion:\n1 cup sugar'), [
+      { raw: 'One onion:', section: '' },
+      { raw: '1 cup sugar', section: '' },
+    ])
+    assert.deepEqual(schemaIngredients('חצי כוס:\n1 cup sugar'), [
+      { food: '', quantity: '', unit: '', notes: '', raw: 'חצי כוס:', section: '' },
+      { food: '', quantity: '', unit: '', notes: '', raw: '1 cup sugar', section: '' },
+    ])
+    // Plain recipes still send plain lines.
+    assert.deepEqual(ingredientInputs('1 onion\n2 tomatoes'), ['1 onion', '2 tomatoes'])
+    assert.deepEqual(schemaIngredients('1 onion\n2 tomatoes'), [])
   })
 
   it('writes plain lines when no row needs escaping', () => {
@@ -103,15 +122,11 @@ describe('stored rows that look like headings', () => {
     assert.equal(rowsToText([{ text: 'Mix the following:', section: '' }, { text: 'flour', section: '' }]), 'Mix the following:\nflour')
   })
 
-  it('still reads typed headings', () => {
-    assert.deepEqual(ingredientRows('1 tsp salt\nSauce:\n1 onion\n2 tomatoes'), [
+  it('reads only "##" lines as typed headings', () => {
+    assert.deepEqual(ingredientRows('1 tsp salt\nSauce:\n1 onion'), [
       { text: '1 tsp salt', section: '' },
-      { text: '1 onion', section: 'Sauce' },
-      { text: '2 tomatoes', section: 'Sauce' },
-    ])
-    assert.deepEqual(ingredientRows('1 onion\nGarnish:'), [
+      { text: 'Sauce:', section: '' },
       { text: '1 onion', section: '' },
-      { text: 'Garnish:', section: '' },
     ])
     assert.deepEqual(ingredientRows('## Sauce\n1 onion\nGarnish:\n## Dough\nflour'), [
       { text: '1 onion', section: 'Sauce' },
@@ -156,25 +171,5 @@ describe('structured ingredients over the base draft', () => {
 
   it('lets the server parse plain lines when there is no structured base', () => {
     assert.deepEqual(schemaIngredients('1 onion\n2 tomatoes\n', []), [])
-  })
-})
-
-describe('colon headings with an amount', () => {
-  it('reads "2 cups flour:" as an ingredient, like the server', () => {
-    assert.deepEqual(textToRows('2 cups flour:\n1 tsp salt', true), [
-      { text: '2 cups flour:', section: '' },
-      { text: '1 tsp salt', section: '' },
-    ])
-    assert.deepEqual(textToRows('For the sauce:\n1 onion', true), [{ text: '1 onion', section: 'For the sauce' }])
-  })
-
-  it('round-trips a stored "2 cups flour:" row without escaping it', () => {
-    const rows = [
-      { text: '2 cups flour:', section: '' },
-      { text: '1 tsp salt', section: '' },
-    ]
-    const text = rowsToText(rows, true)
-    assert.equal(text, '2 cups flour:\n1 tsp salt')
-    assert.deepEqual(textToRows(text, true), rows)
   })
 })
