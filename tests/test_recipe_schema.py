@@ -467,5 +467,149 @@ class ChefGuardrailTests(unittest.TestCase):
             self.chef.create_recipe(max_retries=1)
 
 
+class ChefGroundingToolsTests(unittest.TestCase):
+    """The tool loop before the yield estimate: optional, and never fatal."""
+
+    def setUp(self):
+        from unittest.mock import patch
+
+        import nutrition
+        from chef import Chef
+
+        nutrition._off_cache.clear()
+        self.addCleanup(nutrition._off_cache.clear)
+        no_network = patch.object(nutrition, "_lookup_enabled", return_value=False)
+        no_network.start()
+        self.addCleanup(no_network.stop)
+        self.chef = Chef(source_url="https://example.com/video", description="", transcription="")
+        self.llm_payloads = []
+
+        def _call_llm(system_prompt, user_content, **kwargs):
+            self.assertEqual(kwargs["schema_name"], "yield_nutrition")
+            self.llm_payloads.append(json.loads(user_content))
+            return json.dumps(_valid_nutrition())
+
+        self.chef._call_llm = _call_llm
+
+    def _recipe(self, **overrides):
+        recipe = {
+            "recipeIngredients": [
+                {"food": "pasta", "quantity": "200", "unit": "g"},
+                {"food": "grapeseed oil", "quantity": "2", "unit": "tbsp"},
+            ],
+            "recipeIngredient": ["200 g pasta", "2 tbsp grapeseed oil"],
+            "recipeInstructions": [{"text": "Boil pasta."}],
+        }
+        recipe.update(overrides)
+        return recipe
+
+    @staticmethod
+    def _kcal(recipe):
+        return float(recipe["nutrition"]["calories"].split()[0])
+
+    def test_tool_overrides_reach_the_stored_nutrition(self):
+        calls = []
+
+        def _run_tools(system_prompt, user_content, tools, handlers, **kwargs):
+            calls.append(json.loads(user_content))
+            result = handlers["lookup_food_nutrition"](
+                {"food": "canola oil", "ingredient": "grapeseed oil"})
+            return [{"tool": "lookup_food_nutrition",
+                     "args": {"food": "canola oil", "ingredient": "grapeseed oil"},
+                     "result": result}]
+
+        self.chef.session.run_tools = _run_tools
+        recipe = self.chef._enrich_yield_and_nutrition(self._recipe())
+
+        self.assertEqual(calls[0]["unmatched_ingredients"],
+                         [{"food": "grapeseed oil", "quantity": "2", "unit": "tbsp"}])
+        self.assertEqual(len(self.llm_payloads), 1)
+        self.assertEqual(self.llm_payloads[0]["tool_results"][0]["result"]["source"], "table")
+        self.assertEqual(recipe["recipeYield"], "4 servings")
+        # 200 g pasta + 27.6 g oil over 4 servings, not pasta alone (~66 kcal).
+        self.assertGreater(self._kcal(recipe), 120)
+
+    def test_a_failing_tool_loop_falls_back_to_the_plain_estimate(self):
+        def _run_tools(*args, **kwargs):
+            raise RuntimeError("provider rejected tools")
+
+        self.chef.session.run_tools = _run_tools
+        with self.assertLogs("chef", level="WARNING") as logs:
+            recipe = self.chef._enrich_yield_and_nutrition(self._recipe())
+
+        self.assertIn("RuntimeError", logs.output[0])
+        self.assertNotIn("provider rejected tools", logs.output[0])
+        self.assertEqual(self.llm_payloads[0]["tool_results"], [])
+        self.assertEqual(recipe["recipeYield"], "4 servings")
+        self.assertLess(self._kcal(recipe), 70)
+
+    def test_no_model_call_when_nothing_is_missing(self):
+        def _run_tools(*args, **kwargs):
+            raise AssertionError("no tool loop expected")
+
+        self.chef.session.run_tools = _run_tools
+        recipe = self.chef._enrich_yield_and_nutrition(self._recipe(
+            recipeYield="2", prepTime="PT5M", cookTime="PT10M", totalTime="PT15M"))
+        self.assertEqual(self.llm_payloads, [])
+        self.assertIn("nutrition", recipe)
+
+    def _anthropic_session(self, *turns):
+        from unittest.mock import Mock
+
+        from ai_providers import ANTHROPIC, AiProvider, AiSession
+
+        session = AiSession(AiProvider(id="c", name="Claude", api_type=ANTHROPIC,
+                                       api_key="k", model="claude-sonnet-4-5"))
+        session._client = Mock()
+        session._client.messages.create.side_effect = list(turns)
+        self.chef.session = session
+        return session
+
+    def test_the_real_tool_loop_gets_the_chef_tools_and_the_tool_prompt(self):
+        from types import SimpleNamespace
+
+        from chef_tools import CHEF_TOOLS
+        from helpers import get_yield_nutrition_prompt
+
+        session = self._anthropic_session(
+            SimpleNamespace(content=[SimpleNamespace(
+                type="tool_use", id="t1", name="lookup_food_nutrition",
+                input={"food": "canola oil", "ingredient": "grapeseed oil"})]),
+            SimpleNamespace(content=[SimpleNamespace(type="text", text="done")]),
+        )
+        recipe = self.chef._enrich_yield_and_nutrition(self._recipe())
+
+        first = session._client.messages.create.call_args_list[0].kwargs
+        self.assertIs(first["tools"], CHEF_TOOLS)
+        self.assertEqual(first["system"], get_yield_nutrition_prompt(with_tools=True))
+        self.assertNotIn("Return a single valid JSON object", first["system"])
+        self.assertEqual(self.llm_payloads[0]["tool_results"][0]["tool"], "lookup_food_nutrition")
+        self.assertGreater(self._kcal(recipe), 120)
+        self.assertFalse([key for key in recipe if key.startswith("_")])
+
+    def test_a_model_that_rejects_tools_mid_loop_leaves_no_trace(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import nutrition
+
+        session = self._anthropic_session(
+            SimpleNamespace(content=[SimpleNamespace(
+                type="tool_use", id="t1", name="lookup_food_nutrition",
+                input={"food": "canola oil", "ingredient": "grapeseed oil"})]),
+            Exception("400 'tools' is not supported with this model"),
+        )
+        with patch.object(session, "_remember_model") as remember:
+            recipe = self.chef._enrich_yield_and_nutrition(self._recipe())
+
+        remember.assert_not_called()
+        self.assertEqual(session.model, "claude-sonnet-4-5")
+        self.assertEqual(session._client.messages.create.call_count, 2)
+        self.assertEqual(len(self.llm_payloads), 1)
+        self.assertEqual(self.llm_payloads[0]["tool_results"], [])
+        self.assertNotIn("grapeseed oil", nutrition._off_cache)
+        self.assertLess(self._kcal(recipe), 70)
+
+
 if __name__ == "__main__":
     unittest.main()

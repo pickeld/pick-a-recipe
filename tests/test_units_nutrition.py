@@ -270,6 +270,190 @@ class OpenFoodFactsTests(unittest.TestCase):
             self.assertIsNone(_search_open_food_facts("ackee"))
 
 
+class _AckeeResp:
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"hits": [
+            {"product_name": "Ackee", "nutriments": {"energy-kcal_100g": 150, "fat_100g": 15}},
+        ]}
+
+
+def _no_request(*args, **kwargs):
+    raise AssertionError("no request expected")
+
+
+class ChefToolsTests(unittest.TestCase):
+    """The grounding tools the Chef can call, and the overrides they leave."""
+
+    def setUp(self):
+        from unittest.mock import patch
+
+        nutrition._off_cache.clear()
+        self.addCleanup(nutrition._off_cache.clear)
+        budget = patch.object(nutrition, "_off_budget", nutrition._SearchBudget())
+        budget.start()
+        self.addCleanup(budget.stop)
+
+    def _patched(self, *, enabled=True, get=_no_request):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        stack = ExitStack()
+        stack.enter_context(patch.object(nutrition, "_lookup_enabled", return_value=enabled))
+        stack.enter_context(patch("url_safety.safe_get", get))
+        return stack
+
+    def test_convert_to_grams_uses_table_density_and_piece_weight(self):
+        from chef_tools import convert_to_grams
+
+        with self._patched():
+            self.assertEqual(convert_to_grams("1", "cup", "flour"),
+                             {"grams": 127.2, "matched_food": "flour", "method": "volume"})
+            self.assertEqual(convert_to_grams("2", "", "eggs"),
+                             {"grams": 100.0, "matched_food": "egg", "method": "piece"})
+            self.assertEqual(convert_to_grams("200", "g", "ackee")["method"], "mass")
+            self.assertEqual(convert_to_grams("1", "pinch", "salt")["method"], "pinch")
+            self.assertEqual(convert_to_grams("1", "handful", "ackee"),
+                             {"grams": None, "matched_food": None, "method": "unknown"})
+
+    def test_lookup_prefers_the_table_without_a_request(self):
+        from chef_tools import lookup_food_nutrition
+
+        with self._patched():
+            result = lookup_food_nutrition("canola oil", "grapeseed oil")
+        self.assertTrue(result["found"])
+        self.assertEqual(result["source"], "table")
+        self.assertEqual(result["per_100g"]["calories"], 884)
+
+    def test_lookup_falls_back_to_open_food_facts(self):
+        from chef_tools import lookup_food_nutrition
+
+        with self._patched(get=lambda *a, **k: _AckeeResp()):
+            result = lookup_food_nutrition("ackee", "אקי")
+        self.assertEqual(result["source"], "open_food_facts")
+        self.assertEqual(result["per_100g"]["calories"], 150)
+
+    def test_disabled_lookup_is_reported_not_raised(self):
+        from chef_tools import lookup_food_nutrition
+
+        with self._patched(enabled=False):
+            result = lookup_food_nutrition("ackee", "ackee")
+        self.assertFalse(result["found"])
+        self.assertEqual(result["source"], "none")
+        self.assertEqual(result["reason"], "lookup disabled")
+
+    def test_spent_budget_and_misses_are_reported(self):
+        from unittest.mock import patch
+
+        from chef_tools import lookup_food_nutrition
+
+        with self._patched(), patch.object(
+                nutrition, "_off_budget", nutrition._SearchBudget(limit=0)):
+            spent = lookup_food_nutrition("ackee", "ackee")
+        self.assertFalse(spent["found"])
+        self.assertIn("budget spent", spent["reason"])
+
+        class _Empty(_AckeeResp):
+            def json(self):
+                return {"hits": []}
+
+        with self._patched(get=lambda *a, **k: _Empty()):
+            missing = lookup_food_nutrition("mystery powder", "mystery powder")
+        self.assertEqual(missing["reason"], "not found")
+
+    def test_tool_run_records_an_override_for_the_original_ingredient(self):
+        from chef_tools import ToolRun
+
+        run = ToolRun()
+        with self._patched(get=lambda *a, **k: _AckeeResp()):
+            run.call("lookup_food_nutrition", {"food": "ackee", "ingredient": "  Fresh  AKEE "})
+            run.call("lookup_food_nutrition", {"food": "canola oil", "ingredient": "grapeseed oil"})
+        self.assertEqual(run.overrides["fresh akee"]["n"][0], 150)
+        self.assertEqual(run.overrides["grapeseed oil"]["density"], 0.92)
+        # The override stays with this recipe: nothing process-wide learns it.
+        self.assertNotIn("fresh akee", nutrition._off_cache)
+        self.assertNotIn("grapeseed oil", nutrition._off_cache)
+
+    def test_an_override_does_not_replace_a_cached_miss(self):
+        from chef_tools import ToolRun
+
+        nutrition._off_cache["mystery powder"] = None
+        run = ToolRun()
+        with self._patched():
+            run.call("lookup_food_nutrition", {"food": "butter", "ingredient": "mystery powder"})
+        self.assertIn("mystery powder", run.overrides)
+        self.assertIsNone(nutrition._off_cache["mystery powder"])
+
+    def test_table_matches_are_never_overridden(self):
+        from chef_tools import ToolRun
+
+        run = ToolRun()
+        with self._patched():
+            run.call("lookup_food_nutrition", {"food": "butter", "ingredient": "pasta"})
+        self.assertEqual(run.overrides, {})
+
+    def test_caps_and_input_cleaning(self):
+        from chef_tools import MAX_CALLS, MAX_LOOKUPS, ToolRun
+        from nutrition import OVERRIDE_KEY_CHARS
+
+        run = ToolRun()
+        with self._patched(enabled=False):
+            for _ in range(MAX_LOOKUPS):
+                self.assertNotIn("error", run.call(
+                    "lookup_food_nutrition", {"food": "ackee", "ingredient": "ackee"}))
+            self.assertEqual(
+                run.call("lookup_food_nutrition", {"food": "ackee", "ingredient": "ackee"}),
+                {"error": "limit reached"})
+            for _ in range(MAX_CALLS - MAX_LOOKUPS):
+                self.assertNotIn("error", run.call(
+                    "convert_to_grams", {"quantity": "1", "unit": "g", "ingredient": "x"}))
+            self.assertEqual(
+                run.call("convert_to_grams", {"quantity": "1", "unit": "g", "ingredient": "x"}),
+                {"error": "limit reached"})
+
+        run = ToolRun()
+        with self._patched():
+            self.assertEqual(run.call("lookup_food_nutrition", "not a dict"),
+                             {"error": "food is required"})
+            run.call("lookup_food_nutrition", {"food": "butter", "ingredient": "q" * 500})
+        self.assertEqual([len(k) for k in run.overrides], [OVERRIDE_KEY_CHARS])
+
+    def test_a_trimmed_ingredient_name_still_finds_its_override(self):
+        from ai_providers import _TOOL_ARG_CHARS
+        from chef_tools import ToolRun
+        from nutrition import ingredient_grams
+
+        food = "Long  " + "x" * 300
+        run = ToolRun()
+        with self._patched():
+            run.call("lookup_food_nutrition",
+                     {"food": "canola oil", "ingredient": " ".join(food.split())[:_TOOL_ARG_CHARS]})
+            grams = ingredient_grams({"food": food, "quantity": "1", "unit": "tbsp"}, run.overrides)
+        self.assertAlmostEqual(grams, 13.8)
+
+    def test_overrides_apply_only_where_the_table_does_not_match(self):
+        from nutrition import estimate_recipe_nutrition, ingredient_grams
+
+        overrides = {
+            "grapeseed oil": {"n": (884, 0, 100, 0, 0, 0, 0, 0), "density": 0.92},
+            "pasta": {"n": (1, 1, 1, 1, 1, 1, 1, 1), "density": 5.0},
+        }
+        oil = {"food": "grapeseed oil", "quantity": "1", "unit": "tbsp"}
+        pasta = {"food": "pasta", "quantity": "100", "unit": "g"}
+        with self._patched(enabled=False):
+            self.assertAlmostEqual(ingredient_grams(oil), 15.0)
+            self.assertAlmostEqual(ingredient_grams(oil, overrides), 13.8)
+            self.assertIsNone(estimate_recipe_nutrition({"recipeIngredients": [oil]}))
+            estimate = estimate_recipe_nutrition(
+                {"recipeYield": "1", "recipeIngredients": [oil, pasta]}, overrides=overrides)
+        self.assertEqual(estimate["matched"], 2)
+        # Table pasta (131 kcal/100 g) wins over the bogus override.
+        self.assertEqual(estimate["ingredients"][1]["kcal"], 131)
+        self.assertEqual(estimate["ingredients"][0]["kcal"], round(13.8 * 8.84))
+
+
 class VisionSchemaTests(unittest.TestCase):
     def test_visual_text_joins_sections(self):
         payload = {

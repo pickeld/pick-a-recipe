@@ -76,7 +76,7 @@ def load_inventory_yaml(path: Path | None = None) -> dict[str, Any]:
     tools_raw = sections.get("tools", "").strip()
     tools: list[dict[str, str]] = []
     if tools_raw and tools_raw != "[]":
-        tools = _parse_block_list(tools_raw)
+        tools = _parse_block_list(sections.get("tools", ""))
 
     return {
         "harness": harness,

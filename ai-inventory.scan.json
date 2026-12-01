@@ -3,7 +3,7 @@
     "harness": {
       "id": "pick-a-recipe.chef",
       "root": "chef.py::Chef#0",
-      "description": "Linear download/transcribe/normalize pipeline. Not a ReAct agent."
+      "description": "Linear download/transcribe/normalize pipeline. One bounded tool loop (capped turns and calls) grounds the yield and nutrition step; no other step calls tools."
     },
     "ast_analysis": {
       "prompts": [
@@ -101,7 +101,22 @@
           "used_by": ""
         }
       ],
-      "tools": []
+      "tools": [
+        {
+          "name": "convert_to_grams",
+          "file": "chef_tools.py",
+          "source_id": "chef_tools.py::<module>::convert_to_grams#0",
+          "description": "Quantity and unit to grams from the local food table. Local only, no network.",
+          "used_by": "chef.py::Chef._enrich_yield_and_nutrition"
+        },
+        {
+          "name": "lookup_food_nutrition",
+          "file": "chef_tools.py",
+          "source_id": "chef_tools.py::<module>::lookup_food_nutrition#0",
+          "description": "Per-100 g nutrition from the local table, then Open Food Facts within the shared request budget.",
+          "used_by": "chef.py::Chef._enrich_yield_and_nutrition"
+        }
+      ]
     }
   }
 }

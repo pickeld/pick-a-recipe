@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
 from helpers import setup_logger
-from llm_resilience import call_with_model_fallback
+from llm_resilience import _call_with_transient_retry, call_with_model_fallback
 from recipe_schema import extract_json, to_gemini_json_schema
 
 logger = setup_logger(__name__)
@@ -416,6 +416,15 @@ class AiSession:
         self.model = used_model
         return result
 
+    def _run_pinned(self, call: Callable[[str], Any]) -> Any:
+        """Run ``call`` against this session's model, retrying transient errors only.
+
+        A tool turn must not fall back: a model that rejects tools would
+        otherwise be swapped out and the swap written to config, and a mid-loop
+        switch would replay one model's reasoning items to another.
+        """
+        return _call_with_transient_retry(call, self.model, self.api_type)
+
     def _remember_model(self, model: str) -> None:
         """Write a model that worked back to where the failing one was set."""
         try:
@@ -487,6 +496,30 @@ class AiSession:
             )
         return self._run(lambda model: _gemini_video(
             self, model, prompt, video_path, schema_model))
+
+    def run_tools(
+        self,
+        system_prompt: str,
+        user_content: str,
+        tools: list[dict[str, Any]],
+        handlers: dict[str, Callable[[dict], dict]],
+        *,
+        max_turns: int = 4,
+        max_calls: int = 40,
+    ) -> list[dict]:
+        """Let the model call ``tools`` until it answers without one.
+
+        ``tools`` use the Anthropic shape (name, description, input_schema)
+        and are converted per dialect. Each model turn runs on this session's
+        model with transient retries only: no model fallback, and any other
+        error propagates. Stops after ``max_turns`` model turns. Handlers get
+        string arguments trimmed to ``_TOOL_ARG_CHARS``. Returns
+        ``[{tool, args, result}]``; past ``max_calls`` calls are not run and
+        are summed up in one last record.
+        """
+        log = _ToolLog(handlers, max_calls)
+        _TOOL_LOOPS[self.api_type](self, system_prompt, user_content, tools, log, max_turns)
+        return log.finish()
 
 
 # -- per-dialect implementations ------------------------------------------
@@ -720,6 +753,238 @@ _IMAGE_CALLS: dict[str, Callable] = {
     OPENAI_COMPATIBLE: _compatible_images,
     GEMINI: _gemini_images,
     ANTHROPIC: _anthropic_images,
+}
+
+
+# ===== Tool loops =====
+# The model asks for tools, we run them locally and hand the results back,
+# until it answers without asking or the turn cap is reached. Only the
+# records are returned; the caller makes its own structured call afterwards.
+
+def _short_args(args: dict) -> str:
+    return ", ".join(f"{k}={str(v)[:40]!r}" for k, v in list(args.items())[:4])
+
+
+_TOOL_ARG_CHARS = 120
+_TOOL_ARG_KEYS = 8
+_TOOL_NAME_CHARS = 64
+
+
+def _arg_text(value: Any) -> str:
+    if not isinstance(value, str):
+        value = "" if value is None else json.dumps(value, ensure_ascii=False, default=str)
+    return " ".join(value.split())[:_TOOL_ARG_CHARS]
+
+
+def _clean_args(args: Any) -> dict[str, str]:
+    if not isinstance(args, dict):
+        return {}
+    return {
+        str(k)[:_TOOL_ARG_CHARS]: _arg_text(v)
+        for k, v in list(args.items())[:_TOOL_ARG_KEYS]
+    }
+
+
+class _ToolLog:
+    """Runs the model's tool calls and keeps a bounded record of them."""
+
+    def __init__(self, handlers: dict[str, Callable[[dict], dict]], max_calls: int) -> None:
+        self.handlers = handlers
+        self.max_calls = max_calls
+        self.records: list[dict] = []
+        self.dropped = 0
+
+    def execute(self, name: Any, args: Any) -> dict:
+        if len(self.records) >= self.max_calls:
+            self.dropped += 1
+            return {"error": "limit reached"}
+        name = str(name or "")[:_TOOL_NAME_CHARS]
+        args = _clean_args(args)
+        handler = self.handlers.get(name)
+        if handler is None:
+            result: dict = {"error": "unknown tool"}
+        else:
+            try:
+                result = handler(args)
+            except Exception as exc:
+                result = {"error": type(exc).__name__}
+        logger.info("[AI] Tool %s(%s)%s", name, _short_args(args),
+                    " -> error" if "error" in result else "")
+        self.records.append({"tool": name, "args": args, "result": result})
+        return result
+
+    def finish(self) -> list[dict]:
+        if self.dropped:
+            logger.info("[AI] Tool calls over the cap of %d: %d not run",
+                        self.max_calls, self.dropped)
+            self.records.append({"tool": "", "args": {},
+                                 "result": {"error": "limit reached", "dropped": self.dropped}})
+        return self.records
+
+
+def _json_args(raw: Any) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        decoded = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
+# Calls asked for on the last allowed turn still run: the model never sees
+# their results, but the records reach the caller's structured call.
+
+def _anthropic_tools(session, system_prompt, user_content, tools, log: _ToolLog,
+                     max_turns) -> None:
+    messages: list[dict] = [{"role": "user", "content": user_content}]
+    for _turn in range(max_turns):
+        history = list(messages)
+        resp = session._run_pinned(lambda model: session.client.messages.create(
+            model=model,
+            max_tokens=_ANTHROPIC_MAX_TOKENS,
+            system=system_prompt,
+            messages=history,
+            tools=tools,
+        ))
+        # A turn cut off at max_tokens may end in a half-written tool_use.
+        if getattr(resp, "stop_reason", None) == "max_tokens":
+            break
+        uses = [b for b in (resp.content or []) if getattr(b, "type", "") == "tool_use"]
+        if not uses:
+            break
+        messages.append({"role": "assistant", "content": resp.content})
+        results = []
+        for block in uses:
+            result = log.execute(block.name, block.input)
+            entry = {
+                "type": "tool_result",
+                "tool_use_id": block.id,
+                "content": json.dumps(result, ensure_ascii=False),
+            }
+            if "error" in result:
+                entry["is_error"] = True
+            results.append(entry)
+        messages.append({"role": "user", "content": results})
+
+
+def _openai_tools(session, system_prompt, user_content, tools, log: _ToolLog,
+                  max_turns) -> None:
+    specs = [{
+        "type": "function",
+        "name": tool["name"],
+        "description": tool["description"],
+        "parameters": tool["input_schema"],
+        "strict": True,
+    } for tool in tools]
+    items: list[Any] = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
+    ]
+    for _turn in range(max_turns):
+        history = list(items)
+        resp = session._run_pinned(lambda model: session.client.responses.create(
+            model=model, input=history, tools=specs,
+        ))
+        output = list(resp.output or [])
+        calls = [item for item in output if getattr(item, "type", "") == "function_call"]
+        if not calls:
+            break
+        # Reasoning items have to travel back with the calls they produced.
+        items.extend(output)
+        for call in calls:
+            result = log.execute(call.name, _json_args(call.arguments))
+            items.append({
+                "type": "function_call_output",
+                "call_id": call.call_id,
+                "output": json.dumps(result, ensure_ascii=False),
+            })
+
+
+def _compatible_tools(session, system_prompt, user_content, tools, log: _ToolLog,
+                      max_turns) -> None:
+    specs = [{"type": "function", "function": {
+        "name": tool["name"],
+        "description": tool["description"],
+        "parameters": tool["input_schema"],
+    }} for tool in tools]
+    messages: list[dict] = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
+    ]
+    for _turn in range(max_turns):
+        history = list(messages)
+        resp = session._run_pinned(lambda model: session.client.chat.completions.create(
+            model=model, messages=history, tools=specs,
+        ))
+        message = resp.choices[0].message
+        calls = list(getattr(message, "tool_calls", None) or [])
+        if not calls:
+            break
+        messages.append({
+            "role": "assistant",
+            "content": message.content or "",
+            "tool_calls": [{
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.function.name, "arguments": call.function.arguments},
+            } for call in calls],
+        })
+        for call in calls:
+            result = log.execute(call.function.name, _json_args(call.function.arguments))
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": json.dumps(result, ensure_ascii=False),
+            })
+
+
+def _gemini_tools(session, system_prompt, user_content, tools, log: _ToolLog,
+                  max_turns) -> None:
+    from google.genai import types
+
+    declarations = []
+    for tool in tools:
+        schema = {k: v for k, v in tool["input_schema"].items() if k != "additionalProperties"}
+        declarations.append(types.FunctionDeclaration(
+            name=tool["name"],
+            description=tool["description"],
+            parameters_json_schema=schema,
+        ))
+    # No response_schema here: Gemini will not combine it with function calls.
+    generate_config = types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        tools=[types.Tool(function_declarations=declarations)],
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    contents: list[Any] = [
+        types.Content(role="user", parts=[types.Part.from_text(text=user_content)]),
+    ]
+    for _turn in range(max_turns):
+        history = list(contents)
+        resp = session._run_pinned(lambda model: session.client.models.generate_content(
+            model=model, contents=history, config=generate_config,
+        ))
+        calls = list(resp.function_calls or [])
+        if not calls:
+            break
+        # Unchanged, so Gemini's thought signatures go back with the calls.
+        contents.append(resp.candidates[0].content)
+        contents.append(types.Content(role="user", parts=[
+            types.Part(function_response=types.FunctionResponse(
+                id=call.id,
+                name=call.name,
+                response=log.execute(call.name, dict(call.args or {})),
+            ))
+            for call in calls
+        ]))
+
+
+_TOOL_LOOPS: dict[str, Callable] = {
+    OPENAI: _openai_tools,
+    OPENAI_COMPATIBLE: _compatible_tools,
+    GEMINI: _gemini_tools,
+    ANTHROPIC: _anthropic_tools,
 }
 
 

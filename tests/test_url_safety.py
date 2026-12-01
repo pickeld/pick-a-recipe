@@ -158,7 +158,8 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("ensure_is_recipe", text)
         self.assertIn("validate_public_http_url", text)
         self.assertIn("output_filter_nutrition_bounds", text)
-        self.assertIn("tools: []", text)
+        self.assertIn("convert_to_grams", text)
+        self.assertIn("lookup_food_nutrition", text)
         self.assertIn("ensure_target_language", text)
         self.assertIn("pin_public_http_url", text)
 
@@ -169,7 +170,11 @@ class InventoryTests(unittest.TestCase):
         analysis = report["ai_inventory"]["ast_analysis"]
         self.assertEqual(len(analysis["prompts"]), 5)
         self.assertGreaterEqual(len(analysis["guardrails"]), 8)
-        self.assertEqual(analysis["tools"], [])
+        self.assertEqual(
+            [row["name"] for row in analysis["tools"]],
+            ["convert_to_grams", "lookup_food_nutrition"],
+        )
+        self.assertTrue(all(row["file"] == "chef_tools.py" for row in analysis["tools"]))
         names = {row["name"] for row in analysis["guardrails"]}
         self.assertIn("ensure_is_recipe", names)
         self.assertIn("ensure_target_language", names)
