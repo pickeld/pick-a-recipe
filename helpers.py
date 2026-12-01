@@ -528,8 +528,19 @@ General rules:
 """
 
 
-def get_yield_nutrition_prompt() -> str:
+YIELD_TOOLS_ADDENDUM = """
+Before you answer you may call tools. Use convert_to_grams to weigh quantities
+when the total amount of food helps you judge servings. Call
+lookup_food_nutrition once for each item in unmatched_ingredients, with a plain
+generic English food name as food and the item's food exactly as listed as
+ingredient. Do not call a tool twice with the same arguments. When you are
+done, answer with a short note; a later step writes the JSON.
+"""
+
+
+def get_yield_nutrition_prompt(*, with_tools: bool = False) -> str:
     target_lang = _get_target_lang() or SOURCE_LANGUAGE
+    addendum = YIELD_TOOLS_ADDENDUM if with_tools else ""
     return f"""You are a culinary timing assistant.
 Given a recipe's ingredients and instructions, estimate:
 - servings (number of portions; if unclear, infer a reasonable integer based on ingredient amounts)
@@ -557,4 +568,4 @@ Return a single valid JSON object with:
 }}
 Time values must be in ISO 8601 duration format (e.g., "PT30M" for 30 minutes, "PT1H" for 1 hour, "PT1H30M" for 1 hour 30 minutes). Use "" if unknown.
 Servings 1–50 only. Output recipeYield in {target_lang}.
-"""
+{addendum}"""

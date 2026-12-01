@@ -22,10 +22,26 @@ from recipe_schema import (
     parse_yield_nutrition,
     recipe_dict_from_extraction,
 )
-from nutrition import lookup_recipe_nutrition
+from chef_tools import CHEF_TOOLS, ToolRun
+from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition
 from units import normalize_ingredient_units
 
 logger = setup_logger(__name__)
+
+
+def unmatched_ingredients(recipe: dict) -> list[dict[str, str]]:
+    """Ingredients the nutrition estimate could not weigh or look up."""
+    items = recipe.get("recipeIngredients") or []
+    estimate = estimate_recipe_nutrition(recipe)
+    if estimate is None:
+        indexes = [i for i, item in enumerate(items)
+                   if isinstance(item, dict) and str(item.get("food") or "").strip()]
+    else:
+        indexes = [row["index"] for row in estimate["ingredients"] if not row["matched"]]
+    return [
+        {key: str(items[i].get(key) or "") for key in ("food", "quantity", "unit")}
+        for i in indexes
+    ]
 
 
 class RecipeEditError(ValueError):
@@ -387,7 +403,26 @@ class Chef:
                 for step in (recipe.get("recipeInstructions") or [])
             ],
             "nutrition_rule": "Leave nutrition fields empty. Macros come from the ingredient table, not guesses.",
+            "unmatched_ingredients": unmatched_ingredients(recipe),
         }
+
+        run = ToolRun()
+        try:
+            tool_results = self.session.run_tools(
+                get_yield_nutrition_prompt(with_tools=True),
+                json.dumps(payload, ensure_ascii=False),
+                CHEF_TOOLS,
+                run.handlers(),
+            )
+        except Exception as exc:
+            logger.warning("[Chef] Grounding tools skipped: %s", type(exc).__name__)
+            tool_results = []
+            run.overrides = {}
+        logger.info(
+            "[Chef] Grounding tools: %d call(s), %d nutrition override(s)",
+            len(tool_results), len(run.overrides),
+        )
+        payload["tool_results"] = tool_results
 
         response_text = self._call_llm(
             get_yield_nutrition_prompt(),
@@ -419,7 +454,7 @@ class Chef:
         if recipe.get("totalTime"):
             logger.info(f"Estimated totalTime: {recipe['totalTime']}")
 
-        looked = lookup_recipe_nutrition(recipe)
+        looked = lookup_recipe_nutrition(recipe, overrides=run.overrides or None)
         if looked:
             recipe["nutrition"] = looked
             logger.info("[Chef] Nutrition estimated from ingredients after yield: %s", looked)
