@@ -42,8 +42,8 @@ body:
     id: version
     attributes:
       label: App version
-      description: The release or image tag, for example v1.9.6. In Portainer this is the image tag on the container.
-      placeholder: v1.9.6
+      description: The release tag, for example v26.12.0 (the APK file is named after it). For a Docker install, give the image tag (`latest` or a commit SHA).
+      placeholder: v26.12.0
     validations:
       required: true
   - type: input

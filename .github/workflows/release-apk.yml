@@ -1,8 +1,8 @@
 # Builds the Android APK and attaches it to a GitHub release.
 #
-# Releases are still created by hand, as they always have been; this only
-# attaches the APK once one is published. Use the manual trigger to attach an
-# APK to a release that already exists.
+# release.yml creates the releases and dispatches this workflow for each one.
+# A release published by hand triggers it too, through `release: published`.
+# The manual trigger attaches an APK to a release that already exists.
 #
 # Required repository secrets — mobile/android/key.properties.example has the
 # keytool command and setup steps:
@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to attach an APK to (e.g. v1.6.0)'
+        description: 'Existing release tag to attach an APK to (e.g. v26.12.0)'
         required: true
       dry_run:
         description: 'Build and sign only — leave the release untouched'
@@ -46,8 +46,7 @@ jobs:
   apk:
     name: Build and attach APK
     # Hosted: the Android SDK and build-tools are preinstalled, and a fresh
-    # machine every run means no toolchain to keep provisioned by hand. The
-    # same combination already builds a debug APK in ci.yml.
+    # machine every run means no toolchain to keep provisioned by hand.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +79,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          # Matches jvmTarget in android/app/build.gradle.kts, and ci.yml.
+          # Matches jvmTarget in android/app/build.gradle.kts.
           java-version: '17'
 
       - name: Set up Flutter
