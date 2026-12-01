@@ -311,7 +311,7 @@ def _compatible_tool_turn():
 
 def _gemini_tool_turn():
     return SimpleNamespace(
-        function_calls=[SimpleNamespace(name="echo", args={"x": "1"}, id=None)],
+        function_calls=[SimpleNamespace(name="echo", args={"x": "1"}, id="f1")],
         candidates=[SimpleNamespace(content="MODEL_TURN")],
     )
 
@@ -427,6 +427,7 @@ class ToolLoopTests(unittest.TestCase):
         history = generate.call_args_list[1].kwargs["contents"]
         self.assertEqual(history[1], "MODEL_TURN")
         response = history[2].parts[0].function_response
+        self.assertEqual(response.id, "f1")
         self.assertEqual(response.name, "echo")
         self.assertEqual(response.response, {"seen": "1"})
 
@@ -481,6 +482,166 @@ class ToolLoopTests(unittest.TestCase):
             records = session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers([]))
         self.assertEqual(create.call_count, 3)
         self.assertEqual(len(records), 1)
+
+
+    def test_a_tool_turn_never_falls_back_or_persists_a_model(self):
+        failures = {
+            ANTHROPIC: "messages.create",
+            OPENAI: "responses.create",
+            OPENAI_COMPATIBLE: "chat.completions.create",
+            GEMINI: "models.generate_content",
+        }
+        for api_type, path in failures.items():
+            for message in ("400 'tools' is not supported with this model",
+                            "400 Item with id 'rs_abc' not found"):
+                with self.subTest(api_type=api_type, message=message):
+                    session = self._session(api_type)
+                    model = session.model
+                    method = session._client
+                    for part in path.split("."):
+                        method = getattr(method, part)
+                    method.side_effect = Exception(message)
+                    with patch.object(session, "_remember_model") as remember:
+                        with self.assertRaises(Exception):
+                            session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers([]))
+                    self.assertEqual(method.call_count, 1)
+                    self.assertEqual(session.model, model)
+                    remember.assert_not_called()
+
+    def test_openai_answers_parallel_calls_in_order(self):
+        session = self._session(OPENAI)
+        create = session._client.responses.create
+        create.side_effect = [
+            SimpleNamespace(output=[
+                SimpleNamespace(type="function_call", name="echo", arguments='{"x": "a"}', call_id="c1"),
+                SimpleNamespace(type="function_call", name="echo", arguments='{"x": "b"}', call_id="c2"),
+            ]),
+            SimpleNamespace(output=[SimpleNamespace(type="message")]),
+        ]
+        records = session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers([]))
+
+        self.assertEqual([r["args"] for r in records], [{"x": "a"}, {"x": "b"}])
+        outputs = [item for item in create.call_args_list[1].kwargs["input"]
+                   if isinstance(item, dict) and item.get("type") == "function_call_output"]
+        self.assertEqual([o["call_id"] for o in outputs], ["c1", "c2"])
+        self.assertEqual([json.loads(o["output"]) for o in outputs], [{"seen": "a"}, {"seen": "b"}])
+
+    def test_openai_compatible_answers_parallel_calls_in_order(self):
+        session = self._session(OPENAI_COMPATIBLE)
+        create = session._client.chat.completions.create
+        create.side_effect = [
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content=None,
+                tool_calls=[
+                    SimpleNamespace(id="c1", function=SimpleNamespace(name="echo", arguments='{"x": "a"}')),
+                    SimpleNamespace(id="c2", function=SimpleNamespace(name="echo", arguments='{"x": "b"}')),
+                ],
+            ))]),
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content="done", tool_calls=None))]),
+        ]
+        records = session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers([]))
+
+        self.assertEqual(len(records), 2)
+        history = create.call_args_list[1].kwargs["messages"]
+        self.assertEqual([c["id"] for c in history[2]["tool_calls"]], ["c1", "c2"])
+        self.assertEqual([(m["role"], m["tool_call_id"]) for m in history[3:]],
+                         [("tool", "c1"), ("tool", "c2")])
+        self.assertEqual(json.loads(history[4]["content"]), {"seen": "b"})
+
+    def test_gemini_answers_parallel_calls_with_their_ids(self):
+        session = self._session(GEMINI)
+        generate = session._client.models.generate_content
+        generate.side_effect = [
+            SimpleNamespace(
+                function_calls=[SimpleNamespace(name="echo", args={"x": "a"}, id="f1"),
+                                SimpleNamespace(name="echo", args={"x": "b"}, id="f2")],
+                candidates=[SimpleNamespace(content="MODEL_TURN")],
+            ),
+            SimpleNamespace(function_calls=None, text="done"),
+        ]
+        records = session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers([]))
+
+        self.assertEqual(len(records), 2)
+        parts = generate.call_args_list[1].kwargs["contents"][2].parts
+        self.assertEqual([p.function_response.id for p in parts], ["f1", "f2"])
+        self.assertEqual([p.function_response.response for p in parts],
+                         [{"seen": "a"}, {"seen": "b"}])
+
+    def test_anthropic_marks_error_results(self):
+        session = self._session(ANTHROPIC)
+        create = session._client.messages.create
+        create.side_effect = [
+            SimpleNamespace(content=[
+                SimpleNamespace(type="tool_use", id="t1", name="nope", input={}),
+                SimpleNamespace(type="tool_use", id="t2", name="echo", input={"x": "1"}),
+            ]),
+            SimpleNamespace(content=[]),
+        ]
+        session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers([]))
+
+        results = create.call_args_list[1].kwargs["messages"][2]["content"]
+        self.assertTrue(results[0]["is_error"])
+        self.assertNotIn("is_error", results[1])
+
+    def test_anthropic_does_not_run_a_tool_use_cut_off_at_max_tokens(self):
+        session = self._session(ANTHROPIC)
+        create = session._client.messages.create
+        create.return_value = SimpleNamespace(stop_reason="max_tokens", content=[
+            SimpleNamespace(type="tool_use", id="t1", name="echo", input={"x": "1"}),
+        ])
+        seen = []
+        records = session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers(seen))
+
+        self.assertEqual(create.call_count, 1)
+        self.assertEqual((seen, records), ([], []))
+
+    def test_records_stay_bounded_past_the_call_cap(self):
+        session = self._session(ANTHROPIC)
+        create = session._client.messages.create
+        create.side_effect = [
+            SimpleNamespace(content=[
+                SimpleNamespace(type="tool_use", id=f"t{i}", name="echo", input={"x": str(i)})
+                for i in range(50)
+            ]),
+            SimpleNamespace(content=[]),
+        ]
+        seen = []
+        with self.assertLogs("ai_providers", level="INFO") as logs:
+            records = session.run_tools(
+                "sys", "user", _ECHO_TOOLS, _echo_handlers(seen), max_calls=40)
+
+        self.assertEqual(len(seen), 40)
+        self.assertEqual(len(records), 41)
+        self.assertEqual(records[-1]["result"], {"error": "limit reached", "dropped": 10})
+        self.assertEqual(len(logs.output), 41)
+        results = create.call_args_list[1].kwargs["messages"][2]["content"]
+        self.assertEqual(len(results), 50)
+        self.assertEqual(json.loads(results[-1]["content"]), {"error": "limit reached"})
+
+    def test_recorded_args_and_names_are_trimmed_text(self):
+        session = self._session(ANTHROPIC)
+        session._client.messages.create.side_effect = [
+            SimpleNamespace(content=[
+                SimpleNamespace(type="tool_use", id="t1", name="echo", input={
+                    "x": {"deep": ["y" * 500] * 50}, "n": 3, "none": None,
+                    **{f"k{i}": "v" for i in range(20)},
+                }),
+                SimpleNamespace(type="tool_use", id="t2", name="z" * 5000, input={}),
+            ]),
+            SimpleNamespace(content=[]),
+        ]
+        seen = []
+        records = session.run_tools("sys", "user", _ECHO_TOOLS, _echo_handlers(seen))
+
+        args = records[0]["args"]
+        self.assertEqual(seen, [args])
+        self.assertLessEqual(len(args), ai_providers._TOOL_ARG_KEYS)
+        self.assertTrue(all(isinstance(v, str) for v in args.values()))
+        self.assertEqual(len(args["x"]), ai_providers._TOOL_ARG_CHARS)
+        self.assertEqual((args["n"], args["none"]), ("3", ""))
+        self.assertEqual(len(records[1]["tool"]), ai_providers._TOOL_NAME_CHARS)
+        self.assertEqual(records[1]["result"], {"error": "unknown tool"})
 
 
 class ModelFallbackTests(unittest.TestCase):

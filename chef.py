@@ -22,17 +22,16 @@ from recipe_schema import (
     parse_yield_nutrition,
     recipe_dict_from_extraction,
 )
-from chef_tools import CHEF_TOOLS, ToolRun
-from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition
+from chef_tools import CHEF_TOOLS, MAX_CALLS, ToolRun
+from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition, nutrition_from_estimate
 from units import normalize_ingredient_units
 
 logger = setup_logger(__name__)
 
 
-def unmatched_ingredients(recipe: dict) -> list[dict[str, str]]:
-    """Ingredients the nutrition estimate could not weigh or look up."""
+def unmatched_ingredients(recipe: dict, estimate: dict | None) -> list[dict[str, str]]:
+    """Ingredients ``estimate`` (from ``estimate_recipe_nutrition``) could not weigh or look up."""
     items = recipe.get("recipeIngredients") or []
-    estimate = estimate_recipe_nutrition(recipe)
     if estimate is None:
         indexes = [i for i, item in enumerate(items)
                    if isinstance(item, dict) and str(item.get("food") or "").strip()]
@@ -385,7 +384,8 @@ class Chef:
         need_cook_time = not str(recipe.get("cookTime") or "").strip()
         need_total_time = not str(recipe.get("totalTime") or "").strip()
 
-        looked = lookup_recipe_nutrition(recipe)
+        first_estimate = estimate_recipe_nutrition(recipe)
+        looked = nutrition_from_estimate(first_estimate)
         if looked:
             recipe["nutrition"] = looked
             logger.info("[Chef] Nutrition estimated from ingredients: %s", looked)
@@ -403,7 +403,7 @@ class Chef:
                 for step in (recipe.get("recipeInstructions") or [])
             ],
             "nutrition_rule": "Leave nutrition fields empty. Macros come from the ingredient table, not guesses.",
-            "unmatched_ingredients": unmatched_ingredients(recipe),
+            "unmatched_ingredients": unmatched_ingredients(recipe, first_estimate),
         }
 
         run = ToolRun()
@@ -413,6 +413,7 @@ class Chef:
                 json.dumps(payload, ensure_ascii=False),
                 CHEF_TOOLS,
                 run.handlers(),
+                max_calls=MAX_CALLS,
             )
         except Exception as exc:
             logger.warning("[Chef] Grounding tools skipped: %s", type(exc).__name__)

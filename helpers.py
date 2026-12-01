@@ -541,13 +541,15 @@ done, answer with a short note; a later step writes the JSON.
 def get_yield_nutrition_prompt(*, with_tools: bool = False) -> str:
     target_lang = _get_target_lang() or SOURCE_LANGUAGE
     addendum = YIELD_TOOLS_ADDENDUM if with_tools else ""
+    shape_intro = ("A later step returns a JSON object shaped like this:" if with_tools
+                   else "Return a single valid JSON object with:")
     return f"""You are a culinary timing assistant.
 Given a recipe's ingredients and instructions, estimate:
 - servings (number of portions; if unclear, infer a reasonable integer based on ingredient amounts)
 - prepTime, cookTime, totalTime as ISO-8601 durations
 Leave every nutrition field as "". Do not guess macros; another step looks those up from ingredients.
 Assumptions must be realistic; if an item is truly unclear, leave it out.
-Return a single valid JSON object with:
+{shape_intro}
 {{
   "servings": <int>,
   "recipeYield": "<string in {target_lang}, e.g., '4 מנות' for Hebrew or '4 servings' for English>",

@@ -13,20 +13,15 @@ from typing import Any, Callable
 
 import nutrition
 from helpers import setup_logger
-from nutrition import NUTRIENT_KEYS, _FOODS, _fold_food, match_food
+from nutrition import NUTRIENT_KEYS, _FOODS, _fold_food, match_food, override_key
 from units import quantity_to_grams, unit_family
 
 logger = setup_logger(__name__)
 
-MAX_TEXT = 120
 MAX_LOOKUPS = 6
 MAX_CALLS = 40
 
 _METHODS = {"mass": "mass", "volume": "volume", "count": "piece", "pinch": "pinch"}
-
-
-def _text(value: Any) -> str:
-    return " ".join(str(value if value is not None else "").split())[:MAX_TEXT]
 
 
 def convert_to_grams(quantity: str, unit: str, ingredient: str) -> dict:
@@ -91,7 +86,9 @@ def _lookup(food: str) -> tuple[dict, dict | None]:
     return {"found": False, "source": "none", "reason": reason, "per_100g": {}}, None
 
 
-def lookup_food_nutrition(food: str, ingredient: str) -> dict:
+def lookup_food_nutrition(
+    food: str, ingredient: str, overrides: dict[str, dict[str, Any]] | None = None,
+) -> dict:
     """Look up per-100 g nutrition for a generic food name.
 
     ``food`` is a plain generic name for the ingredient (for example
@@ -101,8 +98,15 @@ def lookup_food_nutrition(food: str, ingredient: str) -> dict:
     request budget or no match comes back as ``{"found": False, ...}``.
     Returns ``{"found", "source", "per_100g"}`` with source ``table``,
     ``open_food_facts`` or ``none``.
+
+    When ``overrides`` is given and the table does not match ``ingredient``,
+    what was found is stored there under ``override_key(ingredient)``.
     """
-    result, _record = _lookup(food)
+    result, record = _lookup(food)
+    if overrides is not None and record is not None and not match_food(ingredient):
+        key = override_key(ingredient)
+        if key:
+            overrides[key] = record
     return result
 
 
@@ -142,19 +146,18 @@ CHEF_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
-TOOL_HANDLERS: dict[str, Callable[..., dict]] = {
-    "convert_to_grams": convert_to_grams,
-    "lookup_food_nutrition": lookup_food_nutrition,
-}
-
 _PARAMS = {tool["name"]: tuple(tool["input_schema"]["required"]) for tool in CHEF_TOOLS}
 
 
 class ToolRun:
     """The tool calls one recipe makes: caps, and nutrition found on the way.
 
-    ``overrides`` maps a folded ingredient name, as the recipe lists it, to a
-    food-table style record, for ingredients the table does not match.
+    ``overrides`` maps ``override_key`` of an ingredient, as the recipe lists
+    it, to a food-table style record, for ingredients the table does not
+    match. They live only here, never in a process-wide cache, so one
+    recipe's lookups cannot change another's figures.
+
+    Arguments arrive already trimmed by ``AiSession.run_tools``.
     """
 
     def __init__(self) -> None:
@@ -163,10 +166,10 @@ class ToolRun:
         self.lookups = 0
 
     def handlers(self) -> dict[str, Callable[[dict], dict]]:
-        return {name: partial(self.call, name) for name in TOOL_HANDLERS}
+        return {name: partial(self.call, name) for name in _PARAMS}
 
     def call(self, name: str, args: Any) -> dict:
-        if name not in TOOL_HANDLERS:
+        if name not in _PARAMS:
             return {"error": "unknown tool"}
         if self.calls >= MAX_CALLS:
             return {"error": "limit reached"}
@@ -174,26 +177,13 @@ class ToolRun:
             return {"error": "limit reached"}
         self.calls += 1
         raw = args if isinstance(args, dict) else {}
-        clean = {param: _text(raw.get(param)) for param in _PARAMS[name]}
+        params = {param: str(raw.get(param) or "") for param in _PARAMS[name]}
 
         if name == "convert_to_grams":
-            return convert_to_grams(**clean)
+            return convert_to_grams(**params)
 
-        if not clean["food"]:
+        if not params["food"].strip():
             return {"error": "food is required"}
         self.lookups += 1
-        result, record = _lookup(clean["food"])
-        if record is not None:
-            self._record(clean["ingredient"] or clean["food"], record)
-        return result
-
-    def _record(self, ingredient: str, record: dict[str, Any]) -> None:
-        if match_food(ingredient):
-            return
-        key = _fold_food(ingredient)
-        if not key:
-            return
-        self.overrides[key] = record
-        with nutrition._off_cache_lock:
-            if nutrition._off_cache.get(key) is None:
-                nutrition._off_cache[key] = record["n"]
+        return lookup_food_nutrition(
+            params["food"], params["ingredient"] or params["food"], self.overrides)

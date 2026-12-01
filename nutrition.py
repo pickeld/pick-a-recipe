@@ -242,6 +242,18 @@ def _fold_food(name: str) -> str:
     return " ".join((name or "").casefold().split())
 
 
+OVERRIDE_KEY_CHARS = 120
+
+
+def override_key(name: str) -> str:
+    """The key a per-recipe nutrition override is stored and looked up under.
+
+    Capped so a name trimmed to ``OVERRIDE_KEY_CHARS`` on the way in and the
+    full name in the recipe land on the same key.
+    """
+    return _fold_food(_fold_food(name)[:OVERRIDE_KEY_CHARS])
+
+
 def _alias_is_token(text: str, alias: str) -> bool:
     """True when ``alias`` appears in ``text`` with non-letter boundaries."""
     start = 0
@@ -473,7 +485,7 @@ def _nutrients_for(
     canon = match_food(name)
     if canon:
         return canon, _FOODS[canon]
-    override = (overrides or {}).get(_fold_food(name))
+    override = (overrides or {}).get(override_key(name))
     if override:
         return name, override
     remote = _search_open_food_facts(name)
@@ -487,13 +499,13 @@ def ingredient_grams(
 ) -> float | None:
     """Grams for one ingredient row.
 
-    ``overrides`` maps a folded food name to a table-style record and is used
-    only for foods the table does not match.
+    ``overrides`` maps ``override_key`` of a food name to a table-style
+    record and is used only for foods the table does not match.
     """
     food = str(item.get("food") or "")
     meta = _FOODS.get(match_food(food) or "")
     if meta is None and overrides:
-        meta = overrides.get(_fold_food(food))
+        meta = overrides.get(override_key(food))
     density = float((meta or {}).get("density") or 1.0)
     piece_g = (meta or {}).get("piece_g")
     return quantity_to_grams(
@@ -588,7 +600,11 @@ def lookup_recipe_nutrition(
     recipe: dict, overrides: dict[str, dict[str, Any]] | None = None,
 ) -> dict | None:
     """Return Schema.org NutritionInformation per serving, or None if too little matched."""
-    estimate = estimate_recipe_nutrition(recipe, overrides=overrides)
+    return nutrition_from_estimate(estimate_recipe_nutrition(recipe, overrides=overrides))
+
+
+def nutrition_from_estimate(estimate: dict | None) -> dict | None:
+    """``lookup_recipe_nutrition`` for an estimate already computed."""
     if estimate is None:
         return None
     cleaned = schema_nutrition(estimate["_per_serving_exact"])

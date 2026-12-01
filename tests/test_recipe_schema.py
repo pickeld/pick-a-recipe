@@ -553,6 +553,63 @@ class ChefGroundingToolsTests(unittest.TestCase):
         self.assertEqual(self.llm_payloads, [])
         self.assertIn("nutrition", recipe)
 
+    def _anthropic_session(self, *turns):
+        from unittest.mock import Mock
+
+        from ai_providers import ANTHROPIC, AiProvider, AiSession
+
+        session = AiSession(AiProvider(id="c", name="Claude", api_type=ANTHROPIC,
+                                       api_key="k", model="claude-sonnet-4-5"))
+        session._client = Mock()
+        session._client.messages.create.side_effect = list(turns)
+        self.chef.session = session
+        return session
+
+    def test_the_real_tool_loop_gets_the_chef_tools_and_the_tool_prompt(self):
+        from types import SimpleNamespace
+
+        from chef_tools import CHEF_TOOLS
+        from helpers import get_yield_nutrition_prompt
+
+        session = self._anthropic_session(
+            SimpleNamespace(content=[SimpleNamespace(
+                type="tool_use", id="t1", name="lookup_food_nutrition",
+                input={"food": "canola oil", "ingredient": "grapeseed oil"})]),
+            SimpleNamespace(content=[SimpleNamespace(type="text", text="done")]),
+        )
+        recipe = self.chef._enrich_yield_and_nutrition(self._recipe())
+
+        first = session._client.messages.create.call_args_list[0].kwargs
+        self.assertIs(first["tools"], CHEF_TOOLS)
+        self.assertEqual(first["system"], get_yield_nutrition_prompt(with_tools=True))
+        self.assertNotIn("Return a single valid JSON object", first["system"])
+        self.assertEqual(self.llm_payloads[0]["tool_results"][0]["tool"], "lookup_food_nutrition")
+        self.assertGreater(self._kcal(recipe), 120)
+        self.assertFalse([key for key in recipe if key.startswith("_")])
+
+    def test_a_model_that_rejects_tools_mid_loop_leaves_no_trace(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import nutrition
+
+        session = self._anthropic_session(
+            SimpleNamespace(content=[SimpleNamespace(
+                type="tool_use", id="t1", name="lookup_food_nutrition",
+                input={"food": "canola oil", "ingredient": "grapeseed oil"})]),
+            Exception("400 'tools' is not supported with this model"),
+        )
+        with patch.object(session, "_remember_model") as remember:
+            recipe = self.chef._enrich_yield_and_nutrition(self._recipe())
+
+        remember.assert_not_called()
+        self.assertEqual(session.model, "claude-sonnet-4-5")
+        self.assertEqual(session._client.messages.create.call_count, 2)
+        self.assertEqual(len(self.llm_payloads), 1)
+        self.assertEqual(self.llm_payloads[0]["tool_results"], [])
+        self.assertNotIn("grapeseed oil", nutrition._off_cache)
+        self.assertLess(self._kcal(recipe), 70)
+
 
 if __name__ == "__main__":
     unittest.main()
