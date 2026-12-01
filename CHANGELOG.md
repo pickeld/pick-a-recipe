@@ -1,5 +1,7 @@
 # Changelog
 
+Released versions here stop at 1.4.0. Later releases and their notes are on the GitHub Releases page. From v26.12.0 on, versions are calendar based (vYY.M.N).
+
 ## [Unreleased]
 
 ### New Features
