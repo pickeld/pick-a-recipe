@@ -94,6 +94,7 @@ android {
         targetSdk = 36
         versionCode = parsedVersionCode ?: 1
         versionName = versionNameProp ?: "0.0.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -141,6 +142,17 @@ android {
         localeFilters += listOf("en", "iw")
     }
 
+    // URL vectors run on the JVM and on a device, whose regex engine and URI
+    // classes differ from the JVM's.
+    sourceSets {
+        named("test") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+        }
+        named("androidTest") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+        }
+    }
+
     lint {
         abortOnError = true
         warningsAsErrors = true
@@ -172,4 +184,11 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.okhttp)
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }

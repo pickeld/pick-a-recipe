@@ -364,9 +364,11 @@ jobs:
           test -r "$sdk/platforms/android-$api/android.jar"
           test -x "$sdk/build-tools/$tools/aapt2"
 
-      - name: Assemble, test, and lint
+      - name: Assemble, compile device tests, test, and lint
         if: steps.changes.outputs.required == 'true'
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lint
+        # assembleDebugAndroidTest compiles the device tests; running them
+        # needs an emulator, which CI doesn't have yet.
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest lint
 
       - name: Release build refuses missing inputs
         if: steps.changes.outputs.required == 'true'

@@ -360,3 +360,103 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 - **Blocker fixed:** the release guard compared the keystore's path, so a renamed copy of the public debug keystore could sign a release. `verifyReleaseInputs` now opens the release keystore and refuses it when its signer's public key equals the debug key's, or when it can't be opened or the alias is missing. Checked by hand: a renamed copy and a wrong password both fail with the message; a fresh keytool key builds and `apksigner` shows its own signer.
 - **Changed-paths step:** a push now compares the old and new tip trees (two-dot), so a force-push that removed an Android file builds. A pull request and a dispatch compare against an explicit merge base and build when there is none. Simulated: 11 cases (unrelated/Android pushes, force-push removal, all-zero and unknown `before`, PRs with and without a merge base, dispatches on a branch and on main).
 - **Debug label:** the Hebrew launcher reads "Pick-a-Recipe (פיתוח)". `app_name` is no longer `translatable="false"`; the brand stays the same in both languages.
+
+### P1-1b
+
+- **URL parsing.** Host and port are parsed by hand rather than with
+  `java.net.URI`, which silently falls back to a registry authority on a bad
+  port and rejects some characters in userinfo and query that are dropped
+  anyway. Query and fragment are cut first. `URI` only checks the path and
+  percent-encodes non-ASCII characters in it. Ports with leading zeros count by
+  value, so `:0443` is the default port and is dropped. Internationalized host
+  names are refused, as in the Dart version. Dot segments (`.`, `..`, and
+  their `%2e` forms) are refused rather than resolved, so the address checked
+  is the address saved. As a last step the canonical URL must also parse with
+  OkHttp's `toHttpUrlOrNull`, which catches empty labels and bad IPv6 groups
+  the patterns let through. U+0085 counts as whitespace, as in Dart.
+
+## Shared URL vectors
+
+`normaliseServerUrl` input and canonical output (`rejected` = null). Escapes
+such as `\u00a0` are the Kotlin literals in `sharedTest/.../UrlVectors.kt`;
+`ServerUrlTest` (JVM) and `DeviceRuntimeTest` (device) assert every row. iOS: deferred by owner decision 2026-12-02; check these
+when the iOS port resumes.
+
+| Input | Output |
+|---|---|
+| **mobile/test/server_store_test.dart** | |
+| `recipes.example.com` | `https://recipes.example.com` |
+| `http://192.168.1.10:5006` | `http://192.168.1.10:5006` |
+| `  https://recipes.example.com  ` | `https://recipes.example.com` |
+| `https://recipes.example.com/` | `https://recipes.example.com` |
+| `https://example.com/recipes///` | `https://example.com/recipes` |
+| `example.com:8443/recipes` | `https://example.com:8443/recipes` |
+| `https://example.com/app?tab=1#top` | `https://example.com/app` |
+| `http://[::1]:5006` | `http://[::1]:5006` |
+| `https://bob:hunter2@example.com` | `https://example.com` |
+| (empty) | rejected |
+| `   ` | rejected |
+| `ftp://example.com` | rejected |
+| `javascript://example.com` | rejected |
+| `https://` | rejected |
+| `where are my recipes` | rejected |
+| **Case and default ports** | |
+| `HTTPS://Recipes.Example.COM/Path` | `https://recipes.example.com/Path` |
+| `https://example.com:443` | `https://example.com` |
+| `http://example.com:80/` | `http://example.com` |
+| `https://example.com:80` | `https://example.com:80` |
+| `http://example.com:443` | `http://example.com:443` |
+| `example.com:0443` | `https://example.com` |
+| **Port range and shape** | |
+| `example.com:65535` | `https://example.com:65535` |
+| `example.com:65536` | rejected |
+| `example.com:0` | rejected |
+| `example.com:` | rejected |
+| `example.com:/recipes` | rejected |
+| `example.com:99999999999999999999` | rejected |
+| `example.com:-1` | rejected |
+| `example.com:80a` | rejected |
+| **Whitespace: surrounding is trimmed, embedded is refused** | |
+| `\u00a0\u2003recipes.example.com\u3000\n` | `https://recipes.example.com` |
+| `recipes.\u00a0example.com` | rejected |
+| `recipes.example.com\t/x` | rejected |
+| `\uFEFFrecipes.example.com` | `https://recipes.example.com` |
+| `recipes.\uFEFFexample.com` | rejected |
+| `recipes.example.com\u0085` | `https://recipes.example.com` |
+| `recipes.\u0085example.com` | rejected |
+| **IPv6** | |
+| `[::1]:5006` | `https://[::1]:5006` |
+| `http://[FE80::1]` | `http://[fe80::1]` |
+| `http://[::1]:443` | `http://[::1]:443` |
+| `https://[::1]:443/` | `https://[::1]` |
+| `http://[::1` | rejected |
+| `http://::1` | rejected |
+| `http://[[::1]]` | rejected |
+| `http://[127.0.0.1]` | rejected |
+| `http://[fe80::1%25en0]` | rejected |
+| `http://[:::::]` | rejected |
+| `http://[1:2:3:4:5:6:7:8:9]` | rejected |
+| `http://[::1.2]` | rejected |
+| **Paths: escapes kept, raw trailing slashes stripped** | |
+| `https://example.com/a%2Fb/` | `https://example.com/a%2Fb` |
+| `https://example.com/a%2F` | `https://example.com/a%2F` |
+| `https://example.com/caf%C3%A9` | `https://example.com/caf%C3%A9` |
+| `https://example.com/café` | `https://example.com/caf%C3%A9` |
+| `https://example.com/%zz` | rejected |
+| `https://user@example.com:8443/r/?x=1` | `https://example.com:8443/r` |
+| `https://example.com#frag` | `https://example.com` |
+| **Dot segments: refused, not resolved** | |
+| `https://example.com/recipes/..` | rejected |
+| `https://example.com/./recipes` | rejected |
+| `https://example.com/%2e%2e/x` | rejected |
+| `https://example.com/r/%2E` | rejected |
+| `https://example.com/r.d/..x` | `https://example.com/r.d/..x` |
+| **Hosts** | |
+| `https://exa_mple.com` | rejected |
+| `https://-example.com` | rejected |
+| `https://rëcipes.com` | rejected |
+| `https://:443` | rejected |
+| `https://a..b` | rejected |
+
+### Found on a real emulator (2026-12-02)
+- The app crashed on launch with `PatternSyntaxException`: Android's ICU regex rejects the `(?U)` flag that desktop Java (and so the JVM unit tests) accepts. `ServerUrl.kt` now tests characters with `Char.isWhitespace()` plus U+FEFF, matching Dart's `\s` and `trim()`. New vectors: U+FEFF leading (trimmed) and embedded (refused). Lesson: avoid regex flags in code that only JVM tests cover; P1-3 should add an instrumented smoke test.
