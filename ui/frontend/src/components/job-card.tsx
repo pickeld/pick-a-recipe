@@ -1,4 +1,3 @@
-import { Link } from 'react-router'
 import {
   InfoIcon,
   DownloadIcon,
@@ -11,6 +10,7 @@ import {
   AlertCircleIcon,
   RotateCcwIcon,
 } from 'lucide-react'
+import { AppLink } from '@/components/app-link'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardAction } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -151,9 +151,9 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
         <div className="flex min-w-0 flex-col gap-0.5">
           <CardTitle className="truncate">
             {href ? (
-              <Link to={href} className="hover:underline">
+              <AppLink to={href} className="hover:underline">
                 {title}
-              </Link>
+              </AppLink>
             ) : (
               title
             )}

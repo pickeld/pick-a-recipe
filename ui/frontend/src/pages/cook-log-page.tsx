@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, History, Trash2 } from 'lucide-react'
 
 import { kitchen } from '@/lib/kitchen'
 import { parseISODate } from '@/lib/kitchen-format'
+import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState, PageHeader } from '@/components/kitchen/bits'
@@ -83,7 +83,7 @@ export function CookLogPage() {
                     {s.top.map((r, i) => (
                       <li key={r.recipe_id} className="flex items-center gap-2">
                         <span className="w-5 text-muted-foreground tabular-nums">{i + 1}.</span>
-                        <Link to={`/library/${r.recipe_id}`} className="flex-1 truncate hover:underline" dir="auto">{r.name}</Link>
+                        <AppLink to={`/library/${r.recipe_id}`} className="flex-1 truncate hover:underline" dir="auto">{r.name}</AppLink>
                         <span className="tabular-nums text-muted-foreground">×{r.times}</span>
                       </li>
                     ))}
@@ -104,7 +104,7 @@ export function CookLogPage() {
             {log.data.entries.map((e) => (
               <li key={e.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                 <span className="w-36 shrink-0 text-muted-foreground">{dateFmt.format(parseISODate(e.cooked_on))}</span>
-                <Link to={`/library/${e.recipe_id}`} className="flex-1 truncate font-medium hover:underline" dir="auto">{e.name}</Link>
+                <AppLink to={`/library/${e.recipe_id}`} className="flex-1 truncate font-medium hover:underline" dir="auto">{e.name}</AppLink>
                 {e.servings && <span className="text-muted-foreground">{t('recipe.servingsLabel', { count: e.servings })}</span>}
                 {e.note && <span className="hidden max-w-48 truncate text-muted-foreground sm:inline" dir="auto">{e.note}</span>}
                 <Button size="icon-xs" variant="ghost" onClick={() => remove.mutate(e.id)} aria-label={t('common.delete')}><Trash2 /></Button>

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
 import { Camera, FileUp, Link2, Loader2, Pencil, Server, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
 import { isUnavailable, kitchen, type OnDuplicate, type SchemaRecipe, type StagedImport } from '@/lib/kitchen'
+import { appNavigate } from '@/lib/native/navigation'
+import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -37,7 +38,6 @@ function DuplicateSelect({ value, onChange }: { value: OnDuplicate; onChange: (v
 
 function ReviewPanel({ staged, onDone }: { staged: StagedImport; onDone: () => void }) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const qc = useQueryClient()
   const [selected, setSelected] = useState<Set<number>>(() => new Set(staged.recipes.filter((r) => !r.duplicate_of).map((r) => r.index)))
   const [onDuplicate, setOnDuplicate] = useState<OnDuplicate>('skip')
@@ -59,7 +59,7 @@ function ReviewPanel({ staged, onDone }: { staged: StagedImport; onDone: () => v
       if (r.failed.length) toast.warning(t('import.someFailed', { count: r.failed.length }), { description: r.failed.map((f) => `${f.name}: ${f.error}`).join('\n') })
       toast.success(t('import.imported', { count: r.imported }), { description: r.skipped ? t('import.skipped', { count: r.skipped }) : undefined })
       onDone()
-      if (r.ids.length === 1) navigate(`/library/${r.ids[0]}`)
+      if (r.ids.length === 1) appNavigate(`/library/${r.ids[0]}`)
     },
     onError: (e) => toast.error(errorText(e)),
   })
@@ -98,7 +98,7 @@ function ReviewPanel({ staged, onDone }: { staged: StagedImport; onDone: () => v
                 <p className="text-xs text-muted-foreground">{t('import.counts', { ingredients: r.ingredients, steps: r.steps })}</p>
               </div>
               {r.duplicate_of && (
-                <Badge variant="outline" asChild><Link to={`/library/${r.duplicate_of}`}>{t('import.duplicate')}</Link></Badge>
+                <Badge variant="outline" asChild><AppLink to={`/library/${r.duplicate_of}`}>{t('import.duplicate')}</AppLink></Badge>
               )}
               {staged.draft && r.index === 0 && (
                 <Button size="xs" variant="outline" onClick={() => setEditing(true)}><Pencil className="size-3.5" />{t('common.edit')}</Button>
@@ -234,7 +234,6 @@ function RemoteImport({ kind }: { kind: 'mealie' | 'tandoor' }) {
 
 export function ImportPage() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const [staged, setStaged] = useState<StagedImport | null>(null)
   const [url, setUrl] = useState('')
   const [json, setJson] = useState('')
@@ -244,10 +243,12 @@ export function ImportPage() {
     mutationFn: async (fn: () => Promise<StagedImport | { pipeline: true; duplicate_of: string | null }>) => fn(),
     onSuccess: async (r) => {
       if ('pipeline' in r) {
-        if (r.duplicate_of) toast.info(t('import.alreadyHave'), { action: { label: t('common.open'), onClick: () => navigate(`/library/${r.duplicate_of}`) } })
+        if (r.duplicate_of) toast.info(t('import.alreadyHave'), { action: { label: t('common.open'), onClick: () => appNavigate(`/library/${r.duplicate_of}`) } })
         const job = await api.createJob(url.trim())
         toast.success(t('import.sentToPipeline'))
-        navigate(`/jobs/${job.job_id}`)
+        // In app mode this screen stays mounted under the job; a second tap must not resubmit the link.
+        setUrl('')
+        appNavigate(`/jobs/${job.job_id}`)
         return
       }
       if (!r.count) toast.error(t('import.nothingFound'))

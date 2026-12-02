@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
 import { ChefHat, Heart, Lightbulb, RotateCcw, Send, SlidersHorizontal, Sparkles, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Candidate, type ChatTurn, type SchemaRecipe, type SuggestResult } from '@/lib/kitchen'
+import { appNavigate } from '@/lib/native/navigation'
 import { cn } from '@/lib/utils'
+import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -22,15 +23,16 @@ type Turn =
 
 const TIME_OPTIONS = ['any', '15', '30', '45', '60', '90']
 
-function PickCard({ candidate, why, substitutions }: {
+function PickCard({ candidate, why, substitutions, onVisitProposed }: {
   candidate: Candidate
   why?: string
   substitutions?: { missing: string; use: string }[]
+  onVisitProposed?: () => void
 }) {
   const { t } = useTranslation()
   return (
     <Card className="gap-0 overflow-hidden py-0">
-      <Link to={`/library/${candidate.id}`} className="flex gap-3 p-3 hover:bg-muted/50">
+      <AppLink to={`/library/${candidate.id}`} onVisitProposed={onVisitProposed} className="flex gap-3 p-3 hover:bg-muted/50">
         <RecipeImage src={candidate.image_url} alt={candidate.name} className="size-16 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
@@ -45,7 +47,7 @@ function PickCard({ candidate, why, substitutions }: {
           </div>
           {why && <p className="mt-1.5 text-sm" dir="auto">{why}</p>}
         </div>
-      </Link>
+      </AppLink>
       {(candidate.have.length > 0 || candidate.missing.length > 0) && (
         <div className="flex flex-wrap gap-1 border-t px-3 py-2 text-xs">
           {candidate.have.map((h) => <Badge key={`h-${h}`} variant="secondary" className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">{h}</Badge>)}
@@ -63,7 +65,7 @@ function PickCard({ candidate, why, substitutions }: {
   )
 }
 
-function AssistantTurn({ result }: { result: SuggestResult }) {
+function AssistantTurn({ result, onVisitProposed }: { result: SuggestResult; onVisitProposed?: () => void }) {
   const { t } = useTranslation()
   const picked = new Set(result.picks.map((p) => p.recipe.id))
   // Without anything to match on, the rest of the pool is just the library in some order.
@@ -81,7 +83,7 @@ function AssistantTurn({ result }: { result: SuggestResult }) {
       {result.error && <p className="text-xs text-muted-foreground">{t('souschef.aiFallback')}</p>}
       {result.picks.length > 0 && (
         <div className="grid gap-2">
-          {result.picks.map((p) => <PickCard key={p.recipe.id} candidate={p.recipe} why={p.why} substitutions={p.substitutions} />)}
+          {result.picks.map((p) => <PickCard key={p.recipe.id} candidate={p.recipe} why={p.why} substitutions={p.substitutions} onVisitProposed={onVisitProposed} />)}
         </div>
       )}
       {!result.picks.length && !result.candidates.length && (
@@ -91,7 +93,7 @@ function AssistantTurn({ result }: { result: SuggestResult }) {
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground">{t('souschef.moreMatches', { count: others.length })}</summary>
           <div className="mt-2 grid gap-2">
-            {others.map((c) => <PickCard key={c.id} candidate={c} />)}
+            {others.map((c) => <PickCard key={c.id} candidate={c} onVisitProposed={onVisitProposed} />)}
           </div>
         </details>
       )}
@@ -99,9 +101,8 @@ function AssistantTurn({ result }: { result: SuggestResult }) {
   )
 }
 
-export function SousChefChat({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SousChefChat({ open, onClose, onVisitProposed }: { open: boolean; onClose: () => void; onVisitProposed?: () => void }) {
   const { t, i18n } = useTranslation()
-  const navigate = useNavigate()
   const qc = useQueryClient()
   const [ingredients, setIngredients] = useState<string[]>([])
   const [diets, setDiets] = useState<string[]>([])
@@ -268,7 +269,7 @@ export function SousChefChat({ open, onClose }: { open: boolean; onClose: () => 
             <p className="max-w-[85%] rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground" dir="auto">{tu.text}</p>
           </div>
         ) : (
-          <AssistantTurn key={i} result={tu.result} />
+          <AssistantTurn key={i} result={tu.result} onVisitProposed={onVisitProposed} />
         )))}
         {busy && <p className="animate-pulse text-sm text-muted-foreground">{t('souschef.thinking')}</p>}
         <div ref={endRef} />
@@ -308,7 +309,7 @@ export function SousChefChat({ open, onClose }: { open: boolean; onClose: () => 
           setDraft(null)
           void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
           toast.success(t('souschef.draftSaved'))
-          navigate(`/library/${id}`)
+          appNavigate(`/library/${id}`, { onVisitProposed })
         }}
       />
     </>

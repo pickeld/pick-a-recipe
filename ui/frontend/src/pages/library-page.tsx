@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { BookOpen, Download, Flame, FolderHeart, Heart, History, Import, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { kitchen, type ListParams, type RecipeSummary } from '@/lib/kitchen'
+import { appNavigate } from '@/lib/native/navigation'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -114,7 +115,6 @@ function CollectionsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 
 export function LibraryPage() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState(params.get('q') ?? '')
   const q = useDebounced(query)
@@ -178,10 +178,10 @@ export function LibraryPage() {
         description={data ? t('library.count', { count: data.total }) : undefined}
         actions={
           <>
-            <Button variant="outline" size="sm" asChild><Link to="/cook-log"><History className="size-4" />{t('nav.cookLog')}</Link></Button>
+            <Button variant="outline" size="sm" asChild><AppLink to="/cook-log"><History className="size-4" />{t('nav.cookLog')}</AppLink></Button>
             <Button variant="outline" size="sm" onClick={() => setCollectionsOpen(true)}><FolderHeart className="size-4" />{t('collections.title')}</Button>
             <Button variant="outline" size="sm" asChild><a href={kitchen.libraryExportUrl()}><Download className="size-4" />{t('library.export')}</a></Button>
-            <Button variant="outline" size="sm" asChild><Link to="/import"><Import className="size-4" />{t('nav.import')}</Link></Button>
+            <Button variant="outline" size="sm" asChild><AppLink to="/import"><Import className="size-4" />{t('nav.import')}</AppLink></Button>
             <Button size="sm" onClick={() => setEditorOpen(true)}><Plus className="size-4" />{t('library.new')}</Button>
           </>
         }
@@ -288,7 +288,7 @@ export function LibraryPage() {
         onSubmit={async (v) => {
           const recipe = await kitchen.createRecipe({ ...valuesToPatch(v), name: v.name, ingredients: valuesToPatch(v).ingredients ?? [], steps: valuesToPatch(v).steps ?? [] })
           toast.success(t('library.created'))
-          navigate(`/library/${recipe.id}`)
+          appNavigate(`/library/${recipe.id}`)
         }}
       />
       <CollectionsDialog open={collectionsOpen} onOpenChange={setCollectionsOpen} />
