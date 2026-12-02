@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pick-a-recipe.local/spike/metrics.schema.json",
+  "title": "P1-0 spike artifacts",
+  "description": "One sample per line in samples.jsonl (and one row per sample in samples.csv, columns in sample_columns order), plus one manifest.json per CI job. Absent or unmeasured evidence is a row with value null and its outcome, never a pass.",
+  "sample_columns": [
+    "schema", "run_id", "source_sha", "platform", "api_level", "device", "webview_version", "variant",
+    "scenario", "case", "metric", "value", "unit", "pool", "locale", "cache", "block", "attempt",
+    "sample_index", "outcome", "reason", "evidence", "recorded_at"
+  ],
+  "oneOf": [{ "$ref": "#/$defs/sample" }, { "$ref": "#/$defs/manifest" }],
+  "$defs": {
+    "variant": { "enum": ["android-hotwire", "android-navigator"] },
+    "sample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema", "run_id", "source_sha", "platform", "api_level", "device", "webview_version", "variant",
+        "scenario", "case", "metric", "value", "unit", "pool", "locale", "cache", "block", "attempt",
+        "sample_index", "outcome", "reason", "evidence", "recorded_at"
+      ],
+      "properties": {
+        "schema": { "const": "par-spike-sample/1" },
+        "run_id": { "type": "string", "minLength": 1 },
+        "source_sha": { "type": "string", "pattern": "^([0-9a-f]{7,40}|local)$" },
+        "platform": { "const": "android" },
+        "api_level": { "type": "integer", "minimum": 29 },
+        "device": { "type": "string" },
+        "webview_version": { "type": ["string", "null"] },
+        "variant": { "$ref": "#/$defs/variant" },
+        "scenario": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+        "case": { "type": ["string", "null"] },
+        "metric": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+        "value": { "type": ["number", "boolean", "null"] },
+        "unit": { "enum": ["ms", "MiB", "px", "bool", "count"] },
+        "pool": { "enum": ["off", "standby", "n/a"] },
+        "locale": { "enum": ["en", "he"] },
+        "cache": { "enum": ["first", "repeat", "n/a"] },
+        "block": { "type": ["integer", "null"], "minimum": 1 },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "sample_index": { "type": "integer", "minimum": 0 },
+        "outcome": { "enum": ["pass", "fail", "error", "unmeasured", "deferred-ios"] },
+        "reason": { "type": "string" },
+        "evidence": { "type": "array", "items": { "type": "string" } },
+        "recorded_at": { "type": "string", "format": "date-time" }
+      },
+      "allOf": [
+        { "if": { "properties": { "outcome": { "enum": ["unmeasured", "error", "deferred-ios"] } } }, "then": { "properties": { "value": { "const": null } } } },
+        { "if": { "properties": { "outcome": { "const": "pass" } } }, "then": { "properties": { "value": { "not": { "const": null } } } } }
+      ]
+    },
+    "variantStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variant", "status", "reason"],
+      "properties": {
+        "variant": { "$ref": "#/$defs/variant" },
+        "status": { "enum": ["pending", "absent", "build_failed", "install_failed", "test_failed", "tested"] },
+        "reason": { "type": "string" },
+        "samples": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "run_id", "source_sha", "job", "platform", "profile", "started_at", "finished_at", "runner", "toolchain", "device", "frontend_dist_sha256", "variants", "notes"],
+      "properties": {
+        "schema": { "const": "par-spike-manifest/1" },
+        "run_id": { "type": "string" },
+        "source_sha": { "type": "string" },
+        "job": { "type": "string" },
+        "platform": { "enum": ["web", "android"] },
+        "profile": { "enum": ["smoke", "full"] },
+        "started_at": { "type": "string" },
+        "finished_at": { "type": ["string", "null"] },
+        "runner": { "type": "object" },
+        "toolchain": { "type": "object" },
+        "device": { "type": "object" },
+        "frontend_dist_sha256": { "type": ["string", "null"] },
+        "variants": { "type": "array", "items": { "$ref": "#/$defs/variantStatus" } },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

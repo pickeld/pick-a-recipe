@@ -504,8 +504,9 @@ type AnchorLike = {
   closest(selector: string): unknown
 }
 
-// Flask serves these itself (the service worker's navigateFallbackDenylist), so they stay real navigations.
-const SERVER_PATH = /^\/(api|socket\.io|auth|ics)(\/|$)|^\/(logout|share|healthz)$/
+// Flask serves these itself (the service worker's navigateFallbackDenylist), and
+// mobile/spike/harness/serve.py serves /__spike, so they stay real navigations.
+const SERVER_PATH = /^\/(api|socket\.io|auth|ics|__spike)(\/|$)|^\/(logout|share|healthz)$/
 
 /** P0-11a's `localPath`: a same-origin SPA path with query and hash, or null. */
 export function localPath(raw: unknown, origin: string): string | null {
@@ -525,13 +526,16 @@ export function localPath(raw: unknown, origin: string): string | null {
 }
 
 /**
- * The P0-11a wire message for a lifecycle event, or null when P0-11a sends
- * none: a failed or cancelled visit, and a back with no overlay open.
+ * The P0-11a wire message for a lifecycle event, or null when none is sent: a
+ * failed or cancelled visit, a back with no overlay open, and a proposal Turbo
+ * already carries.
  */
 export function wireMessage(event: LifecycleEvent, data: Record<string, unknown>): WireMessage | null {
   const path = String(data.path)
   switch (event) {
     case 'visitProposed':
+      // Variant A gets the tap through Turbo; one proposal per tap.
+      if (data.navigator === 'turbo') return null
       return { event, data: { path, action: data.action === 'replace' ? 'replace' : 'advance' } }
     case 'visitStarted':
     case 'visitRendered':
@@ -587,7 +591,14 @@ export function eligibleLink(event: ClickLike, origin: string): URL | null {
 
 // Browser install
 
-type SpikeDebug = { lifecycle: SpikeLifecycle; events: Array<{ event: LifecycleEvent; data: Record<string, unknown> }> }
+/** window.__parSpike: what the native lanes read with evaluateJavascript. */
+type SpikeDebug = {
+  lifecycle: SpikeLifecycle
+  /** Every lifecycle event with its full diagnostic payload, newest last. */
+  events: Array<{ event: LifecycleEvent; data: Record<string, unknown> }>
+  /** The scroll position of the container the lifecycle saves and restores. */
+  scroll: () => ScrollPosition
+}
 
 declare global {
   interface Window {
@@ -664,12 +675,13 @@ export function installSpikeLifecycle(win: Window = window): SpikeLifecycle {
     if (message) postWire(message)
   }
   const { pathname, search, hash } = win.location
-  const lifecycle = new SpikeLifecycle(browserView(win), emit, {
+  const view = browserView(win)
+  const lifecycle = new SpikeLifecycle(view, emit, {
     initialPath: pathname + search + hash,
     nativeAvailable: () => isNativeApp() && hasNativeTransport(),
   })
   active = lifecycle
-  win.__parSpike = { lifecycle, events }
+  win.__parSpike = { lifecycle, events, scroll: () => view.readScroll() }
   // The lifecycle restores scroll itself, after the restored content is ready.
   win.history.scrollRestoration = 'manual'
 

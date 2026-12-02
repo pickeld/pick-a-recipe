@@ -1,0 +1,33 @@
+{
+  "schema": "par-spike-path-config/1",
+  "description": "P1-0 spike fixture in Pick-a-Recipe terms, taken from contracts/parity.yaml: the four web tab roots, the recipe push and the cook-mode presentation. Match the path without its query string against `regex`; rules are disjoint. Variant A translates these to Hotwire path-configuration properties in its own lane.",
+  "origin": { "android": "http://10.0.2.2:5006" },
+  "tabs": [
+    { "id": "extract", "root": "/", "title_key": "nav.extract" },
+    { "id": "library", "root": "/library", "title_key": "nav.library" },
+    { "id": "planner", "root": "/planner", "title_key": "nav.planner" },
+    { "id": "shopping", "root": "/shopping", "title_key": "nav.shopping" }
+  ],
+  "initial_tab": "extract",
+  "rules": [
+    { "pattern": "/", "regex": "^/$", "presentation": "replace_root", "tab": "extract", "title_key": "nav.extract" },
+    { "pattern": "/library", "regex": "^/library$", "presentation": "replace_root", "tab": "library", "title_key": "nav.library" },
+    { "pattern": "/planner", "regex": "^/planner$", "presentation": "replace_root", "tab": "planner", "title_key": "nav.planner" },
+    { "pattern": "/shopping", "regex": "^/shopping$", "presentation": "replace_root", "tab": "shopping", "title_key": "nav.shopping" },
+    { "pattern": "/library/:recipeId", "regex": "^/library/[^/]+$", "presentation": "push", "tab": "library", "title_key": "nav.library" },
+    { "pattern": "/library/:recipeId/cook", "regex": "^/library/[^/]+/cook$", "presentation": "fullscreen", "tab": "library", "title_key": "cook.title" },
+    { "pattern": "/login", "regex": "^/login$", "presentation": "auth_fallback", "tab": null, "title_key": null }
+  ],
+  "default": { "presentation": "push", "tab": null, "title_key": "nav.app" },
+  "presentations": {
+    "replace_root": "Select `tab` and show its root screen; never push.",
+    "push": "Push on the current tab's stack. A push from another tab stays on the current tab.",
+    "fullscreen": "Present over the tab bar (hidden while shown); back or the page's close link dismisses it.",
+    "auth_fallback": "The spike's stand-in for native_auth: show the web /login in place, in the screen that was redirected there; never push it. Sign-in ends with a full document load of /, after which that screen carries on normally.",
+    "external": "Any other origin opens in the system browser."
+  },
+  "never_in_webview": {
+    "prefixes": ["/api", "/auth", "/logout", "/socket.io"],
+    "note": "P0-11a's server prefixes. /auth/* app links are never routed into a WebView (P0-9). /__spike/* are harness pages, loaded only through the `par.start_path` launch extra."
+  }
+}

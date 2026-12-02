@@ -1,0 +1,283 @@
+# P1-0 navigator spike, Android only. This file exists only on
+# spike/p1-0-navigator, which never merges: a push to that branch runs it from
+# the branch itself (workflow_dispatch would need it on main). No other
+# workflow triggers on that push; docs/plans/p1-0-navigator-spike.md has the
+# audit. Read-only, no secrets, nothing published.
+#
+# The profile is mobile/spike/shared/profile (smoke or full): commit a change
+# to it to switch. Contract and artifact formats: mobile/spike/README.md.
+name: Spike mobile (P1-0)
+
+on:
+  push:
+    branches: [spike/p1-0-navigator]
+  workflow_dispatch:
+
+concurrency:
+  group: spike-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+  SOURCE_SHA: ${{ github.sha }}
+
+jobs:
+  web:
+    name: Spike web build
+    if: github.ref == 'refs/heads/spike/p1-0-navigator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      profile: ${{ steps.profile.outputs.profile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read the profile
+        id: profile
+        run: |
+          profile=$(tr -d '[:space:]' < mobile/spike/shared/profile)
+          case "$profile" in
+            smoke|full) ;;
+            *) echo "::error::mobile/spike/shared/profile must be smoke or full, not '$profile'"; exit 1 ;;
+          esac
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+
+      - name: Start the manifest
+        run: |
+          python3 mobile/spike/harness/summarize.py init --out artifacts/web --job web --platform web \
+            --profile "${{ steps.profile.outputs.profile }}" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/frontend/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check the shared contract
+        run: |
+          pip install jsonschema
+          python3 mobile/spike/harness/summarize.py check-contract 2>&1 | tee artifacts/web/contract.txt
+
+      - name: Install
+        working-directory: ui/frontend
+        run: npm ci
+
+      - name: Lint, test and type-check the tests
+        working-directory: ui/frontend
+        run: |
+          set -o pipefail
+          { npm run lint && npm test && npx tsc -p tsconfig.test.json --noEmit; } 2>&1 | tee ../../artifacts/web/test.txt
+
+      - name: Spike build
+        working-directory: ui/frontend
+        run: |
+          set -o pipefail
+          { npx tsc -b && VITE_PAR_SPIKE=1 npx vite build; } 2>&1 | tee ../../artifacts/web/build.txt
+          grep -rlq 'par.ready' dist/assets || { echo "::error::the spike build has no spike fixture"; exit 1; }
+
+      - name: Checksum the dist
+        run: |
+          digest=$(python3 -c "import sys; sys.path.insert(0, 'mobile/spike/harness'); from serve import dist_digest; from pathlib import Path; print(dist_digest(Path('ui/frontend/dist')))")
+          mkdir -p frontend-dist
+          cp -R ui/frontend/dist frontend-dist/dist
+          echo "$SOURCE_SHA" > frontend-dist/SOURCE_SHA
+          echo "$digest" > frontend-dist/DIST_SHA256
+          python3 mobile/spike/harness/summarize.py set --manifest artifacts/web/manifest.json "frontend_dist_sha256=\"$digest\""
+
+      - name: Finish the manifest
+        if: always()
+        run: python3 mobile/spike/harness/summarize.py finish --manifest artifacts/web/manifest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend-dist
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-web
+          path: artifacts/web
+          retention-days: 14
+
+  android:
+    name: Android API ${{ matrix.api-level }}
+    needs: web
+    if: github.ref == 'refs/heads/spike/p1-0-navigator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [35, 36]
+    env:
+      PROFILE: ${{ needs.web.outputs.profile }}
+      API_LEVEL: ${{ matrix.api-level }}
+      OUT: ${{ github.workspace }}/artifacts/android-api${{ matrix.api-level }}
+      SERVER_OUT: ${{ github.workspace }}/artifacts/android-api${{ matrix.api-level }}/server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Start the manifest
+        run: |
+          python3 mobile/spike/harness/summarize.py init --out "$OUT" --job "android-api$API_LEVEL" --platform android \
+            --profile "$PROFILE" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA"
+          python3 mobile/spike/harness/summarize.py set --manifest "$OUT/manifest.json" \
+            "runner.os=\"$ImageOS\"" "runner.image_version=\"$ImageVersion\"" "device.api_level=$API_LEVEL" \
+            'device.target="google_apis"' 'device.arch="x86_64"'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend-dist
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install the server
+        run: pip install -r requirements.txt jsonschema
+
+      - name: Build the variants
+        id: build
+        run: |
+          any=false
+          for variant in android-hotwire android-navigator; do
+            dir="mobile/spike/$variant"
+            if [[ ! -f $dir/settings.gradle.kts && ! -f $dir/build.gradle.kts ]]; then
+              python3 mobile/spike/harness/summarize.py variant --manifest "$OUT/manifest.json" --variant "$variant" \
+                --status absent --reason "no Gradle project in $dir"
+              continue
+            fi
+            mkdir -p "$OUT/$variant"
+            if (cd "$dir" && ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest) > "$OUT/$variant/gradle.txt" 2>&1; then
+              any=true
+              python3 mobile/spike/harness/summarize.py variant --manifest "$OUT/manifest.json" --variant "$variant" \
+                --status pending --reason "built"
+            else
+              python3 mobile/spike/harness/summarize.py variant --manifest "$OUT/manifest.json" --variant "$variant" \
+                --status build_failed --reason "gradle failed; see $variant/gradle.txt"
+            fi
+          done
+          python3 mobile/spike/harness/summarize.py set --manifest "$OUT/manifest.json" \
+            "toolchain.java=\"$(java -version 2>&1 | head -1)\"" 'toolchain.agp="8.13.2"' 'toolchain.kotlin="2.3.0"' \
+            'toolchain.gradle="9.2.0"' 'toolchain.hotwire_android="1.4.1"' 'toolchain.min_sdk=29'
+          echo "any=$any" >> "$GITHUB_OUTPUT"
+
+      - name: Start serve.py
+        if: steps.build.outputs.any == 'true'
+        run: |
+          mkdir -p "$SERVER_OUT"
+          expected=$(cat frontend-dist/DIST_SHA256)
+          actual=$(python3 -c "import sys; sys.path.insert(0, 'mobile/spike/harness'); from serve import dist_digest; from pathlib import Path; print(dist_digest(Path('frontend-dist/dist')))")
+          if [[ $expected != "$actual" ]]; then echo "::error::frontend-dist checksum mismatch"; exit 1; fi
+          python3 mobile/spike/harness/summarize.py set --manifest "$OUT/manifest.json" "frontend_dist_sha256=\"$actual\""
+          nohup python3 mobile/spike/harness/serve.py --dist frontend-dist/dist --out "$SERVER_OUT" > "$SERVER_OUT/serve.log" 2>&1 &
+          for _ in $(seq 120); do
+            [[ -f $SERVER_OUT/fixture.json ]] && exit 0
+            sleep 1
+          done
+          echo "::error::serve.py did not start"
+          exit 1
+
+      - name: Enable KVM
+        if: steps.build.outputs.any == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the harness on the emulator
+        if: steps.build.outputs.any == 'true'
+        # Third-party action, pinned to a commit rather than a movable tag.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          # Transitions are what is being measured.
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash mobile/spike/harness/run-android.sh
+
+      - name: Collect samples
+        if: always()
+        run: |
+          if [[ -f $SERVER_OUT/samples.jsonl ]]; then
+            python3 mobile/spike/harness/summarize.py collect --samples "$SERVER_OUT/samples.jsonl" --out "$OUT"
+          else
+            python3 mobile/spike/harness/summarize.py set --manifest "$OUT/manifest.json" --note "no samples reached serve.py"
+          fi
+          pkill -f mobile/spike/harness/serve.py || true
+
+      - name: Finish the manifest
+        if: always()
+        run: python3 mobile/spike/harness/summarize.py finish --manifest "$OUT/manifest.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-android-api${{ matrix.api-level }}
+          path: artifacts/android-api${{ matrix.api-level }}
+          retention-days: 14
+
+  summarize:
+    name: Summarize
+    needs: [web, android]
+    if: always() && github.ref == 'refs/heads/spike/p1-0-navigator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: spike-*
+          path: artifacts
+
+      - name: Aggregate
+        run: |
+          pip install jsonschema
+          mkdir -p artifacts
+          status=0
+          python3 mobile/spike/harness/summarize.py aggregate --in artifacts --out summary || status=$?
+          {
+            cat summary/summary.md
+            echo
+            echo "Evidence: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} (artifacts spike-web, spike-android-api35, spike-android-api36)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-summary
+          path: summary
+          retention-days: 30

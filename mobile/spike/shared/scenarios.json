@@ -1,0 +1,152 @@
+{
+  "schema": "par-spike-scenarios/1",
+  "description": "Frozen P1-0 scenarios. Android only; iOS is parked and its measurements are status deferred-ios. mobile/spike/README.md explains each scenario; NavigationInstrumentedTest.kt drives every scenario whose driver is harness.",
+  "variants": {
+    "android-hotwire": { "platform": "android", "dir": "mobile/spike/android-hotwire", "application_id": "com.pickarecipe.spike.hotwire", "pool_states": ["n/a"] },
+    "android-navigator": { "platform": "android", "dir": "mobile/spike/android-navigator", "application_id": "com.pickarecipe.spike.navigator", "pool_states": ["off", "standby"] }
+  },
+  "profiles": {
+    "smoke": { "push_samples_per_block": 3, "blocks": 1, "locales": ["en", "he"], "api_levels": [35, 36] },
+    "full": { "push_samples_per_block": 15, "blocks": 2, "locales": ["en", "he"], "api_levels": [35, 36] }
+  },
+  "account": { "username": "spike", "note": "The password is the constant SPIKE_PASSWORD in harness/serve.py and the harness test. It is never written to artifacts." },
+  "pool_gate": {
+    "metric": "push_to_paint_ms",
+    "cache": "repeat",
+    "min_p90_gain_ms": 75,
+    "min_p90_gain_ratio": 0.2,
+    "must_hold_in_every_block": true,
+    "max_memory_delta_mib": 32,
+    "memory_metric": "app_pss_mib",
+    "no_correctness_regression": true,
+    "decision_if_met": "pool size one",
+    "decision_otherwise": "no pool"
+  },
+  "scenarios": [
+    {
+      "id": "signin",
+      "status": "active",
+      "driver": "harness",
+      "description": "Sign in through the real /auth/local/login form inside the persistent WebView of the extract tab.",
+      "metrics": [{ "metric": "signed_in", "unit": "bool" }]
+    },
+    {
+      "id": "ua_audit",
+      "status": "active",
+      "driver": "harness",
+      "description": "The first document request and navigator.userAgent both carry the stock UA followed by ' PickARecipeApp/<build> (android; bridge 1)'; html.native-app is set before first paint.",
+      "metrics": [{ "metric": "ua_first_request_ok", "unit": "bool" }, { "metric": "ua_js_ok", "unit": "bool" }, { "metric": "native_class_ok", "unit": "bool" }]
+    },
+    {
+      "id": "channel_audit",
+      "status": "active",
+      "driver": "harness",
+      "description": "Launch with par.start_path=/__spike/probe. The main frame posts one probe message on each channel (positive control); a same-origin and a cross-origin iframe post the same. Only main-frame messages from the exact allowed origin may be accepted, on par and (A) on TurboSessionChannel.",
+      "metrics": [{ "metric": "probe_main_accepted", "unit": "count" }, { "metric": "probe_frame_accepted", "unit": "count" }]
+    },
+    {
+      "id": "push_to_paint",
+      "status": "active",
+      "driver": "harness",
+      "description": "From the library tab root tap par.link.recipe; native monotonic time from the touch-up to visible target content (par.ready.recipe after two frames, no earlier than the native transition end). Back, repeat. The first sample after each launch is cache first; the rest are repeat.",
+      "metrics": [{ "metric": "push_to_paint_ms", "unit": "ms" }]
+    },
+    {
+      "id": "back_restore",
+      "status": "active",
+      "driver": "harness",
+      "description": "Scroll the library, push a recipe, push the second recipe, then back twice. Each back lands on the right route with the saved scroll position (within 2 px) and live, interactive content.",
+      "metrics": [{ "metric": "route_ok", "unit": "bool" }, { "metric": "scroll_error_px", "unit": "px" }, { "metric": "back_to_live_ms", "unit": "ms" }]
+    },
+    {
+      "id": "predictive_back",
+      "status": "active",
+      "driver": "harness",
+      "description": "Gesture navigation verified. Open the web overlay: a committed back gesture closes it and stays on the screen; a cancelled gesture leaves it open; with no overlay a gesture pops the stack. Only a commit may send app/back.",
+      "cases": ["overlay_commit", "overlay_cancel", "no_overlay_pop", "second_gesture_pops"],
+      "metrics": [{ "metric": "case_ok", "unit": "bool" }, { "metric": "back_sent", "unit": "count" }, { "metric": "progress_events", "unit": "count" }]
+    },
+    {
+      "id": "cook_presentation",
+      "status": "active",
+      "driver": "harness",
+      "description": "From a recipe tap par.link.cook: the cook screen covers the tab bar, then back returns to the recipe.",
+      "metrics": [{ "metric": "case_ok", "unit": "bool" }]
+    },
+    {
+      "id": "tabs_memory",
+      "status": "active",
+      "driver": "harness",
+      "description": "Visit all four tabs, return to library, settle 5 s, then record app PSS, WebView renderer PSS and process and WebView counts. B is measured with pool off and with the standby retained.",
+      "metrics": [{ "metric": "app_pss_mib", "unit": "MiB" }, { "metric": "renderer_pss_mib", "unit": "MiB" }, { "metric": "process_count", "unit": "count" }, { "metric": "webview_count", "unit": "count" }]
+    },
+    {
+      "id": "renderer_death",
+      "status": "active",
+      "driver": "harness",
+      "description": "Tap par_harness_kill_renderer (the app loads chrome://crash). The app recreates its WebViews; the selected tab, current route and bridge come back.",
+      "metrics": [{ "metric": "case_ok", "unit": "bool" }, { "metric": "recovery_ms", "unit": "ms" }]
+    },
+    {
+      "id": "app_relaunch",
+      "status": "active",
+      "driver": "workflow",
+      "description": "Phase prepare selects planner and pushes a recipe; the workflow force-stops the app; phase verify relaunches and expects planner selected with the recipe on top, signed in.",
+      "cases": ["prepare", "verify"],
+      "metrics": [{ "metric": "case_ok", "unit": "bool" }]
+    },
+    {
+      "id": "cookie_persistence",
+      "status": "active",
+      "driver": "harness",
+      "description": "After a relaunch (force-stop proxy) /api/me is authenticated without re-login. The network-process-kill case is unmeasured unless a separately killable network process is attributed to the app.",
+      "cases": ["force_stop_proxy", "network_process_kill"],
+      "metrics": [{ "metric": "authenticated", "unit": "bool" }]
+    },
+    {
+      "id": "error_http500",
+      "status": "active",
+      "driver": "harness",
+      "description": "Arm a one-shot 500 for the recipe document and its API call, tap par.link.recipe: par_error appears; clear faults, tap par_error_retry: the same route renders.",
+      "metrics": [{ "metric": "case_ok", "unit": "bool" }]
+    },
+    {
+      "id": "error_offline",
+      "status": "active",
+      "driver": "harness",
+      "description": "As error_http500 with dropped connections instead of a status.",
+      "metrics": [{ "metric": "case_ok", "unit": "bool" }]
+    },
+    {
+      "id": "missing_route",
+      "status": "active",
+      "driver": "harness",
+      "description": "From a recipe tap par.link.missing (an unknown recipe). Records what native sees: P0-11a has no failure event, so a failed route posts visitStarted and nothing else.",
+      "metrics": [{ "metric": "rendered_posted", "unit": "bool" }, { "metric": "native_error_shown", "unit": "bool" }]
+    },
+    {
+      "id": "hidden_api_audit",
+      "status": "active",
+      "driver": "lane",
+      "description": "Each Android lane checks its APK for hidden or unsupported WebView APIs and records the result itself.",
+      "metrics": [{ "metric": "findings", "unit": "count" }]
+    },
+    { "id": "liquid_glass", "status": "deferred-ios", "driver": "none", "description": "iOS Liquid Glass chrome and safe-area checks. Parked with iOS.", "metrics": [] },
+    { "id": "ios_swipe_back", "status": "deferred-ios", "driver": "none", "description": "XCUITest swipe-back in English and Hebrew. Parked with iOS.", "metrics": [] },
+    { "id": "ios_memory", "status": "deferred-ios", "driver": "none", "description": "iOS app and WebKit RSS. Parked with iOS.", "metrics": [] },
+    { "id": "ios_network_process_cookies", "status": "deferred-ios", "driver": "none", "description": "Kill the WebKit networking process attributed to the simulator and check /api/me. Parked with iOS.", "metrics": [] }
+  ],
+  "automation": {
+    "web": {
+      "ready": ["par.ready.extract", "par.ready.library", "par.ready.recipe", "par.ready.cook", "par.ready.planner", "par.ready.shopping", "par.ready.login"],
+      "failed_prefix": "par.failed.",
+      "links": ["par.link.recipe", "par.link.recipe2", "par.link.cook", "par.link.missing"],
+      "overlay": ["par.overlay.open", "par.overlay", "par.overlay.close"],
+      "login": ["par.login.username", "par.login.password", "par.login.submit"]
+    },
+    "android_resource_ids": [
+      "par_tab_bar", "par_tab_extract", "par_tab_library", "par_tab_planner", "par_tab_shopping",
+      "par_error", "par_error_retry", "par_harness_status", "par_harness_kill_renderer"
+    ]
+  }
+}

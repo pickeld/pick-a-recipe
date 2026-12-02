@@ -1,0 +1,565 @@
+// P1-0 navigator spike only; never merged. Shared by android-hotwire and
+// android-navigator: each adds this directory as an androidTest source dir and
+// must not edit it. Contract: mobile/spike/README.md.
+//
+// Black box: UiAutomator for taps and gestures, the app's par_harness_status
+// view for its native timings and state, and serve.py over HTTP for fixtures,
+// faults and samples. harness/run-android.sh runs one test method per
+// `am instrument`, in a fixed order, so every method starts a fresh process.
+package com.pickarecipe.spike.harness
+
+import android.content.Intent
+import android.graphics.Point
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.Log
+import android.webkit.WebView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NavigationInstrumentedTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val args = InstrumentationRegistry.getArguments()
+    private val device = UiDevice.getInstance(instrumentation)
+    private val pkg = instrumentation.targetContext.packageName
+
+    private val server = args.getString("par_server") ?: "http://10.0.2.2:5006"
+    private val variant = args.getString("par_variant") ?: "unknown"
+    private val locale = args.getString("par_locale") ?: "en"
+    private val pool = args.getString("par_pool") ?: if (variant == "android-hotwire") "n/a" else "off"
+    private val block = args.getString("par_block")?.toIntOrNull()
+    private val samplesPerBlock = args.getString("par_samples")?.toIntOrNull() ?: 3
+    private val attempt = args.getString("par_attempt")?.toIntOrNull() ?: 1
+    private val runId = args.getString("par_run_id") ?: "local"
+    private val sourceSha = args.getString("par_source_sha") ?: "local"
+
+    private val pending = mutableListOf<JSONObject>()
+
+    @Before
+    fun setUp() {
+        device.wakeUp()
+        device.pressHome()
+    }
+
+    @After
+    fun tearDown() {
+        flushSamples()
+    }
+
+    // Scenarios, in the order run-android.sh runs them
+
+    @Test
+    fun signin() {
+        launch()
+        val ready = waitAny(listOf(READY_EXTRACT, READY_LOGIN), LONG_WAIT)
+        if (ready == READY_LOGIN) {
+            web(LOGIN_USERNAME).apply { click(); text = SPIKE_USER }
+            web(LOGIN_PASSWORD).apply { click(); text = SPIKE_PASSWORD }
+            web(LOGIN_SUBMIT).click()
+        }
+        val signedIn = waitWeb(READY_EXTRACT, LONG_WAIT) != null
+        record("signin", null, "signed_in", signedIn, "bool", if (signedIn) "pass" else "fail", if (ready == null) "no ready marker" else "")
+        assertTrue("signed in", signedIn)
+    }
+
+    @Test
+    fun uaAudit() {
+        val nonce = UUID.randomUUID().toString()
+        launch(startPath = "/__spike/ua/$nonce")
+        requireWeb(READY_EXTRACT)
+        val firstRequest = http("GET", "/__spike/requests?path=/__spike/ua/$nonce")
+            ?.let { JSONObject(it).getJSONArray("requests").optJSONObject(0)?.optString("user_agent") }
+        val js = status().optString("ua_js", "")
+        val firstOk = firstRequest != null && UA_PATTERN.matches(firstRequest)
+        val jsOk = UA_PATTERN.matches(js) && js == firstRequest
+        record("ua_audit", null, "ua_first_request_ok", firstOk, "bool", passIf(firstOk), firstRequest ?: "first request not logged")
+        record("ua_audit", null, "ua_js_ok", jsOk, "bool", passIf(jsOk), if (jsOk) "" else "js=$js")
+        val nativeClass = status().optBoolean("native_class", false)
+        record("ua_audit", null, "native_class_ok", nativeClass, "bool", passIf(nativeClass), "")
+    }
+
+    @Test
+    fun channelAudit() {
+        launch(startPath = "/__spike/probe")
+        device.wait(Until.hasObject(By.text("par.probe")), LONG_WAIT)
+        SystemClock.sleep(3_000)
+        val probe = status().optJSONObject("probe") ?: JSONObject()
+        val main = probe.optInt("main_accepted", -1)
+        val frames = probe.optInt("frame_accepted", -1)
+        record("channel_audit", "main_frame", "probe_main_accepted", main, "count", passIf(main >= 1), "positive control")
+        record("channel_audit", "iframes", "probe_frame_accepted", frames, "count", passIf(frames == 0), "must be 0 on every channel")
+    }
+
+    @Test
+    fun pushToPaint() {
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        var lastSeq = lastSampleSeq()
+        for (index in 0..samplesPerBlock) {
+            web(LINK_RECIPE).click()
+            requireWeb(READY_RECIPE)
+            val sample = waitSample(lastSeq)
+            lastSeq = sample?.optLong("seq") ?: lastSeq
+            val cache = if (index == 0) "first" else "repeat"
+            if (sample == null) {
+                record("push_to_paint", null, "push_to_paint_ms", null, "ms", "error", "no native sample", cache = cache, index = index)
+            } else {
+                record("push_to_paint", null, "push_to_paint_ms", sample.getDouble("push_to_paint_ms"), "ms", "pass", "", cache = cache, index = index)
+            }
+            device.pressBack()
+            waitPath("/library")
+            requireWeb(READY_LIBRARY)
+        }
+    }
+
+    @Test
+    fun backRestore() {
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        scrollWeb(2)
+        val libraryScroll = scrollTop()
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        val firstRecipe = path()
+        scrollWeb(3)
+        val recipeScroll = scrollTop()
+        web(LINK_RECIPE2).click()
+        requireWeb(READY_RECIPE)
+        waitPath(firstRecipe, expected = false)
+
+        for ((case, target, saved) in listOf(Triple("back_to_recipe", firstRecipe, recipeScroll), Triple("back_to_library", "/library", libraryScroll))) {
+            val started = SystemClock.uptimeMillis()
+            device.pressBack()
+            val routeOk = waitPath(target)
+            val live = waitWeb(if (target == "/library") READY_LIBRARY else READY_RECIPE, LONG_WAIT) != null
+            val liveMs = (SystemClock.uptimeMillis() - started).toDouble()
+            record("back_restore", case, "route_ok", routeOk && live, "bool", passIf(routeOk && live), path())
+            val error = if (saved == null) null else scrollTop()?.let { kotlin.math.abs(it - saved) }
+            record("back_restore", case, "scroll_error_px", error, "px", if (error == null) "unmeasured" else passIf(error <= 2.0), if (error == null) "scroll not reported" else "saved=$saved")
+            record("back_restore", case, "back_to_live_ms", if (live) liveMs else null, "ms", if (live) "pass" else "fail", "test-side clock")
+        }
+    }
+
+    @Test
+    fun predictiveBack() {
+        if (shell("settings get secure navigation_mode").trim() != "2") {
+            for (case in PREDICTIVE_CASES) record("predictive_back", case, "case_ok", null, "bool", "unmeasured", "gesture navigation is not on")
+            return
+        }
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        val recipe = path()
+
+        fun overlay(open: Boolean): Boolean = waitStatus(SHORT_WAIT) { it.optBoolean("overlay_open") == open } != null
+        fun backCounts() = status().optJSONObject("back") ?: JSONObject()
+
+        web(OVERLAY_OPEN).click()
+        overlay(true)
+        var before = backCounts()
+        backGesture(commit = true)
+        val committed = overlay(false) && path() == recipe
+        var after = backCounts()
+        recordCase("overlay_commit", committed && delta(before, after, "back_sent") == 1, before, after)
+
+        web(OVERLAY_OPEN).click()
+        overlay(true)
+        before = backCounts()
+        backGesture(commit = false)
+        SystemClock.sleep(1_000)
+        after = backCounts()
+        val stillOpen = status().optBoolean("overlay_open") && path() == recipe
+        recordCase("overlay_cancel", stillOpen && delta(before, after, "back_sent") == 0 && delta(before, after, "cancelled") >= 1, before, after)
+        web(OVERLAY_CLOSE).click()
+        overlay(false)
+
+        web(OVERLAY_OPEN).click()
+        overlay(true)
+        before = backCounts()
+        backGesture(commit = true)
+        val closedFirst = overlay(false) && path() == recipe
+        backGesture(commit = true)
+        val popped = waitPath("/library")
+        after = backCounts()
+        recordCase("second_gesture_pops", closedFirst && popped && delta(before, after, "back_sent") == 1, before, after)
+
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        before = backCounts()
+        backGesture(commit = true)
+        val pop = waitPath("/library")
+        after = backCounts()
+        recordCase("no_overlay_pop", pop && delta(before, after, "back_sent") == 0, before, after)
+    }
+
+    @Test
+    fun cookPresentation() {
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        val recipe = path()
+        web(LINK_COOK).click()
+        val cook = waitWeb(READY_COOK, LONG_WAIT) != null
+        val tabBarHidden = !isShown(TAB_BAR) && status().optBoolean("tab_bar_visible", true).not()
+        device.pressBack()
+        val back = waitPath(recipe) && waitWeb(READY_RECIPE, LONG_WAIT) != null && isShown(TAB_BAR)
+        record("cook_presentation", "cover_tab_bar", "case_ok", cook && tabBarHidden, "bool", passIf(cook && tabBarHidden), "")
+        record("cook_presentation", "back_to_recipe", "case_ok", back, "bool", passIf(back), "")
+    }
+
+    @Test
+    fun tabsMemory() {
+        launch()
+        for ((tab, ready) in listOf(TAB_EXTRACT to READY_EXTRACT, TAB_LIBRARY to READY_LIBRARY, TAB_PLANNER to READY_PLANNER, TAB_SHOPPING to READY_SHOPPING)) {
+            openTab(tab, ready)
+        }
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        SystemClock.sleep(5_000)
+        val processes = shell("ps -A -o PID,NAME").lines().mapNotNull { line ->
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size == 2 && parts[0].all(Char::isDigit)) parts[0] to parts[1] else null
+        }
+        val app = processes.filter { it.second == pkg || it.second.startsWith("$pkg:") }
+        // WebView renderers are isolated processes named after the WebView provider, not the app.
+        // On a fresh emulator the test app is the only WebView client, which is what attributes them.
+        val renderers = processes.filter { it.second.contains("sandboxed_process") }
+        val appPss = app.sumOf { pss(it.first) ?: 0.0 }
+        val rendererPss = renderers.sumOf { pss(it.first) ?: 0.0 }
+        val evidence = "app=${app.map { it.second }} renderers=${renderers.map { it.second }}"
+        record("tabs_memory", null, "app_pss_mib", appPss.takeIf { it > 0 }, "MiB", if (appPss > 0) "pass" else "unmeasured", evidence)
+        record("tabs_memory", null, "renderer_pss_mib", rendererPss.takeIf { it > 0 }, "MiB", if (rendererPss > 0) "pass" else "unmeasured", "attribution: only WebView client on the AVD")
+        record("tabs_memory", null, "process_count", app.size + renderers.size, "count", "pass", evidence)
+        val webviews = status().optInt("webviews", -1)
+        record("tabs_memory", null, "webview_count", webviews.takeIf { it >= 0 }, "count", if (webviews >= 0) "pass" else "unmeasured", "")
+    }
+
+    @Test
+    fun rendererDeath() {
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        val recipe = path()
+        val before = status()
+        val started = SystemClock.uptimeMillis()
+        native(KILL_RENDERER).click()
+        val gone = waitStatus(LONG_WAIT) { it.optInt("renderer_gone") > before.optInt("renderer_gone") } != null
+        val back = gone && waitPath(recipe) && waitWeb(READY_RECIPE, LONG_WAIT) != null
+        val after = status()
+        val ok = back && after.optString("selected_tab") == "library" && after.optInt("bridge_ready") > before.optInt("bridge_ready")
+        record("renderer_death", null, "case_ok", ok, "bool", passIf(ok), "gone=$gone tab=${after.optString("selected_tab")}")
+        record("renderer_death", null, "recovery_ms", if (ok) (SystemClock.uptimeMillis() - started).toDouble() else null, "ms", if (ok) "pass" else "fail", "test-side clock")
+    }
+
+    /** "app_relaunch" phase one; run-android.sh force-stops the app before appRelaunchVerify. */
+    @Test
+    fun appRelaunchPrepare() {
+        launch()
+        openTab(TAB_PLANNER, READY_PLANNER)
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        SystemClock.sleep(2_000)
+        record("app_relaunch", "prepare", "case_ok", true, "bool", "pass", path())
+    }
+
+    @Test
+    fun appRelaunchVerify() {
+        launch(clearTask = false)
+        val restored = waitStatus(LONG_WAIT) { it.optString("selected_tab") == "planner" && pathOf(it).startsWith("/library/") } != null
+        val signedIn = waitWeb(READY_RECIPE, LONG_WAIT) != null && waitWeb(READY_LOGIN, 500) == null
+        record("app_relaunch", "verify", "case_ok", restored && signedIn, "bool", passIf(restored && signedIn), "tab=${status().optString("selected_tab")} path=${path()}")
+        record("cookie_persistence", "force_stop_proxy", "authenticated", signedIn, "bool", passIf(signedIn), "force-stop is an app-restart proxy, not a network-process kill")
+        val network = shell("ps -A -o NAME").lines().map { it.trim() }.filter { (it == pkg || it.startsWith("$pkg:")) && it.contains("network", ignoreCase = true) }
+        record("cookie_persistence", "network_process_kill", "authenticated", null, "bool", "unmeasured",
+            if (network.isEmpty()) "no separately killable network process attributed to $pkg" else "found $network; killing it needs root, not run")
+    }
+
+    @Test
+    fun errorHttp500() = errorCase("error_http500", JSONObject().put("kind", "status").put("status", 500))
+
+    @Test
+    fun errorOffline() = errorCase("error_offline", JSONObject().put("kind", "drop"))
+
+    @Test
+    fun missingRoute() {
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        web(LINK_RECIPE).click()
+        requireWeb(READY_RECIPE)
+        val before = status().optJSONObject("wire") ?: JSONObject()
+        web(LINK_MISSING).click()
+        SystemClock.sleep(6_000)
+        val after = status()
+        val rendered = delta(before, after.optJSONObject("wire") ?: JSONObject(), "visitRendered") > 0
+        record("missing_route", null, "rendered_posted", rendered, "bool", passIf(!rendered), "P0-11a has no failure event")
+        val errorShown = after.optBoolean("error_view") || isShown(ERROR_VIEW)
+        record("missing_route", null, "native_error_shown", errorShown, "bool", passIf(errorShown), "failed=${waitWeb("par.failed.recipe", 500) != null}")
+    }
+
+    // Shared steps
+
+    private fun errorCase(scenario: String, fault: JSONObject) {
+        val recipeId = fixtureRecipeIds().first()
+        http("DELETE", "/__spike/faults")
+        launch()
+        openTab(TAB_LIBRARY, READY_LIBRARY)
+        val rules = JSONArray()
+            .put(JSONObject(fault.toString()).put("match", "/library/$recipeId").put("scope", "document").put("times", 1))
+            .put(JSONObject(fault.toString()).put("match", "/api/kitchen/recipes/$recipeId").put("scope", "api").put("times", 1))
+        http("POST", "/__spike/faults", JSONObject().put("rules", rules).toString())
+        web(LINK_RECIPE).click()
+        val errorShown = device.wait(Until.hasObject(nativeSelector(ERROR_VIEW)), LONG_WAIT) == true
+        http("DELETE", "/__spike/faults")
+        var recovered = false
+        if (errorShown) {
+            native(ERROR_RETRY).click()
+            recovered = waitWeb(READY_RECIPE, LONG_WAIT) != null && path() == "/library/$recipeId"
+        }
+        record(scenario, "error_view", "case_ok", errorShown, "bool", passIf(errorShown), "")
+        record(scenario, "retry_same_route", "case_ok", recovered, "bool", passIf(recovered), path())
+    }
+
+    private fun launch(startPath: String? = null, clearTask: Boolean = true) {
+        val context = instrumentation.targetContext
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: error("no launcher activity in $pkg")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (clearTask) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        intent.putExtra(EXTRA_SERVER, server).putExtra(EXTRA_LOCALE, locale).putExtra(EXTRA_POOL, pool).putExtra(EXTRA_HARNESS, true)
+        if (startPath != null) intent.putExtra(EXTRA_START_PATH, startPath)
+        context.startActivity(intent)
+        device.wait(Until.hasObject(By.pkg(pkg).depth(0)), LONG_WAIT)
+        device.wait(Until.hasObject(nativeSelector(STATUS)), LONG_WAIT)
+    }
+
+    private fun openTab(tab: String, ready: String) {
+        native(tab).click()
+        requireWeb(ready)
+    }
+
+    private fun nativeSelector(id: String): BySelector = By.res(pkg, id)
+
+    private fun native(id: String): UiObject2 =
+        device.wait(Until.findObject(nativeSelector(id)), LONG_WAIT) ?: error("native view $id not found")
+
+    private fun isShown(id: String): Boolean = device.findObject(nativeSelector(id))?.visibleBounds?.isEmpty == false
+
+    /** Web elements carry their automation ID as the accessible name: aria-label, or the text of a ready marker. */
+    private fun findWeb(id: String): UiObject2? = device.findObject(By.desc(id)) ?: device.findObject(By.text(id))
+
+    private fun waitWeb(id: String, timeout: Long): UiObject2? {
+        val deadline = SystemClock.uptimeMillis() + timeout
+        while (SystemClock.uptimeMillis() < deadline) {
+            findWeb(id)?.let { return it }
+            SystemClock.sleep(POLL_MS)
+        }
+        return null
+    }
+
+    private fun waitAny(ids: List<String>, timeout: Long): String? {
+        val deadline = SystemClock.uptimeMillis() + timeout
+        while (SystemClock.uptimeMillis() < deadline) {
+            ids.firstOrNull { findWeb(it) != null }?.let { return it }
+            SystemClock.sleep(POLL_MS)
+        }
+        return null
+    }
+
+    private fun web(id: String): UiObject2 = waitWeb(id, LONG_WAIT) ?: error("web element $id not found on ${path()}")
+
+    private fun requireWeb(id: String) {
+        if (waitWeb(id, LONG_WAIT) == null) error("$id did not appear; at ${path()}")
+    }
+
+    private fun status(): JSONObject {
+        val text = device.findObject(nativeSelector(STATUS))?.text ?: return JSONObject()
+        return runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+    }
+
+    private fun waitStatus(timeout: Long, predicate: (JSONObject) -> Boolean): JSONObject? {
+        val deadline = SystemClock.uptimeMillis() + timeout
+        while (SystemClock.uptimeMillis() < deadline) {
+            status().takeIf(predicate)?.let { return it }
+            SystemClock.sleep(POLL_MS)
+        }
+        return null
+    }
+
+    private fun pathOf(status: JSONObject): String = status.optString("url").let { runCatching { URL(it).path }.getOrDefault("") }
+
+    private fun path(): String = pathOf(status())
+
+    private fun waitPath(target: String, expected: Boolean = true): Boolean =
+        waitStatus(LONG_WAIT) { (pathOf(it) == target) == expected } != null
+
+    private fun lastSampleSeq(): Long = status().optJSONObject("last_sample")?.optLong("seq", -1) ?: -1
+
+    private fun waitSample(after: Long): JSONObject? =
+        waitStatus(LONG_WAIT) { (it.optJSONObject("last_sample")?.optLong("seq", -1) ?: -1) > after }?.optJSONObject("last_sample")
+
+    private fun scrollTop(): Double? = status().optJSONObject("scroll")?.let { if (it.has("top")) it.getDouble("top") else null }
+
+    private fun scrollWeb(swipes: Int) {
+        val x = device.displayWidth / 2
+        repeat(swipes) {
+            device.swipe(x, device.displayHeight * 3 / 4, x, device.displayHeight / 4, 20)
+            SystemClock.sleep(400)
+        }
+        SystemClock.sleep(600)
+    }
+
+    /** From the leading edge in LTR, the trailing edge in Hebrew; a cancel drags in and back out before release. */
+    private fun backGesture(commit: Boolean) {
+        val rtl = locale == "he"
+        val width = device.displayWidth
+        val y = device.displayHeight / 2
+        val edge = if (rtl) width - 2 else 2
+        val inward = if (rtl) width - (width * 0.6).toInt() else (width * 0.6).toInt()
+        val partial = if (rtl) width - (width * 0.25).toInt() else (width * 0.25).toInt()
+        val points = if (commit) arrayOf(Point(edge, y), Point(inward, y)) else arrayOf(Point(edge, y), Point(partial, y), Point(edge, y))
+        device.swipe(points, 25)
+        SystemClock.sleep(800)
+    }
+
+    private fun delta(before: JSONObject, after: JSONObject, key: String): Int = after.optInt(key) - before.optInt(key)
+
+    private fun recordCase(case: String, ok: Boolean, before: JSONObject, after: JSONObject) {
+        record("predictive_back", case, "case_ok", ok, "bool", passIf(ok), "before=$before after=$after")
+        record("predictive_back", case, "back_sent", delta(before, after, "back_sent"), "count", "pass", "")
+        record("predictive_back", case, "progress_events", delta(before, after, "progressed"), "count", "pass", "animation progress is reported, not judged")
+    }
+
+    private fun pss(pid: String): Double? {
+        val dump = shell("dumpsys meminfo $pid")
+        val kb = Regex("TOTAL PSS:\\s+(\\d+)").find(dump)?.groupValues?.get(1)
+            ?: Regex("^\\s*TOTAL\\s+(\\d+)", RegexOption.MULTILINE).find(dump)?.groupValues?.get(1)
+        return kb?.toDouble()?.div(1024.0)
+    }
+
+    private fun shell(command: String): String {
+        val descriptor = instrumentation.uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
+    }
+
+    private fun fixtureRecipeIds(): List<String> {
+        val ids = JSONObject(http("GET", "/__spike/fixture") ?: error("fixture unavailable")).getJSONArray("recipeIds")
+        return (0 until ids.length()).map { ids.getString(it) }
+    }
+
+    private fun http(method: String, path: String, body: String? = null): String? = runCatching {
+        val connection = URL(server + path).openConnection() as HttpURLConnection
+        connection.requestMethod = method
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 10_000
+        if (body != null) {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toByteArray()) }
+        }
+        val stream = if (connection.responseCode < 400) connection.inputStream else connection.errorStream
+        stream?.bufferedReader()?.use { it.readText() }.also { connection.disconnect() }
+    }.getOrNull()
+
+    // Samples (mobile/spike/shared/metrics.schema.json)
+
+    private fun passIf(ok: Boolean) = if (ok) "pass" else "fail"
+
+    private fun record(
+        scenario: String, case: String?, metric: String, value: Any?, unit: String, outcome: String, reason: String,
+        cache: String = "n/a", index: Int = 0,
+    ) {
+        val sample = JSONObject()
+            .put("schema", "par-spike-sample/1").put("run_id", runId).put("source_sha", sourceSha)
+            .put("platform", "android").put("api_level", Build.VERSION.SDK_INT).put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("webview_version", WebView.getCurrentWebViewPackage()?.versionName ?: JSONObject.NULL)
+            .put("variant", variant).put("scenario", scenario).put("case", case ?: JSONObject.NULL)
+            .put("metric", metric).put("value", value ?: JSONObject.NULL).put("unit", unit)
+            .put("pool", pool).put("locale", locale).put("cache", cache).put("block", block ?: JSONObject.NULL)
+            .put("attempt", attempt).put("sample_index", index).put("outcome", outcome).put("reason", reason)
+            .put("evidence", JSONArray()).put("recorded_at", timestamp())
+        Log.i(LOG_TAG, sample.toString())
+        pending += sample
+    }
+
+    private fun flushSamples() {
+        if (pending.isEmpty()) return
+        val body = JSONArray(pending).toString()
+        if (http("POST", "/__spike/samples", body) == null) Log.e(LOG_TAG, "could not post ${pending.size} samples; logcat keeps them")
+        pending.clear()
+    }
+
+    private fun timestamp(): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
+
+    companion object {
+        const val LOG_TAG = "PAR_SAMPLE"
+        const val SPIKE_USER = "spike"
+        const val SPIKE_PASSWORD = "spike-password-0001"
+        val UA_PATTERN = Regex("^Mozilla/5\\.0 .*Chrome/[0-9.]+.* PickARecipeApp/[0-9]+(\\.[0-9]+)* \\(android; bridge [0-9]+\\)$")
+
+        const val LONG_WAIT = 20_000L
+        const val SHORT_WAIT = 5_000L
+        const val POLL_MS = 50L
+
+        // Launch extras the app reads.
+        const val EXTRA_SERVER = "par.server"
+        const val EXTRA_LOCALE = "par.locale"
+        const val EXTRA_POOL = "par.pool"
+        const val EXTRA_START_PATH = "par.start_path"
+        const val EXTRA_HARNESS = "par.harness"
+
+        // Native resource IDs.
+        const val TAB_BAR = "par_tab_bar"
+        const val TAB_EXTRACT = "par_tab_extract"
+        const val TAB_LIBRARY = "par_tab_library"
+        const val TAB_PLANNER = "par_tab_planner"
+        const val TAB_SHOPPING = "par_tab_shopping"
+        const val ERROR_VIEW = "par_error"
+        const val ERROR_RETRY = "par_error_retry"
+        const val STATUS = "par_harness_status"
+        const val KILL_RENDERER = "par_harness_kill_renderer"
+
+        // Web automation IDs (ui/frontend/src/lib/native/spike-ui.tsx).
+        const val READY_EXTRACT = "par.ready.extract"
+        const val READY_LIBRARY = "par.ready.library"
+        const val READY_RECIPE = "par.ready.recipe"
+        const val READY_COOK = "par.ready.cook"
+        const val READY_PLANNER = "par.ready.planner"
+        const val READY_SHOPPING = "par.ready.shopping"
+        const val READY_LOGIN = "par.ready.login"
+        const val LINK_RECIPE = "par.link.recipe"
+        const val LINK_RECIPE2 = "par.link.recipe2"
+        const val LINK_COOK = "par.link.cook"
+        const val LINK_MISSING = "par.link.missing"
+        const val OVERLAY_OPEN = "par.overlay.open"
+        const val OVERLAY = "par.overlay"
+        const val OVERLAY_CLOSE = "par.overlay.close"
+        const val LOGIN_USERNAME = "par.login.username"
+        const val LOGIN_PASSWORD = "par.login.password"
+        const val LOGIN_SUBMIT = "par.login.submit"
+
+        val PREDICTIVE_CASES = listOf("overlay_commit", "overlay_cancel", "second_gesture_pops", "no_overlay_pop")
+    }
+}

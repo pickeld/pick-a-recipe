@@ -289,6 +289,7 @@ describe('P0-11a wire', () => {
     t.lifecycle.handleBack()
     t.lifecycle.handleBack()
     t.lifecycle.propose(new URL('/shopping?list=2#top', ORIGIN), 'par')
+    t.lifecycle.propose(new URL('/planner', ORIGIN), 'turbo')
     const wire = t.events.map(({ event, ...data }) => wireMessage(event as never, data)).filter((m) => m !== null)
     assert.deepEqual(wire, [
       { event: 'visitStarted', data: { path: '/library' } },
