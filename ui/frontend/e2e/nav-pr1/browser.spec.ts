@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 
-import { expect, openToastAction, test } from './fixtures.ts'
+import { openToastAction } from '../fixtures.ts'
+import { expect, test } from './fixtures.ts'
 
 const expectAt = (page: Page, path: string) => expect(page).toHaveURL((url) => url.pathname === path)
 

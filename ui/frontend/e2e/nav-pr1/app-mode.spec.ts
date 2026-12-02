@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 
-import { expect, expectLinkProposal, expectProposal, lastOverlayState, open, openToastAction, test, visits } from './fixtures.ts'
+import { expectLinkProposal, expectProposal, lastOverlayState, open, openToastAction, visits } from '../fixtures.ts'
+import { expect, test } from './fixtures.ts'
 
 test('Library proposes its toolbar links, a recipe card and a created recipe', async ({ page }) => {
   await open(page, '/library')

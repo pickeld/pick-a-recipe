@@ -1,6 +1,6 @@
-import { test as base, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test as base, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
-export { expect } from '@playwright/test'
+export { expect }
 
 export type Envelope = { id: string; component: string; event: string; data: Record<string, unknown> }
 
@@ -46,6 +46,46 @@ async function recordBridge(context: BrowserContext): Promise<void> {
 
 export const sent = (page: Page, component: string, event: string) =>
   page.evaluate(([c, e]) => window.__sent.filter((m) => m.component === c && m.event === e), [component, event])
+
+const withoutMetadata = (data: Record<string, unknown>) => Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'metadata'))
+
+export const visits = async (page: Page) => (await sent(page, 'app', 'visitProposed')).map((m) => withoutMetadata(m.data))
+export const lastOverlayState = async (page: Page) => (await sent(page, 'app', 'overlayState')).map((m) => withoutMetadata(m.data)).at(-1)
+
+/** Opens a path in app mode and waits until its screen reported itself rendered. */
+export async function open(page: Page, path: string): Promise<void> {
+  await page.goto(path)
+  await expect.poll(async () => (await sent(page, 'app', 'visitRendered')).some((m) => m.data.path === path)).toBe(true)
+}
+
+/** One action must add exactly one advance proposal for `path` and leave the WebView where it was. */
+export async function expectProposal(page: Page, path: string, act: () => Promise<unknown>): Promise<void> {
+  const url = page.url()
+  const before = (await visits(page)).length
+  await act()
+  await expect.poll(async () => (await visits(page)).slice(before)).toEqual([{ path, action: 'advance' }])
+  expect(page.url()).toBe(url)
+}
+
+/** The capture-phase interceptor would also propose a plain router Link, so check it really is an AppLink. */
+export async function expectLinkProposal(page: Page, link: Locator, path: string): Promise<void> {
+  await expect(link).toHaveAttribute('data-app-link', '')
+  await expectProposal(page, path, () => link.click())
+}
+
+/**
+ * Sonner stacks toasts and the front one covers the rest until the stack is hovered open. Every toast must
+ * be mounted before the hover: a later one shifts the stack and collapses it again.
+ */
+export async function openToastAction(page: Page, text: string, action: string, count = 2): Promise<void> {
+  const toast = page.locator('[data-sonner-toast]', { hasText: text })
+  await expect(page.locator('[data-sonner-toast][data-mounted="true"]')).toHaveCount(count)
+  await expect(async () => {
+    await page.locator('[data-sonner-toast][data-front="true"]').hover()
+    await expect(toast).toHaveAttribute('data-expanded', 'true', { timeout: 1000 })
+  }).toPass()
+  await toast.getByRole('button', { name: action, exact: true }).click()
+}
 
 export const test = base.extend<{ signedIn: boolean }>({
   signedIn: [true, { option: true }],

@@ -1,4 +1,5 @@
-import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test, toastAction } from './fixtures.ts'
+import { openToastAction } from '../fixtures.ts'
+import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test } from './fixtures.ts'
 
 test.beforeEach(async ({ page }) => {
   await page.goto(DETAIL)
@@ -32,7 +33,7 @@ test('enters cook mode with the chosen servings and exits back to the recipe', a
 
 test('the shopping toast opens the shopping list', async ({ page }) => {
   await page.getByRole('button', { name: 'Add all to shopping list' }).click()
-  await toastAction(page, 'Shopping list').click()
+  await openToastAction(page, 'Added 2 items', 'Shopping list', 1)
   await expect(page).toHaveURL('/shopping')
   await expect(page.getByText('Nothing to buy')).toBeVisible()
 })

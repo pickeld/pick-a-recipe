@@ -1,22 +1,5 @@
-import type { Locator, Page } from '@playwright/test'
-
-import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test, toastAction, visits } from './fixtures.ts'
-
-/** One action proposes exactly one `advance` visit to `path` and leaves this WebView where it was. */
-async function proposesOnce(page: Page, path: string, act: () => Promise<void>) {
-  const source = page.url()
-  const before = (await visits(page)).length
-  await act()
-  await expect.poll(async () => (await visits(page)).length).toBe(before + 1)
-  expect((await visits(page)).at(-1)?.data).toEqual({ path, action: 'advance', metadata: expect.any(Object) })
-  expect(page.url()).toBe(source)
-  expect(await visits(page)).toHaveLength(before + 1)
-}
-
-async function clicksAppLink(page: Page, link: Locator, path: string) {
-  await expect(link).toHaveAttribute('data-app-link', '')
-  await proposesOnce(page, path, () => link.click())
-}
+import { expectLinkProposal, expectProposal, openToastAction, visits } from '../fixtures.ts'
+import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test } from './fixtures.ts'
 
 test.describe('recipe', () => {
   test.beforeEach(async ({ page }) => {
@@ -25,27 +8,26 @@ test.describe('recipe', () => {
   })
 
   test('Library link', async ({ page }) => {
-    await clicksAppLink(page, page.getByRole('link', { name: 'Library', exact: true }), '/library')
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Library', exact: true }), '/library')
   })
 
   test('Cook link carries the serving count', async ({ page }) => {
-    await clicksAppLink(page, page.getByRole('link', { name: 'Cook mode' }), `${DETAIL}/cook?servings=4`)
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Cook mode' }), `${DETAIL}/cook?servings=4`)
   })
 
   test('shopping toast', async ({ page, calls }) => {
     const before = (await visits(page)).length
     await page.getByRole('button', { name: 'Add all to shopping list' }).click()
-    const action = toastAction(page, 'Shopping list')
-    await expect(action).toBeVisible()
+    await expect(page.getByText('Added 2 items')).toBeVisible()
     expect(callsTo(calls, 'POST', '/api/kitchen/shopping/generate').map((r) => r.postDataJSON())).toEqual([{ recipe_id: RECIPE_ID, servings: 4 }])
     expect(await visits(page)).toHaveLength(before)
-    await proposesOnce(page, '/shopping', () => action.click())
+    await expectProposal(page, '/shopping', () => openToastAction(page, 'Added 2 items', 'Shopping list', 1))
   })
 
   test('confirmed delete', async ({ page, calls }) => {
     await page.getByRole('button', { name: 'More actions' }).click()
     await page.getByRole('menuitem', { name: 'Delete' }).click()
-    await proposesOnce(page, '/library', () => page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click())
+    await expectProposal(page, '/library', () => page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click())
     expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(1)
   })
 
@@ -77,11 +59,11 @@ test.describe('cook mode', () => {
   })
 
   test('exit icon', async ({ page }) => {
-    await clicksAppLink(page, page.getByRole('link', { name: 'Exit cook mode' }), DETAIL)
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Exit cook mode' }), DETAIL)
   })
 
   test('Escape', async ({ page }) => {
-    await proposesOnce(page, DETAIL, () => page.keyboard.press('Escape'))
+    await expectProposal(page, DETAIL, () => page.keyboard.press('Escape'))
   })
 
   test.describe('finished', () => {
@@ -91,11 +73,11 @@ test.describe('cook mode', () => {
     })
 
     test('Back to recipe', async ({ page }) => {
-      await clicksAppLink(page, page.getByRole('link', { name: 'Back to recipe' }), DETAIL)
+      await expectLinkProposal(page, page.getByRole('link', { name: 'Back to recipe' }), DETAIL)
     })
 
     test('mark cooked', async ({ page, calls }) => {
-      await proposesOnce(page, DETAIL, () => page.getByRole('button', { name: 'Mark cooked' }).click())
+      await expectProposal(page, DETAIL, () => page.getByRole('button', { name: 'Mark cooked' }).click())
       expect(callsTo(calls, 'POST', `/api/kitchen/recipes/${RECIPE_ID}/cooked`).map((r) => r.postDataJSON())).toEqual([{ servings: 4 }])
     })
 
@@ -117,24 +99,23 @@ test.describe('planner', () => {
   })
 
   test('recipe link', async ({ page }) => {
-    await clicksAppLink(page, page.getByRole('link', { name: RECIPE.name }), DETAIL)
+    await expectLinkProposal(page, page.getByRole('link', { name: RECIPE.name }), DETAIL)
   })
 
   test('shopping toast', async ({ page, calls }) => {
     const before = (await visits(page)).length
     await page.getByRole('button', { name: 'Add week to shopping list' }).click()
-    const action = toastAction(page, 'Shopping list')
-    await expect(action).toBeVisible()
+    await expect(page.getByText('Added 2 items from the plan')).toBeVisible()
     expect(callsTo(calls, 'POST', '/api/kitchen/shopping/generate').map((r) => r.postDataJSON())).toEqual([
       { start: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), end: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
     ])
     expect(await visits(page)).toHaveLength(before)
-    await proposesOnce(page, '/shopping', () => action.click())
+    await expectProposal(page, '/shopping', () => openToastAction(page, 'Added 2 items from the plan', 'Shopping list', 1))
   })
 })
 
 test('shopping empty state links to the planner', async ({ page }) => {
   await page.goto('/shopping')
   await expect(page.getByText('Nothing to buy')).toBeVisible()
-  await clicksAppLink(page, page.getByRole('link', { name: 'Meal planner' }), '/planner')
+  await expectLinkProposal(page, page.getByRole('link', { name: 'Meal planner' }), '/planner')
 })
