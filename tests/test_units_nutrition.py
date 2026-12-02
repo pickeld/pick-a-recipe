@@ -37,6 +37,21 @@ class UnitConversionTests(unittest.TestCase):
         self.assertAlmostEqual(quantity_to_grams("200", "g"), 200.0)
         self.assertIsNone(quantity_to_grams("1", "handful"))
 
+    def test_quantity_to_grams_reads_fractions_and_range_low(self):
+        self.assertAlmostEqual(quantity_to_grams("½", "cup"), 120.0)
+        self.assertAlmostEqual(quantity_to_grams("1/2", "cup"), 120.0)
+        self.assertAlmostEqual(quantity_to_grams("1 1/2", "tbsp"), 22.5)
+        self.assertAlmostEqual(quantity_to_grams("2-3", "tbsp"), 30.0)
+        self.assertAlmostEqual(quantity_to_grams("1,5", "kg"), 1500.0)
+
+    def test_quantity_to_grams_infers_nothing_from_unknown_text(self):
+        self.assertIsNone(quantity_to_grams("some", "g"))
+        self.assertIsNone(quantity_to_grams("2 große", "g"))
+        self.assertIsNone(quantity_to_grams("300g", "g"))
+        self.assertIsNone(quantity_to_grams("2", "EL"))
+        self.assertIsNone(quantity_to_grams("1/3", "TL"))
+        self.assertIsNone(quantity_to_grams("2", "Zehen"))
+
     def test_normalize_ingredient_units_in_place(self):
         items = [{"food": "flour", "quantity": "1", "unit": "cup", "notes": "", "raw": ""}]
         normalize_ingredient_units(items)

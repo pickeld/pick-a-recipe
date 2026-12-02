@@ -53,6 +53,52 @@ def test_parse_quantity_unknown(text):
     assert parse_quantity(text).value is None
 
 
+@pytest.mark.parametrize(
+    "text, value, high",
+    [
+        ("2", 2, None),
+        ("1.5", 1.5, None),
+        ("1,5", 1.5, None),
+        ("1/3", 1 / 3, None),
+        ("1 / 2", 0.5, None),
+        ("½", 0.5, None),
+        ("1 1/2", 1.5, None),
+        ("1½", 1.5, None),
+        ("1 ½", 1.5, None),
+        ("3-4", 3, 4),
+        ("2 – 3", 2, 3),
+        ("1/2-1", 0.5, 1),
+        ("2 to 3", 2, 3),
+        ("4-2", 4, None),
+        (" 200 ", 200, None),
+    ],
+)
+def test_parse_quantity_strict(text, value, high):
+    q = parse_quantity(text, strict=True)
+    assert q.value == pytest.approx(value)
+    if high is None:
+        assert q.max is None
+    else:
+        assert q.max == pytest.approx(high)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "0", "-2", "1/0", "300g", "250ml", "1.5kg", "2 Zehen", "2 EL", "2 große", "2 x 400g",
+     "3 4", "1 3/2", "1-2-3", "a", "a pinch", "about 2", "חצי", "כ-200", "to taste", None],
+)
+def test_parse_quantity_strict_rejects_partial_matches(text):
+    assert parse_quantity(text, strict=True).value is None
+
+
+@pytest.mark.parametrize(
+    "text, value",
+    [("2 Zehen", 2), ("2 EL", 2), ("3 4", 7), ("2 x 400g", 2), ("a pinch", 1), ("about 2", 2)],
+)
+def test_parse_quantity_default_mode_still_guesses(text, value):
+    assert parse_quantity(text).value == pytest.approx(value)
+
+
 def test_scale_keeps_ranges():
     q = scale(Quantity(2, 3), 0.5)
     assert (q.value, q.max) == (1, 1.5)
