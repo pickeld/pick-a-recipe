@@ -1,6 +1,6 @@
-import type { Page, Request } from '@playwright/test'
+import type { Request } from '@playwright/test'
 
-import { sent, test as base } from '../fixtures.ts'
+import { test as base } from '../fixtures.ts'
 
 export { expect } from '../fixtures.ts'
 
@@ -35,11 +35,6 @@ function plan(start: string) {
 
 /** Every kitchen request the page made, so a case can check what reached the server. */
 export type Calls = Request[]
-
-export const visits = (page: Page) => sent(page, 'app', 'visitProposed')
-
-export const toastAction = (page: Page, name: string) =>
-  page.getByRole('region', { name: /^Notifications/ }).getByRole('button', { name, exact: true })
 
 export const test = base.extend<{ calls: Calls }>({
   calls: [async ({ context }, provide) => {

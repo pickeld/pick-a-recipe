@@ -63,6 +63,7 @@ function PasswordForm() {
       await api.localLogin(username, password)
       // Full reload rather than client-side navigation: the session cookie is
       // new, and every cached query was populated while signed out.
+      // oxlint-disable-next-line no-restricted-properties -- a fresh session cookie needs a document load; /login is native_auth in parity.yaml
       window.location.href = '/'
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.')

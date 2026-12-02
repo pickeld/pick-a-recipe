@@ -36,6 +36,7 @@ export function SetupPage() {
   const alreadySetUp = loadError instanceof ApiError && loadError.status === 409
   useEffect(() => {
     if (alreadySetUp) {
+      // oxlint-disable-next-line no-restricted-properties -- /setup is external in parity.yaml: it only ever runs in a browser
       window.location.href = '/login'
     }
   }, [alreadySetUp])
@@ -48,9 +49,11 @@ export function SetupPage() {
       await api.createFirstAccount(username, password, confirm)
       // Full reload rather than client-side navigation: the session cookie is
       // new, and every cached query was populated while signed out.
+      // oxlint-disable-next-line no-restricted-properties -- a fresh session cookie needs a document load; /setup is external in parity.yaml
       window.location.href = '/'
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
+        // oxlint-disable-next-line no-restricted-properties -- /setup is external in parity.yaml: it only ever runs in a browser
         window.location.href = '/login'
         return
       }

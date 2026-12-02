@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+// oxlint-disable-next-line no-restricted-imports -- browser-only: AppShell omits the sidebar in app mode, where native tabs navigate
 import { NavLink } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {

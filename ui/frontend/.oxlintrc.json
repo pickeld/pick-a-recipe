@@ -4,5 +4,44 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "paths": [
+          { "name": "react-router-dom", "importNames": ["Link", "NavLink", "useNavigate"], "message": "Use AppLink / appNavigate (lib/native/navigation)" },
+          { "name": "react-router", "importNames": ["Link", "NavLink", "useNavigate"], "message": "Use AppLink / appNavigate (lib/native/navigation)" }
+        ] }],
+        "no-restricted-properties": ["error",
+          { "object": "window", "property": "location", "message": "Use the navigation seam." },
+          { "object": "window", "property": "history", "message": "Use the navigation seam." },
+          { "object": "window", "property": "fetch", "message": "Use the API client." },
+          { "object": "window", "property": "navigator", "message": "Use the platform facade." },
+          { "object": "globalThis", "property": "location", "message": "Use the navigation seam." },
+          { "object": "globalThis", "property": "history", "message": "Use the navigation seam." },
+          { "object": "globalThis", "property": "fetch", "message": "Use the API client." },
+          { "object": "globalThis", "property": "navigator", "message": "Use the platform facade." },
+          { "object": "self", "property": "location", "message": "Use the navigation seam." },
+          { "object": "self", "property": "history", "message": "Use the navigation seam." },
+          { "object": "self", "property": "fetch", "message": "Use the API client." },
+          { "object": "self", "property": "navigator", "message": "Use the platform facade." },
+          { "object": "document", "property": "location", "message": "Use the navigation seam." }
+        ],
+        "no-restricted-globals": ["error", "fetch", "navigator", "location", "history"]
+      }
+    },
+    {
+      "files": ["src/lib/native/**", "src/lib/platform.ts", "src/components/app-link.tsx", "src/components/native-navigation-host.tsx", "src/lib/api.ts", "src/main.tsx"],
+      "rules": { "no-restricted-imports": "off", "no-restricted-properties": "off", "no-restricted-globals": "off" }
+    },
+    {
+      "files": ["src/i18n.ts", "src/pages/login-page.tsx", "src/pages/shopping-page.tsx"],
+      "rules": { "no-restricted-globals": ["error", "fetch", "location", "history"] }
+    },
+    {
+      "files": ["src/lib/push.ts", "src/lib/timer-store.ts", "src/pages/cook-mode-page.tsx", "src/pages/planner-page.tsx", "src/pages/recipe-page.tsx"],
+      "rules": { "no-restricted-globals": ["error", "fetch", "location", "history"] }
+    }
+  ]
 }

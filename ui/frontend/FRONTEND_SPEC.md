@@ -23,6 +23,22 @@ Single source of truth for everyone working in `ui/frontend`. Read this before t
 7. Data fetching through `api.*` from `@/lib/api`. Never raw `fetch`.
 8. Real-time through `useSocketEvent` / `useJobRoom` from `@/lib/socket`.
 9. Query invalidation over manual cache mutation. On socket events, call `queryClient.invalidateQueries({queryKey: [...]})`.
+10. Navigation through the app seam: `AppLink` (`@/components/app-link`) for links, `appNavigate` (`@/lib/native/navigation`) in handlers. In the native apps these propose a visit to the shell instead of moving the WebView.
+
+## Navigation seam lint
+
+`npm run lint` enforces convention 10 over `src` (`.oxlintrc.json` overrides; later overrides win):
+
+- **Banned everywhere**: `Link`, `NavLink` and `useNavigate` from `react-router-dom` / `react-router`; `location`, `history`, `fetch` and `navigator` on `window`, `globalThis` and `self`, and `document.location`; bare `fetch`, `navigator`, `location`, `history`. A local binding of the same name (`const location = useLocation()`) is fine. In a type position write `typeof window.fetch` or use the `Navigator` interface: bare `typeof fetch` is flagged.
+- **Allowed on purpose**: `<Navigate>` (redirects, with `replace`) and `useSearchParams`/`setSearchParams` (same-screen query rewrites) are not visits. A `<Navigate>` that is a real move to another screen should be `appNavigate` instead; lint does not catch it.
+- **Not caught** (reviews must): aliases such as `const w = window; w.location`, `top`/`parent`/`frames.location`, `document.defaultView.location`, `Reflect.get(window, 'location')`, `window.open('/x')`, and dynamic `import()`/`require` of the router packages.
+- **Exempt (the seam itself)**: `src/lib/native/**`, `src/lib/platform.ts`, `app-link.tsx`, `native-navigation-host.tsx`, `src/lib/api.ts`, `src/main.tsx`.
+- **Bare `navigator`, permanent**: `src/i18n.ts`, `login-page.tsx`, `shopping-page.tsx`. Language detection, the iOS Safari install check and `navigator.onLine` are not platform capabilities.
+- **Bare `navigator`, TODO(P0-12)**: `src/lib/push.ts`, `src/lib/timer-store.ts`, `cook-mode-page.tsx`, `planner-page.tsx`, `recipe-page.tsx`. P0-12 removes each entry as it moves clipboard, wakeLock, vibrate and push into `src/lib/platform.ts`.
+
+Both `navigator` overrides relax only bare `navigator`. Override entries are not stale-checked: a P0-12 PR that moves code into the facade must delete the file's TODO entry in the same PR. Any other exception is an inline `// oxlint-disable-next-line <rule> -- <reason>` on the line above (JSX: `{/* … */}`). Lint fails on a disable that no longer suppresses anything.
+
+`src/lib/native/no-root-href.test.ts` (`npm test`) rejects a root-relative `href` on a plain `<a>` (`href="/x"`, ``href={`/library/${id}`}``): it loads a document and bypasses the seam. It also sees through parentheses, `as`/`satisfies`, `'/x' + id` and both ternary arms, but not constants, spreads, `createElement` or `.ts` files. Its allow-list holds the literal server routes that need a full load (`/logout`, `/auth/login`); stale or duplicate entries fail it. Computed server URLs (`kitchen.exportUrl()`, `kitchen.libraryExportUrl()`) are dynamic and not checked.
 
 ## Contract gotchas (from ui/app.py — do not "fix" these)
 

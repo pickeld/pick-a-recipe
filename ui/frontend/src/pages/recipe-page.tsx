@@ -244,6 +244,7 @@ export function RecipePage() {
   const share = async () => {
     try {
       const { url } = await kitchen.share(recipe.id)
+      // oxlint-disable-next-line no-restricted-properties -- TODO(P0-12): build the share URL in lib/platform.ts
       const full = `${window.location.origin}${url}`
       await navigator.clipboard?.writeText(full).catch(() => undefined)
       toast.success(t('share.copied'), { description: full, duration: 10000 })
