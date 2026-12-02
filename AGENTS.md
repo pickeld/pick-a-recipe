@@ -52,6 +52,24 @@ Root bridge events use the reserved `app` component on the wire; do not add
 run `node scripts/gen-bridge.mjs` from the repository root and commit
 `ui/frontend/src/lib/native/bridge-types.ts`.
 
+Bridge wire rules, the same for both shells:
+
+- The app appends `PickARecipeApp/<build> (<ios|android>; bridge <N>)` to the
+  stock user agent: platform in lowercase, one space before `(`.
+- Every message is `{id, component, event, data}`, with `data.metadata.{url,v}`.
+  Ids are opaque strings. A reply echoes the request's `id`, `component` and
+  `event`.
+- Native calls `window.__par.receive(json|object)` with replies and
+  `window.__par.emit(name, object)` with app events, never before the page has
+  loaded (`didFinish` / `onPageFinished`; later, the first `visitRendered`).
+- Accept messages only from the main frame of the allowed origin, matching
+  scheme, host and port exactly. Android uses
+  `WebViewCompat.addWebMessageListener`, never `addJavascriptInterface`; iOS
+  checks `frameInfo.isMainFrame` and `securityOrigin`. UA detection is not
+  authentication.
+- `send()` takes exactly one reply and times out after 5 s. Multi-reply
+  components and per-call timeouts come later (P0-12, P2-1).
+
 ## Localization
 
 Every new user-visible string, web or native, ships in English and Hebrew.

@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      {
+        const match = /\bPickARecipeApp\/(\d+(?:\.\d+)*) \((ios|android); bridge (\d+)\)/.exec(navigator.userAgent)
+        if (match) {
+          document.documentElement.classList.add('native-app')
+          document.documentElement.dataset.platform = match[2]
+          const viewport = document.querySelector('meta[name="viewport"]')
+          if (viewport && !/\bviewport-fit\s*=/.test(viewport.content)) viewport.content += ', viewport-fit=cover'
+        }
+      }
+    </script>
     <title>Pick a Recipe</title>
   </head>
   <body>
