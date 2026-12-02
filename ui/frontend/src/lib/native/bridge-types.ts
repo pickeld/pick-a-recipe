@@ -3,9 +3,9 @@
 
 export const BRIDGE_API_LEVEL = 1
 
-export const COMPONENTS = ['app', 'badges', 'browser', 'button', 'clipboard', 'download', 'page', 'share', 'theme', 'toast'] as const
+export const COMPONENTS = ['app', 'badges', 'browser', 'button', 'clipboard', 'download', 'haptic', 'page', 'share', 'theme', 'toast', 'wakeLock'] as const
 
-export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'open', 'overlayState', 'refresh', 'refreshDone', 'save', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
+export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'open', 'overlayState', 'play', 'refresh', 'refreshDone', 'save', 'set', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
 
 export type ComponentName = (typeof COMPONENTS)[number]
 export type EventName = (typeof EVENTS)[number]
@@ -17,10 +17,12 @@ export const COMPONENT_EVENTS = {
   'button': [],
   'clipboard': ['write'],
   'download': ['save'],
+  'haptic': ['play'],
   'page': ['title'],
   'share': ['open'],
   'theme': [],
   'toast': [],
+  'wakeLock': ['set'],
 } as const satisfies Record<ComponentName, readonly EventName[]>
 
 export type AppResumedPayload = Record<string, unknown>
@@ -39,8 +41,10 @@ export type VisitStartedPayload = { 'path': string }
 export type BrowserOpenPayload = { 'url': string }
 export type ClipboardWritePayload = { 'text': string }
 export type DownloadSavePayload = { 'base64'?: string; 'filename'?: string; 'mimeType'?: string; 'url'?: string }
+export type HapticPlayPayload = { 'style': 'light' | 'medium' | 'heavy' | 'success' | 'warning' | 'error' | 'selection' }
 export type PageTitlePayload = { 'title': string }
 export type ShareOpenPayload = { 'text'?: string; 'title'?: string; 'url': string }
+export type WakeLockSetPayload = { 'enabled': boolean; 'leaseId': string }
 
 export type BridgePayloadMap = {
   'app': {
@@ -69,6 +73,9 @@ export type BridgePayloadMap = {
   'download': {
     'save': DownloadSavePayload
   }
+  'haptic': {
+    'play': HapticPlayPayload
+  }
   'page': {
     'title': PageTitlePayload
   }
@@ -77,4 +84,7 @@ export type BridgePayloadMap = {
   }
   'theme': Record<never, never>
   'toast': Record<never, never>
+  'wakeLock': {
+    'set': WakeLockSetPayload
+  }
 }

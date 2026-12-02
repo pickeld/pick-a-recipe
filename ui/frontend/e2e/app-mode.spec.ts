@@ -110,3 +110,48 @@ test('opens a recipe source in the app browser, never in the WebView', async ({ 
   expect(new URL(page.url()).pathname).toBe('/library/a')
   expect(popups).toEqual([])
 })
+
+test.describe('with wake-lock grants left to the test', () => {
+  test.use({ nativeReplies: {} })
+
+  test('keeps the cook screen awake through the app and lets go when hidden or when the app navigates away', async ({ page }) => {
+    await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
+    await page.goto('/library/a/cook')
+    const leases = async () => (await sent(page, 'wakeLock', 'set')).map((m) => [m.data.enabled, m.data.leaseId])
+    const grant = async (index: number) => {
+      const message = (await sent(page, 'wakeLock', 'set'))[index]
+      await page.evaluate((m) => window.__par?.receive({ id: m.id, component: m.component, event: m.event, data: { ok: true } }), message)
+    }
+    const setVisibility = (state: 'visible' | 'hidden') => page.evaluate((value) => {
+      Object.defineProperty(document, 'visibilityState', { value, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, state)
+
+    await expect.poll(leases).toEqual([[true, expect.any(String)]])
+    await expect(page.getByRole('button', { name: 'Screen may sleep' })).toHaveAttribute('aria-pressed', 'false')
+    await grant(0)
+    await expect(page.getByRole('button', { name: 'Screen stays on' })).toHaveAttribute('aria-pressed', 'true')
+    const [[, first]] = await leases()
+
+    await setVisibility('hidden')
+    await expect.poll(leases).toEqual([[true, first], [false, first]])
+    await expect(page.getByRole('button', { name: 'Screen may sleep' })).toBeVisible()
+
+    await setVisibility('visible')
+    await expect.poll(async () => (await leases()).length).toBe(3)
+    await grant(2)
+    await expect(page.getByRole('button', { name: 'Screen stays on' })).toBeVisible()
+    const second = (await leases())[2][1]
+    expect(second).not.toBe(first)
+
+    await page.evaluate(() => window.__par?.emit('navigate', { path: '/library' }))
+    await expect.poll(async () => (await leases()).slice(3)).toEqual([[false, second]])
+  })
+})
+
+test('the screen stays on as soon as the app grants the lease', async ({ page }) => {
+  await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
+  await page.goto('/library/a/cook')
+  await expect(page.getByRole('button', { name: 'Screen stays on' })).toHaveAttribute('aria-pressed', 'true')
+  expect((await sent(page, 'wakeLock', 'set')).map((m) => m.data.enabled)).toEqual([true])
+})

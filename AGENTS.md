@@ -129,6 +129,8 @@ Bridge wire rules, the same for both shells:
 - Native calls `window.__par.receive(json|object)` with replies and
   `window.__par.emit(name, object)` with app events, never before the page has
   loaded (`didFinish` / `onPageFinished`; later, the first `visitRendered`).
+  The wait is for unsolicited emits only: a reply may go out as soon as its
+  request arrives, since `main.tsx` installs `__par` before anything can send.
 - Accept messages only from the main frame of the allowed origin, matching
   scheme, host and port exactly. Android uses
   `WebViewCompat.addWebMessageListener`, never `addJavascriptInterface`; iOS

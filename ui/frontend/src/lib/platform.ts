@@ -1,12 +1,14 @@
 import { isNativeApp } from './native/app-mode.ts'
-import { NativeBridgeTimeoutError, NoNativeBridgeError, send, supportsComponent } from './native/bridge.ts'
+import { NativeBridgeTimeoutError, NoNativeBridgeError, post, send, supportsComponent } from './native/bridge.ts'
+import type { HapticPlayPayload } from './native/bridge-types.ts'
 
 export type ShareInput = { url: string; title?: string; text?: string }
 export type DownloadInput =
   | { bytes: Uint8Array; base64?: never; url?: never; filename: string; mimeType: string }
   | { base64: string; bytes?: never; url?: never; filename: string; mimeType: string }
   | { url: string; bytes?: never; base64?: never; filename?: never; mimeType?: never }
-export type PlatformErrorCode = 'invalidUrl' | 'copyFailed' | 'shareFailed' | 'downloadFailed' | 'openFailed'
+export type HapticStyle = HapticPlayPayload['style']
+export type PlatformErrorCode = 'invalidUrl' | 'copyFailed' | 'shareFailed' | 'downloadFailed' | 'openFailed' | 'wakeLockFailed'
 
 export class PlatformError extends Error {
   name = 'PlatformError'
@@ -146,6 +148,79 @@ async function download(input: DownloadInput): Promise<void> {
   }
 }
 
+type Release = () => Promise<void>
+
+function once(release: Release): Release {
+  let released: Promise<void> | null = null
+  return () => (released ??= release())
+}
+
+const nativeWakeLock = () => isNativeApp() && supportsComponent('wakeLock')
+const browserWakeLock = (): WakeLock | undefined =>
+  typeof navigator !== 'undefined' && 'wakeLock' in navigator ? navigator.wakeLock : undefined
+const leasePrefix = Math.random().toString(36).slice(2, 10)
+let leases = 0
+
+/**
+ * Keeps the screen on until the returned release runs; rejects with wakeLockFailed when nothing was acquired.
+ * The app's lease also works on plain HTTP. `onRelease` reports a browser lock the system dropped.
+ */
+async function acquireWakeLock(onRelease?: () => void): Promise<Release> {
+  if (nativeWakeLock()) {
+    const leaseId = `${leasePrefix}-${++leases}`
+    const release = once(async () => {
+      await send('wakeLock', 'set', { enabled: false, leaseId }).catch(() => undefined)
+    })
+    let cause: unknown
+    try {
+      if ((await send('wakeLock', 'set', { enabled: true, leaseId })).ok === true) return release
+    } catch (error) {
+      cause = error
+    }
+    // Anything but a clear grant may still leave the lease held: a late acknowledgement or a malformed reply.
+    void release()
+    throw new PlatformError('wakeLockFailed', { cause })
+  }
+  const wakeLock = browserWakeLock()
+  if (!wakeLock) throw new PlatformError('wakeLockFailed')
+  let sentinel: WakeLockSentinel
+  try {
+    sentinel = await wakeLock.request('screen')
+  } catch (error) {
+    throw new PlatformError('wakeLockFailed', { cause: error })
+  }
+  if (onRelease) sentinel.addEventListener('release', () => onRelease(), { once: true })
+  return once(async () => {
+    if (!sentinel.released) await sentinel.release().catch(() => undefined)
+  })
+}
+
+const VIBRATION: Record<HapticStyle, number | number[]> = {
+  light: 10,
+  medium: 20,
+  heavy: 40,
+  selection: 5,
+  success: [20, 60, 20],
+  warning: [300, 150, 300],
+  error: [60, 40, 60, 40, 60],
+}
+
+/** Resolves true once the pattern is handed off; never waits for the app. */
+async function playHaptic(style: HapticStyle): Promise<boolean> {
+  if (isNativeApp() && supportsComponent('haptic')) return post('haptic', 'play', { style })
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false
+  try {
+    return navigator.vibrate(VIBRATION[style])
+  } catch {
+    return false
+  }
+}
+
+/** False while the page is hidden (another tab, or the app in the background) and outside a document. */
+export function isPageVisible(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'visible'
+}
+
 /** A server-relative path (for example a share link) as an absolute URL on this origin. */
 export function absoluteUrl(path: string): string {
   return new URL(path, window.location.origin).href
@@ -172,4 +247,8 @@ export const platform = {
   },
 
   download,
+
+  wakeLock: { isSupported: () => nativeWakeLock() || browserWakeLock() !== undefined, acquire: acquireWakeLock },
+
+  haptic: { play: playHaptic },
 }

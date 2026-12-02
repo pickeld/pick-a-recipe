@@ -79,8 +79,8 @@ function stubDom(execCommand: () => boolean = () => true) {
   return { state, body }
 }
 
-function stubEnv({ ua = 'Mozilla/5.0', clipboard, open }: { ua?: string; clipboard?: unknown; open?: unknown } = {}) {
-  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua, clipboard }, configurable: true, writable: true })
+function stubEnv({ ua = 'Mozilla/5.0', clipboard, open, nav = {} }: { ua?: string; clipboard?: unknown; open?: unknown; nav?: Record<string, unknown> } = {}) {
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua, clipboard, ...nav }, configurable: true, writable: true })
   const win: Record<string, unknown> = { location: { href: HREF }, open }
   win.top = win
   globals.window = win
@@ -264,5 +264,103 @@ describe('urls and downloads', () => {
     assert.deepEqual([anchor.href, anchor.download, anchor.clicks, anchor.parent], ['blob:https://recipes.example/1', 'b.json', 1, null])
     assert.equal(await (created.mock.calls[0].arguments[0] as Blob).text(), 'hi')
     assert.deepEqual(revoked.mock.calls[0].arguments, ['blob:https://recipes.example/1'])
+  })
+})
+
+describe('wake lock', () => {
+  const leaseCalls = (sent: BridgeEnvelope[]) => sent.map((m) => [m.component, m.event, m.data.enabled, m.data.leaseId])
+
+  it('takes a native lease without navigator.wakeLock (plain HTTP) and releases only its own lease, once', async () => {
+    const sent = stubApp(['wakeLock'])
+    assert.equal(platform.wakeLock.isSupported(), true)
+    const first = await platform.wakeLock.acquire()
+    const second = await platform.wakeLock.acquire()
+    const [a, b] = sent.map((m) => m.data.leaseId)
+    assert.notEqual(a, b)
+    await first()
+    await first()
+    assert.deepEqual(leaseCalls(sent), [['wakeLock', 'set', true, a], ['wakeLock', 'set', true, b], ['wakeLock', 'set', false, a]])
+    await second()
+    assert.deepEqual(leaseCalls(sent).at(-1), ['wakeLock', 'set', false, b])
+  })
+
+  it('lets an acquire that resolves late release its own lease, not a newer one', async () => {
+    const replies: (() => void)[] = []
+    const sent = stubApp(['wakeLock'], (m) => {
+      if (m.data.enabled === true && replies.length === 0) {
+        replies.push(() => receive({ id: m.id, component: m.component, event: m.event, data: { ok: true } }))
+        return undefined
+      }
+      return { ok: true }
+    })
+    const late = platform.wakeLock.acquire()
+    const fresh = await platform.wakeLock.acquire()
+    replies[0]()
+    const lateRelease = await late
+    await lateRelease()
+    const [old, current] = sent.map((m) => m.data.leaseId)
+    assert.deepEqual(leaseCalls(sent).slice(2), [['wakeLock', 'set', false, old]])
+    await fresh()
+    assert.deepEqual(leaseCalls(sent).at(-1), ['wakeLock', 'set', false, current])
+  })
+
+  it('rejects on a refusal, a malformed reply, a silent app or no wake lock, and releases a lease the app may hold', async () => {
+    for (const reply of [{ ok: false }, { ok: 'yes' }]) {
+      const refused = stubApp(['wakeLock'], (m) => (m.data.enabled ? reply : { ok: true }))
+      await assert.rejects(platform.wakeLock.acquire(), code('wakeLockFailed'))
+      assert.deepEqual(leaseCalls(refused).map((c) => c[2]), [true, false])
+      assert.equal(refused[0].data.leaseId, refused[1].data.leaseId)
+    }
+
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const silent = stubApp(['wakeLock'], () => undefined)
+    const acquiring = platform.wakeLock.acquire()
+    mock.timers.tick(5000)
+    await assert.rejects(acquiring, code('wakeLockFailed'))
+    assert.deepEqual(leaseCalls(silent).map((c) => c[2]), [true, false])
+    assert.equal(silent[0].data.leaseId, silent[1].data.leaseId)
+
+    stubEnv()
+    assert.equal(platform.wakeLock.isSupported(), false)
+    await assert.rejects(platform.wakeLock.acquire(), code('wakeLockFailed'))
+  })
+
+  it('holds a browser sentinel, releases it once and reports a system release', async () => {
+    const sentinel = Object.assign(new EventTarget(), {
+      released: false,
+      release: mock.fn(async (): Promise<void> => {
+        sentinel.released = true
+        sentinel.dispatchEvent(new Event('release'))
+      }),
+    })
+    stubEnv({ nav: { wakeLock: { request: async (type: string) => (type === 'screen' ? sentinel : null) } } })
+    assert.equal(platform.wakeLock.isSupported(), true)
+    const onRelease = mock.fn()
+    const release = await platform.wakeLock.acquire(onRelease)
+    await release()
+    await release()
+    assert.equal(sentinel.release.mock.callCount(), 1)
+    assert.equal(onRelease.mock.callCount(), 1)
+  })
+})
+
+describe('haptic', () => {
+  it('vibrates a pattern per style in the browser', async () => {
+    const vibrate = mock.fn((pattern: number | number[]) => pattern !== 0)
+    stubEnv({ nav: { vibrate } })
+    assert.equal(await platform.haptic.play('warning'), true)
+    assert.equal(await platform.haptic.play('light'), true)
+    assert.equal(await platform.haptic.play('error'), true)
+    assert.deepEqual(vibrate.mock.calls.map((c) => c.arguments[0]), [[300, 150, 300], 10, [60, 40, 60, 40, 60]])
+    stubEnv()
+    assert.equal(await platform.haptic.play('success'), false)
+  })
+
+  it('posts to the app and never waits for a reply', async () => {
+    const vibrate = mock.fn(() => true)
+    const sent = stubApp(['haptic'], () => undefined, { nav: { vibrate } })
+    assert.equal(await platform.haptic.play('selection'), true)
+    assert.deepEqual(sent.map((m) => [m.component, m.event, m.data.style]), [['haptic', 'play', 'selection']])
+    assert.equal(vibrate.mock.callCount(), 0)
   })
 })

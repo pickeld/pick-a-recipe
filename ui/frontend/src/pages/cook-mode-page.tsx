@@ -10,6 +10,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { appNavigate } from '@/lib/native/navigation'
+import { isPageVisible, platform } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -19,39 +20,44 @@ import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
 import { useUnitPreference } from '@/pages/recipe-page'
 
-type WakeLockSentinelLike = { release: () => Promise<void>; released?: boolean }
-
-/** Keep the screen on while cooking. Re-acquired when the tab comes back. */
+/** Keep the screen on while cooking: released while hidden, re-acquired when the screen comes back. */
 function useWakeLock(): { supported: boolean; active: boolean; toggle: () => void } {
-  const supported = typeof navigator !== 'undefined' && 'wakeLock' in navigator
+  const [supported] = useState(platform.wakeLock.isSupported)
   const [wanted, setWanted] = useState(supported)
   const [active, setActive] = useState(false)
-  const sentinel = useRef<WakeLockSentinelLike | null>(null)
 
   useEffect(() => {
     if (!supported || !wanted) return
-    let cancelled = false
+    let release: (() => Promise<void>) | null = null
+    // Bumped by every acquire and drop, so an acquire that resolves late releases its own lease.
+    let attempt = 0
+    const drop = () => {
+      attempt += 1
+      const held = release
+      release = null
+      setActive(false)
+      if (held) void held()
+    }
     const acquire = async () => {
+      if (release || !isPageVisible()) return
+      const mine = ++attempt
       try {
-        const wl = (navigator as Navigator & { wakeLock: { request: (t: 'screen') => Promise<WakeLockSentinelLike & EventTarget> } }).wakeLock
-        const s = await wl.request('screen')
-        if (cancelled) { void s.release(); return }
-        sentinel.current = s
+        const held = await platform.wakeLock.acquire(() => {
+          if (release === held) drop()
+        })
+        if (mine !== attempt || !isPageVisible()) return void held()
+        release = held
         setActive(true)
-        s.addEventListener('release', () => setActive(false))
       } catch {
-        setActive(false)
+        if (mine === attempt) setActive(false)
       }
     }
-    const onVisible = () => { if (document.visibilityState === 'visible') void acquire() }
+    const onVisibility = () => (isPageVisible() ? void acquire() : drop())
     void acquire()
-    document.addEventListener('visibilitychange', onVisible)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
-      cancelled = true
-      document.removeEventListener('visibilitychange', onVisible)
-      void sentinel.current?.release().catch(() => undefined)
-      sentinel.current = null
-      setActive(false)
+      document.removeEventListener('visibilitychange', onVisibility)
+      drop()
     }
   }, [supported, wanted])
 

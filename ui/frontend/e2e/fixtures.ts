@@ -55,14 +55,26 @@ async function mockApi(context: BrowserContext, signedIn: boolean): Promise<void
   await context.routeWebSocket(/\/socket\.io\//, (ws) => ws.close())
 }
 
-/** Stands in for the Android shell's ParBridge and records every message the page posts. */
-async function recordBridge(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
+/** Reply data by `component.event`, so requests a screen sends on load settle instead of timing out. */
+export type NativeReplies = Record<string, Record<string, unknown>>
+
+const NATIVE_REPLIES: NativeReplies = { 'wakeLock.set': { ok: true } }
+
+/** Stands in for the Android shell's ParBridge, records every message the page posts and answers `replies`. */
+async function recordBridge(context: BrowserContext, replies: NativeReplies): Promise<void> {
+  await context.addInitScript((answers) => {
     window.__sent = []
     Object.defineProperty(window, 'ParBridge', {
-      value: { postMessage: (json: string) => window.__sent.push(JSON.parse(json)) },
+      value: {
+        postMessage: (json: string) => {
+          const message = JSON.parse(json) as Envelope
+          window.__sent.push(message)
+          const data = answers[`${message.component}.${message.event}`]
+          if (data) queueMicrotask(() => window.__par?.receive({ id: message.id, component: message.component, event: message.event, data }))
+        },
+      },
     })
-  })
+  }, replies)
 }
 
 export const sent = (page: Page, component: string, event: string) =>
@@ -108,11 +120,12 @@ export async function openToastAction(page: Page, text: string, action: string, 
   await toast.getByRole('button', { name: action, exact: true }).click()
 }
 
-export const test = base.extend<{ signedIn: boolean }>({
+export const test = base.extend<{ signedIn: boolean; nativeReplies: NativeReplies }>({
   signedIn: [true, { option: true }],
-  context: async ({ context, signedIn }, provide) => {
+  nativeReplies: [NATIVE_REPLIES, { option: true }],
+  context: async ({ context, signedIn, nativeReplies }, provide) => {
     await mockApi(context, signedIn)
-    await recordBridge(context)
+    await recordBridge(context, nativeReplies)
     await provide(context)
   },
 })

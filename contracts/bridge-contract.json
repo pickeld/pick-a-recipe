@@ -10,6 +10,11 @@
         "save": { "type": "object", "properties": { "base64": { "type": "string" }, "url": { "type": "string" }, "filename": { "type": "string" }, "mimeType": { "type": "string" } } }
       }
     },
+    "haptic": {
+      "events": {
+        "play": { "type": "object", "properties": { "style": { "type": "string", "enum": ["light", "medium", "heavy", "success", "warning", "error", "selection"] } }, "required": ["style"] }
+      }
+    },
     "page": {
       "events": {
         "title": {
@@ -25,7 +30,12 @@
       }
     },
     "theme": {},
-    "toast": {}
+    "toast": {},
+    "wakeLock": {
+      "events": {
+        "set": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "leaseId": { "type": "string" } }, "required": ["enabled", "leaseId"] }
+      }
+    }
   },
   "events": {
     "appResumed": {},
