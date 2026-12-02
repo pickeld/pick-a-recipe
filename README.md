@@ -582,10 +582,10 @@ passes, and then dispatches a release and a deploy. Nightly builds are ignored.
 
 - **Run it by hand** from Actions → *Update yt-dlp* → *Run workflow*. `dry_run`
   is on by default and only reports what it would do; untick it for a real run.
-- **A failed bump** leaves its `bot/yt-dlp-X` branch behind with a link to the
-  CI run in the run summary. Later runs skip that version while the branch
-  exists: fix the cause or wait for the next `yt-dlp`, then delete the branch to
-  let it try again.
+- **A failed bump**: CI's failed jobs are re-run once to rule out a flake. If
+  they fail again, the `bot/yt-dlp-X` branch stays behind with a link to the CI
+  run in the run summary. Later runs skip that version while the branch exists
+  but still try any newer `yt-dlp`; delete the branch to let X try again.
 
 The container still upgrades `yt-dlp` when it starts (see the `Dockerfile`
 `CMD`), so it can run a newer version than the pin between image updates.

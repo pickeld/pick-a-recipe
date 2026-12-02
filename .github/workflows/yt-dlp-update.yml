@@ -26,9 +26,10 @@
 # nothing for housekeeping commits.
 #
 # When something goes wrong:
-#   - CI fails or takes too long: the job fails and bot/yt-dlp-X stays for
-#     inspection. Later runs skip X while the branch exists; delete it to try
-#     again.
+#   - CI fails: its failed jobs are re-run once, so a flaky runner does not
+#     cost a version. If it fails again, or takes too long, the job fails and
+#     bot/yt-dlp-X stays for inspection. Later runs skip X while the branch
+#     exists (a newer yt-dlp is still tried); delete it to try X again.
 #   - main moved while CI ran: the branch is deleted and the next run starts
 #     over from the new main.
 #   - this job stopped after step 3 (cancelled, timed out): the next run sees
@@ -64,12 +65,13 @@ permissions:
 env:
   # A scheduled run has no inputs, so this is "false" for it.
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   update:
     name: Bump, test and release
     runs-on: ubuntu-latest
+    # Forks inherit the schedule; only this repository has a main to bump.
+    if: github.repository == 'pickeld/pick-a-recipe'
     # A backstop only: the CI and release waits below have their own deadlines.
     timeout-minutes: 120
     steps:
@@ -88,7 +90,7 @@ jobs:
       - name: Install packaging
         # All scripts/yt_dlp_latest.py needs; the app's own dependencies are
         # installed and tested by CI on the bump branch.
-        run: pip install --disable-pip-version-check packaging
+        run: pip install --disable-pip-version-check packaging==26.4
 
       - name: Look up the latest yt-dlp
         id: check
@@ -154,7 +156,11 @@ jobs:
           }
 
           if [[ -z $NEW ]]; then
-            report notice "yt-dlp $PINNED is the latest release; nothing to do"
+            if [[ -n $STALE_BRANCH ]]; then
+              report notice "yt-dlp $PINNED is the latest release; only its unfinished release is left to do"
+            else
+              report notice "yt-dlp $PINNED is the latest release; nothing to do"
+            fi
             exit 0
           fi
 
@@ -208,6 +214,7 @@ jobs:
       - name: Run CI on the bump
         if: steps.plan.outputs.bump == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.bump.outputs.sha }}
           BRANCH: ${{ steps.plan.outputs.branch }}
         run: |
@@ -225,20 +232,32 @@ jobs:
           echo "CI run: $URL"
 
           # All of CI, not only the required checks: the Docker image job is
-          # the one that loads the new yt-dlp.
-          DEADLINE=$(( $(date +%s) + 60 * 60 ))
-          RESULT='timed out'
+          # the one that loads the new yt-dlp. One deadline covers both tries.
+          DEADLINE=$(( $(date +%s) + 90 * 60 ))
           HEAD=''
-          while (( $(date +%s) < DEADLINE )); do
-            sleep 30
-            RUN=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,headSha \
-              --jq '"\(.status) \(.conclusion) \(.headSha)"') || continue
-            read -r STATUS CONCLUSION HEAD <<<"$RUN"
-            if [[ $STATUS == completed ]]; then
-              RESULT=$CONCLUSION
-              break
-            fi
-          done
+          wait_for_ci() {
+            RESULT='timed out'
+            while (( $(date +%s) < DEADLINE )); do
+              sleep 30
+              RUN=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,headSha \
+                --jq '"\(.status) \(.conclusion) \(.headSha)"') || continue
+              read -r STATUS CONCLUSION HEAD <<<"$RUN"
+              if [[ $STATUS == completed ]]; then
+                RESULT=$CONCLUSION
+                return
+              fi
+            done
+          }
+
+          wait_for_ci
+          # Flutter, Gradle and Docker pulls fail now and then for reasons
+          # that have nothing to do with yt-dlp; one re-run of the failed jobs
+          # keeps such a flake from parking this version until a newer one.
+          if [[ $RESULT == failure ]]; then
+            echo "::warning::CI failed on $BRANCH; re-running the failed jobs once. $URL"
+            gh run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed
+            wait_for_ci
+          fi
 
           if [[ $RESULT == success && $HEAD != "$SHA" ]]; then
             RESULT="success, but on $HEAD instead of $SHA"
@@ -286,6 +305,7 @@ jobs:
           env.DRY_RUN != 'true' &&
           (steps.land.outputs.landed == 'true' || steps.stale.outputs.sha != '')
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.bump.outputs.sha || steps.stale.outputs.sha }}
           BRANCH: ${{ steps.plan.outputs.branch || steps.stale.outputs.branch }}
         run: |
