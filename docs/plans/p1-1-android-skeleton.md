@@ -275,6 +275,9 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 - **Debug APK artifact.** The job uploads `app/build/outputs/apk/debug/*.apk`
   as `android-debug-apk` (14 days, `if-no-files-found: error`) whenever the
   build ran, so the owner can pull the latest debug build onto an emulator.
+- **Runner.** `ubuntu-latest` now resolves to ubuntu-26.04 (CI run
+  46930399824). It also ships `platforms;android-37.1` and build-tools 37.0.0:
+  the install branch did not run there.
 - **sdkmanager.** The fallback install calls
   `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` by path. The hosted
   ubuntu-24.04 image already ships `platforms;android-37.1` and build-tools
@@ -285,13 +288,45 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   (it installs the system splash and draws none), and the planned
   `InsecureBaseConfiguration` / `AcceptsUserCertificates` in the NSC. One
   departure from "don't relax lint globally": `NewerVersionAvailable`,
-  `GradleDependency` and `AndroidGradlePluginVersion` are disabled, because they
-  compare pins with what upstream published today. Kotlin 2.5.0 shipped after
-  the plan, and `NewerVersionAvailable` failed an unchanged build on it. The
-  2.4.21 pin is kept.
-- **No `allowBackup`.** Setting it to false tripped `DataExtractionRules`; the
-  manifest leaves backup at the platform default, like the Flutter app. P1-2
-  should decide backup rules before it stores tokens.
+  `GradleDependency` and `AndroidGradlePluginVersion` are `informational`,
+  because they compare pins with what upstream published today. Kotlin 2.5.0
+  shipped after the plan, and `NewerVersionAvailable` failed an unchanged build
+  on it. They still show in the lint report, as hints. The 2.4.21 pin is kept.
+- **Backup rules.** `data_extraction_rules.xml` (API 31+) and
+  `full_backup_content.xml` (API 29-30) include only
+  `files/datastore/server.preferences_pb`, so cloud backup and device transfer
+  carry the server address and nothing else; P1-2's tokens are never backed up.
+- **CI scope.** The changed-paths step now also skips the build on push
+  (`github.event.before...github.sha`) and dispatch (merge base with
+  `origin/main`), so an Android download flake can't hold up a server release
+  or a yt-dlp bump. Every SHA is checked against `^[0-9a-f]{40}$` first; a
+  missing, all-zero, unknown or equal base builds. Simulated locally for push
+  (Android, server-only, zeros, short, injected, unknown), pull request
+  (server-only, Android, missing) and dispatch (branch, main, server-only
+  branch). The Gradle wrapper retries downloads 3 times, the setup-gradle
+  cache is written only on the default branch (its default), and a step
+  checks that `assembleRelease` without inputs fails with "Release build is
+  missing: versionCode, versionName, key.properties".
+- **Debug signing.** `app/debug.keystore` (alias `androiddebugkey`, passwords
+  `android`) is committed so every CI debug APK updates the previous one; each
+  CI build had been signed with a fresh key, and the Mac's auto-install failed
+  with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` from 18:33 on 2026-12-02. The key is
+  public; `verifyReleaseInputs` refuses it as a release keystore. The first
+  stable-key APK still differs from the installed one, so the emulator needs
+  one uninstall.
+- **Debug name.** `src/debug/res/values/strings.xml` names the debug app
+  "Pick-a-Recipe (dev)".
+- **Build tools.** `par.buildTools=37.0.0` in `gradle.properties` is the one
+  switch for Gradle's `buildToolsVersion` and CI's SDK install.
+- **Device checks.** Not done in the QA thread: it has no device access (the
+  Mac's emulator is not a T3 device host there). The instrumented tests from 1b
+  passed on the Mac emulator (`par-pixel-36`, Android 16, WebView 133) through a
+  Mac delegate. Coexistence, startup/Back and the splash still need a check on
+  the device. The launcher and splash icon is the Flutter template's default
+  logo, copied from `mobile/android`, not a Pick-a-Recipe icon; a real adaptive
+  icon is a follow-up.
+- **Pending owner sign-off:** compileSdk 37.1, and trusting user CAs and
+  cleartext in release builds.
 - **`values-night/colors.xml`.** Added so the splash and window background
   follow dark mode. Colours are the web app's `theme_color` `#6366F1` and
   `background_color` `#0F172A`, with `#F8FAFC` for light.

@@ -11,6 +11,9 @@ val compileSdkMatch = providers.gradleProperty("par.compileSdk").orNull
     ?: throw GradleException("par.compileSdk in gradle.properties must look like 37.1 or 36")
 val compileApi = compileSdkMatch.groupValues[1].toInt()
 val compileMinor = compileSdkMatch.groupValues[2].toIntOrNull()
+val buildTools = providers.gradleProperty("par.buildTools").orNull
+    ?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
+    ?: throw GradleException("par.buildTools in gradle.properties must look like 37.0.0")
 
 // Release builds take both from the tag through scripts/version_code.py; never
 // derive them a second way here.
@@ -20,7 +23,8 @@ if ((versionCodeProp == null) != (versionNameProp == null)) {
     throw GradleException("Pass -PversionCode and -PversionName together, or neither")
 }
 val parsedVersionCode = versionCodeProp?.let { raw ->
-    raw.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
+    // Digits only: toIntOrNull alone would take "+5" or "-0".
+    raw.takeIf { Regex("^[1-9][0-9]{0,9}$").matches(it) }?.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
         ?: throw GradleException("versionCode must be an integer from 1 to 2100000000")
 }
 if (versionNameProp != null && versionNameProp.isBlank()) {
@@ -32,6 +36,7 @@ val keyProperties = Properties().apply {
     if (keyPropertiesFile.isFile) keyPropertiesFile.inputStream().use { load(it) }
 }
 val keystoreFile = keyProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let { file(it) }
+val debugKeystore = file("debug.keystore")
 val missingReleaseInputs = buildList {
     if (parsedVersionCode == null) addAll(listOf("versionCode", "versionName"))
     if (!keyPropertiesFile.isFile) {
@@ -41,6 +46,9 @@ val missingReleaseInputs = buildList {
             .filter { keyProperties.getProperty(it).isNullOrBlank() }
             .forEach { add("key.properties:$it") }
         if (keystoreFile != null && !keystoreFile.isFile) add("key.properties:storeFile (no such file)")
+        if (keystoreFile != null && keystoreFile.isFile && keystoreFile.canonicalFile == debugKeystore.canonicalFile) {
+            add("key.properties:storeFile (the public debug keystore)")
+        }
     }
 }
 
@@ -59,7 +67,7 @@ android {
     compileSdk {
         version = release(compileApi) { if (compileMinor != null) minorApiLevel = compileMinor }
     }
-    buildToolsVersion = "37.0.0"
+    buildToolsVersion = buildTools
 
     defaultConfig {
         applicationId = "com.pickel.pickarecipe"
@@ -72,6 +80,14 @@ android {
     }
 
     signingConfigs {
+        // Public, debug-only key committed so every CI debug APK updates the
+        // last one in place. verifyReleaseInputs refuses it for release.
+        getByName("debug") {
+            storeFile = debugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (missingReleaseInputs.none { it.startsWith("key.properties") }) {
             create("release") {
                 storeFile = keystoreFile
@@ -114,7 +130,8 @@ android {
         checkReleaseBuilds = false
         // These compare pins with whatever upstream published today, so a
         // release elsewhere would fail an unchanged build. Pins move on purpose.
-        disable += setOf("NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion")
+        // Reported, but never fail the build.
+        informational += setOf("NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion")
     }
 }
 

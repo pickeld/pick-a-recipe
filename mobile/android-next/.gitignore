@@ -6,3 +6,5 @@
 /app/release/
 *.jks
 *.keystore
+# Public, debug-only signing key; see README.md.
+!/app/debug.keystore

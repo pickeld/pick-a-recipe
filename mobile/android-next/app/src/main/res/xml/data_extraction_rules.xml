@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API 31+. Only the saved server address (files/datastore/server.preferences_pb)
+     is backed up or moved to a new device. Anything else, such as sign-in tokens
+     from P1-2, stays on the device. full_backup_content.xml is the API 29-30 copy. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="datastore/server.preferences_pb" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="datastore/server.preferences_pb" />
+    </device-transfer>
+</data-extraction-rules>
