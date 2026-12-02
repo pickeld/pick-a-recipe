@@ -9,8 +9,16 @@ import 'package:pickarecipe/src/core/token_store.dart';
 class FakeSecureStore implements SecureKeyValueStore {
   final Map<String, String> values = <String, String>{};
 
+  /// A read of a key waits on its future, once, so a test can act while that
+  /// read is in flight.
+  final Map<String, Future<void>> holds = <String, Future<void>>{};
+
   @override
-  Future<String?> read(String key) async => values[key];
+  Future<String?> read(String key) async {
+    final Future<void>? hold = holds.remove(key);
+    if (hold != null) await hold;
+    return values[key];
+  }
 
   @override
   Future<void> write(String key, String value) async => values[key] = value;

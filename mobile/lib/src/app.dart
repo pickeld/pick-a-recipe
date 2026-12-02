@@ -6,6 +6,7 @@ import 'core/providers.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/server_controller.dart';
 import 'router.dart';
+import 'startup.dart';
 import 'theme/app_theme.dart';
 
 class PickARecipeApp extends ConsumerStatefulWidget {
@@ -23,14 +24,13 @@ class _PickARecipeAppState extends ConsumerState<PickARecipeApp> {
     super.initState();
     // Deferred so the first frame is not blocked on storage and network, and
     // so reading providers happens outside of initState's build phase.
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final AuthController auth = ref.read(authControllerProvider.notifier);
-      _deepLinks.start(auth.completeSignIn);
-      // Server first: a stored session cannot be checked before the app knows
-      // which instance to check it against.
-      await ref.read(serverControllerProvider.notifier).restore();
-      await auth.restore();
-    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => startUp(
+        links: _deepLinks,
+        server: ref.read(serverControllerProvider.notifier),
+        auth: ref.read(authControllerProvider.notifier),
+      ),
+    );
   }
 
   @override

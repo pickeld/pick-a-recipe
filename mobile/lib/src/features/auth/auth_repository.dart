@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/api_client.dart';
 import '../../core/token_store.dart';
+import 'auth_callback.dart';
 
 /// How long a sign-out waits on the server before clearing the device anyway.
 const Duration kLogoutDeadline = Duration(seconds: 5);
@@ -82,24 +83,79 @@ class AuthRepository {
 
   final Dio _dio;
 
-  /// Asks the backend for an OIDC authorization URL bound to a
-  /// single-use nonce. The nonce is minted and validated server-side, so the
-  /// app never handles the OIDC client secret.
-  Future<Uri> loginUrl({required String redirectUri}) async {
+  /// The base URL this repository talks to.
+  String get server => _dio.options.baseUrl;
+
+  /// Asks the backend for an OIDC authorization URL bound to a single-use
+  /// nonce, which comes back as [state], and to [codeChallenge]. The nonce is
+  /// minted and validated server-side, so the app never handles the OIDC
+  /// client secret.
+  Future<({Uri url, String state})> loginUrl({
+    required String redirectUri,
+    required String codeChallenge,
+  }) async {
     try {
       final Response<Map<String, dynamic>> response =
           await _dio.get<Map<String, dynamic>>(
         kLoginUrlPath,
-        queryParameters: <String, String>{'redirect': redirectUri},
+        queryParameters: <String, String>{
+          'redirect': redirectUri,
+          'code_challenge': codeChallenge,
+          'code_challenge_method': 'S256',
+        },
       );
+      // A server that did not store the challenge would end the sign-in by
+      // putting tokens in the redirect itself, where any app holding the
+      // scheme could read them. Such a sign-in is not started, and the user
+      // is pointed at the server rather than asked to try again.
+      if (response.data?['code_challenge_method'] != 'S256') {
+        throw AuthApiException(
+          const AuthCallbackFailure('server_misconfigured').message,
+        );
+      }
       final String? url = response.data?['auth_url'] as String?;
-      if (url == null || url.isEmpty) {
+      final String? state = response.data?['state'] as String?;
+      if (url == null || url.isEmpty || state == null || state.isEmpty) {
         throw const AuthApiException(
           'The server did not return a sign-in URL.',
         );
       }
-      return Uri.parse(url);
+      return (url: Uri.parse(url), state: state);
     } on DioException catch (error) {
+      throw AuthApiException(_describe(error));
+    }
+  }
+
+  /// Trades the one-time code from the callback for a token pair.
+  ///
+  /// Sent once: the code is single use, so a timeout is the end of it and the
+  /// user starts again. Redirects are not followed, so the verifier is only
+  /// ever posted to the server that holds the challenge.
+  Future<AuthTokens> exchangeCode({
+    required String code,
+    required String verifier,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> response =
+          await _dio.post<Map<String, dynamic>>(
+        kTokenPath,
+        data: <String, String>{
+          'code': code,
+          'code_verifier': verifier,
+          'device_label': 'Pick-a-Recipe',
+          'platform': clientPlatform(),
+        },
+        options: Options(followRedirects: false),
+      );
+      return _tokensFrom(response);
+    } on DioException catch (error) {
+      // Every refused grant is the same 400: expired, spent, or a wrong
+      // verifier. The server's code is not shown as it is.
+      if (error.response?.statusCode == 400) {
+        throw AuthApiException(
+          const AuthCallbackFailure('invalid_grant').message,
+        );
+      }
       throw AuthApiException(_describe(error));
     }
   }
@@ -124,14 +180,7 @@ class AuthRepository {
           'platform': clientPlatform(),
         },
       );
-      final String? access = response.data?['access_token'] as String?;
-      final String? refresh = response.data?['refresh_token'] as String?;
-      if (access == null || refresh == null) {
-        throw const AuthApiException(
-          'The server did not return a session. Please try again.',
-        );
-      }
-      return AuthTokens(accessToken: access, refreshToken: refresh);
+      return _tokensFrom(response);
     } on DioException catch (error) {
       throw AuthApiException(_describe(error));
     }
@@ -177,6 +226,17 @@ class AuthRepository {
     } finally {
       deadline.cancel();
     }
+  }
+
+  AuthTokens _tokensFrom(Response<Map<String, dynamic>> response) {
+    final String? access = response.data?['access_token'] as String?;
+    final String? refresh = response.data?['refresh_token'] as String?;
+    if (access == null || refresh == null) {
+      throw const AuthApiException(
+        'The server did not return a session. Please try again.',
+      );
+    }
+    return AuthTokens(accessToken: access, refreshToken: refresh);
   }
 
   String _describe(DioException error) {
