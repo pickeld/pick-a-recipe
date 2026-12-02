@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PaR spike (Hotwire)</string>
+    <string name="par_tab_extract">Extract</string>
+    <string name="par_tab_library">Library</string>
+    <string name="par_tab_planner">Planner</string>
+    <string name="par_tab_shopping">Shopping</string>
+    <string name="par_error_title">This page couldn\'t load</string>
+    <string name="par_error_retry">Retry</string>
+    <string name="par_harness_kill_renderer">Kill the WebView renderer (test harness)</string>
+</resources>

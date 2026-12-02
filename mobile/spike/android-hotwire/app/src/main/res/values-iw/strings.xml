@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PaR ניסוי (Hotwire)</string>
+    <string name="par_tab_extract">חילוץ</string>
+    <string name="par_tab_library">ספרייה</string>
+    <string name="par_tab_planner">מתכנן</string>
+    <string name="par_tab_shopping">קניות</string>
+    <string name="par_error_title">לא ניתן לטעון את הדף</string>
+    <string name="par_error_retry">נסה שוב</string>
+    <string name="par_harness_kill_renderer">סגירת תהליך הרינדור של WebView (רתמת בדיקה)</string>
+</resources>
