@@ -266,6 +266,11 @@ def _add_history_owner(conn: sqlite3.Connection) -> None:
             'CREATE INDEX IF NOT EXISTS idx_recipe_history_owner_url '
             'ON recipe_history (user_id, url)'
         )
+        # /api/recipes folds jobs into their history row by job_id.
+        cursor.execute(
+            'CREATE INDEX IF NOT EXISTS idx_recipe_history_job '
+            'ON recipe_history (job_id)'
+        )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -871,6 +876,31 @@ def delete_job(job_id: str) -> bool:
 
 # ===== History Functions =====
 
+_HISTORY_OWNER_COLUMNS = frozenset({'user_id', 'rh.user_id'})
+
+
+def _history_owner_filter(user_id: Optional[str], is_admin: bool, *,
+                          mode: str, column: str = 'user_id') -> tuple[str, list]:
+    """Return (sql_fragment, params) limiting recipe_history to what a caller may touch.
+
+    History is per user. Admins see and manage every row. Anyone else reads
+    their own rows and the ownerless (NULL) legacy rows, and manages only their
+    own. A missing identity matches nothing, admin flag or not: it must never
+    widen the scope the way _owner_filter's legacy unscoped mode does.
+    """
+    if column not in _HISTORY_OWNER_COLUMNS:
+        raise ValueError(f'unexpected owner column: {column!r}')
+    if mode not in ('read', 'write'):
+        raise ValueError(f'unexpected mode: {mode!r}')
+    if not user_id:
+        return ' AND 0', []
+    if is_admin:
+        return '', []
+    if mode == 'read':
+        return f' AND ({column} = ? OR {column} IS NULL)', [user_id]
+    return f' AND {column} = ?', [user_id]
+
+
 def create_history_entry(job_id: str, url: str, video_title: Optional[str],
                          recipe_name: Optional[str], recipe_data: Optional[Dict],
                          thumbnail_path: Optional[str], thumbnail_data: Optional[str],
@@ -887,8 +917,11 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
     - a success entry removes the same owner's older failed entries for the URL
       (a retry that landed supersedes the attempts that didn't);
     - a failed entry replaces the same owner's previous failure for the URL
-      (only the latest error is worth keeping).
-    Ownerless rows are never removed here.
+      (only the latest error is worth keeping);
+    - a success also removes the failed entry the job was retried from, when
+      that entry is the job owner's or the owner is an admin. That is how an
+      admin's retry clears someone else's failure or a legacy (ownerless) one.
+    Other ownerless rows are never removed here.
     """
     with get_db() as conn:
         cursor = conn.cursor()
@@ -913,18 +946,27 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
                 "WHERE url = ? AND user_id = ? AND status = 'failed' AND id != ?",
                 (url, user_id, new_id),
             )
+        if status == 'success':
+            cursor.execute('''
+                DELETE FROM recipe_history
+                WHERE status = 'failed'
+                  AND id = (SELECT retry_from_history_id FROM recipe_jobs WHERE id = ?)
+                  AND (user_id IS ? OR EXISTS (
+                      SELECT 1 FROM users WHERE username = ? AND is_admin = 1))
+            ''', (job_id, user_id, user_id))
         conn.commit()
         return new_id
 
 
 def get_history(limit: int = 50, offset: int = 0,
                 status_filter: Optional[str] = None,
-                search: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Get recipe history with optional filtering."""
+                search: Optional[str] = None, *,
+                user_id: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
+    """Get the recipe history the caller may read, with optional filtering."""
     with get_db() as conn:
         cursor = conn.cursor()
-        query = 'SELECT * FROM recipe_history WHERE 1=1'
-        params = []
+        owner_sql, params = _history_owner_filter(user_id, is_admin, mode='read')
+        query = 'SELECT * FROM recipe_history WHERE 1=1' + owner_sql
         
         if status_filter:
             query += ' AND status = ?'
@@ -952,11 +994,16 @@ def get_history(limit: int = 50, offset: int = 0,
         return results
 
 
-def get_history_entry(history_id: int) -> Optional[Dict[str, Any]]:
-    """Get a single history entry by ID."""
+def get_history_entry(history_id: int, *, user_id: Optional[str], is_admin: bool,
+                      mode: str) -> Optional[Dict[str, Any]]:
+    """Get a single history entry by ID, if the caller may read or manage it (mode)."""
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM recipe_history WHERE id = ?', (history_id,))
+        owner_sql, owner_params = _history_owner_filter(user_id, is_admin, mode=mode)
+        cursor.execute(
+            f'SELECT * FROM recipe_history WHERE id = ?{owner_sql}',
+            [history_id] + owner_params,
+        )
         row = cursor.fetchone()
         if row:
             item = dict(row)
@@ -971,12 +1018,13 @@ def get_history_entry(history_id: int) -> Optional[Dict[str, Any]]:
 
 
 def get_history_count(status_filter: Optional[str] = None,
-                      search: Optional[str] = None) -> int:
-    """Get total count of history entries with optional filtering."""
+                      search: Optional[str] = None, *,
+                      user_id: Optional[str], is_admin: bool) -> int:
+    """Count the history entries the caller may read, with optional filtering."""
     with get_db() as conn:
         cursor = conn.cursor()
-        query = 'SELECT COUNT(*) FROM recipe_history WHERE 1=1'
-        params = []
+        owner_sql, params = _history_owner_filter(user_id, is_admin, mode='read')
+        query = 'SELECT COUNT(*) FROM recipe_history WHERE 1=1' + owner_sql
         
         if status_filter:
             query += ' AND status = ?'
@@ -991,129 +1039,160 @@ def get_history_count(status_filter: Optional[str] = None,
         return cursor.fetchone()[0]
 
 
-def delete_history_entry(history_id: int) -> bool:
-    """Delete a history entry."""
+def delete_history_entry(history_id: int, *, user_id: Optional[str],
+                         is_admin: bool) -> bool:
+    """Delete a history entry the caller may manage. False if none was deleted."""
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute('DELETE FROM recipe_history WHERE id = ?', (history_id,))
+        owner_sql, owner_params = _history_owner_filter(user_id, is_admin, mode='write')
+        cursor.execute(
+            f'DELETE FROM recipe_history WHERE id = ?{owner_sql}',
+            [history_id] + owner_params,
+        )
         conn.commit()
         return cursor.rowcount > 0
 
 
-def delete_history_entries_bulk(history_ids: List[int]) -> int:
-    """Delete multiple history entries. Returns count of deleted entries."""
+def delete_history_entries_bulk(history_ids: List[int], *, user_id: Optional[str],
+                                is_admin: bool) -> int:
+    """Delete the listed entries the caller may manage; others are skipped.
+
+    Returns how many rows were actually deleted.
+    """
     if not history_ids:
         return 0
     with get_db() as conn:
         cursor = conn.cursor()
         placeholders = ','.join(['?' for _ in history_ids])
-        cursor.execute(f'DELETE FROM recipe_history WHERE id IN ({placeholders})', history_ids)
+        owner_sql, owner_params = _history_owner_filter(user_id, is_admin, mode='write')
+        cursor.execute(
+            f'DELETE FROM recipe_history WHERE id IN ({placeholders}){owner_sql}',
+            list(history_ids) + owner_params,
+        )
         conn.commit()
         return cursor.rowcount
 
 
+def _combined_filters(status_filter: Optional[str], search: Optional[str], *,
+                      user_id: Optional[str], is_admin: bool) -> tuple[str, list, str, list]:
+    """WHERE clauses for both halves of the combined history-and-jobs view.
+
+    Shared by the listing and its count so the total always matches the pages.
+    History uses the read scope. Jobs keep their usual visibility (own and
+    ownerless) but a missing identity sees none, and a job is folded into its
+    history entry only when the caller can see that entry.
+    """
+    history_sql, history_params = _history_owner_filter(
+        user_id, is_admin, mode='read', column='rh.user_id')
+    if user_id:
+        job_owner_sql, job_owner_params = _owner_filter(user_id, is_admin, column='rj.user_id')
+    else:
+        job_owner_sql, job_owner_params = ' AND 0', []
+
+    jobs_sql = (
+        " AND rj.status NOT IN ('completed', 'failed')" + job_owner_sql
+        + ' AND NOT EXISTS (SELECT 1 FROM recipe_history rh'
+        + ' WHERE rh.job_id = rj.id' + history_sql + ')'
+    )
+    jobs_params = job_owner_params + history_params
+    history_params = list(history_params)
+
+    if status_filter == 'success':
+        history_sql += ' AND rh.status = ?'
+        history_params.append('success')
+        jobs_sql += ' AND 0'
+    elif status_filter == 'failed':
+        history_sql += ' AND rh.status = ?'
+        history_params.append('failed')
+        jobs_sql += ' AND rj.status = ?'
+        jobs_params.append('failed')
+    elif status_filter == 'cancelled':
+        history_sql += ' AND 0'
+        jobs_sql += ' AND rj.status = ?'
+        jobs_params.append('cancelled')
+    elif status_filter == 'pending':
+        history_sql += ' AND 0'
+        jobs_sql += ' AND rj.status IN (?, ?)'
+        jobs_params.extend(['pending', 'queued'])
+    elif status_filter == 'processing':
+        history_sql += ' AND 0'
+        jobs_sql += ' AND rj.status NOT IN (?, ?, ?, ?)'
+        jobs_params.extend(['completed', 'failed', 'cancelled', 'pending'])
+
+    if search:
+        pattern = f'%{search}%'
+        history_sql += ' AND (rh.recipe_name LIKE ? OR rh.video_title LIKE ? OR rh.url LIKE ?)'
+        history_params.extend([pattern, pattern, pattern])
+        jobs_sql += ' AND (rj.video_title LIKE ? OR rj.url LIKE ?)'
+        jobs_params.extend([pattern, pattern])
+
+    return history_sql, history_params, jobs_sql, jobs_params
+
+
 def get_combined_history_and_jobs(limit: int = 50, offset: int = 0,
                                    status_filter: Optional[str] = None,
-                                   search: Optional[str] = None) -> List[Dict[str, Any]]:
+                                   search: Optional[str] = None, *,
+                                   user_id: Optional[str],
+                                   is_admin: bool) -> List[Dict[str, Any]]:
     """Get combined view of recipe history and active/cancelled jobs.
-    
+
     This provides a unified view showing:
-    - Completed/failed recipes from recipe_history
+    - Completed/failed recipes from recipe_history the caller may read
     - In-progress jobs from recipe_jobs
     - Cancelled jobs from recipe_jobs
+
+    Rows carry their owner as user_id so the caller can work out what it may
+    manage; it is not meant to reach a client.
     """
+    history_sql, history_params, jobs_sql, jobs_params = _combined_filters(
+        status_filter, search, user_id=user_id, is_admin=is_admin)
     with get_db() as conn:
         cursor = conn.cursor()
-        
-        # Build query for recipe_history
-        history_query = '''
-            SELECT
-                'history' as source_type,
-                rh.id,
-                rh.job_id,
-                rh.url,
-                rh.video_title,
-                rh.recipe_name,
-                rh.recipe_data,
-                rh.thumbnail_path,
-                rh.thumbnail_data,
-                rh.status,
-                rh.error_message,
-                rh.output_target,
-                rh.created_at,
-                NULL as progress,
-                NULL as current_stage,
-                NULL as stage_message,
-                rh.created_at as updated_at
-            FROM recipe_history rh
-        '''
-        history_params = []
-
-        # Build query for recipe_jobs (only active jobs that don't have history entries)
-        # Exclude completed/failed jobs as they should have history entries
-        jobs_query = '''
-            SELECT
-                'job' as source_type,
-                NULL as id,
-                rj.id as job_id,
-                rj.url,
-                rj.video_title,
-                NULL as recipe_name,
-                NULL as recipe_data,
-                NULL as thumbnail_path,
-                NULL as thumbnail_data,
-                rj.status,
-                rj.error_message,
-                NULL as output_target,
-                rj.created_at,
-                rj.progress,
-                rj.current_stage,
-                rj.stage_message,
-                rj.updated_at
-            FROM recipe_jobs rj
-            LEFT JOIN recipe_history rh ON rj.id = rh.job_id
-            WHERE rh.id IS NULL AND rj.status NOT IN ('completed', 'failed')
-        '''
-        jobs_params = []
-        
-        # Apply status filter
-        if status_filter:
-            if status_filter == 'success':
-                history_query += ' AND rh.status = ?'
-                history_params.append('success')
-                jobs_query += ' AND 1=0'  # No jobs can be "success" without history
-            elif status_filter == 'failed':
-                history_query += ' AND rh.status = ?'
-                history_params.append('failed')
-                jobs_query += ' AND rj.status = ?'
-                jobs_params.append('failed')
-            elif status_filter == 'cancelled':
-                history_query += ' AND 1=0'  # No history entries for cancelled
-                jobs_query += ' AND rj.status = ?'
-                jobs_params.append('cancelled')
-            elif status_filter == 'pending':
-                history_query += ' AND 1=0'
-                jobs_query += ' AND rj.status IN (?, ?)'
-                jobs_params.extend(['pending', 'queued'])
-            elif status_filter == 'processing':
-                history_query += ' AND 1=0'  # No history entries for processing
-                jobs_query += ' AND rj.status NOT IN (?, ?, ?, ?)'
-                jobs_params.extend(['completed', 'failed', 'cancelled', 'pending'])
-        
-        # Apply search filter
-        if search:
-            search_pattern = f'%{search}%'
-            history_query += ' AND (rh.recipe_name LIKE ? OR rh.video_title LIKE ? OR rh.url LIKE ?)'
-            history_params.extend([search_pattern, search_pattern, search_pattern])
-            jobs_query += ' AND (rj.video_title LIKE ? OR rj.url LIKE ?)'
-            jobs_params.extend([search_pattern, search_pattern])
-        
-        # Combine queries with UNION ALL
-        combined_query = f'''
+        cursor.execute(f'''
             SELECT * FROM (
-                {history_query}
+                SELECT
+                    'history' as source_type,
+                    rh.id,
+                    rh.job_id,
+                    rh.url,
+                    rh.video_title,
+                    rh.recipe_name,
+                    rh.recipe_data,
+                    rh.thumbnail_path,
+                    rh.thumbnail_data,
+                    rh.status,
+                    rh.error_message,
+                    rh.output_target,
+                    rh.created_at,
+                    NULL as progress,
+                    NULL as current_stage,
+                    NULL as stage_message,
+                    rh.created_at as updated_at,
+                    rh.user_id
+                FROM recipe_history rh
+                WHERE 1=1{history_sql}
                 UNION ALL
-                {jobs_query}
+                SELECT
+                    'job' as source_type,
+                    NULL as id,
+                    rj.id as job_id,
+                    rj.url,
+                    rj.video_title,
+                    NULL as recipe_name,
+                    NULL as recipe_data,
+                    NULL as thumbnail_path,
+                    NULL as thumbnail_data,
+                    rj.status,
+                    rj.error_message,
+                    NULL as output_target,
+                    rj.created_at,
+                    rj.progress,
+                    rj.current_stage,
+                    rj.stage_message,
+                    rj.updated_at,
+                    rj.user_id
+                FROM recipe_jobs rj
+                WHERE 1=1{jobs_sql}
             ) combined
             ORDER BY
                 CASE
@@ -1124,11 +1203,8 @@ def get_combined_history_and_jobs(limit: int = 50, offset: int = 0,
                 END,
                 updated_at DESC
             LIMIT ? OFFSET ?
-        '''
-        
-        all_params = history_params + jobs_params + [limit, offset]
-        cursor.execute(combined_query, all_params)
-        
+        ''', history_params + jobs_params + [limit, offset])
+
         results = []
         for row in cursor.fetchall():
             item = dict(row)
@@ -1143,72 +1219,20 @@ def get_combined_history_and_jobs(limit: int = 50, offset: int = 0,
 
 
 def get_combined_history_and_jobs_count(status_filter: Optional[str] = None,
-                                         search: Optional[str] = None) -> int:
-    """Get total count of combined history and jobs with optional filtering."""
+                                         search: Optional[str] = None, *,
+                                         user_id: Optional[str],
+                                         is_admin: bool) -> int:
+    """Count what get_combined_history_and_jobs would list for the caller."""
+    history_sql, history_params, jobs_sql, jobs_params = _combined_filters(
+        status_filter, search, user_id=user_id, is_admin=is_admin)
     with get_db() as conn:
         cursor = conn.cursor()
-        
-        # Count from recipe_history
-        # Exclude failed entries if there's a successful entry for the same URL
-        history_query = "SELECT COUNT(*) FROM recipe_history rh WHERE 1=1"
-        history_params = []
-        
-        # Count from recipe_jobs (only active jobs that don't have history entries)
-        # Exclude completed/failed jobs as they should have history entries
-        jobs_query = '''
-            SELECT COUNT(*) FROM recipe_jobs rj
-            LEFT JOIN recipe_history rh ON rj.id = rh.job_id
-            WHERE rh.id IS NULL AND rj.status NOT IN ('completed', 'failed')
-        '''
-        jobs_params = []
-        
-        # Apply status filter
-        if status_filter:
-            if status_filter == 'success':
-                history_query += ' AND rh.status = ?'
-                history_params.append('success')
-                jobs_query = 'SELECT 0'  # No jobs can be "success" without history
-                jobs_params = []
-            elif status_filter == 'failed':
-                history_query += ' AND rh.status = ?'
-                history_params.append('failed')
-                jobs_query += ' AND rj.status = ?'
-                jobs_params.append('failed')
-            elif status_filter == 'cancelled':
-                history_query = 'SELECT 0'  # No history entries for cancelled
-                history_params = []
-                jobs_query += ' AND rj.status = ?'
-                jobs_params.append('cancelled')
-            elif status_filter == 'pending':
-                history_query = 'SELECT 0'
-                history_params = []
-                jobs_query += ' AND rj.status IN (?, ?)'
-                jobs_params.extend(['pending', 'queued'])
-            elif status_filter == 'processing':
-                history_query = 'SELECT 0'  # No history entries for processing
-                history_params = []
-                jobs_query += ' AND rj.status NOT IN (?, ?, ?, ?)'
-                jobs_params.extend(['completed', 'failed', 'cancelled', 'pending'])
-        
-        # Apply search filter
-        if search:
-            search_pattern = f'%{search}%'
-            if 'SELECT 0' not in history_query:
-                history_query += ' AND (rh.recipe_name LIKE ? OR rh.video_title LIKE ? OR rh.url LIKE ?)'
-                history_params.extend([search_pattern, search_pattern, search_pattern])
-            if 'SELECT 0' not in jobs_query:
-                jobs_query += ' AND (rj.video_title LIKE ? OR rj.url LIKE ?)'
-                jobs_params.extend([search_pattern, search_pattern])
-        
-        # Execute history count
-        cursor.execute(history_query, history_params)
-        history_count = cursor.fetchone()[0]
-        
-        # Execute jobs count
-        cursor.execute(jobs_query, jobs_params)
-        jobs_count = cursor.fetchone()[0]
-        
-        return history_count + jobs_count
+        cursor.execute(
+            f'SELECT (SELECT COUNT(*) FROM recipe_history rh WHERE 1=1{history_sql})'
+            f' + (SELECT COUNT(*) FROM recipe_jobs rj WHERE 1=1{jobs_sql})',
+            history_params + jobs_params,
+        )
+        return cursor.fetchone()[0]
 
 
 def delete_job_entry(job_id: str) -> bool:

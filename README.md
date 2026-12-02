@@ -195,6 +195,11 @@ Tandoor are left alone, and so are older history entries that could not be
 traced to an account. Deleting or demoting someone takes effect on their next request rather
 than whenever their cookie expires, so revoking access is immediate.
 
+Extraction history (the Done and Failed rows on the Tasks page) is per account:
+everyone sees and manages their own, and admins see everyone's. Entries recorded
+before this existed, whose owner could not be worked out from their job, are
+visible to everyone but only an admin can delete, retry or re-upload them.
+
 Changing your own password requires your current one, so a borrowed session
 cannot be used to lock you out of your own account.
 

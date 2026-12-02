@@ -94,6 +94,8 @@ interface TaskRow {
   queuePriority: number
   createdAt: string
   updatedAt: string
+  /** False on a read-only row: someone else's legacy history entry. */
+  canManage: boolean
 }
 
 const TERMINAL_STATUSES = new Set(['success', 'completed', 'failed', 'cancelled', 'expired'])
@@ -179,6 +181,7 @@ function normalizeJob(t: Job): TaskRow {
     queuePriority: t.queue_priority || 0,
     createdAt: t.created_at || '',
     updatedAt: t.updated_at || '',
+    canManage: true,
   }
 }
 
@@ -203,6 +206,7 @@ function normalizeHistory(r: CombinedItem): TaskRow {
     queuePriority: 0,
     createdAt: r.created_at || '',
     updatedAt: r.updated_at || r.created_at || '',
+    canManage: r.can_manage,
   }
 }
 
@@ -395,7 +399,8 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
     }
   }, [data])
 
-  const canReupload = data?.status === 'success' && data.recipe_data != null
+  const canManage = data?.can_manage === true
+  const canReupload = canManage && data?.status === 'success' && data.recipe_data != null
 
   return (
     <Dialog open={historyId !== null} onOpenChange={(open) => { if (!open) onClose() }}>
@@ -446,14 +451,16 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
         <DialogFooter>
           {data && (
             <>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => onDelete(data.id)}
-              >
-                <Trash2Icon />
-                Delete
-              </Button>
+              {canManage && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => onDelete(data.id)}
+                >
+                  <Trash2Icon />
+                  Delete
+                </Button>
+              )}
               {canReupload && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -616,6 +623,7 @@ function TaskRowItem({
   const isQueued = row.bucket === 'queued'
   const isActive = row.status === 'running' || row.status === 'uploading'
   const isSuccess = row.kind === 'history' && row.status === 'success'
+  const canManage = row.canManage
 
   const [selectedImageIndex, setSelectedImageIndex] = useState(0)
   const [resolvedTitle, setResolvedTitle] = useState<string | null>(null)
@@ -640,13 +648,17 @@ function TaskRowItem({
       )}
       onClick={handleRowClick}
     >
-      <input
-        type="checkbox"
-        aria-label="Select task"
-        checked={selected}
-        className="mt-1 shrink-0 accent-primary"
-        onChange={(e) => onSelect(row.key, e.target.checked)}
-      />
+      {canManage ? (
+        <input
+          type="checkbox"
+          aria-label="Select task"
+          checked={selected}
+          className="mt-1 shrink-0 accent-primary"
+          onChange={(e) => onSelect(row.key, e.target.checked)}
+        />
+      ) : (
+        <span className="mt-1 size-[13px] shrink-0" aria-hidden />
+      )}
 
       {row.thumbnailData ? (
         <img
@@ -714,7 +726,7 @@ function TaskRowItem({
             Approve
           </Button>
         )}
-        {(row.status === 'failed' || row.status === 'expired') && (
+        {canManage && (row.status === 'failed' || row.status === 'expired') && (
           <Button
             size="sm"
             variant="secondary"
@@ -743,7 +755,11 @@ function TaskRowItem({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={cn(!canManage && !isSuccess && 'invisible')}
+            >
               <MoreVerticalIcon />
               <span className="sr-only">More actions</span>
             </Button>
@@ -755,7 +771,7 @@ function TaskRowItem({
                 View recipe
               </DropdownMenuItem>
             )}
-            {isSuccess && (
+            {isSuccess && canManage && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
                   <UploadCloudIcon />
@@ -806,7 +822,7 @@ function TaskRowItem({
                 </DropdownMenuItem>
               </>
             )}
-            {isTerminal && (
+            {isTerminal && canManage && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -959,13 +975,15 @@ export function TasksPage() {
     })
   }, [])
 
+  const selectableRows = useMemo(() => visibleRows.filter((r) => r.canManage), [visibleRows])
+
   const handleSelectAll = useCallback((checked: boolean) => {
     if (checked) {
-      setSelected(new Set(visibleRows.map((r) => r.key)))
+      setSelected(new Set(selectableRows.map((r) => r.key)))
     } else {
       setSelected(new Set())
     }
-  }, [visibleRows])
+  }, [selectableRows])
 
   const rowByKey = useCallback((key: string) => rows.find((r) => r.key === key) ?? null, [rows])
 
@@ -1097,8 +1115,8 @@ export function TasksPage() {
     prevRecipeModalId.current = recipeModalId
   }, [recipeModalId, deleteAfterCloseId, rows])
 
-  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.has(r.key))
-  const someVisibleSelected = visibleRows.some((r) => selected.has(r.key))
+  const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((r) => selected.has(r.key))
+  const someVisibleSelected = selectableRows.some((r) => selected.has(r.key))
 
   const approvalCount = counts['awaiting_approval'] ?? 0
 
@@ -1141,7 +1159,7 @@ export function TasksPage() {
           ))}
         </div>
 
-        {rows.length > 0 && (
+        {selectableRows.length > 0 && (
           <label className="flex items-center gap-1.5 text-sm cursor-pointer select-none">
             <input
               type="checkbox"

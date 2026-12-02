@@ -448,6 +448,51 @@ def _scope() -> tuple[str | None, bool]:
     return _current_username(), _current_user_is_admin()
 
 
+def _private_json(payload, status: int = 200):
+    """JSON that depends on who asked, so no shared cache may keep it."""
+    response = jsonify(payload)
+    response.status_code = status
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def _history_view(item: dict, user_id: str | None, is_admin: bool) -> dict:
+    """A history row as a client sees it: can_manage instead of the stored owner.
+
+    Job rows of the combined view are manageable whenever they are visible,
+    which is how job ownership already works.
+    """
+    owner = item.pop('user_id', None)
+    if item.get('source_type', 'history') == 'history':
+        item['can_manage'] = bool(user_id) and (is_admin or owner == user_id)
+    else:
+        item['can_manage'] = True
+    return item
+
+
+_SQLITE_MAX_INTEGER = 2 ** 63 - 1
+
+
+def _parse_history_id(raw) -> int | None:
+    """A client-supplied history id: None when omitted, else a positive SQLite integer.
+
+    Raises ValueError for anything else, booleans and fractions included.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ValueError('history_id must be an integer')
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, str) and raw.isascii() and raw.isdigit():
+        value = int(raw)
+    else:
+        raise ValueError('history_id must be an integer')
+    if not 1 <= value <= _SQLITE_MAX_INTEGER:
+        raise ValueError('history_id is out of range')
+    return value
+
+
 def login_required(f):
     """Decorator to require login for routes."""
     @wraps(f)
@@ -598,10 +643,10 @@ def job_detail(job_id):
     if os.path.exists(os.path.join(FRONTEND_DIST, 'index.html')):
         return _spa_index()
 
-    job = get_job(job_id)
+    user_id, is_admin = _scope()
+    job = get_job(job_id, user_id=user_id, is_admin=is_admin) if user_id else None
     if not job:
-        flash('Job not found', 'error')
-        return redirect(url_for('index'))
+        abort(404)
     return render_template('job.html', job=job, max_concurrent=resolve_max_concurrent())
 
 
@@ -1450,23 +1495,42 @@ def create_jobs_batch():
 @app.route('/api/jobs/retry', methods=['POST'])
 @api_login_required
 def retry_job():
-    """Retry a failed extraction — starts immediately with live progress."""
-    data = request.get_json() or {}
-    url = (data.get('url') or '').strip()
-    history_id = data.get('history_id')
+    """Retry a failed extraction — starts immediately with live progress.
 
-    if not url and history_id:
-        item = get_history_entry(int(history_id))
-        if item:
-            url = item.get('url', '')
+    A history_id must name an entry the caller may manage, even when a url is
+    given too: the new job links back to it, and when that job succeeds the
+    linked failed entry is removed (create_history_entry). Otherwise it is the
+    same 404 as a missing entry and no job is created. The new job belongs to
+    the caller, also when an admin retries someone else's entry.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
+    url = data.get('url') or ''
+    if not isinstance(url, str):
+        return jsonify({'error': 'url must be a string'}), 400
+    url = url.strip()
+    try:
+        history_id = _parse_history_id(data.get('history_id'))
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    user_id, is_admin = _scope()
+    if history_id is not None:
+        item = get_history_entry(history_id, user_id=user_id, is_admin=is_admin,
+                                 mode='write')
+        if not item:
+            return jsonify({'error': 'History entry not found'}), 404
+        url = url or item.get('url', '')
 
     if not url:
         return jsonify({'error': 'URL or history_id is required'}), 400
 
     result = _start_job_for_url(
         url,
-        retry_from_history_id=int(history_id) if history_id else None,
+        retry_from_history_id=history_id,
         priority=1,
+        user_id=user_id,
     )
     result['auto_start'] = True
     return jsonify(result)
@@ -1631,17 +1695,25 @@ def set_job_priority(job_id):
 @app.route('/api/history', methods=['GET'])
 @api_login_required
 def get_history_api():
-    """Get recipe history with pagination and filtering."""
+    """Get the recipe history the caller may read, with pagination and filtering.
+
+    Each user sees their own entries plus the ownerless legacy ones; admins see
+    everything. can_manage says whether the caller may delete, retry or
+    re-upload an entry.
+    """
     limit = request.args.get('limit', 50, type=int)
     offset = request.args.get('offset', 0, type=int)
     status = request.args.get('status')
     search = request.args.get('search')
-    
-    items = get_history(limit=limit, offset=offset, status_filter=status, search=search)
-    total = get_history_count(status_filter=status, search=search)
-    
-    return jsonify({
-        'items': items,
+    user_id, is_admin = _scope()
+
+    items = get_history(limit=limit, offset=offset, status_filter=status, search=search,
+                        user_id=user_id, is_admin=is_admin)
+    total = get_history_count(status_filter=status, search=search,
+                              user_id=user_id, is_admin=is_admin)
+
+    return _private_json({
+        'items': [_history_view(item, user_id, is_admin) for item in items],
         'total': total,
         'limit': limit,
         'offset': offset
@@ -1651,19 +1723,20 @@ def get_history_api():
 @app.route('/api/history/<int:history_id>', methods=['GET'])
 @api_login_required
 def get_history_item(history_id):
-    """Get a single history entry."""
-    item = get_history_entry(history_id)
+    """Get a single history entry. Someone else's is the same 404 as a missing one."""
+    user_id, is_admin = _scope()
+    item = get_history_entry(history_id, user_id=user_id, is_admin=is_admin, mode='read')
     if not item:
-        return jsonify({'error': 'History entry not found'}), 404
-    return jsonify(item)
+        return _private_json({'error': 'History entry not found'}, 404)
+    return _private_json(_history_view(item, user_id, is_admin))
 
 
 @app.route('/api/history/<int:history_id>', methods=['DELETE'])
 @api_login_required
 def delete_history_item(history_id):
-    """Delete a history entry."""
-    result = delete_history_entry(history_id)
-    if result:
+    """Delete a history entry the caller may manage; anything else is a 404."""
+    user_id, is_admin = _scope()
+    if delete_history_entry(history_id, user_id=user_id, is_admin=is_admin):
         return jsonify({'status': 'deleted', 'id': history_id})
     return jsonify({'error': 'History entry not found'}), 404
 
@@ -1671,33 +1744,47 @@ def delete_history_item(history_id):
 @app.route('/api/history/bulk-delete', methods=['POST'])
 @api_login_required
 def bulk_delete_history():
-    """Delete multiple history entries and/or job entries at once."""
-    data = request.get_json()
-    if not data:
+    """Delete multiple history entries and/or job entries at once.
+
+    Ids the caller may not manage, or that do not exist, are skipped without
+    an error; the counts are the rows actually deleted.
+    """
+    data = request.get_json(silent=True)
+    if not data or not isinstance(data, dict):
         return jsonify({'error': 'No data provided'}), 400
-    
-    history_ids = data.get('history_ids', [])
-    job_ids = data.get('job_ids', [])
-    
+
+    history_ids = data.get('history_ids') or []
+    job_ids = data.get('job_ids') or []
+    if not isinstance(history_ids, list) or not isinstance(job_ids, list):
+        return jsonify({'error': 'history_ids and job_ids must be lists'}), 400
+
     if not history_ids and not job_ids:
         return jsonify({'error': 'No items to delete'}), 400
-    
+
+    user_id, is_admin = _scope()
     deleted_history = 0
     deleted_jobs = 0
-    
-    if history_ids:
-        deleted_history = delete_history_entries_bulk(history_ids)
-    
-    if job_ids:
+
+    wanted_history = set()
+    for raw in history_ids:
+        try:
+            wanted_history.add(_parse_history_id(raw))
+        except ValueError:
+            continue
+    wanted_history.discard(None)
+    if wanted_history:
+        deleted_history = delete_history_entries_bulk(
+            sorted(wanted_history), user_id=user_id, is_admin=is_admin)
+
+    if job_ids and user_id:
         # Ownership gate: silently skip jobs the caller may not touch.
-        user_id, is_admin = _scope()
-        owned = [
+        owned = sorted({
             str(jid) for jid in job_ids
             if get_job(str(jid), user_id=user_id, is_admin=is_admin)
-        ]
+        })
         if owned:
             deleted_jobs = delete_jobs_bulk(owned)
-    
+
     total_deleted = deleted_history + deleted_jobs
     return jsonify({
         'status': 'deleted',
@@ -1713,7 +1800,7 @@ def get_recipes_api():
     """Get combined recipe history and active jobs with pagination and filtering.
     
     This endpoint provides a unified view of:
-    - Completed/failed recipes from history
+    - Completed/failed recipes from the history the caller may read
     - In-progress jobs
     - Cancelled jobs
     """
@@ -1721,12 +1808,15 @@ def get_recipes_api():
     offset = request.args.get('offset', 0, type=int)
     status = request.args.get('status')
     search = request.args.get('search')
-    
-    items = get_combined_history_and_jobs(limit=limit, offset=offset, status_filter=status, search=search)
-    total = get_combined_history_and_jobs_count(status_filter=status, search=search)
-    
-    return jsonify({
-        'items': items,
+    user_id, is_admin = _scope()
+
+    items = get_combined_history_and_jobs(limit=limit, offset=offset, status_filter=status,
+                                          search=search, user_id=user_id, is_admin=is_admin)
+    total = get_combined_history_and_jobs_count(status_filter=status, search=search,
+                                                user_id=user_id, is_admin=is_admin)
+
+    return _private_json({
+        'items': [_history_view(item, user_id, is_admin) for item in items],
         'total': total,
         'limit': limit,
         'offset': offset
@@ -1783,10 +1873,15 @@ def _resolve_history_image(item):
 @app.route('/api/history/<int:history_id>/reupload', methods=['POST'])
 @api_login_required
 def reupload_recipe(history_id):
-    """Re-upload a recipe from history to the target."""
+    """Re-upload a recipe from history to the target.
+
+    Ownership is checked before anything else, so an entry the caller may not
+    manage never reaches image resolution or an exporter.
+    """
     from config import config
-    
-    item = get_history_entry(history_id)
+
+    user_id, is_admin = _scope()
+    item = get_history_entry(history_id, user_id=user_id, is_admin=is_admin, mode='write')
     if not item:
         return jsonify({'error': 'History entry not found'}), 404
     

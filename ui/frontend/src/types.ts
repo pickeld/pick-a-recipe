@@ -172,6 +172,8 @@ export interface HistoryEntry {
   error_message: string | null
   output_target: string | null
   created_at: string
+  /** Whether the caller may delete, retry or re-upload it; false on someone else's legacy entry. */
+  can_manage: boolean
 }
 
 export interface Paginated<T> {
@@ -192,6 +194,7 @@ export interface CombinedItem {
   error_message: string | null
   created_at: string
   updated_at: string
+  can_manage: boolean
   // history-only fields (null on jobs)
   id: number | null
   recipe_name: string | null

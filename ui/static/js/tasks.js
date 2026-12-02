@@ -116,6 +116,7 @@
             queuePriority: t.queue_priority || 0,
             createdAt: t.created_at || '',
             updatedAt: t.updated_at || '',
+            canManage: true,
         };
     }
 
@@ -140,6 +141,8 @@
             queuePriority: 0,
             createdAt: r.created_at || '',
             updatedAt: r.updated_at || r.created_at || '',
+            // False on someone else's legacy entry: view only.
+            canManage: r.can_manage === true,
         };
     }
 
@@ -342,7 +345,7 @@
                 decide(row.pendingUploadId, 'confirm', node.dataset.imageIndex));
             menu.appendChild(menuButton('Reject', 'fa-times',
                 () => decide(row.pendingUploadId, 'cancel'), true));
-        } else if (row.status === 'failed') {
+        } else if (row.status === 'failed' && row.canManage) {
             primary.innerHTML = '<i class="fas fa-redo"></i> Retry';
             primary.classList.add('btn-retry');
             primary.addEventListener('click', () => retryAnalysis(row.url, row.historyId));
@@ -380,14 +383,14 @@
             }, true));
         }
 
-        if (row.kind === 'history' && row.status === 'success') {
+        if (row.kind === 'history' && row.status === 'success' && row.canManage) {
             menu.appendChild(menuButton('Re-upload to Tandoor', 'fa-utensils',
                 () => reuploadRecipe(row.historyId, 'tandoor')));
             menu.appendChild(menuButton('Re-upload to Mealie', 'fa-book',
                 () => reuploadRecipe(row.historyId, 'mealie')));
         }
 
-        if (isTerminal) {
+        if (isTerminal && row.canManage) {
             menu.appendChild(menuButton('Delete', 'fa-trash',
                 () => openConfirmDelete(row), true));
         }
@@ -404,6 +407,7 @@
         }
 
         const checkbox = $('.task-select', node);
+        if (!row.canManage) checkbox.style.visibility = 'hidden';
         checkbox.checked = state.selected.has(row.key);
         checkbox.addEventListener('change', function () {
             if (this.checked) state.selected.add(row.key);
@@ -545,8 +549,10 @@
         }
 
         $('#delete-recipe-btn').dataset.historyId = item.id;
+        $('#delete-recipe-btn').style.display = item.can_manage ? '' : 'none';
         $('#reupload-recipe-btn').style.display =
-            (item.status === 'success' && item.recipe_data) ? 'inline-flex' : 'none';
+            (item.can_manage && item.status === 'success' && item.recipe_data)
+                ? 'inline-flex' : 'none';
 
         $('#recipe-modal').style.display = 'flex';
         document.body.style.overflow = 'hidden';
@@ -702,6 +708,8 @@
         state.selected.clear();
         if (this.checked) {
             $$('.task-card').forEach((card) => {
+                const row = findRow(card.dataset.rowKey);
+                if (!row || !row.canManage) return;
                 const sel = $('.task-select', card);
                 sel.checked = true;
                 state.selected.add(card.dataset.rowKey);

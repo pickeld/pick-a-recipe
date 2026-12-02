@@ -87,7 +87,7 @@ export function HomePage() {
 
   const failureNotices = visibleFailureNotices(
     liveFailures,
-    (failedHistory?.items ?? []).map((entry) => ({
+    (failedHistory?.items ?? []).filter((entry) => entry.can_manage).map((entry) => ({
       key: `history:${entry.id}`,
       message: entry.error_message ?? '',
     })),
