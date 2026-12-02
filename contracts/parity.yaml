@@ -1,0 +1,63 @@
+# Route contract for the native iOS and Android apps.
+#
+# ui/frontend/src/App.tsx stays authoritative for which routes exist; this file
+# is authoritative for how the apps present them. tests/test_parity_contract.py
+# fails when the two disagree, so a new web route needs a rule here.
+#
+# Fields
+#   pattern       React Router syntax, copied verbatim from App.tsx. The server's
+#                 path-config export turns it into an anchored regex (^...$) that
+#                 ignores the query string, so /library/1/cook?servings=2 still
+#                 matches the cook rule. Patterns are disjoint, so order is free.
+#   presentation  native_auth  sign-in screen built natively; no WebView
+#                 external     opens in the system browser
+#                 push         pushed on the current tab's stack
+#                 replace_root becomes the root of `tab`'s stack
+#                 fullscreen   covers the tab bar (e.g. cook mode)
+#                 modal        presented as a sheet over the current screen
+#   tab           the tab that owns the route. Tab roots use it to place
+#                 themselves. A push from another tab stays on the current tab.
+#                 null means no tab (auth, external, public links).
+#   title_key     i18n key in ui/frontend/src/locales/{en,he}.ts. The native
+#                 title bar shows it until the page's bridge `page` title
+#                 arrives, which wins. null only for native_auth and external.
+#   pull_to_refresh  native pull-to-refresh sends the bridge `refresh` event.
+#   since         minimum bridge api_level (contracts/bridge-contract.json) an
+#                 app needs before the server sends it the rule.
+#   read_only     optional; the screen offers no edit actions. Not an auth
+#                 guarantee: the server still checks access.
+#
+# The `more` tab has a native root screen, so it has no replace_root rule.
+
+tabs: [extract, library, planner, shopping, more]
+
+rules:
+  - {pattern: "/login", presentation: native_auth, tab: null,
+     title_key: null, pull_to_refresh: false, since: 1}
+  # Account creation stays outside the app under App Store guideline 5.1.1(v).
+  - {pattern: "/setup", presentation: external, tab: null,
+     title_key: null, pull_to_refresh: false, since: 1}
+  - {pattern: "/s/:token", presentation: push, tab: null,
+     title_key: share.sharedWithYou, pull_to_refresh: false, since: 1, read_only: true}
+  - {pattern: "/library/:recipeId/cook", presentation: fullscreen, tab: library,
+     title_key: cook.title, pull_to_refresh: false, since: 1}
+  - {pattern: "/", presentation: replace_root, tab: extract,
+     title_key: nav.extract, pull_to_refresh: true, since: 1}
+  - {pattern: "/jobs/:jobId", presentation: push, tab: extract,
+     title_key: nav.jobProgress, pull_to_refresh: true, since: 1}
+  - {pattern: "/tasks", presentation: push, tab: more,
+     title_key: nav.tasks, pull_to_refresh: true, since: 1}
+  - {pattern: "/settings", presentation: push, tab: more,
+     title_key: nav.settings, pull_to_refresh: false, since: 1}
+  - {pattern: "/library", presentation: replace_root, tab: library,
+     title_key: nav.library, pull_to_refresh: true, since: 1}
+  - {pattern: "/library/:recipeId", presentation: push, tab: library,
+     title_key: nav.library, pull_to_refresh: true, since: 1}
+  - {pattern: "/planner", presentation: replace_root, tab: planner,
+     title_key: nav.planner, pull_to_refresh: true, since: 1}
+  - {pattern: "/shopping", presentation: replace_root, tab: shopping,
+     title_key: nav.shopping, pull_to_refresh: true, since: 1}
+  - {pattern: "/import", presentation: push, tab: more,
+     title_key: nav.import, pull_to_refresh: false, since: 1}
+  - {pattern: "/cook-log", presentation: push, tab: more,
+     title_key: nav.cookLog, pull_to_refresh: true, since: 1}

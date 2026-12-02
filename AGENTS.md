@@ -1,0 +1,79 @@
+# Agent rules for Pick-a-Recipe
+
+## What this repo is
+
+Pick-a-Recipe turns cooking videos and web pages into structured recipes. A
+Flask backend (`ui/app.py` and the Python modules at the root) serves the API,
+auth and Socket.IO events. A React PWA in `ui/frontend` is the main client.
+Native iOS (Swift) and Android (Kotlin) apps are planned: they wrap the PWA,
+show every web route as a native screen, and follow a path configuration the
+server delivers from `contracts/`.
+
+## Parity
+
+Every web or backend change must reach both apps: iOS in `mobile/ios` and
+Android in `mobile/android`. Until the Kotlin app replaces the Flutter
+placeholder in `mobile/android`, put new Kotlin work in `mobile/android-next`.
+Server-delivered changes need no native source churn when both apps already
+support them. A change with no effect on either app says so in the PR, with
+the reason.
+
+Adding a web route to `ui/frontend/src/App.tsx` means adding a rule to
+`contracts/parity.yaml`. `tests/test_parity_contract.py` enforces it in both
+directions.
+
+## Mobile impact
+
+Review both apps when a change touches any of these, including the server code
+that implements them:
+
+- `contracts/**`
+- `ui/frontend/src/lib/native/**`
+- `ui/frontend/src/lib/platform.ts`
+- `/api/mobile/*`, `/api/app/*`, `/auth/app-session`
+- push notification payloads
+
+## Compatibility
+
+`contracts/bridge-contract.json` carries the bridge `api_level`, a capability
+level. Every bridge addition or breaking change bumps it by one, and anything
+that needs the new capability (a `parity.yaml` rule, a web feature) is gated on
+it with `since`. The test fails if a rule's `since` is above `api_level`.
+
+Releases go out on most merges to main, so count support in time, not
+releases. The server keeps serving an older level until the first app build
+that speaks the newer one has been live in both stores for 90 days and the
+handshake's minimum app build has been raised past the old builds. The apps
+keep speaking every level down to the minimum of the oldest server they
+support.
+
+## Localization
+
+Every new user-visible string, web or native, ships in English and Hebrew.
+`ui/frontend/src/locales/he.ts` is not type-checked against `en.ts`, so add the
+key to both files.
+
+## PR size
+
+About 600 changed lines or fewer, excluding generated code. Split larger work.
+
+## Where things are documented
+
+- Server setup: [README.md](README.md) ("Manual Installation")
+- Frontend development: [ui/README.md](ui/README.md) ("Frontend development")
+- Frontend conventions: [ui/frontend/FRONTEND_SPEC.md](ui/frontend/FRONTEND_SPEC.md)
+- Legacy Flutter app: [mobile/README.md](mobile/README.md)
+- Release versions (vYY.M.N) and commit prefixes:
+  [.github/workflows/release.yml](.github/workflows/release.yml)
+
+Server tests:
+
+```bash
+pip install -r requirements-dev.txt && python -m pytest tests/ -q
+```
+
+Frontend checks:
+
+```bash
+cd ui/frontend && npm ci && npm run build && npm run lint && npm test
+```

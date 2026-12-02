@@ -1,0 +1,25 @@
+{
+  "api_level": 1,
+  "components": {
+    "badges": {},
+    "button": {},
+    "clipboard": {},
+    "page": {},
+    "theme": {},
+    "toast": {}
+  },
+  "events": {
+    "appResumed": {},
+    "auth.expired": {},
+    "back": {},
+    "language": {},
+    "localeChanged": {},
+    "overlayState": {},
+    "refresh": {},
+    "refreshDone": {},
+    "visitCompleted": {},
+    "visitProposed": {},
+    "visitRendered": {},
+    "visitStarted": {}
+  }
+}

@@ -210,6 +210,7 @@ const he = {
     done: 'הטיימר הסתיים: {{label}}',
   },
   cook: {
+    title: 'מצב בישול',
     exit: 'יציאה ממצב בישול',
     stepOf: 'שלב {{n}} מתוך {{total}}',
     previous: 'הקודם',

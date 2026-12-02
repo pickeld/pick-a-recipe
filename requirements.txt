@@ -28,3 +28,5 @@ pywebpush
 # Recipe library: re-encodes every stored image, and reads text from imported PDFs.
 Pillow
 pypdf
+# Reads contracts/parity.yaml, the route contract the native apps follow.
+PyYAML>=6,<7

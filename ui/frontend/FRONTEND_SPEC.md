@@ -8,7 +8,7 @@ Single source of truth for everyone working in `ui/frontend`. Read this before t
 - **Tailwind CSS v4** (`@import "tailwindcss"` in `src/index.css`; NO tailwind.config file)
 - **shadcn/ui**, style `radix-nova` (Lucide icons, Geist font). Components live in `src/components/ui/*` — installed via CLI, never hand-edited
 - **TanStack Query** (`@tanstack/react-query`) for all server state; **socket events invalidate queries**
-- **React Router v7** (`BrowserRouter`) — routes: `/login`, `/` , `/jobs/:jobId`, `/tasks`, `/settings`
+- **React Router v7** (`BrowserRouter`) — `src/App.tsx` declares the routes; `contracts/parity.yaml` at the repo root says how the native apps present each one, and `tests/test_parity_contract.py` keeps the two in step
 - **sonner** toasts (`toast.success/error` from `'sonner'`)
 - **socket.io-client** singleton via `@/lib/socket`
 
