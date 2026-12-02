@@ -11,7 +11,9 @@
 # For a new version X it:
 #   1. commits "fix: update yt-dlp to X" on a branch bot/yt-dlp-X,
 #   2. dispatches ci.yml on that branch and waits for the whole run to pass,
-#      including the Docker image check that loads the new yt-dlp,
+#      including the Docker image check that loads the new yt-dlp, then does
+#      the same for mobile-impact.yml (a required check that otherwise runs
+#      only on pull requests),
 #   3. pushes that same commit to main, never forced, then
 #   4. dispatches release.yml for it and deploy.yml, and waits for the
 #      release, then deletes the branch.
@@ -269,6 +271,52 @@ jobs:
             exit 1
           fi
           printf -- '- CI passed on %s: %s\n' "$BRANCH" "$URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run Mobile impact on the bump
+        if: steps.plan.outputs.bump == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.bump.outputs.sha }}
+          BRANCH: ${{ steps.plan.outputs.branch }}
+        # Mobile impact is a required check, and it runs on pull requests; the
+        # bump has none, so dispatch it on the branch as with CI. It only reads
+        # git, so there is no re-run.
+        run: |
+          set -euo pipefail
+
+          RUN_ID=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/mobile-impact.yml/dispatches" \
+            -f ref="$BRANCH" -F return_run_details=true --jq '.workflow_run_id')
+          if [[ ! $RUN_ID =~ ^[0-9]+$ ]]; then
+            echo "::error::Dispatching mobile-impact.yml did not return a run id (got '$RUN_ID')"
+            exit 1
+          fi
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          echo "Mobile impact run: $URL"
+
+          DEADLINE=$(( $(date +%s) + 15 * 60 ))
+          RESULT='timed out'
+          HEAD=''
+          while (( $(date +%s) < DEADLINE )); do
+            sleep 15
+            RUN=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,headSha \
+              --jq '"\(.status) \(.conclusion) \(.headSha)"') || continue
+            read -r STATUS CONCLUSION HEAD <<<"$RUN"
+            if [[ $STATUS == completed ]]; then
+              RESULT=$CONCLUSION
+              break
+            fi
+          done
+
+          if [[ $RESULT == success && $HEAD != "$SHA" ]]; then
+            RESULT="success, but on $HEAD instead of $SHA"
+          fi
+          if [[ $RESULT != success ]]; then
+            echo "::error::Mobile impact on $BRANCH: $RESULT. $BRANCH is kept for inspection; delete it to try again. $URL"
+            printf -- '- Mobile impact on %s: **%s**, see %s. The branch is kept; delete it to try again.\n' \
+              "$BRANCH" "$RESULT" "$URL" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf -- '- Mobile impact passed on %s: %s\n' "$BRANCH" "$URL" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Push the bump to main
         id: land

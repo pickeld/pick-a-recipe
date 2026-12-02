@@ -4,13 +4,18 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The yt-dlp bot (yt-dlp-update.yml) pushes to main without a pull request.
+  # It dispatches this on its one-commit branch so that exact commit gets a
+  # Mobile impact result. A dispatched run checks the branch tip against its
+  # parent, with no labels.
+  workflow_dispatch:
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: mobile-impact-${{ github.event.pull_request.number }}
+  group: mobile-impact-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -27,6 +32,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Fetch current PR labels
+        if: github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -35,12 +41,17 @@ jobs:
       - name: Check mobile impact
         # Run main's copy of the script, so a PR cannot relax the gate (or
         # SHIPPED_API_LEVEL) for itself; the PR's copy only runs while main has none.
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          git rev-parse --verify HEAD^2 >/dev/null
+          labels=()
+          if [[ $EVENT == pull_request ]]; then
+            git rev-parse --verify HEAD^2 >/dev/null
+            labels=(--labels-file "$RUNNER_TEMP/mobile-impact-labels.json")
+          fi
           script=scripts/mobile_impact.py
           if git cat-file -e HEAD^1:scripts/mobile_impact.py 2>/dev/null; then
             script="$RUNNER_TEMP/mobile_impact.py"
             git show HEAD^1:scripts/mobile_impact.py > "$script"
           fi
-          python "$script" --base HEAD^1 --head HEAD \
-            --labels-file "$RUNNER_TEMP/mobile-impact-labels.json"
+          python "$script" --base HEAD^1 --head HEAD "${labels[@]}"
