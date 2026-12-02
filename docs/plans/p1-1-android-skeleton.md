@@ -353,10 +353,15 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   (`ReplaceFileCorruptionHandler`), which opens the picker.
 - **Keyboard.** `LaunchActivity` hosts the picker, so it, not only
   `MainActivity`, sets `windowSoftInputMode="adjustResize"`.
-- **Tests.** `LaunchViewModel` has no JVM test: it needs the Android main
-  dispatcher and `Log`. The gate, client, store, URL and WebView logic it calls
-  are covered. No emulator here (no KVM), so the device smoke tests (startup,
-  Back, rotation, RTL, Play launch) are deferred.
+- **Tests.** `LaunchViewModelTest` runs on the JVM: `kotlinx-coroutines-test`
+  sets a single-thread main dispatcher, `unitTests.isReturnDefaultValues`
+  turns `Log` into a no-op, and MockWebServer plus a file-backed DataStore
+  stand in for the server and disk. It covers a stale success after Change
+  server, Change server during a check, a write failure retried without a new
+  request, the WebView gate after the save, an invalid stored value, a double
+  submit (the second is ignored while the same address is checking), a corrupt
+  store and a read error. The device smoke tests (startup, Back, rotation,
+  RTL, Play launch) need an emulator.
 - **Size and split.** 1b is about 1,250 changed lines, roughly double the
   target. It is three commits, each of which builds, tests and lints on its
   own. They can become three stacked PRs: the server address (URL and store),

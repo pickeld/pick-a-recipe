@@ -54,7 +54,13 @@ class LaunchViewModel(
 
     fun submit(input: String) {
         val url = normaliseServerUrl(input)
-        if (url == null) mutableState.value = LaunchState.Picker(input, invalid = true) else start { check(url) }
+        val busy = mutableState.value.let { it == LaunchState.Checking || it == LaunchState.Saving }
+        when {
+            url == null -> mutableState.value = LaunchState.Picker(input, invalid = true)
+            // A second tap before the picker goes away must not start a second request.
+            busy && url == candidate -> Unit
+            else -> start { check(url) }
+        }
     }
 
     fun retry() = retryAction()

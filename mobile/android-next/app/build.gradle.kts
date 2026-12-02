@@ -109,6 +109,9 @@ android {
         localeFilters += listOf("en", "iw")
     }
 
+    // android.util.Log in LaunchViewModel returns defaults instead of throwing on the JVM.
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     lint {
         abortOnError = true
         warningsAsErrors = true
@@ -148,4 +151,5 @@ dependencies {
     implementation(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
