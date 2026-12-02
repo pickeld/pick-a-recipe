@@ -334,7 +334,10 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   object.
 - **Strict integers.** kotlinx.serialization accepts `"1"` for an `Int`, so the
   parser rejects quoted numbers in `bridge_api` and `min_app_build` explicitly,
-  as Swift's `JSONDecoder` would.
+  as Swift's `JSONDecoder` would. kotlinx's `parseToJsonElement` also takes unquoted words
+  such as `<html>` or `yes` as primitives, so the parsed tree is walked and
+  any unquoted primitive other than `true`, `false`, `null` or a JSON number
+  makes the reply "not recognized".
 - **Valid ranges.** A bridge range is valid when `0 <= min <= max`, so
   `{0, 0}` reaches "update the server". Negative values or `min > max` mean
   "not recognized". `features` is decoded as a JSON object, so a later

@@ -42,6 +42,8 @@ class HandshakeTest {
     fun ignoresAdditiveKeys() {
         val body = fixture("server_version" to JsonPrimitive("x"), "features" to buildJsonObject { put("new", "x") })
         assertTrue(parseHandshake(body) is ParsedHandshake.Valid)
+        val literals = fixture().replace("\"local_auth\":true", "\"local_auth\":[1,-2.5e3,0.25,null,false,\"s\"]")
+        assertTrue(parseHandshake(literals) is ParsedHandshake.Valid)
     }
 
     @Test
@@ -62,6 +64,12 @@ class HandshakeTest {
             fixture("min_app_build" to minBuild(-1)) to ParsedHandshake.Malformed,
             fixture("min_app_build" to buildJsonObject { put("android", 0) }) to ParsedHandshake.Malformed,
             "<html>Pick-a-Recipe</html>" to ParsedHandshake.Malformed,
+            // Unquoted words the parser would take as primitives
+            fixture().replace("\"local_auth\":true", "\"local_auth\":<html>") to ParsedHandshake.Malformed,
+            fixture().replace("\"local_auth\":true", "\"local_auth\":yes") to ParsedHandshake.Malformed,
+            fixture().replace("\"web_build\":\"", "\"web_build\":abc,\"x\":\"") to ParsedHandshake.Malformed,
+            fixture().replace("\"local_auth\":true", "\"local_auth\":[1,-2.5e3,null,{\"a\":01}]") to
+                ParsedHandshake.Malformed,
             "[1]" to ParsedHandshake.Malformed,
             "" to ParsedHandshake.Malformed,
         )

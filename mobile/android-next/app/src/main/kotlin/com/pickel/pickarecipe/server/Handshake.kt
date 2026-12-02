@@ -3,6 +3,9 @@ package com.pickel.pickarecipe.server
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -44,6 +47,8 @@ sealed interface ParsedHandshake {
 }
 
 private val json = Json { ignoreUnknownKeys = true }
+// An unquoted primitive the parser took that JSON allows: true, false or a number.
+private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 private val INTEGER_FIELDS = mapOf("bridge_api" to listOf("min", "max"), "min_app_build" to listOf("ios", "android"))
 
 fun parseHandshake(body: String): ParsedHandshake {
@@ -52,6 +57,8 @@ fun parseHandshake(body: String): ParsedHandshake {
     } catch (e: IllegalArgumentException) {
         return ParsedHandshake.Malformed
     }
+    // The parser accepts unquoted words such as <html> as primitives; JSON doesn't.
+    if (!isStrictJson(root)) return ParsedHandshake.Malformed
     val schemaValue = root["schema"] as? JsonPrimitive
     val schema = schemaValue?.takeUnless { it.isString }?.intOrNull ?: return ParsedHandshake.Malformed
     if (schema > HANDSHAKE_SCHEMA) return ParsedHandshake.NewerSchema
@@ -74,4 +81,12 @@ fun parseHandshake(body: String): ParsedHandshake {
     val builds = handshake.minAppBuild
     val valid = bridge.min in 0..bridge.max && builds.android >= 0 && builds.ios >= 0
     return if (valid) ParsedHandshake.Valid(handshake) else ParsedHandshake.Malformed
+}
+
+private fun isStrictJson(element: JsonElement): Boolean = when (element) {
+    is JsonObject -> element.values.all(::isStrictJson)
+    is JsonArray -> element.all(::isStrictJson)
+    JsonNull -> true
+    is JsonPrimitive -> element.isString || element.content == "true" || element.content == "false" ||
+        JSON_NUMBER.matches(element.content)
 }
