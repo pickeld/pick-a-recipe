@@ -136,6 +136,8 @@ Bridge wire rules, the same for both shells:
   authentication.
 - `send()` takes exactly one reply and times out after 5 s. Multi-reply
   components and per-call timeouts come later (P0-12, P2-1).
+- Native replies within 5 s and acknowledges before any picker or permission
+  prompt.
 
 ## WebView session
 

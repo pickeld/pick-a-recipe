@@ -20,6 +20,19 @@ const FIXTURES: Record<string, unknown> = {
   '/api/pending-uploads': { pending_uploads: [] },
   '/api/kitchen/shopping/lists': { lists: [] },
   '/api/kitchen/recipes': { items: [], total: 0, limit: 1, offset: 0 },
+  '/api/kitchen/plan': { entries: [], nutrition: {} },
+}
+
+export const ICS_URL = 'http://lan.test/ics/secret-token.ics'
+
+/** Opens the planner's calendar feed dialog and mints a feed link; GET and POST share one fixture. */
+export async function openIcsFeed(page: Page, origin = ''): Promise<void> {
+  await page.route(/\/api\/kitchen\/plan\/ics$/, (route) => route.fulfill({ json: { enabled: false, url: ICS_URL } }))
+  await page.goto(`${origin}/planner`)
+  await page.getByRole('button', { name: 'More actions' }).first().click()
+  await page.getByRole('menuitem', { name: 'Calendar feed' }).click()
+  await page.getByRole('button', { name: 'Create feed link' }).click()
+  await page.getByRole('textbox').waitFor()
 }
 
 async function mockApi(context: BrowserContext, signedIn: boolean): Promise<void> {

@@ -13,7 +13,12 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: { baseURL: BASE_URL, locale: 'en-US', trace: 'retain-on-failure' },
   projects: [
-    { name: 'browser', testMatch: 'browser.spec.ts', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'browser',
+      testMatch: 'browser.spec.ts',
+      // lan.test is a non-secure origin, like a LAN server over plain HTTP; 127.0.0.1 counts as secure.
+      use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--host-resolver-rules=MAP lan.test 127.0.0.1'] } },
+    },
     {
       name: 'app-mode',
       testMatch: 'app-mode.spec.ts',

@@ -11,6 +11,8 @@ import { toast } from 'sonner'
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import { appNavigate } from '@/lib/native/navigation'
+import { isNativeApp } from '@/lib/native/app-mode'
+import { PlatformError, absoluteUrl, platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import {
@@ -241,18 +243,28 @@ export function RecipePage() {
     }
   }
 
+  const copied = (url: string) => toast.success(t('share.copied'), { description: url, duration: 10000 })
+  const failed = (key: 'share.failed' | 'share.copyFailed', url: string) =>
+    toast.error(t(key), { description: url, duration: 30000, action: { label: t('common.copy'), onClick: () => void copyLink(url) } })
+  const copyLink = (url: string) => platform.clipboard.write(url).then(() => copied(url), () => failed('share.copyFailed', url))
+
   const share = async () => {
+    let url: string
     try {
-      const { url } = await kitchen.share(recipe.id)
-      // oxlint-disable-next-line no-restricted-properties -- TODO(P0-12): build the share URL in lib/platform.ts
-      const full = `${window.location.origin}${url}`
-      await navigator.clipboard?.writeText(full).catch(() => undefined)
-      toast.success(t('share.copied'), { description: full, duration: 10000 })
-      invalidate()
+      url = absoluteUrl((await kitchen.share(recipe.id)).url)
     } catch (err) {
       toast.error(errorText(err))
+      return
+    }
+    invalidate()
+    try {
+      if ((await platform.share({ url, title: recipe.name })) === 'copied') copied(url)
+    } catch (err) {
+      failed(err instanceof PlatformError && err.code === 'shareFailed' ? 'share.failed' : 'share.copyFailed', url)
     }
   }
+
+  const exportJson = () => platform.download({ url: kitchen.exportUrl(recipe.id) }).catch(() => toast.error(t('platform.downloadFailed')))
 
   return (
     <div className="recipe-print mx-auto max-w-5xl">
@@ -304,8 +316,8 @@ export function RecipePage() {
                   <Link2Off />{t('share.revoke', { count: recipe.share_links })}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem asChild><a href={kitchen.exportUrl(recipe.id)}><Download />{t('recipe.exportJson')}</a></DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => window.print()}><Printer />{t('recipe.print')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void exportJson()}><Download />{t('recipe.exportJson')}</DropdownMenuItem>
+              {!isNativeApp() && <DropdownMenuItem onSelect={() => window.print()}><Printer />{t('recipe.print')}</DropdownMenuItem>}
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setReviewOpen(true)}><Wand2 />{t('review.menu')}</DropdownMenuItem>
               <DropdownMenuItem

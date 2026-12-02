@@ -38,9 +38,14 @@ const en = {
     more: 'More actions',
     remove: 'Remove {{name}}',
     copy: 'Copy',
+    share: 'Share',
     open: 'Open',
     back: 'Back',
     loading: 'Loading…',
+    exportFailed: 'Could not export',
+  },
+  platform: {
+    downloadFailed: 'The file could not be saved.',
   },
   time: {
     hm: '{{h}} h {{m}} min',
@@ -173,6 +178,8 @@ const en = {
     create: 'Copy share link',
     copied: 'Share link copied',
     copiedShort: 'Copied',
+    copyFailed: 'Could not copy. Select the link and copy it yourself.',
+    failed: 'Could not open the share sheet.',
     ...pl('revoke', 'Revoke share link', 'Revoke {{count}} share links'),
     revoked: 'Share links revoked',
     gone: 'This link no longer works',

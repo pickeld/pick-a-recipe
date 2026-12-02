@@ -15,6 +15,7 @@
     "src/lib/reload-guard.test.ts",
     "src/lib/native/*.test.ts",
     "src/lib/route-titles.test.ts",
+    "src/lib/platform.test.ts",
     "../../scripts/gen-bridge.d.mts",
     "playwright.config.ts",
     "e2e/**/*.ts"

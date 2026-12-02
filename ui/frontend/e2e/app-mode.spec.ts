@@ -1,5 +1,5 @@
 import { BRIDGE_API_LEVEL } from '../src/lib/native/bridge-types.ts'
-import { expect, sent, test } from './fixtures.ts'
+import { ICS_URL, expect, openIcsFeed, sent, test } from './fixtures.ts'
 
 test('renders the content without web chrome and sends the page title', async ({ page }) => {
   await page.goto('/')
@@ -69,4 +69,29 @@ test('removes a worker left from browser use, reloading once', async ({ page }) 
   expect(after.caches).toEqual(['unrelated'])
   await page.waitForLoadState('networkidle')
   expect(loads).toHaveLength(2)
+})
+
+test.describe('sharing the calendar feed', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.install()
+    await openIcsFeed(page)
+    expect(await page.evaluate(() => typeof window.__par?.receive)).toBe('function')
+    await page.getByRole('button', { name: 'Share', exact: true }).click()
+    await expect.poll(() => sent(page, 'share', 'open')).toEqual([expect.objectContaining({ data: expect.objectContaining({ url: ICS_URL }) })])
+  })
+
+  test('opens the app sheet and claims no copy once the app replies', async ({ page }) => {
+    const [request] = await sent(page, 'share', 'open')
+    await page.evaluate((m) => window.__par?.receive({ id: m.id, component: m.component, event: m.event, data: { ok: true } }), request)
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+    await page.clock.runFor(6000)
+    await expect(page.getByText('Copied', { exact: true })).toHaveCount(0)
+    expect(await sent(page, 'clipboard', 'write')).toEqual([])
+  })
+
+  test('falls back to copying when the app never replies', async ({ page }) => {
+    expect(await sent(page, 'clipboard', 'write')).toEqual([])
+    await page.clock.runFor(6000)
+    await expect.poll(() => sent(page, 'clipboard', 'write')).toEqual([expect.objectContaining({ data: expect.objectContaining({ text: ICS_URL }) })])
+  })
 })

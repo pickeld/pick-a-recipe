@@ -7,7 +7,7 @@ import {
 } from '@dnd-kit/core'
 import {
   CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Copy, Eraser, Link2, Loader2, MoreHorizontal, Plus, Repeat,
-  ShoppingCart, Sparkles, Trash2,
+  Share2, ShoppingCart, Sparkles, Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -15,6 +15,8 @@ import { useDirection } from '@/i18n'
 import { isUnavailable, kitchen, SLOTS, type PlanEntry, type PlanResponse, type Slot, type WeekPlanResult } from '@/lib/kitchen'
 import { addDays, monthGrid, parseISODate, sameMonth, toISODate, weekDays, weekStart } from '@/lib/kitchen-format'
 import { appNavigate } from '@/lib/native/navigation'
+import { isNativeApp } from '@/lib/native/app-mode'
+import { PlatformError, platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -129,6 +131,17 @@ function IcsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: bo
     mutationFn: kitchen.icsRevoke,
     onSuccess: () => { setUrl(''); void qc.invalidateQueries({ queryKey: ['kitchen', 'ics'] }) },
   })
+  const native = isNativeApp()
+  const copy = () => platform.clipboard.write(url).then(() => toast.success(t('share.copiedShort')), () => toast.error(t('share.copyFailed')))
+  const share = async () => {
+    if (!native) return copy()
+    try {
+      if ((await platform.share({ url })) === 'copied') toast.success(t('share.copiedShort'))
+    } catch (err) {
+      if (err instanceof PlatformError && err.code === 'shareFailed') toast.error(t('share.failed'), { action: { label: t('common.copy'), onClick: () => void copy() } })
+      else toast.error(t('share.copyFailed'))
+    }
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -140,8 +153,8 @@ function IcsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: bo
           <div className="grid gap-2">
             <Input readOnly value={url} dir="ltr" onFocus={(e) => e.target.select()} />
             <p className="text-xs text-muted-foreground">{t('ics.copyOnce')}</p>
-            <Button variant="outline" onClick={() => void navigator.clipboard?.writeText(url).then(() => toast.success(t('share.copiedShort')))}>
-              <Copy className="size-4" />{t('common.copy')}
+            <Button variant="outline" onClick={() => void share()}>
+              {native ? <Share2 className="size-4" /> : <Copy className="size-4" />}{t(native ? 'common.share' : 'common.copy')}
             </Button>
           </div>
         ) : data?.enabled ? (
