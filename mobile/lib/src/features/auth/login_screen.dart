@@ -188,14 +188,7 @@ class _SignInStep extends ConsumerWidget {
           message: server.errorMessage ?? 'Could not reach that server.',
         ),
         const SizedBox(height: 16),
-        _BusyButton(
-          isBusy: server.isBusy,
-          busyLabel: 'Retrying\u2026',
-          label: 'Try again',
-          icon: Icons.refresh,
-          onPressed: () =>
-              ref.read(serverControllerProvider.notifier).recheck(),
-        ),
+        const _TryAgainButton(),
       ];
     }
 
@@ -250,6 +243,10 @@ class _SignInStep extends ConsumerWidget {
         if (auth.errorMessage != null) ...<Widget>[
           _ErrorBanner(message: auth.errorMessage!),
           const SizedBox(height: 16),
+        ],
+        if (auth.canResume) ...<Widget>[
+          const _TryAgainButton(),
+          const SizedBox(height: 12),
         ],
         _BusyButton(
           isBusy: auth.isBusy,
@@ -332,6 +329,10 @@ class _PasswordFormState extends ConsumerState<_PasswordForm> {
           _ErrorBanner(message: auth.errorMessage!),
           const SizedBox(height: 16),
         ],
+        if (auth.canResume) ...<Widget>[
+          const _TryAgainButton(),
+          const SizedBox(height: 16),
+        ],
         TextField(
           controller: _username,
           enabled: !auth.isBusy,
@@ -411,10 +412,43 @@ class _ServerChip extends ConsumerWidget {
         TextButton(
           onPressed: isBusy
               ? null
-              : () => ref.read(serverControllerProvider.notifier).forget(),
+              : () async {
+                  await ref.read(serverControllerProvider.notifier).forget();
+                  // The kept pair went with the old server: nothing to resume.
+                  await ref
+                      .read(authControllerProvider.notifier)
+                      .signOut(revoke: false);
+                },
           child: const Text('Change'),
         ),
       ],
+    );
+  }
+}
+
+/// Re-asks the server, then resumes a session kept through an outage. The
+/// session is only re-checked once the server has answered.
+class _TryAgainButton extends ConsumerWidget {
+  const _TryAgainButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bool serverBusy = ref.watch(
+      serverControllerProvider.select((ServerState s) => s.isBusy),
+    );
+    final bool authBusy = ref.watch(
+      authControllerProvider.select((AuthState s) => s.isBusy),
+    );
+    return _BusyButton(
+      isBusy: serverBusy || authBusy,
+      busyLabel: 'Retrying\u2026',
+      label: 'Try again',
+      icon: Icons.refresh,
+      onPressed: () async {
+        if (await ref.read(serverControllerProvider.notifier).recheck()) {
+          await ref.read(authControllerProvider.notifier).restore();
+        }
+      },
     );
   }
 }

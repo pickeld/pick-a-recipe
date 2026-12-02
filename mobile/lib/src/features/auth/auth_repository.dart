@@ -1,7 +1,20 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/api_client.dart';
 import '../../core/token_store.dart';
+
+/// How long a sign-out waits on the server before clearing the device anyway.
+const Duration kLogoutDeadline = Duration(seconds: 5);
+
+/// The platform as the server records it for a sign-in.
+String clientPlatform() => switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      _ => 'other',
+    };
 
 class MobileIdentity {
   const MobileIdentity({required this.username, required this.isAdmin});
@@ -103,7 +116,13 @@ class AuthRepository {
       final Response<Map<String, dynamic>> response =
           await _dio.post<Map<String, dynamic>>(
         kPasswordLoginPath,
-        data: <String, String>{'username': username, 'password': password},
+        data: <String, String>{
+          'username': username,
+          'password': password,
+          // Names the sign-in in the server's device list.
+          'device_label': 'Pick-a-Recipe',
+          'platform': clientPlatform(),
+        },
       );
       final String? access = response.data?['access_token'] as String?;
       final String? refresh = response.data?['refresh_token'] as String?;
@@ -118,19 +137,45 @@ class AuthRepository {
     }
   }
 
+  /// Who the stored session belongs to, or null once the server has refused
+  /// it. Throws [AuthApiException] when the server could not say, so a
+  /// timeout or an outage does not cost the user their session.
   Future<MobileIdentity?> me() async {
     try {
       final Response<Map<String, dynamic>> response =
           await _dio.get<Map<String, dynamic>>(kMobileMePath);
       final String? username = response.data?['username'] as String?;
-      if (username == null) return null;
+      if (username == null) {
+        throw const AuthApiException(
+          'The server did not return a session. Please try again.',
+        );
+      }
       return MobileIdentity(
         username: username,
         isAdmin: response.data?['is_admin'] as bool? ?? false,
       );
+    } on DioException catch (error) {
+      // A 401 here is one the interceptor could not rescue with a refresh.
+      if (isCredentialRejection(error)) return null;
+      throw AuthApiException(_describe(error));
+    }
+  }
+
+  /// Ends this device's sign-in on the server. Best effort: it gives up
+  /// quickly and never throws, since the caller clears the device either way.
+  Future<void> logout(String refreshToken) async {
+    final CancelToken cancel = CancelToken();
+    final Timer deadline = Timer(kLogoutDeadline, cancel.cancel);
+    try {
+      await _dio.post<void>(
+        kLogoutPath,
+        data: <String, String>{'refresh_token': refreshToken},
+        cancelToken: cancel,
+      );
     } on DioException {
-      // Includes the 401 the interceptor could not rescue: treat as signed out.
-      return null;
+      // Offline or refused: the server-side sign-in then expires on its own.
+    } finally {
+      deadline.cancel();
     }
   }
 

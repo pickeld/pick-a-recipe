@@ -108,7 +108,40 @@ Access tokens last 15 minutes, refresh tokens 30 days. `AuthInterceptor`
 attaches the access token to every request and, on a 401, refreshes once and
 replays the original request, so expiry is invisible. Concurrent 401s share a
 single refresh so the rotating refresh token is not spent more than once. A
-rejected refresh clears the pair and returns the user to the login screen.
+refresh refused with 400 or 401 clears the pair and returns the user to the
+login screen; a timeout or server error keeps it.
+
+### Session contract (for every client, including the Swift and Kotlin ports)
+
+Each sign-in opens a *family* on the server. `POST /api/mobile/auth/refresh`
+spends the refresh token it is given and returns the family's next pair, and
+the server signs every family out after 90 days however often it is refreshed.
+
+- **Persist every replacement pair** before using it or replaying a request.
+  The old refresh token is spent the moment the server answers.
+- **One writer for the stored pair.** Share-sheet activities, extensions and
+  widgets that read the same storage must coordinate with the app, or one of
+  them will spend a token the other still holds. Writes after a sign-out or a
+  server switch must be dropped, not applied.
+- **Retry transient failures with the token you hold.** If a refresh times
+  out or gets a 5xx, keep the pair. The server keeps a 60-second grace window:
+  the same spent token returns the same new pair inside it. Presenting a spent
+  token after the window is treated as theft and ends the family.
+- **Stop on a terminal rejection.** A 400 or 401 from refresh, or a 401 from an
+  API call that a refresh could not rescue, means the session is gone: clear
+  it and show sign-in. Do not retry.
+- **Sign out on the server first.** Send `{"refresh_token": …}` to
+  `POST /api/mobile/auth/logout` (no bearer header, short timeout, never
+  retried on 401) before clearing local state or switching servers, and send
+  it to the server that issued the token. It answers 204 either way. Offline, a
+  sign-out only clears the device; the server-side session runs out on its own.
+- **A password change signs out the account's other devices.** The device that
+  changed it stays signed in; an admin reset signs out all of them.
+- Password sign-in sends `device_label` and `platform` (`android`, `ios` or
+  `other`) so the server can name the session.
+
+Installs signed in before families existed carry tokens the server no longer
+accepts, and sign in once more.
 
 Tokens live in `flutter_secure_storage`, which on Android encrypts values with
 AES-GCM under a key wrapped by RSA-OAEP in the hardware keystore. They are

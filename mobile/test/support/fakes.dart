@@ -21,10 +21,18 @@ class FakeSecureStore implements SecureKeyValueStore {
 
 /// A single canned HTTP reply.
 class FakeReply {
-  const FakeReply(this.statusCode, [this.body = const <String, dynamic>{}]);
+  const FakeReply(this.statusCode, [this.body = const <String, dynamic>{}])
+      : timesOut = false;
+
+  /// No answer at all: the request was sent and the response was lost.
+  const FakeReply.timeout()
+      : statusCode = 0,
+        body = const <String, dynamic>{},
+        timesOut = true;
 
   final int statusCode;
   final Map<String, dynamic> body;
+  final bool timesOut;
 }
 
 /// Dio adapter that replays queued replies per path and records every request,
@@ -34,6 +42,10 @@ class FakeAdapter implements HttpClientAdapter {
 
   final Map<String, List<FakeReply>> _queues;
   final List<RequestOptions> requests = <RequestOptions>[];
+
+  /// A reply for a path waits on its future, once, so a test can act while
+  /// that request is in flight.
+  final Map<String, Future<void>> holds = <String, Future<void>>{};
 
   int callsTo(String path) =>
       requests.where((RequestOptions r) => r.path == path).length;
@@ -45,6 +57,8 @@ class FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    final Future<void>? hold = holds.remove(options.path);
+    if (hold != null) await hold;
 
     final List<FakeReply>? queue = _queues[options.path];
     if (queue == null || queue.isEmpty) {
@@ -54,6 +68,12 @@ class FakeAdapter implements HttpClientAdapter {
     // transitions it cares about.
     final FakeReply reply =
         queue.length == 1 ? queue.first : queue.removeAt(0);
+    if (reply.timesOut) {
+      throw DioException.receiveTimeout(
+        timeout: const Duration(seconds: 30),
+        requestOptions: options,
+      );
+    }
 
     return ResponseBody.fromString(
       jsonEncode(reply.body),
