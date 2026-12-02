@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -21,6 +22,7 @@ import { useSession } from '@/hooks/use-session'
 import { AccountCard } from '@/components/settings/account-card'
 import { NotificationsCard } from '@/components/settings/notifications-card'
 import { UsersCard } from '@/components/settings/users-card'
+import { DevicesCard } from '@/components/settings/devices-card'
 import { AiProvidersCard } from '@/components/settings/ai-providers-card'
 import { AiTasksCard } from '@/components/settings/ai-tasks-card'
 
@@ -79,10 +81,19 @@ function Field({ label, hint, children }: { label: string; hint?: React.ReactNod
 }
 
 export function SettingsPage() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { data: session, isLoading: sessionLoading } = useSession()
   const isAdmin = session?.is_admin ?? false
   const localAuth = session?.local_auth_enabled ?? false
+
+  // /api/me does not say whether app sign-in is on; the login page's status does.
+  const authStatus = useQuery({
+    queryKey: ['authStatus'],
+    queryFn: api.authStatus,
+    retry: false,
+    enabled: isAdmin,
+  })
 
   const { data: loaded, isLoading: configLoading } = useQuery({
     queryKey: ['config'],
@@ -583,6 +594,11 @@ export function SettingsPage() {
             </CardDescription>
           </CardHeader>
         </Card>
+      )}
+
+      {authStatus.data?.mobile_auth_enabled === true && <DevicesCard />}
+      {authStatus.isError && (
+        <p className="text-sm text-destructive">{t('users.devices.statusError')}</p>
       )}
 
       {/* Backup */}

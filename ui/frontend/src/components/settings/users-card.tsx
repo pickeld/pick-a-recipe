@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { KeyRoundIcon, Trash2Icon, UserPlusIcon, UsersIcon } from 'lucide-react'
 
 import { api } from '@/lib/api'
+import { deviceListKey } from '@/lib/devices-api'
 import type { ManagedUser } from '@/types'
 import {
   AlertDialog,
@@ -163,14 +164,18 @@ function ResetPasswordDialog({
   user: ManagedUser | null
   onClose: () => void
 }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [password, setPassword] = useState('')
 
   const reset = useMutation({
-    mutationFn: () => api.resetUserPassword(user!.username, password),
-    onSuccess: () => {
-      toast.success(`Password set for ${user!.username}`)
+    mutationFn: (username: string) => api.resetUserPassword(username, password),
+    onSuccess: async (_, username) => {
+      toast.success(`Password set for ${username}`)
       setPassword('')
       onClose()
+      // The reset ended their app sign-ins.
+      await queryClient.invalidateQueries({ queryKey: deviceListKey(username) })
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : 'Could not set the password')
@@ -191,15 +196,14 @@ function ResetPasswordDialog({
         <DialogHeader>
           <DialogTitle>Set a new password</DialogTitle>
           <DialogDescription>
-            For {user?.username}. Their existing sessions stay signed in; the new
-            password applies the next time they sign in.
+            {t('users.resetPasswordBody', { username: user?.username })}
           </DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
           onSubmit={e => {
             e.preventDefault()
-            if (password.length >= MIN_PASSWORD_LENGTH) reset.mutate()
+            if (user && password.length >= MIN_PASSWORD_LENGTH) reset.mutate(user.username)
           }}
         >
           <div className="flex flex-col gap-1.5">
