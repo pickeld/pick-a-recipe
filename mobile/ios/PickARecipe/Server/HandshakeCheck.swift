@@ -1,0 +1,90 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// A server that passed the handshake, and everything later steps need from it.
+struct ServerConnection: Sendable, Equatable {
+    let baseURL: String
+    let handshake: HandshakeResponse
+    let bridgeLevel: Int
+}
+
+enum ServerVerdict: Sendable, Equatable {
+    enum Unreachable: Sendable, Equatable { case network, tls }
+
+    case ready(ServerConnection)
+    case invalidAppBuild
+    case serverTooOld
+    case notPickARecipe
+    case appTooOld
+    case bridgeIncompatible
+    case unreachable(Unreachable)
+}
+
+/// What the handshake endpoint answered, before it is judged.
+enum HandshakeOutcome: Sendable, Equatable {
+    case response(status: Int, body: Data)
+    case notHTTP
+    case failed(URLError.Code)
+}
+
+protocol HandshakeClient: Sendable {
+    /// Throws only `CancellationError`, when the attempt is cancelled.
+    func fetch(_ url: URL, userAgent: String) async throws -> HandshakeOutcome
+}
+
+enum HandshakeCheck {
+    /// The bridge levels this build speaks: `api_level` in contracts/bridge-contract.json.
+    static let bridgeLevels = 1...1
+
+    /// The verdict for `baseURL`, or nil if the attempt was cancelled.
+    static func run(baseURL: String, bundleVersion: String?, client: any HandshakeClient) async -> ServerVerdict? {
+        guard let build = appBuild(bundleVersion) else { return .invalidAppBuild }
+        guard let url = ServerURL.handshakeURL(for: baseURL) else { return .notPickARecipe }
+        let userAgent = "PickARecipeApp/\(build) (ios; bridge \(bridgeLevels.upperBound))"
+        guard let outcome = try? await client.fetch(url, userAgent: userAgent), !Task.isCancelled else { return nil }
+        switch outcome {
+        case let .response(status, body):
+            return verdict(status: status, body: body, baseURL: baseURL, appBuild: build)
+        case .notHTTP:
+            return .notPickARecipe
+        case let .failed(code):
+            return .unreachable(isTLSFailure(code) ? .tls : .network)
+        }
+    }
+
+    /// `CFBundleVersion` as the integer the server's `min_app_build` is compared with.
+    /// Malformed packaging is reported, never replaced with a guess.
+    static func appBuild(_ bundleVersion: String?) -> Int? {
+        guard let text = bundleVersion, !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int(text), value > 0 else { return nil }
+        return value
+    }
+
+    static func verdict(status: Int, body: Data, baseURL: String, appBuild: Int) -> ServerVerdict {
+        // Servers from before the handshake answer every unknown /api path with 404.
+        if status == 404 { return .serverTooOld }
+        guard status == 200, let response = try? JSONDecoder().decode(HandshakeResponse.self, from: body),
+              response.isValid else { return .notPickARecipe }
+        if response.minAppBuild.ios > appBuild { return .appTooOld }
+        guard let level = bridgeLevel(server: response.bridgeAPI) else { return .bridgeIncompatible }
+        return .ready(ServerConnection(baseURL: baseURL, handshake: response, bridgeLevel: level))
+    }
+
+    /// The highest level both sides speak.
+    static func bridgeLevel(server: HandshakeResponse.Levels) -> Int? {
+        let low = max(server.min, bridgeLevels.lowerBound)
+        let high = min(server.max, bridgeLevels.upperBound)
+        return low <= high ? high : nil
+    }
+
+    static func isTLSFailure(_ code: URLError.Code) -> Bool {
+        let tls: Set<URLError.Code> = [
+            .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+            .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+            .clientCertificateRejected, .clientCertificateRequired,
+        ]
+        return tls.contains(code)
+    }
+}
