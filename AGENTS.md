@@ -18,6 +18,11 @@ Server-delivered changes need no native source churn when both apps already
 support them. A change with no effect on either app says so in the PR, with
 the reason.
 
+Temporary (owner decision, 2026-12-02): Android first, iOS parked. Contracts
+and server changes still keep both platforms in mind, but native work targets
+Android only; an Android PR states "iOS: deferred by owner decision
+2026-12-02". Remove this paragraph when iOS work resumes.
+
 Adding a web route to `ui/frontend/src/App.tsx` means adding a rule to
 `contracts/parity.yaml`. `tests/test_parity_contract.py` enforces it in both
 directions.
