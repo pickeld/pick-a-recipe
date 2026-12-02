@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { AudioLinesIcon, ChefHatIcon, WorkflowIcon } from 'lucide-react'
 
 import type { AiProvider, AppConfig } from '@/types'
+import { ExternalLink } from '@/components/external-link'
 import { ModelField } from '@/components/settings/ai-providers-card'
 import { useCatalogFor } from '@/components/settings/use-catalog-for'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -176,14 +177,13 @@ export function AiTasksCard({ providers, get, set }: {
                 hint={
                   <>
                     Optional. Only downloads the Whisper weights faster. Get one at{' '}
-                    <a
+                    <ExternalLink
                       href="https://huggingface.co/settings/tokens"
-                      target="_blank"
                       rel="noreferrer"
                       className="underline underline-offset-2 hover:text-foreground"
                     >
                       huggingface.co
-                    </a>
+                    </ExternalLink>
                   </>
                 }
               >

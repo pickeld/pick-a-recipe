@@ -2,6 +2,7 @@
   "api_level": 1,
   "components": {
     "badges": {},
+    "browser": { "events": { "open": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] } } },
     "button": {},
     "clipboard": { "events": { "write": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] } } },
     "download": {

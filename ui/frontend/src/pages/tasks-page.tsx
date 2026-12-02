@@ -64,6 +64,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu'
+import { ExternalLink } from '@/components/external-link'
 import { RecipeView } from '@/components/recipe-view'
 import { RecipeEditForm } from '@/components/recipe-edit-form'
 import { ImagePicker } from '@/components/image-picker'
@@ -431,14 +432,13 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
             <div className="text-xs text-muted-foreground space-y-1">
               {data.url && (
                 <p>
-                  <a
+                  <ExternalLink
                     href={data.url}
-                    target="_blank"
                     rel="noreferrer"
                     className="underline underline-offset-2 hover:text-foreground"
                   >
                     {data.url}
-                  </a>
+                  </ExternalLink>
                 </p>
               )}
               <p>Created: {new Date(String(data.created_at).replace(' ', 'T')).toLocaleString()}</p>

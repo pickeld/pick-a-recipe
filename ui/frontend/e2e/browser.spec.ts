@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { ICS_URL, expect, openIcsFeed, test } from './fixtures.ts'
+import { ICS_URL, expect, openIcsFeed, recipe, test } from './fixtures.ts'
 
 declare global {
   interface Window {
@@ -50,14 +50,6 @@ test('copies the calendar feed link on a plain-HTTP LAN origin, and says so when
   await page.getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(page.getByText('Could not copy. Select the link and copy it yourself.')).toBeVisible()
   await expect(page.getByRole('textbox')).toHaveValue(ICS_URL)
-})
-
-const recipe = (id: string) => ({
-  id, slug: id, name: `Recipe ${id.toUpperCase()}`, description: '', servings: null, base_servings: null, yield_text: '',
-  prep_time: '', cook_time: '', total_time: '', total_minutes: null, source_url: '', source_kind: 'manual', language: 'en',
-  cuisine: '', category: '', tags: [], images: [], image_url: null, ingredients: [], steps: [], nutrition: null, collections: [],
-  user: { favorite: false, rating: null, note: '', cook_count: 0, last_cooked: null }, units: 'original',
-  created_by: 'cook', created_at: '2026-01-01', updated_at: '2026-01-01', share_links: 0,
 })
 
 test('a failed recipe share link says so, and its toast keeps copying that recipe after moving on', async ({ page, baseURL }) => {

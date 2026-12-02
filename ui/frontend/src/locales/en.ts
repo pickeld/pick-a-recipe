@@ -45,6 +45,8 @@ const en = {
     exportFailed: 'Could not export',
   },
   platform: {
+    openFailed: 'The link could not open.',
+    linkCopied: 'Link copied. Open it in your browser.',
     downloadFailed: 'The file could not be saved.',
   },
   time: {

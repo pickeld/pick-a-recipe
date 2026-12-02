@@ -19,6 +19,7 @@ import {
 import { api } from '@/lib/api'
 import { PlatformError, platform } from '@/lib/platform'
 import type { AiProvider, AppConfig } from '@/types'
+import { ExternalLink } from '@/components/external-link'
 import { useSession } from '@/hooks/use-session'
 import { AccountCard } from '@/components/settings/account-card'
 import { NotificationsCard } from '@/components/settings/notifications-card'
@@ -275,14 +276,13 @@ export function SettingsPage() {
               </Label>
               <p className="text-xs text-muted-foreground">
                 An{' '}
-                <a
+                <ExternalLink
                   href="https://world.openfoodfacts.org/"
-                  target="_blank"
                   rel="noreferrer"
                   className="underline underline-offset-2 hover:text-foreground"
                 >
                   open food database
-                </a>{' '}
+                </ExternalLink>{' '}
                 with worldwide coverage. No API key or account needed. Turn this
                 off for a fully offline instance; the built-in table keeps
                 working either way.
@@ -518,14 +518,13 @@ export function SettingsPage() {
             />
             <FieldHint>
               Upload a Netscape-format cookies.txt file exported from your browser.{' '}
-              <a
+              <ExternalLink
                 href="https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp"
-                target="_blank"
                 rel="noreferrer"
                 className="underline underline-offset-2 hover:text-foreground"
               >
                 How to export cookies
-              </a>
+              </ExternalLink>
             </FieldHint>
           </div>
 

@@ -3,7 +3,7 @@
 
 export const BRIDGE_API_LEVEL = 1
 
-export const COMPONENTS = ['app', 'badges', 'button', 'clipboard', 'download', 'page', 'share', 'theme', 'toast'] as const
+export const COMPONENTS = ['app', 'badges', 'browser', 'button', 'clipboard', 'download', 'page', 'share', 'theme', 'toast'] as const
 
 export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'open', 'overlayState', 'refresh', 'refreshDone', 'save', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
 
@@ -13,6 +13,7 @@ export type EventName = (typeof EVENTS)[number]
 export const COMPONENT_EVENTS = {
   'app': ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'overlayState', 'refresh', 'refreshDone', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'],
   'badges': [],
+  'browser': ['open'],
   'button': [],
   'clipboard': ['write'],
   'download': ['save'],
@@ -35,6 +36,7 @@ export type VisitCompletedPayload = { 'path': string }
 export type VisitProposedPayload = { 'action': 'advance' | 'replace'; 'path': string }
 export type VisitRenderedPayload = { 'path': string }
 export type VisitStartedPayload = { 'path': string }
+export type BrowserOpenPayload = { 'url': string }
 export type ClipboardWritePayload = { 'text': string }
 export type DownloadSavePayload = { 'base64'?: string; 'filename'?: string; 'mimeType'?: string; 'url'?: string }
 export type PageTitlePayload = { 'title': string }
@@ -57,6 +59,9 @@ export type BridgePayloadMap = {
     'visitStarted': VisitStartedPayload
   }
   'badges': Record<never, never>
+  'browser': {
+    'open': BrowserOpenPayload
+  }
   'button': Record<never, never>
   'clipboard': {
     'write': ClipboardWritePayload

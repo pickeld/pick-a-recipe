@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
-import { ChefHat, ExternalLink, Printer } from 'lucide-react'
+import { ChefHat, ExternalLinkIcon, Printer } from 'lucide-react'
 
 import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { isNativeApp } from '@/lib/native/app-mode'
+import { ExternalLink } from '@/components/external-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Minutes, RecipeImage, errorText } from '@/components/kitchen/bits'
@@ -56,7 +57,7 @@ export function SharedRecipePage() {
             {!isNativeApp() && <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" />{t('recipe.print')}</Button>}
             {recipe.source_url && (
               <Button variant="ghost" size="sm" asChild>
-                <a href={recipe.source_url} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4" />{t('recipe.source')}</a>
+                <ExternalLink href={recipe.source_url}><ExternalLinkIcon className="size-4" />{t('recipe.source')}</ExternalLink>
               </Button>
             )}
           </div>

@@ -45,6 +45,8 @@ const he = {
     exportFailed: 'הייצוא נכשל',
   },
   platform: {
+    openFailed: 'לא ניתן לפתוח את הקישור.',
+    linkCopied: 'הקישור הועתק. אפשר לפתוח אותו בדפדפן.',
     downloadFailed: 'לא ניתן לשמור את הקובץ.',
   },
   time: {

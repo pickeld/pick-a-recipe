@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
 import {
-  ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLink, Flame, FolderPlus, Heart, ImagePlus,
+  ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLinkIcon, Flame, FolderPlus, Heart, ImagePlus,
   Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -15,6 +15,7 @@ import { isNativeApp } from '@/lib/native/app-mode'
 import { PlatformError, absoluteUrl, platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
+import { ExternalLink } from '@/components/external-link'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -419,9 +420,9 @@ export function RecipePage() {
               <span className="text-muted-foreground">{t('recipe.cookedTimes', { count: recipe.user.cook_count, date: recipe.user.last_cooked })}</span>
             )}
             {recipe.source_url && (
-              <a href={recipe.source_url} target="_blank" rel="noopener noreferrer" className="no-print inline-flex items-center gap-1 text-primary hover:underline">
-                <ExternalLink className="size-3.5" />{t('recipe.source')}
-              </a>
+              <ExternalLink href={recipe.source_url} className="no-print inline-flex items-center gap-1 text-primary hover:underline">
+                <ExternalLinkIcon className="size-3.5" />{t('recipe.source')}
+              </ExternalLink>
             )}
           </div>
           {recipe.tags.length > 0 && (

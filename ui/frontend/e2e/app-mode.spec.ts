@@ -1,5 +1,5 @@
 import { BRIDGE_API_LEVEL } from '../src/lib/native/bridge-types.ts'
-import { ICS_URL, expect, openIcsFeed, sent, test } from './fixtures.ts'
+import { ICS_URL, expect, openIcsFeed, recipe, sent, test } from './fixtures.ts'
 
 test('renders the content without web chrome and sends the page title', async ({ page }) => {
   await page.goto('/')
@@ -94,4 +94,19 @@ test.describe('sharing the calendar feed', () => {
     await page.clock.runFor(6000)
     await expect.poll(() => sent(page, 'clipboard', 'write')).toEqual([expect.objectContaining({ data: expect.objectContaining({ text: ICS_URL }) })])
   })
+})
+
+test('opens a recipe source in the app browser, never in the WebView', async ({ page, context }) => {
+  const source = 'https://cooking.example/soup'
+  await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a', source) }))
+  await page.goto('/library/a')
+  const popups: string[] = []
+  context.on('page', (popup) => popups.push(popup.url()))
+  await page.getByRole('link', { name: 'Original' }).click()
+  await expect.poll(() => sent(page, 'browser', 'open')).toEqual([expect.objectContaining({ data: expect.objectContaining({ url: source }) })])
+  const [request] = await sent(page, 'browser', 'open')
+  await page.evaluate((m) => window.__par?.receive({ id: m.id, component: m.component, event: m.event, data: { ok: true } }), request)
+  await expect(page.getByRole('heading', { name: 'Recipe A' })).toBeVisible()
+  expect(new URL(page.url()).pathname).toBe('/library/a')
+  expect(popups).toEqual([])
 })
