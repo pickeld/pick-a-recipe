@@ -290,20 +290,26 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ && "$1" != 0000000000000000000000000000000000000000 ]]; }
-          base='' head=''
+          have() { is_sha "$1" && git cat-file -e "$1^{commit}" 2>/dev/null; }
+          # Compare two endpoint trees. A push compares its old and new tips, so
+          # a force-push that removed an Android file still counts. A pull
+          # request or dispatch compares against an explicit merge base.
+          from='' head=''
           case "$EVENT" in
-            pull_request) base="$PR_BASE" head="$PR_HEAD" ;;
-            push) base="$PUSH_BEFORE" head="$SHA" ;;
+            push) head="$SHA"; have "$PUSH_BEFORE" && from="$PUSH_BEFORE" ;;
+            pull_request)
+              head="$PR_HEAD"
+              have "$PR_BASE" && have "$PR_HEAD" && from="$(git merge-base "$PR_BASE" "$PR_HEAD" 2>/dev/null || true)"
+              ;;
             workflow_dispatch)
               head="$SHA"
-              base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
-              [[ "$base" == "$head" ]] && base=''
+              from="$(git merge-base origin/main "$SHA" 2>/dev/null || true)"
+              [[ "$from" == "$head" ]] && from=''
               ;;
           esac
           required=true
-          if is_sha "$base" && is_sha "$head" &&
-             git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null; then
-            if git diff --quiet --no-renames "$base...$head" -- \
+          if have "$from" && have "$head"; then
+            if git diff --quiet --no-renames "$from" "$head" -- \
               mobile/ contracts/ ui/frontend/src/lib/native/ .github/workflows/ci.yml; then
               required=false
             else

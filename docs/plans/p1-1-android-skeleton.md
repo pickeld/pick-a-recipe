@@ -355,3 +355,8 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 | Temurin JDK 17 | Adoptium API `v3/assets/latest/17/hotspot` | `jdk-17.0.21.1+2`, `OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz`, sha256 `0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4` |
 | cmdline-tools | `dl.google.com/android/repository/repository2-3.xml`, `cmdline-tools;latest` (23.0) | `commandlinetools-linux-16111833_latest.zip`, sha1 `e025545c62a8e64c7559119566a569fb1dec5f60` |
 | setup-gradle | `gh api repos/gradle/actions/git/ref/tags/v6.4.1`, `…/commits/v6.4.1` | commit `8da46b539cd8fe6ab27ca75128919a18d757604c` |
+
+### Re-review of the review fixes (Copilot gpt-6.2-sol, 2026-12-02)
+- **Blocker fixed:** the release guard compared the keystore's path, so a renamed copy of the public debug keystore could sign a release. `verifyReleaseInputs` now opens the release keystore and refuses it when its signer's public key equals the debug key's, or when it can't be opened or the alias is missing. Checked by hand: a renamed copy and a wrong password both fail with the message; a fresh keytool key builds and `apksigner` shows its own signer.
+- **Changed-paths step:** a push now compares the old and new tip trees (two-dot), so a force-push that removed an Android file builds. A pull request and a dispatch compare against an explicit merge base and build when there is none. Simulated: 11 cases (unrelated/Android pushes, force-push removal, all-zero and unknown `before`, PRs with and without a merge base, dispatches on a branch and on main).
+- **Debug label:** the Hebrew launcher reads "Pick-a-Recipe (פיתוח)". `app_name` is no longer `translatable="false"`; the brand stays the same in both languages.

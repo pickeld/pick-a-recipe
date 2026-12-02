@@ -1,3 +1,4 @@
+import java.security.KeyStore
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -31,6 +32,14 @@ if (versionNameProp != null && versionNameProp.isBlank()) {
     throw GradleException("versionName must not be blank")
 }
 
+/** The encoded public key of [alias] in [file], or null if it cannot be read. */
+fun signerPublicKey(file: File, password: String, alias: String): ByteArray? = runCatching {
+    // The default (PKCS12) keystore type also opens JKS files.
+    val store = KeyStore.getInstance(KeyStore.getDefaultType())
+    file.inputStream().use { store.load(it, password.toCharArray()) }
+    store.getCertificate(alias)?.publicKey?.encoded
+}.getOrNull()
+
 val keyPropertiesFile = rootProject.file("key.properties")
 val keyProperties = Properties().apply {
     if (keyPropertiesFile.isFile) keyPropertiesFile.inputStream().use { load(it) }
@@ -46,8 +55,16 @@ val missingReleaseInputs = buildList {
             .filter { keyProperties.getProperty(it).isNullOrBlank() }
             .forEach { add("key.properties:$it") }
         if (keystoreFile != null && !keystoreFile.isFile) add("key.properties:storeFile (no such file)")
-        if (keystoreFile != null && keystoreFile.isFile && keystoreFile.canonicalFile == debugKeystore.canonicalFile) {
-            add("key.properties:storeFile (the public debug keystore)")
+        if (keystoreFile != null && keystoreFile.isFile) {
+            // Compare the signer, not the path: a renamed copy of the public
+            // debug keystore must not sign a release.
+            val alias = keyProperties.getProperty("keyAlias").orEmpty()
+            val releaseKey = signerPublicKey(keystoreFile, keyProperties.getProperty("storePassword").orEmpty(), alias)
+            when {
+                releaseKey == null -> add("key.properties (keystore cannot be opened, or keyAlias not found)")
+                releaseKey.contentEquals(signerPublicKey(debugKeystore, "android", "androiddebugkey")) ->
+                    add("key.properties:storeFile (signs with the public debug key)")
+            }
         }
     }
 }

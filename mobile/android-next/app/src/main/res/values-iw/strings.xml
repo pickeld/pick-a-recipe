@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">Pick-a-Recipe</string>
     <string name="main_placeholder">האפליקציה ל־Android עדיין בפיתוח.</string>
 </resources>
