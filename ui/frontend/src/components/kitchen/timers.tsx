@@ -5,21 +5,35 @@ import { toast } from 'sonner'
 
 import { formatClock } from '@/lib/kitchen-format'
 import type { StepTimer } from '@/lib/kitchen'
-import { addTime, beep, remaining, removeTimer, setTimerDoneHandler, startTimer, togglePause, useTimers } from '@/lib/timer-store'
+import { isPageVisible } from '@/lib/platform'
+import { addTime, beep, remaining, removeTimer, startTimer, togglePause, useTimers, watchTimers } from '@/lib/timer-store'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { useMinutesLabel } from '@/components/kitchen/bits'
 
+/** Runs a timer command and says so when it could not reach the timer's owner. */
+function useTimerCommand() {
+  const { t } = useTranslation()
+  return (command: () => unknown) => {
+    try {
+      command()
+    } catch {
+      toast.error(t('timers.failed'))
+    }
+  }
+}
+
 export function TimerChip({ timer, recipe, className }: { timer: StepTimer; recipe: string; className?: string }) {
   const { t } = useTranslation()
   const minutes = useMinutesLabel()
+  const run = useTimerCommand()
   const label = timer.max_seconds
     ? `${minutes(Math.round(timer.seconds / 60))}–${minutes(Math.round(timer.max_seconds / 60))}`
     : timer.seconds < 60 ? t('time.s', { count: timer.seconds }) : minutes(Math.round(timer.seconds / 60))
   return (
     <button
       type="button"
-      onClick={() => startTimer(timer.max_seconds ?? timer.seconds, timer.label || label, recipe)}
+      onClick={() => run(() => startTimer(timer.max_seconds ?? timer.seconds, timer.label || label, recipe))}
       className={cn('inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary/20', className)}
       title={t('timers.start')}
     >
@@ -29,20 +43,41 @@ export function TimerChip({ timer, recipe, className }: { timer: StepTimer; reci
   )
 }
 
+/** True only when a system notification was really shown: Android Chrome throws "Illegal constructor" even with permission. */
+function notify(title: string, body: string): boolean {
+  if (isPageVisible() || !('Notification' in window) || Notification.permission !== 'granted') return false
+  try {
+    new Notification(title, { body })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The app's one completion and failure alert for kitchen timers; mounted once, next to the Toaster. */
+export function TimerAlerts() {
+  const { t } = useTranslation()
+
+  useEffect(
+    () =>
+      watchTimers(
+        (timer) => {
+          beep()
+          const title = t('timers.done', { label: timer.label })
+          if (!notify(title, timer.recipe)) toast.success(title, { description: timer.recipe, duration: 15000 })
+        },
+        (error) => toast.error(t(error.code === 'syncFailed' ? 'timers.syncFailed' : 'timers.failed')),
+      ),
+    [t],
+  )
+  return null
+}
+
 /** Running timers, pinned to the bottom of the screen on every page. */
 export function TimerTray() {
   const { t } = useTranslation()
   const { timers } = useTimers()
-
-  useEffect(() => {
-    setTimerDoneHandler((timer) => {
-      beep()
-      toast.success(t('timers.done', { label: timer.label }), { description: timer.recipe, duration: 15000 })
-      if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-        new Notification(t('timers.done', { label: timer.label }), { body: timer.recipe })
-      }
-    })
-  }, [t])
+  const run = useTimerCommand()
 
   if (!timers.length) return null
   return (
@@ -58,14 +93,14 @@ export function TimerTray() {
           <span className="max-w-40 truncate text-sm" dir="auto">{timer.label}</span>
           <span className="font-mono text-sm tabular-nums">{formatClock(remaining(timer))}</span>
           {!timer.done && (
-            <Button size="icon-xs" variant="ghost" onClick={() => togglePause(timer.id)} aria-label={timer.pausedLeft === null ? t('timers.pause') : t('timers.resume')}>
+            <Button size="icon-xs" variant="ghost" onClick={() => run(() => togglePause(timer.id))} aria-label={timer.pausedLeft === null ? t('timers.pause') : t('timers.resume')}>
               {timer.pausedLeft === null ? <Pause /> : <Play />}
             </Button>
           )}
-          <Button size="icon-xs" variant="ghost" onClick={() => addTime(timer.id, 60)} aria-label={t('timers.addMinute')}>
+          <Button size="icon-xs" variant="ghost" onClick={() => run(() => addTime(timer.id, 60))} aria-label={t('timers.addMinute')}>
             <Plus />
           </Button>
-          <Button size="icon-xs" variant="ghost" onClick={() => removeTimer(timer.id)} aria-label={t('timers.dismiss')}>
+          <Button size="icon-xs" variant="ghost" onClick={() => run(() => removeTimer(timer.id))} aria-label={t('timers.dismiss')}>
             <X />
           </Button>
         </div>

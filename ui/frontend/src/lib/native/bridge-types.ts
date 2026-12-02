@@ -3,15 +3,15 @@
 
 export const BRIDGE_API_LEVEL = 1
 
-export const COMPONENTS = ['app', 'badges', 'browser', 'button', 'clipboard', 'download', 'haptic', 'page', 'share', 'theme', 'toast', 'wakeLock'] as const
+export const COMPONENTS = ['app', 'badges', 'browser', 'button', 'clipboard', 'download', 'haptic', 'page', 'share', 'theme', 'timers', 'toast', 'wakeLock'] as const
 
-export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'open', 'overlayState', 'play', 'refresh', 'refreshDone', 'save', 'set', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
+export const EVENTS = ['add', 'appResumed', 'auth.expired', 'back', 'language', 'list', 'localeChanged', 'navigate', 'open', 'overlayState', 'play', 'refresh', 'refreshDone', 'remove', 'save', 'set', 'start', 'timersChanged', 'title', 'toggle', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
 
 export type ComponentName = (typeof COMPONENTS)[number]
 export type EventName = (typeof EVENTS)[number]
 
 export const COMPONENT_EVENTS = {
-  'app': ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'overlayState', 'refresh', 'refreshDone', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'],
+  'app': ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'overlayState', 'refresh', 'refreshDone', 'timersChanged', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'],
   'badges': [],
   'browser': ['open'],
   'button': [],
@@ -21,6 +21,7 @@ export const COMPONENT_EVENTS = {
   'page': ['title'],
   'share': ['open'],
   'theme': [],
+  'timers': ['add', 'list', 'remove', 'start', 'toggle'],
   'toast': [],
   'wakeLock': ['set'],
 } as const satisfies Record<ComponentName, readonly EventName[]>
@@ -34,6 +35,7 @@ export type NavigatePayload = { 'action'?: 'advance' | 'replace'; 'path': string
 export type OverlayStatePayload = { 'open': boolean }
 export type RefreshPayload = Record<string, unknown>
 export type RefreshDonePayload = Record<string, unknown>
+export type TimersChangedPayload = { 'revision': number; 'timers': Array<{ 'done': boolean; 'duration': number; 'endsAt': number; 'id': string; 'label': string; 'pausedLeft'?: number; 'recipe': string }> }
 export type VisitCompletedPayload = { 'path': string }
 export type VisitProposedPayload = { 'action': 'advance' | 'replace'; 'path': string }
 export type VisitRenderedPayload = { 'path': string }
@@ -44,6 +46,11 @@ export type DownloadSavePayload = { 'base64'?: string; 'filename'?: string; 'mim
 export type HapticPlayPayload = { 'style': 'light' | 'medium' | 'heavy' | 'success' | 'warning' | 'error' | 'selection' }
 export type PageTitlePayload = { 'title': string }
 export type ShareOpenPayload = { 'text'?: string; 'title'?: string; 'url': string }
+export type TimersAddPayload = { 'id': string; 'seconds': number }
+export type TimersListPayload = Record<string, unknown>
+export type TimersRemovePayload = { 'id': string }
+export type TimersStartPayload = { 'id': string; 'label': string; 'recipe': string; 'seconds': number }
+export type TimersTogglePayload = { 'id': string }
 export type WakeLockSetPayload = { 'enabled': boolean; 'leaseId': string }
 
 export type BridgePayloadMap = {
@@ -57,6 +64,7 @@ export type BridgePayloadMap = {
     'overlayState': OverlayStatePayload
     'refresh': RefreshPayload
     'refreshDone': RefreshDonePayload
+    'timersChanged': TimersChangedPayload
     'visitCompleted': VisitCompletedPayload
     'visitProposed': VisitProposedPayload
     'visitRendered': VisitRenderedPayload
@@ -83,6 +91,13 @@ export type BridgePayloadMap = {
     'open': ShareOpenPayload
   }
   'theme': Record<never, never>
+  'timers': {
+    'add': TimersAddPayload
+    'list': TimersListPayload
+    'remove': TimersRemovePayload
+    'start': TimersStartPayload
+    'toggle': TimersTogglePayload
+  }
   'toast': Record<never, never>
   'wakeLock': {
     'set': WakeLockSetPayload

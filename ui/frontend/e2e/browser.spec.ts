@@ -6,6 +6,7 @@ declare global {
   interface Window {
     __copyOk: boolean
     __copied: string[]
+    __notified: string[]
   }
 }
 
@@ -89,3 +90,32 @@ test('a failed recipe share link says so, and its toast keeps copying that recip
   await expect.poll(() => copied(page)).toEqual([`${origin}/s/token-a`, `${origin}/s/token-b`])
   expect(minted).toEqual(['a', 'b'])
 })
+
+for (const constructs of [false, true]) {
+  test(`a timer that finishes while the page is hidden ${constructs ? 'notifies' : 'toasts when Notification throws'}`, async ({ page }) => {
+    await page.addInitScript((ok) => {
+      const attempts: string[] = []
+      Object.assign(window, {
+        __notified: attempts,
+        // Android Chrome grants permission yet throws "Illegal constructor".
+        Notification: Object.assign(function Notification(title: string) {
+          attempts.push(title)
+          if (!ok) throw new TypeError('Illegal constructor')
+        }, { permission: 'granted' }),
+      })
+    }, constructs)
+    const steps = [{ position: 1, section: '', text: 'Boil the eggs.', timers: [{ seconds: 5, max_seconds: null, label: 'Eggs' }], ingredient_refs: [] }]
+    await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: { ...recipe('a'), steps } }))
+    await page.clock.install()
+    await page.goto('/library/a/cook')
+    await page.getByTitle('Start timer').click()
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.clock.runFor(6000)
+
+    await expect.poll(() => page.evaluate(() => window.__notified)).toEqual(['Timer done: Eggs'])
+    await expect(page.getByText('Timer done: Eggs')).toHaveCount(constructs ? 0 : 1)
+  })
+}

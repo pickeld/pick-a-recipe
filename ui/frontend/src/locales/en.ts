@@ -217,6 +217,8 @@ const en = {
     addMinute: '+1 min',
     dismiss: 'Dismiss',
     done: 'Timer done: {{label}}',
+    failed: 'Could not update your timers.',
+    syncFailed: 'Could not load your timers.',
   },
   cook: {
     title: 'Cook mode',

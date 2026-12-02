@@ -1,90 +1,24 @@
 /**
- * Kitchen timers that keep running while the user moves between pages.
- * Kept outside React so the recipe page and cook mode share them.
+ * React adapter for the kitchen timers in lib/timer-backend. They keep running while the user moves
+ * between pages, so the recipe page and cook mode share them.
  */
 import { useSyncExternalStore } from 'react'
 
 import { platform } from '@/lib/platform'
+import { timerBackend, type KitchenTimer, type TimerError } from '@/lib/timer-backend'
 
-export interface KitchenTimer {
-  id: string
-  label: string
-  recipe: string
-  endsAt: number
-  duration: number
-  pausedLeft: number | null
-  done: boolean
-}
+export type { KitchenTimer }
 
-let timers: KitchenTimer[] = []
-const listeners = new Set<() => void>()
-let ticker: ReturnType<typeof setInterval> | null = null
-let onDone: ((t: KitchenTimer) => void) | null = null
+/** The commands throw a TimerError when the timer's owner cannot be reached. */
+export const startTimer = (seconds: number, label: string, recipe = '') => timerBackend().start(seconds, label, recipe)
+export const togglePause = (id: string) => timerBackend().togglePause(id)
+export const addTime = (id: string, seconds: number) => timerBackend().addTime(id, seconds)
+export const removeTimer = (id: string) => timerBackend().remove(id)
 
-function emit() {
-  for (const l of listeners) l()
-}
-
-function tick() {
-  const now = Date.now()
-  let changed = false
-  timers = timers.map((t) => {
-    if (!t.done && t.pausedLeft === null && t.endsAt <= now) {
-      changed = true
-      const finished = { ...t, done: true }
-      onDone?.(finished)
-      return finished
-    }
-    return t
-  })
-  if (changed) emit()
-  else if (timers.some((t) => !t.done && t.pausedLeft === null)) emit()
-  if (!timers.some((t) => !t.done && t.pausedLeft === null) && ticker) {
-    clearInterval(ticker)
-    ticker = null
-  }
-}
-
-function ensureTicker() {
-  if (!ticker) ticker = setInterval(tick, 500)
-}
-
-export function setTimerDoneHandler(handler: (t: KitchenTimer) => void) {
-  onDone = handler
-}
-
-export function startTimer(seconds: number, label: string, recipe = ''): string {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-  timers = [...timers, { id, label, recipe, endsAt: Date.now() + seconds * 1000, duration: seconds, pausedLeft: null, done: false }]
-  ensureTicker()
-  emit()
-  return id
-}
-
-export function togglePause(id: string) {
-  timers = timers.map((t) => {
-    if (t.id !== id || t.done) return t
-    if (t.pausedLeft === null) return { ...t, pausedLeft: Math.max(0, t.endsAt - Date.now()) }
-    return { ...t, endsAt: Date.now() + t.pausedLeft, pausedLeft: null }
-  })
-  ensureTicker()
-  emit()
-}
-
-export function addTime(id: string, seconds: number) {
-  timers = timers.map((t) => {
-    if (t.id !== id) return t
-    if (t.done) return { ...t, done: false, endsAt: Date.now() + seconds * 1000, pausedLeft: null }
-    if (t.pausedLeft !== null) return { ...t, pausedLeft: t.pausedLeft + seconds * 1000 }
-    return { ...t, endsAt: t.endsAt + seconds * 1000 }
-  })
-  ensureTicker()
-  emit()
-}
-
-export function removeTimer(id: string) {
-  timers = timers.filter((t) => t.id !== id)
-  emit()
+/** Completion (web-owned timers only: the app alerts for its own) and failure handlers; returns the cleanup. */
+export function watchTimers(onDone: (t: KitchenTimer) => void, onError: (error: TimerError) => void): () => void {
+  const backend = timerBackend()
+  return backend.subscribe(() => {}, backend.ownsAlerts ? undefined : onDone, onError)
 }
 
 export function remaining(t: KitchenTimer): number {
@@ -92,19 +26,28 @@ export function remaining(t: KitchenTimer): number {
   return Math.max(0, (t.pausedLeft ?? t.endsAt - Date.now()) / 1000)
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
 // Bumped on every tick so countdowns re-render even when the list is unchanged.
 let version = 0
-listeners.add(() => {
-  version += 1
-})
+const listeners = new Set<() => void>()
+let detach: (() => void) | null = null
 
-export function useTimers(): { timers: KitchenTimer[]; version: number } {
-  const list = useSyncExternalStore(subscribe, () => timers)
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  detach ??= timerBackend().subscribe(() => {
+    version += 1
+    for (const l of [...listeners]) l()
+  })
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0) {
+      detach?.()
+      detach = null
+    }
+  }
+}
+
+export function useTimers(): { timers: readonly KitchenTimer[]; version: number } {
+  const list = useSyncExternalStore(subscribe, () => timerBackend().getSnapshot())
   const v = useSyncExternalStore(subscribe, () => version)
   return { timers: list, version: v }
 }

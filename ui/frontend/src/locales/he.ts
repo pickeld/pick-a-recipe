@@ -217,6 +217,8 @@ const he = {
     addMinute: '+דקה',
     dismiss: 'סגירה',
     done: 'הטיימר הסתיים: {{label}}',
+    failed: 'לא ניתן לעדכן את הטיימרים.',
+    syncFailed: 'לא ניתן לטעון את הטיימרים.',
   },
   cook: {
     title: 'מצב בישול',

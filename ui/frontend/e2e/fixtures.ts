@@ -58,7 +58,8 @@ async function mockApi(context: BrowserContext, signedIn: boolean): Promise<void
 /** Reply data by `component.event`, so requests a screen sends on load settle instead of timing out. */
 export type NativeReplies = Record<string, Record<string, unknown>>
 
-const NATIVE_REPLIES: NativeReplies = { 'wakeLock.set': { ok: true } }
+// A shell that grants the cook screen's wake lock and has no timers yet.
+export const NATIVE_REPLIES: NativeReplies = { 'wakeLock.set': { ok: true }, 'timers.list': { timers: [], revision: 0 } }
 
 /** Stands in for the Android shell's ParBridge, records every message the page posts and answers `replies`. */
 async function recordBridge(context: BrowserContext, replies: NativeReplies): Promise<void> {
