@@ -274,18 +274,36 @@ jobs:
 
       - name: Changed paths
         # The job itself always runs and succeeds when nothing relevant changed
-        # (see the top of this file); only the build steps are skipped. Push
-        # and dispatch always build, which release.yml relies on.
+        # (see the top of this file); only the build steps are skipped. Pull
+        # requests, pushes and dispatches all skip when no Android input
+        # changed: release.yml waits for CI to pass on main, so an Android
+        # download flake must not block a server release or a yt-dlp bump that
+        # touched nothing Android. With no usable base (a new branch, a forced
+        # push, a dispatch on main itself) the job builds.
         id: changes
         working-directory: .
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
+          is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ && "$1" != 0000000000000000000000000000000000000000 ]]; }
+          base='' head=''
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" head="$PR_HEAD" ;;
+            push) base="$PUSH_BEFORE" head="$SHA" ;;
+            workflow_dispatch)
+              head="$SHA"
+              base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+              [[ "$base" == "$head" ]] && base=''
+              ;;
+          esac
           required=true
-          if [[ "$EVENT" == pull_request ]]; then
-            if git diff --quiet --no-renames "$BASE_SHA...$HEAD_SHA" -- \
+          if is_sha "$base" && is_sha "$head" &&
+             git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null; then
+            if git diff --quiet --no-renames "$base...$head" -- \
               mobile/ contracts/ ui/frontend/src/lib/native/ .github/workflows/ci.yml; then
               required=false
             else
@@ -295,6 +313,8 @@ jobs:
                 exit "$status"
               fi
             fi
+          else
+            echo "::notice::No usable base commit for $EVENT; building the Android app"
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
 
@@ -312,7 +332,8 @@ jobs:
         with:
           # The open-source GitHub Actions cache, not the default commercial one.
           cache-provider: basic
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          # No cache-read-only: the default writes the cache only on the
+          # default branch, so branch dispatches don't fill the 10 GB quota.
           validate-wrappers: true
 
       - name: Ensure Android SDK packages
@@ -320,21 +341,41 @@ jobs:
         run: |
           sdk="${ANDROID_HOME:?Hosted runner did not set ANDROID_HOME}"
           api="$(sed -n 's/^par\.compileSdk=//p' gradle.properties)"
+          tools="$(sed -n 's/^par\.buildTools=//p' gradle.properties)"
           if [[ ! "$api" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
             echo "::error::Invalid par.compileSdk in gradle.properties"
             exit 1
           fi
+          if [[ ! "$tools" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid par.buildTools in gradle.properties"
+            exit 1
+          fi
           if [[ ! -r "$sdk/platforms/android-$api/android.jar" ||
-                ! -x "$sdk/build-tools/37.0.0/aapt2" ]]; then
+                ! -x "$sdk/build-tools/$tools/aapt2" ]]; then
             "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install \
-              "platforms;android-$api" "build-tools;37.0.0"
+              "platforms;android-$api" "build-tools;$tools"
           fi
           test -r "$sdk/platforms/android-$api/android.jar"
-          test -x "$sdk/build-tools/37.0.0/aapt2"
+          test -x "$sdk/build-tools/$tools/aapt2"
 
       - name: Assemble, test, and lint
         if: steps.changes.outputs.required == 'true'
         run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lint
+
+      - name: Release build refuses missing inputs
+        if: steps.changes.outputs.required == 'true'
+        # CI has no version or keystore, so a release build must stop and say so.
+        run: |
+          if ./gradlew --no-daemon :app:assembleRelease > release-guard.log 2>&1; then
+            cat release-guard.log
+            echo "::error::assembleRelease succeeded without release inputs"
+            exit 1
+          fi
+          if ! grep -F "Release build is missing: versionCode, versionName, key.properties" release-guard.log; then
+            cat release-guard.log
+            echo "::error::assembleRelease failed for another reason"
+            exit 1
+          fi
 
       - name: Upload debug APK
         if: steps.changes.outputs.required == 'true'

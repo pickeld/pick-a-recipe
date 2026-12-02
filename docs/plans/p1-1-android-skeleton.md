@@ -340,8 +340,10 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   (`ObsoleteLintCustomCheck`). Pinning lifecycle 2.10.0, as the plan's fallback
   says, clears it; until 1b adds lifecycle to the catalog, a 1a-only fallback
   must add that pin.
-- **Size.** 1a is above the 330–440 estimate; see the PR description for the
-  count. The CI job alone is about 90 lines.
+- **Size.** 1a is above the 330–440 estimate: about 1,020 changed lines with
+  this plan (about 360 of them), about 660 without, both excluding the
+  generated wrapper, the PNGs and the keystore. The CI job alone is about 130
+  lines.
 
 ### Verified toolchain values
 
