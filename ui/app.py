@@ -13,10 +13,12 @@ import secrets
 import tempfile
 import threading
 import json
+import math
+import unicodedata
 from datetime import datetime, timedelta
 from functools import wraps
 
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 import requests
 from dotenv import load_dotenv
@@ -381,10 +383,31 @@ def _session_account() -> dict | None:
     return account
 
 
+def _family_session_account() -> dict | None:
+    """The live account behind a handed-off session's family, cached per request."""
+    if not hasattr(g, '_family_account'):
+        g._family_account = mobile_auth.family_account(session.get('user'),
+                                                       session.get('fam'))
+    return g._family_account
+
+
 def _session_identity() -> dict | None:
-    """{'username', 'is_admin'} for a cookie session, or None if it is not valid."""
+    """{'username', 'is_admin'} for a cookie session, or None if it is not valid.
+
+    A session handed off from the app also carries 'family_id', and lives only
+    as long as that sign-in family does, in either auth mode.
+    """
     if 'user' not in session:
         return None
+    if 'fam' in session:
+        account = _family_session_account()
+        if account is None:
+            return None
+        return {
+            'username': account['username'],
+            'is_admin': account['is_admin'],
+            'family_id': session['fam'],
+        }
     if not LOCAL_AUTH:
         return {
             'username': session['user'],
@@ -400,13 +423,20 @@ def _session_identity() -> dict | None:
 
 
 def _current_identity() -> dict | None:
-    """Who is making this request: the cookie session, else a Bearer token."""
+    """Who is making this request: the cookie session, else a Bearer token.
+
+    A handed-off session whose family has ended signs the request out; it does
+    not fall through to a Bearer header sent alongside it.
+    """
     try:
         identity = _session_identity()
+        dead_family = identity is None and 'fam' in session
     except RuntimeError:  # outside a request context
-        identity = None
+        identity, dead_family = None, False
     if identity is not None:
         return identity
+    if dead_family:
+        return None
     return _bearer_identity_safe()
 
 
@@ -722,6 +752,39 @@ def _client_ip() -> str:
     return request.remote_addr or 'unknown'
 
 
+_HANDOFF_BLOCKED_ROOTS = frozenset({'auth', 'api', 'socket.io', 'logout'})
+
+
+def _unsafe_char(ch: str) -> bool:
+    return ch.isspace() or ch == '\\' or unicodedata.category(ch).startswith('C')
+
+
+def _safe_next(raw) -> str:
+    """Where to land after a session handoff: a same-origin content path, else '/'.
+
+    Returns `raw` itself, query and fragment included. The decoded path is only
+    inspected, to catch encoded aliases of what the raw check refuses.
+    """
+    if (not isinstance(raw, str) or not raw.startswith('/') or raw.startswith('//')
+            or any(_unsafe_char(ch) for ch in raw)):
+        return '/'
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return '/'
+    if parts.scheme or parts.netloc or re.search(r'%(2f|5c)', parts.path, re.I):
+        return '/'
+    path = unquote(parts.path)
+    if any(_unsafe_char(ch) for ch in path):
+        return '/'
+    segments = path.split('/')[1:]
+    if any(segment in ('.', '..') for segment in segments):
+        return '/'
+    if segments and segments[0].lower() in _HANDOFF_BLOCKED_ROOTS:
+        return '/'
+    return raw
+
+
 def _wants_json() -> bool:
     """True when the caller is the SPA rather than a plain form submission."""
     if request.is_json:
@@ -730,20 +793,27 @@ def _wants_json() -> bool:
     return accept['application/json'] > accept['text/html']
 
 
-def _establish_session(username: str, *, is_admin: bool) -> None:
+def _establish_session(username: str, *, is_admin: bool,
+                       family_id: str | None = None) -> None:
     """Start an authenticated session, discarding whatever preceded it.
 
     The session is cleared before it is repopulated so that a fixated or stale
     cookie cannot carry state across the privilege change. Anything the
     anonymous /share flow parked is deliberately carried over: it is the whole
-    reason a user was sent to sign in.
+    reason a user was sent to sign in. What another account parked is not.
+
+    `family_id` ties the session to an app sign-in family (see
+    /auth/app-session), so it ends when that family does.
     """
-    pending_shared_url = session.get('shared_url')
-    pending_auto_start = session.get('auto_start_extraction')
+    carry = session.get('user') in (None, username)
+    pending_shared_url = session.get('shared_url') if carry else None
+    pending_auto_start = session.get('auto_start_extraction') if carry else None
 
     session.clear()
     session['user'] = username
     session['is_admin'] = is_admin
+    if family_id is not None:
+        session['fam'] = family_id
     session.permanent = True
 
     if pending_shared_url:
@@ -2119,6 +2189,70 @@ def api_mobile_me():
     return jsonify({'username': identity['username'], 'is_admin': identity['is_admin']})
 
 
+# ===== App WebView session handoff =====
+# The app trades its Bearer token for a one-time code, then loads
+# /auth/app-session with it in the WebView, which sets the ordinary cookie
+# session. Page JavaScript never sees a JWT. The cookie stays tied to the
+# app's refresh family and dies with it (see _session_identity).
+
+@app.route('/api/mobile/web-session', methods=['POST'])
+def api_mobile_web_session():
+    """Mint a 60-second, single-use code for /auth/app-session. Bearer only."""
+    if not mobile_auth.mobile_auth_enabled():
+        return jsonify({'error': 'Mobile auth is not configured. Set JWT_SECRET_KEY.'}), 503
+    identity = _bearer_identity_safe()
+    code, retry_after = (mobile_auth.mint_web_session_code(identity) if identity
+                         else (None, None))
+    if code is not None:
+        response = jsonify({'code': code})
+    elif retry_after is not None:
+        response = jsonify({'error': 'Too many unused session codes. Try again shortly.'})
+        response.status_code = 429
+        response.headers['Retry-After'] = str(retry_after)
+    else:
+        response = jsonify({'error': 'Authentication required'})
+        response.status_code = 401
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+def _handoff_response(response):
+    response.headers['Cache-Control'] = 'no-store'
+    # The code is in this URL; it must not leak into the next page's Referer.
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
+@app.route('/auth/app-session', methods=['GET'])
+def auth_app_session():
+    """Spend a code from /api/mobile/web-session and start a cookie session.
+
+    Replaces whatever session the browser had, then redirects to a safe `next`.
+    """
+    if request.method != 'GET':  # Flask answers HEAD here too; it must not spend a code.
+        response = make_response('', 405)
+        response.headers['Allow'] = 'GET'
+        return _handoff_response(response)
+
+    throttle_key = f'{_client_ip()}|app-session'
+    wait = login_throttle.retry_after(throttle_key)
+    if wait > 0:
+        response = make_response('Too many attempts. Try again shortly.', 429)
+        response.headers['Retry-After'] = str(math.ceil(wait))
+        return _handoff_response(response)
+
+    account = mobile_auth.redeem_web_session_code(request.args.get('code'))
+    if account is None:
+        login_throttle.record_failure(throttle_key)
+        auth_log.warning('app session handoff refused from %s', _client_ip())
+        return _handoff_response(redirect(url_for('login')))
+    login_throttle.reset(throttle_key)
+    _establish_session(account['username'], is_admin=account['is_admin'],
+                       family_id=account['family_id'])
+    auth_log.info('app session handoff: %s from %s', account['username'], _client_ip())
+    return _handoff_response(redirect(_safe_next(request.args.get('next'))))
+
+
 # ===== User administration =====
 #
 # Local mode only. Under OIDC the identity provider owns accounts: it
@@ -2229,7 +2363,8 @@ def api_update_user(username: str):
                           revoke_app_sessions=True)
         # Their browser sessions keep working: the cookie is checked against
         # the account existing, not against the password. Their app sign-ins
-        # end, since a reset usually means a device or password was lost.
+        # end, since a reset usually means a device or password was lost, and
+        # so do the app WebView sessions handed off from them.
         auth_log.info('password reset for %s by %s', username, actor)
 
     return jsonify({'user': _public_user(get_user(username))})

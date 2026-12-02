@@ -12,6 +12,7 @@ taken as theft and ends the family.
 """
 
 import enum
+import hashlib
 import logging
 import os
 import secrets
@@ -20,12 +21,18 @@ import unicodedata
 
 import jwt
 
-from database import GRACE_SECONDS, get_db, revoke_user_families  # noqa: F401
+from database import (  # noqa: F401
+    GRACE_SECONDS, get_db, prune_web_session_codes, revoke_user_families,
+)
 
 ACCESS_TTL_SECONDS = 900
 REFRESH_TTL_SECONDS = 30 * 24 * 3600
 FAMILY_LIFETIME_SECONDS = 90 * 24 * 3600
 DEVICE_LABEL_MAX = 64
+WEB_CODE_TTL_SECONDS = 60
+WEB_CODE_CAP = 5
+# token_urlsafe(32) is 43 characters; anything far longer is not one of ours.
+_MAX_CODE_LENGTH = 128
 
 _ALGORITHM = 'HS256'
 _TYPE_CLAIM = 'type'
@@ -300,6 +307,37 @@ def logout(refresh_token) -> None:
     _locked(revoke)
 
 
+def _live_account(cursor, username: str, family_id: str, now: int) -> dict | None:
+    """The account row, gated on `family_id` still having a live tip for it."""
+    row = cursor.execute(
+        '''SELECT u.id, u.username, u.is_admin FROM users AS u
+           WHERE u.username = ? AND EXISTS (
+               SELECT 1 FROM mobile_refresh_tokens AS t
+               WHERE t.family_id = ? AND t.user_id = u.id
+                 AND t.username = u.username
+                 AND t.used_at IS NULL AND t.revoked_at IS NULL
+                 AND t.expires_at > ?)''',
+        (username, family_id, now),
+    ).fetchone()
+    if row is None:
+        return None
+    return {'username': row['username'], 'is_admin': bool(row['is_admin']),
+            'user_id': row['id']}
+
+
+def family_account(username, family_id) -> dict | None:
+    """{'username', 'is_admin', 'user_id'} while the family is live, else None.
+
+    One query. Without a signing key the mobile surface is off, and so is
+    every session that hangs off a family.
+    """
+    if (not mobile_auth_enabled() or not isinstance(username, str) or not username
+            or not isinstance(family_id, str) or not family_id):
+        return None
+    with get_db() as conn:
+        return _live_account(conn.cursor(), username, family_id, int(time.time()))
+
+
 def bearer_account(access_token: str) -> dict | None:
     """{'username', 'is_admin', 'family_id'} for a live access token, else None.
 
@@ -308,19 +346,73 @@ def bearer_account(access_token: str) -> dict | None:
     claims, _ = _decode(access_token, 'access')
     if claims is None:
         return None
-    with get_db() as conn:
-        row = conn.execute(
-            '''SELECT u.username, u.is_admin FROM users AS u
-               WHERE u.username = ? AND EXISTS (
-                   SELECT 1 FROM mobile_refresh_tokens AS t
-                   WHERE t.family_id = ? AND t.user_id = u.id
-                     AND t.username = u.username
-                     AND t.used_at IS NULL AND t.revoked_at IS NULL
-                     AND t.expires_at > ?)''',
-            (claims['sub'], claims['fam'], int(time.time())),
-        ).fetchone()
-    if row is None:
+    account = family_account(claims['sub'], claims['fam'])
+    if account is None:
         return None
-    return {'username': row['username'], 'is_admin': bool(row['is_admin']),
+    return {'username': account['username'], 'is_admin': account['is_admin'],
             'family_id': claims['fam']}
+
+
+def _code_digest(code: str) -> str:
+    return hashlib.sha256(code.encode('utf-8')).hexdigest()
+
+
+def mint_web_session_code(identity: dict) -> tuple[str | None, int | None]:
+    """A one-time code for a WebView cookie session, from a Bearer identity.
+
+    (code, None) on success. (None, retry_after) when the family already has
+    WEB_CODE_CAP unspent codes; those stay valid. (None, None) when the family
+    died since the Bearer check.
+    """
+    family_id = identity['family_id']
+
+    def mint(cursor):
+        now = int(time.time())
+        prune_web_session_codes(cursor, now)
+        account = _live_account(cursor, identity['username'], family_id, now)
+        if account is None:
+            return None, None
+        unspent, earliest = cursor.execute(
+            'SELECT COUNT(*), MIN(expires_at) FROM mobile_web_session_codes '
+            'WHERE family_id = ? AND used_at IS NULL', (family_id,)).fetchone()
+        if unspent >= WEB_CODE_CAP:
+            return None, max(1, earliest - now)
+        code = secrets.token_urlsafe(32)
+        cursor.execute(
+            '''INSERT INTO mobile_web_session_codes
+                   (code_hash, family_id, user_id, username, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?)''',
+            (_code_digest(code), family_id, account['user_id'], account['username'],
+             now, now + WEB_CODE_TTL_SECONDS))
+        return code, None
+
+    return _locked(mint)
+
+
+def redeem_web_session_code(code) -> dict | None:
+    """Spend a code: {'username', 'is_admin', 'user_id', 'family_id'}, else None.
+
+    Refused unless the code is unspent and unexpired, its family is live, and
+    its username still names the same account row. Of concurrent redemptions,
+    exactly one wins.
+    """
+    if (not mobile_auth_enabled() or not isinstance(code, str)
+            or not code or len(code) > _MAX_CODE_LENGTH):
+        return None
+    digest = _code_digest(code)
+
+    def redeem(cursor):
+        now = int(time.time())
+        row = cursor.execute('SELECT * FROM mobile_web_session_codes WHERE code_hash = ?',
+                             (digest,)).fetchone()
+        if row is None or row['used_at'] is not None or now >= row['expires_at']:
+            return None
+        account = _live_account(cursor, row['username'], row['family_id'], now)
+        if account is None or account['user_id'] != row['user_id']:
+            return None
+        cursor.execute('UPDATE mobile_web_session_codes SET used_at = ? '
+                       'WHERE code_hash = ? AND used_at IS NULL', (now, digest))
+        return {**account, 'family_id': row['family_id']}
+
+    return _locked(redeem)
 

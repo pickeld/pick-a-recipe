@@ -139,6 +139,7 @@ def init_db():
             "WHERE key = 'gemini_model' AND value IN ('gemini-2.0-flash', 'gemini-2.0-flash-lite')",
             (DEFAULT_CONFIG['gemini_model'],)
         )
+        prune_web_session_codes(cursor, int(time.time()))
         conn.commit()
 
 
@@ -237,6 +238,25 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         CREATE UNIQUE INDEX IF NOT EXISTS idx_mobile_refresh_tip
             ON mobile_refresh_tokens (family_id)
             WHERE used_at IS NULL AND revoked_at IS NULL;
+    ''')
+
+    # One-time codes the app trades for a WebView cookie session. Only the
+    # code's sha256 is kept. Times are Unix seconds.
+    cursor.executescript('''
+        CREATE TABLE IF NOT EXISTS mobile_web_session_codes (
+            code_hash TEXT PRIMARY KEY NOT NULL,
+            family_id TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            username TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_mobile_web_code_expiry
+            ON mobile_web_session_codes (expires_at);
+        CREATE INDEX IF NOT EXISTS idx_mobile_web_code_family
+            ON mobile_web_session_codes (family_id)
+            WHERE used_at IS NULL;
     ''')
 
     conn.commit()
@@ -1814,6 +1834,13 @@ def delete_expired_mobile_refresh_tokens() -> int:
         ).rowcount
         conn.commit()
         return count
+
+
+def prune_web_session_codes(cursor: sqlite3.Cursor, now: int) -> int:
+    """Delete expired web-session codes inside the caller's transaction."""
+    return cursor.execute(
+        'DELETE FROM mobile_web_session_codes WHERE expires_at <= ?', (now,),
+    ).rowcount
 
 
 def mobile_nonce_exists(nonce: str) -> bool:
