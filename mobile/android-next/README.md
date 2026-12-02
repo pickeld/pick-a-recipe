@@ -14,7 +14,7 @@ Needs JDK 17, build-tools 37.0.0 and the platform named by `par.compileSdk` in
 ```bash
 sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 echo "sdk.dir=$HOME/android-sdk" > local.properties
-./gradlew assembleDebug testDebugUnitTest lint
+./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest lint
 ```
 
 `par.buildTools` in `gradle.properties` names the build-tools version for both
