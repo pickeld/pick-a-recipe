@@ -21,6 +21,7 @@ LOCALES = {
 }
 PARITY_YAML = os.path.join(ROOT, "contracts", "parity.yaml")
 BRIDGE_JSON = os.path.join(ROOT, "contracts", "bridge-contract.json")
+APP_COMPAT_JSON = os.path.join(ROOT, "contracts", "app-compat.json")
 
 PRESENTATIONS = {"native_auth", "external", "push", "replace_root", "fullscreen", "modal"}
 UNTITLED_PRESENTATIONS = {"native_auth", "external"}
@@ -498,6 +499,18 @@ class LiveContractTests(unittest.TestCase):
     def test_no_rule_needs_a_bridge_level_that_does_not_exist(self):
         bridge = load_bridge_json(_read(BRIDGE_JSON))
         assert_since_within_api_level(self.parity["rules"], bridge["api_level"])
+
+    def test_app_compat_fits_the_bridge(self):
+        """The handshake's oldest bridge level and build floors, as /api/app/handshake serves them."""
+        compat = load_bridge_json(_read(APP_COMPAT_JSON))
+        level = load_bridge_json(_read(BRIDGE_JSON))["api_level"]
+        self.assertEqual(sorted(compat), ["bridge_api_min", "min_app_build"])
+        self.assertTrue(_is_int(compat["bridge_api_min"]) and _is_int(level))
+        self.assertTrue(1 <= compat["bridge_api_min"] <= level)
+        builds = compat["min_app_build"]
+        self.assertEqual(sorted(builds), ["android", "ios"])
+        for platform, build in builds.items():
+            self.assertTrue(_is_int(build) and build >= 0, f"{platform}: {build!r}")
 
     def test_special_policies(self):
         rules = {rule["pattern"]: rule for rule in self.parity["rules"]}

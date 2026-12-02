@@ -1,0 +1,7 @@
+{
+  "bridge_api_min": 1,
+  "min_app_build": {
+    "ios": 0,
+    "android": 0
+  }
+}

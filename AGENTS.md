@@ -65,6 +65,15 @@ handshake's minimum app build has been raised past the old builds. The apps
 keep speaking every level down to the minimum of the oldest server they
 support.
 
+The oldest server the apps support is the first release that contains
+`GET /api/app/handshake`. A server without it answers 404 and is "too old":
+the apps show a native screen saying so instead of loading the web app. The
+handshake reports the bridge range (`api_level` and
+`contracts/app-compat.json`), the minimum app build per platform, and a
+`path_config_version` that changes with `contracts/parity.yaml`. It stays
+unauthenticated and works before first-run setup. Its shape is
+`contracts/fixtures/handshake.v1.json`; a breaking change bumps `schema`.
+
 Root bridge events use the reserved `app` component on the wire; do not add
 `app` to the contract's `components` map. After editing the bridge contract,
 run `node scripts/gen-bridge.mjs` from the repository root and commit
