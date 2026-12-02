@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import { emit, setAdapter, type BridgeEnvelope } from './bridge.ts'
-import { appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, localPath, setBrowserNavigator, shouldIntercept } from './navigation.ts'
+import { anchorPath, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, localPath, setBrowserNavigator, shouldIntercept } from './navigation.ts'
 import { pushOverlay } from './overlay-stack.ts'
 
 const ORIGIN = 'https://recipes.example'
@@ -64,9 +64,16 @@ describe('inbound navigate', () => {
     assert.equal(localPath('/library/7?tab=notes#step-2'), '/library/7?tab=notes#step-2')
     assert.equal(localPath('/apis'), '/apis')
     for (const bad of [undefined, 7, '', 'library', '//evil.example/x', '/\\evil.example', `${ORIGIN}/library`, '/%E0%A4%A',
-      '/with space', '/tab\there', '/api', '/api/me', '/auth/login', '/logout', '/socket.io/?EIO=4', '/%61pi/me', '/x/../api/me']) {
+      '/with space', '/tab\there', '/api', '/api/me', '/auth/login', '/logout', '/socket.io/?EIO=4', '/%61pi/me', '/x/../api/me',
+      '/.//evil.example/x', '/..//evil.example', '/%2e//evil.example']) {
       assert.equal(localPath(bad), null, String(bad))
     }
+  })
+
+  it('resolves rendered anchor hrefs, refusing other origins', () => {
+    assert.equal(anchorPath(`${ORIGIN}/library/7?x=1#y`), '/library/7?x=1#y')
+    assert.equal(anchorPath('https://example.com/x'), null)
+    assert.equal(anchorPath(`${ORIGIN}/api/me`), null)
   })
 
   it('routes valid requests directly, never proposing them back, and rejects malformed ones', () => {
@@ -109,6 +116,14 @@ describe('appNavigate', () => {
     cleanup.push(pushOverlay(dialog), pushOverlay(menu, { transient: true }))
     appNavigate('/tasks')
     assert.deepEqual([menu.mock.callCount(), dialog.mock.callCount()], [1, 0])
+  })
+
+  it('leaves menus open when no shell received the proposal', () => {
+    const menu = mock.fn()
+    cleanup.push(pushOverlay(menu, { transient: true }))
+    useTransport(false)
+    appNavigate('/tasks')
+    assert.equal(menu.mock.callCount(), 0)
   })
 })
 

@@ -1,5 +1,5 @@
 import { isNativeApp } from './app-mode.ts'
-import { on, post } from './bridge.ts'
+import { on, post, reportListenerError as reportFailure } from './bridge.ts'
 import type { VisitProposedPayload } from './bridge-types.ts'
 import { closeTopOverlay, closeTransientOverlays } from './overlay-stack.ts'
 
@@ -13,14 +13,6 @@ type ElementLike = { closest(selector: string): ElementLike | null; getAttribute
 const SERVER_PREFIXES = ['/api', '/auth', '/logout', '/socket.io']
 
 let browserNavigator: BrowserNavigator | null = null
-
-function reportFailure(error: unknown): void {
-  if (typeof reportError === 'function') reportError(error)
-  else
-    queueMicrotask(() => {
-      throw error
-    })
-}
 
 function currentLocation(): Location | undefined {
   return typeof window === 'undefined' ? undefined : window.location
@@ -50,7 +42,9 @@ export function localPath(raw: unknown): string | null {
   } catch {
     return null
   }
-  if (url.origin !== location.origin || isServerPath(url.pathname) || isServerPath(decoded)) return null
+  // Dot segments can collapse '/..//host' into a protocol-relative '//host'.
+  if (url.origin !== location.origin || url.pathname.startsWith('//')) return null
+  if (isServerPath(url.pathname) || isServerPath(decoded)) return null
   return url.pathname + url.search + url.hash
 }
 
@@ -63,6 +57,7 @@ export function proposeVisit(path: string, action: VisitAction = 'advance'): boo
   return true
 }
 
+/** Absolute paths only: outside <Routes>, a relative path would resolve against '/'. */
 export function appNavigate(path: string, { replace = false }: { replace?: boolean } = {}): void {
   if (!proposeVisit(path, replace ? 'replace' : 'advance')) browserNavigator?.(path, { replace })
 }
@@ -99,6 +94,19 @@ export function installNavigation({ invalidate }: { invalidate: () => Promise<un
 
 export function isPlainClick(event: ClickLike): boolean {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey
+}
+
+/** The SPA path for an anchor's resolved href when it is same-origin, else null. */
+export function anchorPath(href: string): string | null {
+  const location = currentLocation()
+  if (!location) return null
+  let url: URL
+  try {
+    url = new URL(href, location.href)
+  } catch {
+    return null
+  }
+  return url.origin === location.origin ? localPath(url.pathname + url.search + url.hash) : null
 }
 
 /** The path an unmarked anchor click should propose, or null to leave the click alone. */

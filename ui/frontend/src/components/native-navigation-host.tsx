@@ -1,17 +1,29 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
+import type { Location } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { isNativeApp } from '@/lib/native/app-mode'
 import { post } from '@/lib/native/bridge'
 import { installClickInterceptor, installNavigation, setBrowserNavigator } from '@/lib/native/navigation'
 
+const fullPath = (location: Location) => location.pathname + location.search + location.hash
+
+/**
+ * Same visit as the last one: the same history entry, or a replace to the same URL
+ * (a page rewriting its own query, e.g. Library's filters, gets a new key each time).
+ */
+function sameVisit(last: { key: string; path: string } | null, location: Location, replace: boolean): boolean {
+  return last !== null && (last.key === location.key || (replace && last.path === fullPath(location)))
+}
+
 /** Mounted once inside the router and outside every Suspense boundary. */
 export function NativeNavigationHost() {
   const navigate = useNavigate()
   const location = useLocation()
+  const navigationType = useNavigationType()
   const queryClient = useQueryClient()
-  const started = useRef<string | null>(null)
+  const started = useRef<{ key: string; path: string } | null>(null)
 
   useEffect(() => setBrowserNavigator((path, { replace }) => void navigate(path, { replace })), [navigate])
   useEffect(() => installNavigation({ invalidate: () => queryClient.invalidateQueries() }), [queryClient])
@@ -19,10 +31,11 @@ export function NativeNavigationHost() {
 
   // A layout effect, so it always precedes the RenderedMarker frame for the same location.
   useLayoutEffect(() => {
-    if (!isNativeApp() || started.current === location.key) return
-    started.current = location.key
-    post('app', 'visitStarted', { path: location.pathname + location.search + location.hash })
-  }, [location])
+    if (!isNativeApp()) return
+    const same = sameVisit(started.current, location, navigationType === 'REPLACE')
+    started.current = { key: location.key, path: fullPath(location) }
+    if (!same) post('app', 'visitStarted', { path: fullPath(location) })
+  }, [location, navigationType])
 
   return null
 }
@@ -30,18 +43,34 @@ export function NativeNavigationHost() {
 /** Reports a location once its screen has painted; a superseded location is cancelled before it reports. */
 export function RenderedMarker() {
   const location = useLocation()
-  const reported = useRef<string | null>(null)
+  const navigationType = useNavigationType()
+  const visit = useRef<{ key: string; path: string; frame: number | null } | null>(null)
 
   useLayoutEffect(() => {
-    if (!isNativeApp() || reported.current === location.key) return
-    const path = location.pathname + location.search + location.hash
-    const frame = requestAnimationFrame(() => {
-      reported.current = location.key
-      post('app', 'visitRendered', { path })
-      post('app', 'visitCompleted', { path })
+    if (!isNativeApp()) return
+    const current = visit.current
+    if (current && sameVisit(current, location, navigationType === 'REPLACE')) {
+      current.key = location.key // keep any pending frame; report nothing new
+      return
+    }
+    if (current?.frame != null) cancelAnimationFrame(current.frame) // superseded before it painted
+    const next = { key: location.key, path: fullPath(location), frame: null as number | null }
+    next.frame = requestAnimationFrame(() => {
+      next.frame = null
+      post('app', 'visitRendered', { path: next.path })
+      post('app', 'visitCompleted', { path: next.path })
     })
-    return () => cancelAnimationFrame(frame)
-  }, [location])
+    visit.current = next
+  }, [location, navigationType])
+
+  // On unmount (and StrictMode's rehearsal) drop the pending report and forget the visit.
+  useLayoutEffect(
+    () => () => {
+      if (visit.current?.frame != null) cancelAnimationFrame(visit.current.frame)
+      visit.current = null
+    },
+    [],
+  )
 
   return null
 }
