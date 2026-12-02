@@ -3,13 +3,15 @@ package com.pickel.pickarecipe.server
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val HOSTNAME = Regex("^[A-Za-z0-9]([A-Za-z0-9.\\-]*[A-Za-z0-9])?$")
 private val IPV6 = Regex("^[0-9A-Fa-f:.]+$")
-// Dart's \s and trim() cover Unicode whitespace and U+FEFF. Android's ICU regex rejects
-// the (?U) flag at runtime (desktop Java accepts it), so test characters directly.
-private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '\uFEFF'
+// Dart's \s and trim() cover Unicode whitespace, U+0085 and U+FEFF. Android's ICU regex
+// rejects the (?U) flag at runtime (desktop Java accepts it), so test characters directly.
+private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '\u0085' || c == '\uFEFF'
 private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
+private val DOT_SEGMENTS = setOf(".", "..")
 
 /**
  * Turns what somebody types into a canonical base URL, or null if it cannot be one.
@@ -52,9 +54,16 @@ fun normaliseServerUrl(input: String): String? {
         return null
     }
 
+    // A dot segment would be resolved away by the HTTP client or the server, so the
+    // address checked would not be the one saved. Refuse it rather than guess.
+    if (path.split('/').any { it.replace("%2e", ".", ignoreCase = true) in DOT_SEGMENTS }) return null
+
     val canonicalHost = host.lowercase(Locale.ROOT).let { if (bracketed) "[$it]" else it }
     val portPart = if (port == null || port == defaultPort) "" else ":$port"
-    return "$scheme://$canonicalHost$portPart$path"
+    val canonical = "$scheme://$canonicalHost$portPart$path"
+    // The patterns above are loose (empty labels, bad IPv6 groups); the client that
+    // makes the request has the final say.
+    return canonical.takeIf { "$it/".toHttpUrlOrNull() != null }
 }
 
 /** True for an address whose traffic is readable in transit. Allowed, but the picker says so. */

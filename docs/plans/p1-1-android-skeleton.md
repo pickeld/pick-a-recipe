@@ -345,7 +345,11 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   anyway. Query and fragment are cut first. `URI` only checks the path and
   percent-encodes non-ASCII characters in it. Ports with leading zeros count by
   value, so `:0443` is the default port and is dropped. Internationalized host
-  names are refused, as in the Dart version.
+  names are refused, as in the Dart version. Dot segments (`.`, `..`, and
+  their `%2e` forms) are refused rather than resolved, so the address checked
+  is the address saved. As a last step the canonical URL must also parse with
+  OkHttp's `toHttpUrlOrNull`, which catches empty labels and bad IPv6 groups
+  the patterns let through. U+0085 counts as whitespace, as in Dart.
 - **Buttons.** The WebView screen offers no "Change server": the failure is
   not about the address. "Try again" there rechecks only the provider. The
   storage-read screen offers "Change server" so a store that keeps failing
@@ -412,6 +416,10 @@ when the iOS port resumes.
 | `\u00a0\u2003recipes.example.com\u3000\n` | `https://recipes.example.com` |
 | `recipes.\u00a0example.com` | rejected |
 | `recipes.example.com\t/x` | rejected |
+| `\uFEFFrecipes.example.com` | `https://recipes.example.com` |
+| `recipes.\uFEFFexample.com` | rejected |
+| `recipes.example.com\u0085` | `https://recipes.example.com` |
+| `recipes.\u0085example.com` | rejected |
 | **IPv6** | |
 | `[::1]:5006` | `https://[::1]:5006` |
 | `http://[FE80::1]` | `http://[fe80::1]` |
@@ -422,6 +430,9 @@ when the iOS port resumes.
 | `http://[[::1]]` | rejected |
 | `http://[127.0.0.1]` | rejected |
 | `http://[fe80::1%25en0]` | rejected |
+| `http://[:::::]` | rejected |
+| `http://[1:2:3:4:5:6:7:8:9]` | rejected |
+| `http://[::1.2]` | rejected |
 | **Paths: escapes kept, raw trailing slashes stripped** | |
 | `https://example.com/a%2Fb/` | `https://example.com/a%2Fb` |
 | `https://example.com/a%2F` | `https://example.com/a%2F` |
@@ -430,11 +441,18 @@ when the iOS port resumes.
 | `https://example.com/%zz` | rejected |
 | `https://user@example.com:8443/r/?x=1` | `https://example.com:8443/r` |
 | `https://example.com#frag` | `https://example.com` |
+| **Dot segments: refused, not resolved** | |
+| `https://example.com/recipes/..` | rejected |
+| `https://example.com/./recipes` | rejected |
+| `https://example.com/%2e%2e/x` | rejected |
+| `https://example.com/r/%2E` | rejected |
+| `https://example.com/r.d/..x` | `https://example.com/r.d/..x` |
 | **Hosts** | |
 | `https://exa_mple.com` | rejected |
 | `https://-example.com` | rejected |
 | `https://rëcipes.com` | rejected |
 | `https://:443` | rejected |
+| `https://a..b` | rejected |
 
 ### Found on a real emulator (2026-12-02)
 - The app crashed on launch with `PatternSyntaxException`: Android's ICU regex rejects the `(?U)` flag that desktop Java (and so the JVM unit tests) accepts. `ServerUrl.kt` now tests characters with `Char.isWhitespace()` plus U+FEFF, matching Dart's `\s` and `trim()`. New vectors: U+FEFF leading (trimmed) and embedded (refused). Lesson: avoid regex flags in code that only JVM tests cover; P1-3 should add an instrumented smoke test.

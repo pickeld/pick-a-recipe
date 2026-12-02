@@ -61,6 +61,8 @@ class ServerUrlTest {
             "\uFEFFrecipes.example.com" to "https://recipes.example.com",
             "recipes.\uFEFFexample.com" to null,
             "recipes.example.com\t/x" to null,
+            "recipes.example.com\u0085" to "https://recipes.example.com",
+            "recipes.\u0085example.com" to null,
             // IPv6
             "[::1]:5006" to "https://[::1]:5006",
             "http://[FE80::1]" to "http://[fe80::1]",
@@ -71,6 +73,9 @@ class ServerUrlTest {
             "http://[[::1]]" to null,
             "http://[127.0.0.1]" to null,
             "http://[fe80::1%25en0]" to null,
+            "http://[:::::]" to null,
+            "http://[1:2:3:4:5:6:7:8:9]" to null,
+            "http://[::1.2]" to null,
             // Paths: escapes kept, raw trailing slashes stripped
             "https://example.com/a%2Fb/" to "https://example.com/a%2Fb",
             "https://example.com/a%2F" to "https://example.com/a%2F",
@@ -79,11 +84,18 @@ class ServerUrlTest {
             "https://example.com/%zz" to null,
             "https://user@example.com:8443/r/?x=1" to "https://example.com:8443/r",
             "https://example.com#frag" to "https://example.com",
+            // Dot segments: refused, not resolved
+            "https://example.com/recipes/.." to null,
+            "https://example.com/./recipes" to null,
+            "https://example.com/%2e%2e/x" to null,
+            "https://example.com/r/%2E" to null,
+            "https://example.com/r.d/..x" to "https://example.com/r.d/..x",
             // Hosts
             "https://exa_mple.com" to null,
             "https://-example.com" to null,
             "https://rëcipes.com" to null,
             "https://:443" to null,
+            "https://a..b" to null,
         )
     }
 }
