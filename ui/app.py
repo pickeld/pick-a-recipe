@@ -86,7 +86,10 @@ def _load_app_compat() -> dict:
     api_max = bridge.get('api_level') if isinstance(bridge, dict) else None
     api_min = compat.get('bridge_api_min') if isinstance(compat, dict) else None
     builds = compat.get('min_app_build') if isinstance(compat, dict) else None
-    if not (at_least(api_max, 1) and at_least(api_min, 1) and api_min <= api_max):
+    if not at_least(api_max, 1):
+        raise RuntimeError(
+            'contracts/bridge-contract.json api_level must be an integer of at least 1')
+    if not (at_least(api_min, 1) and api_min <= api_max):
         raise RuntimeError(
             'contracts/app-compat.json bridge_api_min must be an integer from 1 '
             'to the api_level in contracts/bridge-contract.json')
@@ -125,7 +128,7 @@ def _web_build() -> str:
         return 'dev'
     with fh:
         stat = os.fstat(fh.fileno())
-        key = (index, stat.st_mtime_ns, stat.st_size)
+        key = (index, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
         digest = _web_build_cache.get(key)
         if digest is None:
             digest = hashlib.sha256(fh.read()).hexdigest()[:16]

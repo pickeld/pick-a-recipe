@@ -6,6 +6,7 @@ push flags must not depend on web push, and refuses network connections once
 the app is imported, since OIDC discovery must stay lazy.
 """
 
+import logging
 import hashlib
 import json
 import os
@@ -29,9 +30,9 @@ INDEX_TWO = b'<!doctype html><script src="/assets/index-Xy98Zw76.js"></script>'
 INDEX_OTHER = b'<!doctype html><title>second dist</title>'
 
 IOS_UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) PREFIX-q7Zk '
-          'PickARecipeApp/2612003 (ios; bridge 1) SUFFIX-w3Jn')
+          'PickARecipeApp/26120300 (ios; bridge 1) SUFFIX-w3Jn')
 ANDROID_UA = ('Mozilla/5.0 (Linux; Android 14; wv) PREFIX-q7Zk Chrome/120.0 '
-              'PickARecipeApp/26.12.3 (android; bridge 2) SUFFIX-w3Jn')
+              'PickARecipeApp/26120301 (android; bridge 2) SUFFIX-w3Jn')
 INVALID_UAS = [
     'Mozilla/5.0 (iPhone) Mobile/15E148',
     'XPickARecipeApp/2612003 (ios; bridge 1)',
@@ -79,10 +80,14 @@ _FEATURES_SCRIPT = _PREAMBLE + """
 _LOCAL_SCRIPT = _PREAMBLE + f"""
     import database, passwords
 
-    out = {{'before': snap(client.get('/api/app/handshake')),
+    ORIGIN = {{'Origin': 'https://evil.example'}}
+    out = {{'before': snap(client.get('/api/app/handshake', headers=ORIGIN)),
             'setup_required': client.get('/api/auth/status').get_json()['setup_required']}}
     database.claim_first_local_admin('alice', passwords.hash_password({PASSWORD!r}))
-    out['after'] = snap(client.get('/api/app/handshake'))
+    out['after'] = snap(client.get('/api/app/handshake', headers=ORIGIN))
+    preflight = client.options('/api/app/handshake', headers={{**ORIGIN,
+        'Access-Control-Request-Method': 'GET'}})
+    out['preflight_acao'] = preflight.headers.get('Access-Control-Allow-Origin')
     out['setup_done'] = not client.get('/api/auth/status').get_json()['setup_required']
 
     def build():
@@ -120,7 +125,8 @@ _LOCAL_SCRIPT = _PREAMBLE + f"""
     for ua in ({IOS_UA!r}, {ANDROID_UA!r}):
         with tc.assertLogs('app-handshake', 'DEBUG') as cm:
             status = client.get('/api/app/handshake', headers={{'User-Agent': ua}}).status_code
-        logged[ua] = {{'status': status, 'messages': [r.getMessage() for r in cm.records]}}
+        logged[ua] = {{'status': status, 'messages': [r.getMessage() for r in cm.records],
+                      'levels': [r.levelno for r in cm.records]}}
     quiet = {{}}
     for ua in {INVALID_UAS!r} + ['', None]:
         headers = {{}} if ua is None else {{'User-Agent': ua}}
@@ -131,6 +137,7 @@ _LOCAL_SCRIPT = _PREAMBLE + f"""
         logged=logged, quiet=quiet, discovery=len(discovery),
         pattern=pattern.pattern, ascii=bool(pattern.flags & re.ASCII),
         non_ascii=[pattern.search(ua) is not None for ua in {NON_ASCII_UAS!r}],
+        dotted=pattern.search('x PickARecipeApp/1.10.0 (android; bridge 1)').groups(),
     )
     emit(**out)
 """
@@ -188,6 +195,8 @@ class LocalModeTests(_HandshakeAssertions):
                 features = self.assert_valid(self.res[name])['features']
                 self.assertEqual(features, {'local_auth': True, 'oidc': False, 'mobile_auth': True,
                                             'push_relay': False, 'unifiedpush': False})
+        # Requests carried an Origin header; a preflight gets no CORS grant either.
+        self.assertIsNone(self.res['preflight_acao'])
 
     def test_web_build_follows_index_html(self):
         def digest(data):
@@ -208,14 +217,16 @@ class LocalModeTests(_HandshakeAssertions):
         self.assertEqual(self.res['pattern'].encode(), literal.group(1).encode())
         self.assertTrue(self.res['ascii'])
         self.assertEqual(self.res['non_ascii'], [False] * len(NON_ASCII_UAS))
+        self.assertEqual(self.res['dotted'], ['1.10.0', 'android', '1'])
 
     def test_app_user_agents_are_logged_without_the_rest_of_the_ua(self):
-        expected = {IOS_UA: ('ios', '2612003', '1'), ANDROID_UA: ('android', '26.12.3', '2')}
+        expected = {IOS_UA: ('ios', '26120300', '1'), ANDROID_UA: ('android', '26120301', '2')}
         for ua, (platform, build, bridge) in expected.items():
             with self.subTest(platform):
                 entry = self.res['logged'][ua]
                 self.assertEqual(entry['status'], 200)
                 self.assertEqual(len(entry['messages']), 1)
+                self.assertEqual(entry['levels'], [logging.DEBUG])
                 message = entry['messages'][0]
                 for field in (f'platform={platform}', f'build={build}', f'bridge={bridge}'):
                     self.assertIn(field, message)
@@ -224,9 +235,6 @@ class LocalModeTests(_HandshakeAssertions):
 
     def test_other_user_agents_are_answered_and_not_logged(self):
         self.assertEqual(self.res['quiet'], {repr(ua): 200 for ua in INVALID_UAS + ['', None]})
-
-    def test_no_network(self):
-        self.assertEqual(self.res['discovery'], 0)
 
 
 class FeatureFlagTests(_HandshakeAssertions):

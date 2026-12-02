@@ -22,3 +22,10 @@ Keep the PR under ~600 lines. No native, frontend, bridge-generator or catch-all
 - The OIDC case relies on Authlib loading discovery lazily, as the existing OIDC tests do. The test also makes `oidc_client.load_server_metadata` and `socket.socket.connect` raise once the app is imported.
 - The parity test additionally requires `app-compat.json` to hold exactly `bridge_api_min` and `min_app_build`.
 - No Dockerfile change: `COPY . .` already ships `contracts/`, which `.dockerignore` does not exclude.
+
+### Review fixes (coordinator, 2026-12-02)
+- AGENTS.md: the oldest supported server is a floor raised under the time rule; three "incompatible" cases (404, bridge max below the app's lowest level, app build below min_app_build); adding keys is not breaking and apps ignore unknown keys; unknown `schema` = incompatible.
+- Tests: Origin header on anonymous requests plus an OPTIONS preflight, both without Access-Control-Allow-Origin; the UA log record must be exactly DEBUG; UAs use daily build codes (#92), with a dotted build kept as a pattern case; removed a local-mode network test that could not fail.
+- ui/app.py: separate error for a bad bridge-contract api_level; web_build cache key includes inode and ctime.
+- CI: a failed handshake check prints the container log.
+- Rebased onto origin/main e18198d.
