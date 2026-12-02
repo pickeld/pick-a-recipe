@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { KeyRoundIcon, Trash2Icon, UserPlusIcon, UsersIcon } from 'lucide-react'
@@ -315,6 +316,7 @@ function UserRow({
  * identity provider owns accounts and group membership owns admin rights.
  */
 export function UsersCard({ currentUsername }: { currentUsername: string }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [resetting, setResetting] = useState<ManagedUser | null>(null)
@@ -330,6 +332,7 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
     onSuccess: async ({ username }) => {
       await queryClient.invalidateQueries({ queryKey: ['users'] })
       await queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      await queryClient.invalidateQueries({ queryKey: ['recipes'] })
       toast.success(`Deleted ${username}`)
       setDeleting(null)
     },
@@ -392,11 +395,7 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.username}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Their queued extractions and pending uploads are deleted with the
-              account. Recipes already saved to your history belong to the
-              instance and are kept.
-            </AlertDialogDescription>
+            <AlertDialogDescription>{t('users.deleteBody')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

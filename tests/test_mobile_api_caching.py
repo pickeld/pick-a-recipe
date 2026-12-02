@@ -104,7 +104,8 @@ _SCRIPT = f"""
         out['retry_url'] = by_url
 
         hid = database.create_history_entry(
-            'old-job', 'https://example.com/v/3', None, None, None, None, None, 'failed', 'boom',
+            created['body']['job_id'], 'https://example.com/v/3', None, None, None, None, None,
+            'failed', 'boom', user_id='bob',
         )
         by_id = job_call(app_client.post('/api/jobs/retry', json={{'history_id': hid}}, headers=bob))
         job = database.get_job(by_id['body']['job_id'])
