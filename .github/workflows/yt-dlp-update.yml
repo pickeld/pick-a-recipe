@@ -1,0 +1,353 @@
+# Keeps yt-dlp current: once a day, if PyPI has a newer yt-dlp release than
+# the one pinned in requirements.txt, test it and ship it as a new release.
+#
+# Sites change their pages all the time and yt-dlp follows within days, so an
+# image that sits on an old yt-dlp slowly stops downloading from Instagram,
+# TikTok and YouTube. The container does upgrade yt-dlp when it starts, but
+# that upgrade is untested and needs network access at boot, so the version
+# the image is built and tested with is pinned, and this workflow moves the
+# pin.
+#
+# For a new version X it:
+#   1. commits "fix: update yt-dlp to X" on a branch bot/yt-dlp-X,
+#   2. dispatches ci.yml on that branch and waits for the whole run to pass,
+#      including the Docker image check that loads the new yt-dlp,
+#   3. pushes that same commit to main, never forced, then
+#   4. dispatches release.yml for it and deploy.yml, and waits for the
+#      release, then deletes the branch.
+#
+# Why this shape: GITHUB_TOKEN may not open pull requests in this repository,
+# and there is no personal token. Branch protection still lets a commit be
+# pushed to main directly once that exact commit has passed the required
+# checks, which step 2 provides. A push made with GITHUB_TOKEN starts no
+# workflows, so CI, Release and Build & Deploy would never notice the bump on
+# their own; workflow_dispatch is exempt from that rule, hence steps 2 and 4.
+# The subject is fix:, not ci: or chore:, because release.yml publishes
+# nothing for housekeeping commits.
+#
+# When something goes wrong:
+#   - CI fails: its failed jobs are re-run once, so a flaky runner does not
+#     cost a version. If it fails again, or takes too long, the job fails and
+#     bot/yt-dlp-X stays for inspection. Later runs skip X while the branch
+#     exists (a newer yt-dlp is still tried); delete it to try X again.
+#   - main moved while CI ran: the branch is deleted and the next run starts
+#     over from the new main.
+#   - this job stopped after step 3 (cancelled, timed out): the next run sees
+#     bot/yt-dlp-X already on main and redoes step 4. release.yml publishes
+#     nothing for a commit that is already tagged, so this is safe to repeat.
+#
+# Run it by hand from the Actions tab. dry_run is on by default there: it
+# reports what it would do and changes nothing. A scheduled run is never a
+# dry run.
+name: Update yt-dlp
+
+on:
+  schedule:
+    # Off the hour: GitHub delays or drops scheduled runs when it is busiest.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only report what would be done: push, test and release nothing'
+        type: boolean
+        default: true
+
+# One at a time, and a run that is waiting on CI is never cancelled: that
+# would leave its branch behind and block the version until someone deletes it.
+concurrency:
+  group: yt-dlp-update
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push the bump branch, then the bump itself to main
+  actions: write # dispatch ci.yml, release.yml and deploy.yml
+
+env:
+  # A scheduled run has no inputs, so this is "false" for it.
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+jobs:
+  update:
+    name: Bump, test and release
+    runs-on: ubuntu-latest
+    # Forks inherit the schedule; only this repository has a main to bump.
+    if: github.repository == 'pickeld/pick-a-recipe'
+    # A backstop only: the CI and release waits below have their own deadlines.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # Full history, so a bump branch can be checked against main.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          # Matches the runtime image in Dockerfile.
+          python-version: '3.11'
+
+      - name: Install packaging
+        # All scripts/yt_dlp_latest.py needs; the app's own dependencies are
+        # installed and tested by CI on the bump branch.
+        run: pip install --disable-pip-version-check packaging==26.4
+
+      - name: Look up the latest yt-dlp
+        id: check
+        run: |
+          set -euo pipefail
+
+          # PyPI is reached from here only. A run that cannot reach it fails,
+          # rather than reporting that yt-dlp is up to date.
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --max-time 60 \
+              -o "$RUNNER_TEMP/yt-dlp.json" https://pypi.org/pypi/yt-dlp/json; then
+            echo "::error::Could not fetch https://pypi.org/pypi/yt-dlp/json, even after retries"
+            exit 1
+          fi
+
+          PINNED=$(python scripts/yt_dlp_latest.py current)
+          NEW=$(python scripts/yt_dlp_latest.py check --pypi-json "$RUNNER_TEMP/yt-dlp.json")
+          LATEST=$(jq -r '.info.version' "$RUNNER_TEMP/yt-dlp.json")
+          echo "Pinned on main: $PINNED. Latest release on PyPI: $LATEST."
+          echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          {
+            printf '## yt-dlp\n\n'
+            printf -- '- Pinned on main: %s\n' "$PINNED"
+            printf -- '- Latest release on PyPI: %s\n' "$LATEST"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Look for an unfinished release
+        id: stale
+        env:
+          PINNED: ${{ steps.check.outputs.pinned }}
+        # The branch of the version main is pinned to is deleted only after
+        # its release was dispatched. If it is still there and main already
+        # contains it, an earlier run stopped in between.
+        run: |
+          set -euo pipefail
+
+          BRANCH="bot/yt-dlp-$PINNED"
+          SHA=$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)
+          if [[ -n $SHA ]] && git merge-base --is-ancestor "$SHA" origin/main; then
+            if [[ $DRY_RUN == true ]]; then
+              MESSAGE="$BRANCH ($SHA) is on main but its release may not have run; a real run would release it"
+            else
+              MESSAGE="$BRANCH ($SHA) is on main but its release may not have run; releasing it now"
+            fi
+            echo "::warning::$MESSAGE"
+            printf -- '- %s\n' "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+            echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decide
+        id: plan
+        env:
+          PINNED: ${{ steps.check.outputs.pinned }}
+          NEW: ${{ steps.check.outputs.new }}
+          STALE_BRANCH: ${{ steps.stale.outputs.branch }}
+        run: |
+          set -euo pipefail
+
+          report() {
+            echo "::$1::$2"
+            printf -- '- %s\n' "$2" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [[ -z $NEW ]]; then
+            if [[ -n $STALE_BRANCH ]]; then
+              report notice "yt-dlp $PINNED is the latest release; only its unfinished release is left to do"
+            else
+              report notice "yt-dlp $PINNED is the latest release; nothing to do"
+            fi
+            exit 0
+          fi
+
+          # One bump in flight at a time; the next run picks this one up.
+          if [[ -n $STALE_BRANCH ]]; then
+            report notice "yt-dlp $NEW is out, but the release of $PINNED comes first; $NEW waits for the next run"
+            exit 0
+          fi
+
+          BRANCH="bot/yt-dlp-$NEW"
+          if [[ -n $(git ls-remote --heads origin "refs/heads/$BRANCH") ]]; then
+            report warning "$BRANCH already exists, left by a run whose CI failed or did not finish. Look at it, then delete it to try $NEW again."
+            exit 0
+          fi
+
+          if [[ $DRY_RUN == true ]]; then
+            report notice "Dry run: would update yt-dlp from $PINNED to $NEW on $BRANCH, run CI there and release it"
+            exit 0
+          fi
+
+          report notice "Updating yt-dlp from $PINNED to $NEW"
+          echo "bump=true" >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
+      - name: Commit the bump
+        id: bump
+        if: steps.plan.outputs.bump == 'true'
+        env:
+          NEW: ${{ steps.check.outputs.new }}
+          BRANCH: ${{ steps.plan.outputs.branch }}
+        run: |
+          set -euo pipefail
+
+          python scripts/yt_dlp_latest.py pin "$NEW"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -q -F - -- requirements.txt <<EOF
+          fix: update yt-dlp to $NEW
+
+          https://pypi.org/project/yt-dlp/$NEW/
+          https://github.com/yt-dlp/yt-dlp/releases
+
+          Made by .github/workflows/yt-dlp-update.yml. It reaches main only
+          once CI has passed on this exact commit.
+          EOF
+          SHA=$(git rev-parse HEAD)
+          git push origin "$SHA:refs/heads/$BRANCH"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          printf -- '- Pushed %s as %s\n' "$SHA" "$BRANCH" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run CI on the bump
+        if: steps.plan.outputs.bump == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.bump.outputs.sha }}
+          BRANCH: ${{ steps.plan.outputs.branch }}
+        run: |
+          set -euo pipefail
+
+          # return_run_details makes the dispatch answer with the run it
+          # started, so there is no guessing which run is ours.
+          RUN_ID=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" \
+            -f ref="$BRANCH" -F return_run_details=true --jq '.workflow_run_id')
+          if [[ ! $RUN_ID =~ ^[0-9]+$ ]]; then
+            echo "::error::Dispatching ci.yml did not return a run id (got '$RUN_ID')"
+            exit 1
+          fi
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          echo "CI run: $URL"
+
+          # All of CI, not only the required checks: the Docker image job is
+          # the one that loads the new yt-dlp. One deadline covers both tries.
+          DEADLINE=$(( $(date +%s) + 90 * 60 ))
+          HEAD=''
+          wait_for_ci() {
+            RESULT='timed out'
+            while (( $(date +%s) < DEADLINE )); do
+              sleep 30
+              RUN=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion,headSha \
+                --jq '"\(.status) \(.conclusion) \(.headSha)"') || continue
+              read -r STATUS CONCLUSION HEAD <<<"$RUN"
+              if [[ $STATUS == completed ]]; then
+                RESULT=$CONCLUSION
+                return
+              fi
+            done
+          }
+
+          wait_for_ci
+          # Flutter, Gradle and Docker pulls fail now and then for reasons
+          # that have nothing to do with yt-dlp; one re-run of the failed jobs
+          # keeps such a flake from parking this version until a newer one.
+          if [[ $RESULT == failure ]]; then
+            echo "::warning::CI failed on $BRANCH; re-running the failed jobs once. $URL"
+            gh run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed
+            wait_for_ci
+          fi
+
+          if [[ $RESULT == success && $HEAD != "$SHA" ]]; then
+            RESULT="success, but on $HEAD instead of $SHA"
+          fi
+          if [[ $RESULT != success ]]; then
+            echo "::error::CI on $BRANCH: $RESULT. $BRANCH is kept for inspection; delete it to try again. $URL"
+            printf -- '- CI on %s: **%s**, see %s. The branch is kept; delete it to try again.\n' \
+              "$BRANCH" "$RESULT" "$URL" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf -- '- CI passed on %s: %s\n' "$BRANCH" "$URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push the bump to main
+        id: land
+        if: steps.plan.outputs.bump == 'true'
+        env:
+          SHA: ${{ steps.bump.outputs.sha }}
+          BRANCH: ${{ steps.plan.outputs.branch }}
+        # The commit CI just passed, as is. Never forced: if main moved in the
+        # meantime the push is refused, and rebasing would make a commit CI
+        # never saw.
+        run: |
+          set -euo pipefail
+
+          if git push origin "$SHA:refs/heads/main"; then
+            echo "landed=true" >> "$GITHUB_OUTPUT"
+            printf -- '- Pushed %s to main\n' "$SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+          if git merge-base --is-ancestor origin/main "$SHA"; then
+            echo "::error::main refused $SHA although it has not moved; the reason is in the push output above. $BRANCH is kept."
+            exit 1
+          fi
+
+          # The lease deletes the branch only if it is still our commit.
+          git push --force-with-lease="refs/heads/$BRANCH:$SHA" origin ":refs/heads/$BRANCH" \
+            || echo "::warning::Could not delete $BRANCH; delete it by hand"
+          echo "::warning::main moved while CI ran, so the bump was dropped; the next run starts over from the new main"
+          printf -- '- main moved while CI ran; dropped %s, the next run tries again\n' "$BRANCH" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release and deploy
+        if: >-
+          env.DRY_RUN != 'true' &&
+          (steps.land.outputs.landed == 'true' || steps.stale.outputs.sha != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.bump.outputs.sha || steps.stale.outputs.sha }}
+          BRANCH: ${{ steps.plan.outputs.branch || steps.stale.outputs.branch }}
+        run: |
+          set -euo pipefail
+
+          # sha pins the release to the bump even if main has moved on since.
+          RUN_ID=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" \
+            -f ref=main -f "inputs[sha]=$SHA" -F return_run_details=true --jq '.workflow_run_id')
+          if [[ ! $RUN_ID =~ ^[0-9]+$ ]]; then
+            echo "::error::Dispatching release.yml did not return a run id (got '$RUN_ID')"
+            exit 1
+          fi
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          echo "Release run: $URL"
+
+          # Deploys the tip of main, which contains the bump.
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+          # Only the release is waited for. It dispatches the APK build itself,
+          # and that and the deploy run on self-hosted runners that may be
+          # queued for a while.
+          DEADLINE=$(( $(date +%s) + 30 * 60 ))
+          RESULT='timed out'
+          while (( $(date +%s) < DEADLINE )); do
+            sleep 30
+            RUN=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json status,conclusion \
+              --jq '"\(.status) \(.conclusion)"') || continue
+            read -r STATUS CONCLUSION <<<"$RUN"
+            if [[ $STATUS == completed ]]; then
+              RESULT=$CONCLUSION
+              break
+            fi
+          done
+
+          # The release has been asked for either way; the branch has done its
+          # job, and leaving it would make the next run ask again.
+          git push --force-with-lease="refs/heads/$BRANCH:$SHA" origin ":refs/heads/$BRANCH" \
+            || echo "::warning::Could not delete $BRANCH; delete it by hand"
+
+          if [[ $RESULT != success ]]; then
+            echo "::error::Release for $SHA: $RESULT. Re-run it from the Actions tab with sha=$SHA. $URL"
+            printf -- '- Release: **%s**, see %s\n' "$RESULT" "$URL" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf -- '- Released, see %s. Build & Deploy was dispatched for main.\n' "$URL" >> "$GITHUB_STEP_SUMMARY"

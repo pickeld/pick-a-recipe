@@ -32,6 +32,13 @@
 # tests never becomes a tagged release. `workflow_run` only fires for workflow
 # files that exist on the default branch — this file has no effect until it is
 # merged to main.
+#
+# yt-dlp-update.yml is the other caller. It pushes its yt-dlp bump to main
+# with GITHUB_TOKEN, and GitHub starts no workflows for such a push, so CI
+# never runs on main and the workflow_run above never fires. It dispatches
+# this workflow instead, passing the bump commit as `sha` once CI has passed
+# on it. Those commits are titled "fix: update yt-dlp to X" on purpose: a
+# ci: or chore: subject would count as housekeeping and publish nothing.
 name: Release
 
 on:
@@ -44,12 +51,20 @@ on:
         description: 'Work out the version and the notes, but publish nothing'
         type: boolean
         default: false
+      sha:
+        description: 'Release this commit on main instead of the tip of main (full 40-character SHA)'
+        type: string
+        required: false
+        default: ''
 
 # Serial, not cancelling: two pushes landing together must produce two
-# releases, and the second has to see the tag the first created.
+# releases, and the second has to see the tag the first created. queue: max
+# keeps every waiting run; the default keeps one and cancels the rest, which
+# would drop a release when a push and a yt-dlp bump arrive close together.
 concurrency:
   group: release-main
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: write # create the tag and the release
@@ -67,11 +82,23 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
     steps:
+      - name: Check the requested commit
+        if: inputs.sha != ''
+        env:
+          SHA: ${{ inputs.sha }}
+        # Checked before checkout so a typo or a branch name fails with a
+        # clear message rather than as a confusing checkout error.
+        run: |
+          if [[ ! $SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character lowercase commit SHA, got '$SHA'"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           # A workflow_run job checks out the default branch tip, which is not
           # necessarily the commit CI just went green on — main may have moved.
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
           # Full history and tags: the notes cover every commit since the last
           # v* tag, and this month's v* tags give the next number.
           fetch-depth: 0
@@ -79,11 +106,28 @@ jobs:
 
       - name: Work out the version and the notes
         id: plan
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
 
           SHA=$(git rev-parse HEAD)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+          # A requested commit must already be on main: the release is built
+          # from it and tagged as the newest version, so a commit from a branch
+          # would publish code that main does not have.
+          if [[ -n $REQUESTED_SHA ]]; then
+            if [[ $SHA != "$REQUESTED_SHA" ]]; then
+              echo "::error::Checked out $SHA, not the requested $REQUESTED_SHA"
+              exit 1
+            fi
+            git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$SHA" origin/main; then
+              echo "::error::$SHA is not on main; only commits on main are released"
+              exit 1
+            fi
+          fi
 
           # Re-running this workflow on a commit that already has a version
           # tag would otherwise publish the same code twice.

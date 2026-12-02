@@ -125,9 +125,36 @@ jobs:
             python -c "import faster_whisper, ctranslate2, av, curl_cffi, argon2, cryptography; print(\"native imports ok\")"
           '
 
+      - name: Check yt-dlp
+        # Nothing in the test suite drives yt-dlp for real, and this is the
+        # check yt-dlp-update.yml relies on before it releases a new version.
+        # It runs the yt-dlp baked into the image, before the startup upgrade
+        # below can replace it: that must be the pinned version, accept the
+        # options VideoDownloader passes it, and pass the app's own health
+        # check. No network, so a flaky site cannot fail it.
+        run: |
+          docker run --rm --network none -i pick-a-recipe:ci python - <<'EOF'
+          import sys
+          sys.path.insert(0, "scripts")
+          from packaging.version import Version
+          import yt_dlp
+          from yt_dlp_latest import read_pin
+          from health import check_ytdlp
+          from video_downloader import VideoDownloader
+
+          installed, pinned = yt_dlp.version.__version__, read_pin("requirements.txt")
+          assert Version(installed) == Version(pinned), f"image has yt-dlp {installed}, requirements.txt pins {pinned}"
+          with yt_dlp.YoutubeDL(VideoDownloader("https://example.invalid/video")._base_ydl_opts()):
+              pass
+          health = check_ytdlp(probe_network=False)
+          assert health["ok"], health
+          print(health["detail"])
+          EOF
+
       - name: Start the app
         # Runs the image's own CMD, so this also covers the yt-dlp upgrade it
-        # does on startup.
+        # does on startup. That upgrade can move past the pinned version
+        # checked above, so this is the newest yt-dlp at the time of the run.
         run: |
           docker run -d --name app -p 5006:5006 pick-a-recipe:ci
           for _ in $(seq 90); do

@@ -571,6 +571,25 @@ docker logout && docker login -u pickeld   # or pickeld@gmail.com
 
 Published as [`pickeld/pick-a-recipe`](https://hub.docker.com/r/pickeld/pick-a-recipe) on Docker Hub.
 
+#### yt-dlp updates
+
+`yt-dlp` is pinned in `requirements.txt`, so every image is built and tested
+with a known version. Don't bump it by hand:
+`.github/workflows/yt-dlp-update.yml` checks PyPI once a day, and when a new
+stable `yt-dlp` is out it commits `fix: update yt-dlp to X` on a
+`bot/yt-dlp-X` branch, runs CI there, pushes that commit to main once CI
+passes, and then dispatches a release and a deploy. Nightly builds are ignored.
+
+- **Run it by hand** from Actions → *Update yt-dlp* → *Run workflow*. `dry_run`
+  is on by default and only reports what it would do; untick it for a real run.
+- **A failed bump**: CI's failed jobs are re-run once to rule out a flake. If
+  they fail again, the `bot/yt-dlp-X` branch stays behind with a link to the CI
+  run in the run summary. Later runs skip that version while the branch exists
+  but still try any newer `yt-dlp`; delete the branch to let X try again.
+
+The container still upgrades `yt-dlp` when it starts (see the `Dockerfile`
+`CMD`), so it can run a newer version than the pin between image updates.
+
 ### srv2 / Portainer deployment
 
 Production on srv2 is managed by **Portainer**. Add credentials to `portainer/stack.env.local`, then deploy:
@@ -621,7 +640,7 @@ Instagram frequently blocks automated downloads. Pick-a-Recipe installs `yt-dlp[
 
 If you still see **"Instagram sent an empty media response"**:
 
-1. **Update** to the latest Docker image or reinstall: `pip install "yt-dlp[curl-cffi]"`
+1. **Update** to the latest Docker image or reinstall: `pip install "yt-dlp[curl-cffi]"`. A new `yt-dlp` release reaches the image within a day or so (see [yt-dlp updates](#yt-dlp-updates)); restarting the container also upgrades it in place.
 2. **Confirm the reel opens** in a private/incognito browser window (not logged in). If it does not, the post is private — upload a `cookies.txt` in Settings while logged into Instagram.
 3. **Upload cookies** in Settings → Video Downloads (export from your browser while logged into `instagram.com`).
 
