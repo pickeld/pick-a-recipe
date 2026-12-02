@@ -37,3 +37,12 @@ Run:
 python -m pytest -q tests/test_exporter_sections.py tests/test_recipe_schema.py tests/test_golden_recipes.py tests/test_kitchen_quantities.py tests/test_units_nutrition.py tests/test_step_sections_e2e.py
 python -m pytest tests/ -q
 Also add a CHANGELOG.md entry if the repo keeps an Unreleased section.
+
+## Changes from the plan
+
+- Strict mode is `parse_quantity(text, strict=True)`. Its range separators are "-", "–", "—" and "to"; the word separators the default mode also takes ("or", "עד", "או") and number words ("half", "חצי") are rejected in strict mode, as are filler words ("about", "כ-200").
+- The German recognition list also takes the plurals and short forms "Prisen", "Dosen" and "Stk". It lives in `kitchen/ingredients.py` (`_GERMAN_UNITS`) and is used only by `split_quantity_unit`; `_is_unit` and `parse_ingredient_line` (free-text lines from imports and the kitchen editor) are unchanged.
+- In `apply_confirmed_recipe`, the "structured fields" compared against the stored row are food, quantity, unit and notes. Section is not compared, because the raw line never contains it.
+- Tandoor joins the unread quantity and the existing note with ", "; Mealie adds it as the first of its " | "-joined note parts, matching how it already joins notes and modifiers.
+- The exporter tests are in a new file, `tests/test_exporter_quantities.py`, with `tests/test_exporter_sections.py` left as is.
+- Tests were run locally on Python 3.13 (no 3.11 interpreter in this environment); CI uses 3.11.
