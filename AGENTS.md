@@ -31,6 +31,18 @@ Outside `App.tsx` a comment that mentions `<Route` fails too, since JSX may
 render it; write `Route` without `<`. Test files (`*.test.*`, `*.spec.*`) are
 not scanned. The rules themselves live in `ui/app_contract.py`.
 
+The server compiles `parity.yaml` into the path configuration it serves at
+`GET /api/app/path-config?bridge=<N>`. After changing `parity.yaml` or the
+compiler in `ui/app_contract.py`, run `python scripts/export_path_config.py`
+from the repository root and commit `contracts/generated/path-config.json`
+and any app copies it updates (the bundled offline fallback in
+`mobile/android-next` and `mobile/ios`). The Server tests job fails when a
+copy is stale; `--check` reports the same without writing. Native readers get
+`settings.bridge` and `settings.schema` as JSON numbers (Gson reads them as
+doubles on Android), so compare them numerically. A `parity.yaml` that fails
+to load does not stop the server: it logs the error, and the handshake and
+path-config answer 503 `{"error": "app contract unavailable"}`.
+
 ## Mobile impact
 
 Review both apps when a change touches any of these, including the server code
@@ -90,7 +102,9 @@ screen instead of loading the web app when:
 
 The handshake reports the bridge range (`api_level` and
 `contracts/app-compat.json`), the minimum app build per platform, and a
-`path_config_version` that changes with `contracts/parity.yaml`. It stays
+`path_config_version` that changes whenever the compiled path configuration
+of any served level does (not for comment-only edits to
+`contracts/parity.yaml`). It stays
 unauthenticated and works before first-run setup. Its shape is
 `contracts/fixtures/handshake.v1.json`. Adding a key is not a breaking
 change: the apps ignore keys they don't know (Kotlin `ignoreUnknownKeys =

@@ -17,6 +17,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'ui'))
 
+import app_contract  # noqa: E402
 from app_harness import result as _result, run as _run  # noqa: E402
 
 CONTRACTS = os.path.join(ROOT, 'contracts')
@@ -148,13 +149,23 @@ def _read(name, mode='r'):
         return fh.read()
 
 
+def _path_config_version():
+    """The compiler's version over every served level, which the golden also carries."""
+    api_level = json.loads(_read('bridge-contract.json'))['api_level']
+    version, _ = app_contract.load_path_configs(app_contract.PARITY_YAML, api_level)
+    golden = json.loads(_read(os.path.join('generated', 'path-config.json')))
+    if golden['settings']['version'] != version:
+        raise AssertionError('stale golden: run python scripts/export_path_config.py')
+    return version
+
+
 def _expected_compat():
     compat = json.loads(_read('app-compat.json'))
     return {
         'bridge_api': {'min': compat['bridge_api_min'],
                        'max': json.loads(_read('bridge-contract.json'))['api_level']},
         'min_app_build': compat['min_app_build'],
-        'path_config_version': hashlib.sha256(_read('parity.yaml', 'rb')).hexdigest(),
+        'path_config_version': _path_config_version(),
     }
 
 

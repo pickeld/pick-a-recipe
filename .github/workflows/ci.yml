@@ -207,6 +207,16 @@ jobs:
                 docker logs app
                 exit 1
               fi
+              if ! curl -fsS 'http://localhost:5006/api/app/path-config?bridge=1' | python3 -c '
+          import json, sys
+          rules = json.load(sys.stdin)["rules"]
+          assert isinstance(rules, list) and rules, rules
+          print("path-config ok", len(rules), "rules")
+          '; then
+                echo "::error::GET /api/app/path-config failed"
+                docker logs app
+                exit 1
+              fi
               exit 0
             fi
             if [[ $(docker inspect -f '{{.State.Running}}' app) != true ]]; then
