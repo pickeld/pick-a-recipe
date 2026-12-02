@@ -156,6 +156,9 @@ android {
         }
     }
 
+    // android.util.Log in LaunchViewModel returns defaults instead of throwing on the JVM.
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     lint {
         abortOnError = true
         warningsAsErrors = true
@@ -187,6 +190,8 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.coroutines.android)
@@ -194,6 +199,7 @@ dependencies {
     implementation(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
