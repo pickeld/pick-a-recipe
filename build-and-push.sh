@@ -9,7 +9,7 @@
 # Examples:
 #   ./build-and-push.sh           # Builds and pushes with 'latest' tag
 #   ./build-and-push.sh dev       # Builds and pushes with 'dev' tag
-#   ./build-and-push.sh v26.12.0  # Builds and pushes with 'v26.12.0' tag
+#   ./build-and-push.sh v26.12.03 # Builds and pushes with 'v26.12.03' tag
 #
 # Requirements:
 #   - Docker with buildx support (Docker Desktop includes this)

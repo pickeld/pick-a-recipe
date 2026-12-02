@@ -5,10 +5,12 @@
 # A manual run attaches an APK to a release that already exists, unless
 # dry_run is set.
 #
-# scripts/version_code.py maps vYY.M.N to YY*100000 + M*1000 + N. That is the
-# Android versionCode (Flutter now, Kotlin later) and will be the iOS
-# CFBundleVersion; Android versionName and iOS CFBundleShortVersionString are
-# YY.M.N.
+# scripts/version_code.py maps vYY.MM.DD[-N] to
+# YY*1000000 + MM*10000 + DD*100 + N, with N 0 for the day's first release; the
+# legacy monthly tags v26.12.0 to v26.12.5 keep their old, lower codes. That is the Android versionCode
+# (Flutter now, Kotlin later) and will be the iOS CFBundleVersion. Android
+# versionName is the tag without the 'v', e.g. 26.12.03-2. iOS must not get the
+# tag as its build-name (the docstring in version_code.py says why).
 #
 # Required repository secrets — mobile/android/key.properties.example has the
 # keytool command and setup steps:
@@ -34,7 +36,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Calendar release tag (e.g. v26.12.0). A real run must start from that tag (Use workflow from → the tag); a dry_run can start from main with any calendar tag'
+        description: 'Calendar release tag (e.g. v26.12.03 or v26.12.03-2). A real run must start from that tag (Use workflow from → the tag); a dry_run can start from main with any calendar tag'
         required: true
       dry_run:
         description: 'Build and sign only — leave the release untouched'
@@ -72,7 +74,7 @@ jobs:
           fi
           # `--` keeps a tag such as -h from being read as an option.
           if ! code=$(python3 scripts/version_code.py -- "$TAG"); then
-            echo "::error::The release tag is not a calendar version vYY.M.N (details above)"
+            echo "::error::The release tag is not a calendar version vYY.MM.DD[-N] (details above)"
             exit 1
           fi
           {

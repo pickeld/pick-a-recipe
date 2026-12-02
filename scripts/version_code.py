@@ -1,53 +1,101 @@
 #!/usr/bin/env python3
-"""Map a calendar release tag, vYY.M.N, to an integer build version.
+"""Map a calendar release tag, vYY.MM.DD[-N], to an integer build version.
 
 Used by .github/workflows/release-apk.yml for the Android versionCode, and by
 release.yml to refuse a tag that has no valid code before anything is
 published.
 
-    version_code.py v26.12.3                      prints 2612003
+    version_code.py v26.12.03                     prints 26120300
+    version_code.py v26.12.03-2                   prints 26120302
 
-The code is YY * 100000 + M * 1000 + N, so it rises with every release that
-scripts/next-version.sh hands out: by N within a month, by M within a year and
-by YY across years. The limits follow from that:
+Releases are tagged by UTC day. The first release of a day is vYY.MM.DD, and
+later ones that day are vYY.MM.DD-2, -3 and so on: the suffix is the release's
+number that day, so there is no -1. The code is
 
-  - YY is two digits and at least 26. Every APK shipped before the switch to
-    calendar versions (v1.x, versionCode up to 36) sits below v26.1.0, which is
-    2601000, and v99.12.999 is 9912999, far below Android's 2100000000 cap.
-  - M is 1-12 and N is 0-999. A thousandth release in one month would run into
-    the next month's codes, so v26.12.1000 is refused rather than wrapped.
-  - Leading zeros are refused: v26.12.08 and v26.12.8 would share a code.
-    The input is never trimmed or normalised, and SemVer tags such as v1.9.25
-    are refused rather than read as 109025.
+    YY * 1000000 + MM * 10000 + DD * 100 + S
+
+where S is 0 for the plain tag and N for -N. It rises with every release
+scripts/release_tags.py hands out: by S within a day, then by day, month and
+year. The limits follow from that:
+
+  - YY is two digits and at least 26, and the date must exist: v26.02.30 and
+    v27.02.29 are refused, v28.02.29 is not.
+  - MM and DD are always two digits and N is 2-99 with no leading zero, so no
+    two spellings share a code. A hundredth release in one day would run into
+    the next day's codes, so release_tags.py refuses it rather than wrap.
+  - v99.12.31-99 is 99123199, below Android's 2100000000 cap.
+  - The input is never trimmed or normalised, and SemVer tags such as v1.9.25
+    are refused rather than read as a date.
+
+LEGACY_MONTHLY_TAGS are the tags cut under the earlier monthly scheme,
+vYY.M.N with N counting the month's releases from 0. They keep their old code
+YY * 100000 + M * 1000 + N, at most 9912999, so every daily code is above
+them, and every APK shipped before calendar versions (v1.x, versionCode up to
+36) is below both. The set is explicit and frozen: an old-shaped tag outside it
+is refused, because v26.12.10 could be the month's eleventh release or
+10 December.
 
 The APK must stay universal. `flutter build apk --split-per-abi` adds a
 per-ABI offset to the versionCode, and those offsets can collide with
 calendar codes.
 
-iOS will use the same integer for CFBundleVersion, with YY.M.N as
-CFBundleShortVersionString, just as Android's versionName is YY.M.N.
+iOS will use the same integer for CFBundleVersion. CFBundleShortVersionString
+is left to the iOS release workflow: it takes at most three numeric
+components, and a second App Store release on the same day needs a higher one
+than the first. Never pass the tag as Flutter's iOS --build-name: Flutter
+strips the non-numeric characters, so 26.12.03-2 becomes 26.12.032, which
+sorts above the next day's 26.12.04.
 """
 
 import argparse
+import datetime
 import re
 import sys
 
-_TAG = re.compile(r"v(\d{2})\.([1-9]|1[0-2])\.(0|[1-9]\d{0,2})", re.ASCII)
 FIRST_YEAR = 26
+MAX_PER_DAY = 99
+
+LEGACY_MONTHLY_TAGS = frozenset({
+    "v26.12.0", "v26.12.1", "v26.12.2", "v26.12.3", "v26.12.4", "v26.12.5",
+})
+
+_DAILY = re.compile(
+    r"v([0-9]{2})\.([0-9]{2})\.([0-9]{2})(?:-([2-9]|[1-9][0-9]))?", re.ASCII
+)
+_MONTHLY = re.compile(r"v([0-9]{2})\.([1-9]|1[0-2])\.(0|[1-9][0-9]{0,2})", re.ASCII)
+
+
+def parse_daily(tag: str) -> tuple[datetime.date, int]:
+    """Return (day, ordinal) for a daily tag, or raise ValueError.
+
+    The plain vYY.MM.DD is the day's first release, ordinal 1; -N is ordinal N.
+    """
+    match = _DAILY.fullmatch(tag)
+    if not match:
+        raise ValueError(f"{tag!r} is not a calendar version vYY.MM.DD[-N]")
+    year, month, day = (int(part) for part in match.groups()[:3])
+    if year < FIRST_YEAR:
+        raise ValueError(f"{tag!r} is older than the calendar versions (20{FIRST_YEAR} on)")
+    try:
+        date = datetime.date(2000 + year, month, day)
+    except ValueError:
+        raise ValueError(f"{tag!r} is not a real date") from None
+    return date, int(match.group(4) or 1)
 
 
 def version_code(tag: str) -> int:
     """Return the build version for a calendar tag, or raise ValueError."""
-    match = _TAG.fullmatch(tag)
-    if not match or int(match.group(1)) < FIRST_YEAR:
-        raise ValueError(f"{tag!r} is not a calendar version vYY.M.N")
-    year, month, counter = (int(part) for part in match.groups())
-    return year * 100_000 + month * 1_000 + counter
+    if tag in LEGACY_MONTHLY_TAGS:
+        year, month, counter = (int(part) for part in _MONTHLY.fullmatch(tag).groups())
+        return year * 100_000 + month * 1_000 + counter
+    date, ordinal = parse_daily(tag)
+    suffix = 0 if ordinal == 1 else ordinal
+    return (date.year - 2000) * 1_000_000 + date.month * 10_000 + date.day * 100 + suffix
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("tag", help="release tag, e.g. v26.12.0")
+    parser.add_argument("tag", help="release tag, e.g. v26.12.03")
     args = parser.parse_args(argv)
     try:
         print(version_code(args.tag))
