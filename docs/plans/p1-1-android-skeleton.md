@@ -317,3 +317,112 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 | Temurin JDK 17 | Adoptium API `v3/assets/latest/17/hotspot` | `jdk-17.0.21.1+2`, `OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz`, sha256 `0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4` |
 | cmdline-tools | `dl.google.com/android/repository/repository2-3.xml`, `cmdline-tools;latest` (23.0) | `commandlinetools-linux-16111833_latest.zip`, sha1 `e025545c62a8e64c7559119566a569fb1dec5f60` |
 | setup-gradle | `gh api repos/gradle/actions/git/ref/tags/v6.4.1`, `…/commits/v6.4.1` | commit `8da46b539cd8fe6ab27ca75128919a18d757604c` |
+
+### P1-1b
+
+- **Verdicts (coordinator note 2).** A 2xx reply whose `schema` is an integer
+  above 1 means "update the app". Any other unreadable 2xx reply means "server
+  not recognized" (`startup_not_recognized_title`/`_body`, English and Hebrew):
+  malformed, over 64 KiB, missing fields, `schema` below 1 or not an integer,
+  or an inverted bridge range. A 404 keeps the old-server body under the new
+  title "Server update needed or wrong address".
+- **Fixture.** `app/src/test/resources/handshake.v1.json` is a byte-for-byte
+  copy of `contracts/fixtures/handshake.v1.json` from the P0-6 branch (commit
+  26a4e4f). Field names and types follow `api_app_handshake` in that branch's
+  `ui/app.py`: `schema` int, `web_build` string, `bridge_api.{min,max}` int,
+  `min_app_build.{ios,android}` int, `path_config_version` string, `features`
+  object.
+- **Strict integers.** kotlinx.serialization accepts `"1"` for an `Int`, so the
+  parser rejects quoted numbers in `bridge_api` and `min_app_build` explicitly,
+  as Swift's `JSONDecoder` would.
+- **Valid ranges.** A bridge range is valid when `0 <= min <= max`, so
+  `{0, 0}` reaches "update the server". Negative values or `min > max` mean
+  "not recognized". `features` is decoded as a JSON object, so a later
+  non-boolean feature does not fail the handshake.
+- **URL parsing.** Host and port are parsed by hand rather than with
+  `java.net.URI`, which silently falls back to a registry authority on a bad
+  port and rejects some characters in userinfo and query that are dropped
+  anyway. Query and fragment are cut first. `URI` only checks the path and
+  percent-encodes non-ASCII characters in it. Ports with leading zeros count by
+  value, so `:0443` is the default port and is dropped. Internationalized host
+  names are refused, as in the Dart version.
+- **Buttons.** The storage-read and WebView screens offer no "Change server":
+  neither failure is about the address. "Try again" on the WebView screen
+  rechecks only the provider.
+- **Tests.** `LaunchViewModel` has no JVM test: it needs the Android main
+  dispatcher and `Log`. The gate, client, store, URL and WebView logic it calls
+  are covered. No emulator here (no KVM), so the device smoke tests (startup,
+  Back, rotation, RTL, Play launch) are deferred.
+- **Size and split.** 1b is about 1,250 changed lines, roughly double the
+  target. It is three commits, each of which builds, tests and lints on its
+  own. They can become three stacked PRs: the server address (URL and store),
+  the handshake and gate, and the startup UI.
+
+## Shared URL vectors
+
+`normaliseServerUrl` input and canonical output (`rejected` = null). Escapes
+such as `\u00a0` are the Kotlin literals in `ServerUrlTest.kt`, which
+asserts every row. iOS: deferred by owner decision 2026-12-02; check these
+when the iOS port resumes.
+
+| Input | Output |
+|---|---|
+| **mobile/test/server_store_test.dart** | |
+| `recipes.example.com` | `https://recipes.example.com` |
+| `http://192.168.1.10:5006` | `http://192.168.1.10:5006` |
+| `  https://recipes.example.com  ` | `https://recipes.example.com` |
+| `https://recipes.example.com/` | `https://recipes.example.com` |
+| `https://example.com/recipes///` | `https://example.com/recipes` |
+| `example.com:8443/recipes` | `https://example.com:8443/recipes` |
+| `https://example.com/app?tab=1#top` | `https://example.com/app` |
+| `http://[::1]:5006` | `http://[::1]:5006` |
+| `https://bob:hunter2@example.com` | `https://example.com` |
+| (empty) | rejected |
+| `   ` | rejected |
+| `ftp://example.com` | rejected |
+| `javascript://example.com` | rejected |
+| `https://` | rejected |
+| `where are my recipes` | rejected |
+| **Case and default ports** | |
+| `HTTPS://Recipes.Example.COM/Path` | `https://recipes.example.com/Path` |
+| `https://example.com:443` | `https://example.com` |
+| `http://example.com:80/` | `http://example.com` |
+| `https://example.com:80` | `https://example.com:80` |
+| `http://example.com:443` | `http://example.com:443` |
+| `example.com:0443` | `https://example.com` |
+| **Port range and shape** | |
+| `example.com:65535` | `https://example.com:65535` |
+| `example.com:65536` | rejected |
+| `example.com:0` | rejected |
+| `example.com:` | rejected |
+| `example.com:/recipes` | rejected |
+| `example.com:99999999999999999999` | rejected |
+| `example.com:-1` | rejected |
+| `example.com:80a` | rejected |
+| **Whitespace: surrounding is trimmed, embedded is refused** | |
+| `\u00a0\u2003recipes.example.com\u3000\n` | `https://recipes.example.com` |
+| `recipes.\u00a0example.com` | rejected |
+| `recipes.example.com\t/x` | rejected |
+| **IPv6** | |
+| `[::1]:5006` | `https://[::1]:5006` |
+| `http://[FE80::1]` | `http://[fe80::1]` |
+| `http://[::1]:443` | `http://[::1]:443` |
+| `https://[::1]:443/` | `https://[::1]` |
+| `http://[::1` | rejected |
+| `http://::1` | rejected |
+| `http://[[::1]]` | rejected |
+| `http://[127.0.0.1]` | rejected |
+| `http://[fe80::1%25en0]` | rejected |
+| **Paths: escapes kept, raw trailing slashes stripped** | |
+| `https://example.com/a%2Fb/` | `https://example.com/a%2Fb` |
+| `https://example.com/a%2F` | `https://example.com/a%2F` |
+| `https://example.com/caf%C3%A9` | `https://example.com/caf%C3%A9` |
+| `https://example.com/café` | `https://example.com/caf%C3%A9` |
+| `https://example.com/%zz` | rejected |
+| `https://user@example.com:8443/r/?x=1` | `https://example.com:8443/r` |
+| `https://example.com#frag` | `https://example.com` |
+| **Hosts** | |
+| `https://exa_mple.com` | rejected |
+| `https://-example.com` | rejected |
+| `https://rëcipes.com` | rejected |
+| `https://:443` | rejected |
