@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's theme_color and background_color (ui/frontend/vite.config.ts).
+     ui/theme/Theme.kt uses the same values. -->
+<resources>
+    <color name="brand">#FF6366F1</color>
+    <color name="background">#FFF8FAFC</color>
+</resources>
