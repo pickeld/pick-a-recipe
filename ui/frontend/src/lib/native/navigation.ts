@@ -57,9 +57,13 @@ export function proposeVisit(path: string, action: VisitAction = 'advance'): boo
   return true
 }
 
-/** Absolute paths only: outside <Routes>, a relative path would resolve against '/'. */
-export function appNavigate(path: string, { replace = false }: { replace?: boolean } = {}): void {
-  if (!proposeVisit(path, replace ? 'replace' : 'advance')) browserNavigator?.(path, { replace })
+/** Absolute paths only: outside <Routes>, a relative path would resolve against '/'. `onVisitProposed` runs only when the shell took the visit. */
+export function appNavigate(
+  path: string,
+  { replace = false, onVisitProposed }: { replace?: boolean; onVisitProposed?: () => void } = {},
+): void {
+  if (proposeVisit(path, replace ? 'replace' : 'advance')) onVisitProposed?.()
+  else browserNavigator?.(path, { replace })
 }
 
 /** Runs a native `navigate` in this WebView's router. Never proposes it back. */

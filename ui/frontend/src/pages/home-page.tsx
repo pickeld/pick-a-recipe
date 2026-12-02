@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { Link } from 'react-router'
+import { useSearchParams } from 'react-router'
 import {
   SparklesIcon,
   LayersIcon,
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { api } from '@/lib/api'
 import { visibleFailureNotices } from '@/lib/settings-form'
@@ -40,18 +41,17 @@ function isValidUrl(s: string): boolean {
 export function HomePage() {
   const queryClient = useQueryClient()
   const { data: session } = useSession()
+  const [searchParams] = useSearchParams()
 
   const sharedUrl =
     session?.shared_url ??
-    new URLSearchParams(window.location.search).get('url') ??
-    new URLSearchParams(window.location.search).get('text') ??
+    searchParams.get('url') ??
+    searchParams.get('text') ??
     ''
 
   const autoStart =
     (session?.auto_start === true) ||
-    ['1', 'true', 'yes'].includes(
-      new URLSearchParams(window.location.search).get('auto') ?? '',
-    )
+    ['1', 'true', 'yes'].includes(searchParams.get('auto') ?? '')
 
   const [urlInput, setUrlInput] = useState<string>(() => sharedUrl)
   const [batchOpen, setBatchOpen] = useState(false)
@@ -380,22 +380,22 @@ export function HomePage() {
                   <span className="flex-1 truncate font-medium">
                     {entry.recipe_name ?? entry.video_title ?? 'Untitled Recipe'}
                   </span>
-                  <Link
+                  <AppLink
                     to="/tasks"
                     className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
                   >
                     View
-                  </Link>
+                  </AppLink>
                 </div>
               ))}
             </div>
           )}
-          <Link to="/tasks">
+          <AppLink to="/tasks">
             <Button variant="secondary" size="sm">
               <ListChecksIcon />
               View All Tasks
             </Button>
-          </Link>
+          </AppLink>
         </section>
       )}
 

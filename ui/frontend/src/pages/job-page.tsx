@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useParams, useNavigate, Link } from 'react-router'
+import { useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { HomeIcon, ListChecksIcon } from 'lucide-react'
+import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,6 +20,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { api } from '@/lib/api'
+import { appNavigate } from '@/lib/native/navigation'
 import { useJobRoom, useSocketEvent, useTransitionEvent } from '@/lib/socket'
 import type { Job, JobProgressPayload, JobCompletePayload, JobFailedPayload, JobTransitionPayload } from '@/types'
 
@@ -32,7 +34,6 @@ function formatTimestamp(raw: string): string {
 
 export function JobPage() {
   const { jobId } = useParams<{ jobId: string }>()
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [cancelling, setCancelling] = useState(false)
   const [retrying, setRetrying] = useState(false)
@@ -146,13 +147,13 @@ export function JobPage() {
     try {
       const data = await api.retryJob({ url: job.url })
       toast.success('Retry started')
-      navigate(`/jobs/${data.job_id}`)
+      appNavigate(`/jobs/${data.job_id}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Retry failed')
     } finally {
       setRetrying(false)
     }
-  }, [job, navigate])
+  }, [job])
 
   const is404 =
     isError &&
@@ -160,25 +161,20 @@ export function JobPage() {
     'status' in error &&
     (error as { status: number }).status === 404
 
-  if (!jobId) {
-    void navigate('/')
-    return null
-  }
-
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-8 space-y-6">
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="sm" asChild>
-          <Link to="/">
+          <AppLink to="/">
             <HomeIcon className="size-4" />
             Home
-          </Link>
+          </AppLink>
         </Button>
         <Button variant="ghost" size="sm" asChild>
-          <Link to="/tasks">
+          <AppLink to="/tasks">
             <ListChecksIcon className="size-4" />
             Tasks
-          </Link>
+          </AppLink>
         </Button>
       </div>
 
@@ -196,9 +192,9 @@ export function JobPage() {
             <CardDescription>
               Job <span className="font-mono text-xs">{jobId}</span> does not exist or has been
               removed.{' '}
-              <Link to="/" className="underline underline-offset-4 hover:text-foreground">
+              <AppLink to="/" className="underline underline-offset-4 hover:text-foreground">
                 Go home
-              </Link>
+              </AppLink>
             </CardDescription>
           </CardHeader>
         </Card>

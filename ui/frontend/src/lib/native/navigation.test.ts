@@ -110,6 +110,19 @@ describe('appNavigate', () => {
     assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3?x=1#y', action: 'advance' }, { path: '/tasks', action: 'replace' }])
   })
 
+  it('calls onVisitProposed only when the shell took the visit', () => {
+    const proposed = mock.fn()
+    appNavigate('/library/3', { onVisitProposed: proposed })
+    useTransport(false)
+    appNavigate('/library/4', { onVisitProposed: proposed })
+    stubUserAgent('Mozilla/5.0')
+    useTransport()
+    appNavigate('/library/5', { onVisitProposed: proposed })
+    assert.equal(proposed.mock.callCount(), 1)
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'advance' }])
+    assert.deepEqual(routed, [['/library/4', { replace: false }], ['/library/5', { replace: false }]])
+  })
+
   it('closes transient menus, not dialogs, after a proposal', () => {
     const menu = mock.fn()
     const dialog = mock.fn()

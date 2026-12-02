@@ -27,6 +27,11 @@ export function SousChefBubble() {
     if (open && isPhone()) setOpen(false)
   }
 
+  // In the app the shell takes the visit and the path stays put.
+  const dismissOnPhone = () => {
+    if (isPhone()) setOpen(false)
+  }
+
   const toggle = () => {
     setLoaded(true)
     setOpen((v) => !v)
@@ -50,7 +55,7 @@ export function SousChefBubble() {
           )}
         >
           <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}>
-            <SousChefChat open={open} onClose={() => setOpen(false)} />
+            <SousChefChat open={open} onClose={() => setOpen(false)} onVisitProposed={dismissOnPhone} />
           </Suspense>
         </div>
       )}

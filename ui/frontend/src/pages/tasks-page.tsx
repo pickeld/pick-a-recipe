@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -20,6 +19,7 @@ import {
   BookIcon,
 } from 'lucide-react'
 import { api } from '@/lib/api'
+import { appNavigate } from '@/lib/native/navigation'
 import { useSocketEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
 import type {
@@ -887,7 +887,6 @@ const FILTER_OPTIONS: { value: FilterBucket; label: string }[] = [
 
 export function TasksPage() {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
   const { data: session } = useSession()
 
   const [search, setSearch] = useState('')
@@ -1035,11 +1034,11 @@ export function TasksPage() {
     try {
       const data = await api.retryJob({ url, history_id: historyId || undefined })
       toast.success('Retry started!')
-      void navigate(`/jobs/${data.job_id}`)
+      appNavigate(`/jobs/${data.job_id}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Retry failed')
     }
-  }, [navigate])
+  }, [])
 
   const handleReupload = useCallback(async (historyId: number, target: string) => {
     try {
