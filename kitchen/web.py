@@ -100,7 +100,7 @@ def protected_blueprint(name: str, import_name: str) -> Blueprint:
     @bp.before_request
     def _require_login():
         if not _current_user():
-            return jsonify({"error": "Authentication required"}), 401
+            return jsonify({"error": "Authentication required"}), 401, {"Cache-Control": "no-store"}
         db.migrate()
         return None
 

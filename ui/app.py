@@ -5,6 +5,8 @@ Supports parallel job processing with progress persistence.
 """
 
 import os
+import posixpath
+import re
 import sys
 import base64
 import secrets
@@ -533,11 +535,35 @@ def _run_cleanup_scheduler() -> None:
 _run_cleanup_scheduler()
 
 
+def _spa_index():
+    """The SPA shell, revalidated on every load.
+
+    index.html names the hashed bundles of the current build, so a cached copy
+    would pin a WebView or browser to bundles a deploy has already replaced.
+    """
+    response = send_from_directory(FRONTEND_DIST, 'index.html')
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+# Vite's default output name for anything it bundles or imports:
+# assets/<name>-<8-char base64url content hash>.<ext>. A new build gives changed
+# content a new name, so these can be cached for good. Anything else in dist/
+# keeps its name across builds and has to be revalidated.
+_HASHED_ASSET = re.compile(r'assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+')
+
+
+def _dist_cache_control(path: str) -> str:
+    if _HASHED_ASSET.fullmatch(posixpath.normpath(path)):
+        return 'public, max-age=31536000, immutable'
+    return 'no-cache'
+
+
 @app.route('/')
 @login_required
 def index():
     if os.path.exists(os.path.join(FRONTEND_DIST, 'index.html')):
-        return send_from_directory(FRONTEND_DIST, 'index.html')
+        return _spa_index()
 
     shared_url = (
         session.pop('shared_url', None) or
@@ -570,7 +596,7 @@ def index():
 @login_required
 def job_detail(job_id):
     if os.path.exists(os.path.join(FRONTEND_DIST, 'index.html')):
-        return send_from_directory(FRONTEND_DIST, 'index.html')
+        return _spa_index()
 
     job = get_job(job_id)
     if not job:
@@ -583,7 +609,7 @@ def job_detail(job_id):
 @login_required
 def tasks_page():
     if os.path.exists(os.path.join(FRONTEND_DIST, 'index.html')):
-        return send_from_directory(FRONTEND_DIST, 'index.html')
+        return _spa_index()
     return render_template('tasks.html')
 
 
@@ -704,7 +730,7 @@ def login():
         return redirect(url_for('setup'))
     spa_login = os.path.join(FRONTEND_DIST, 'index.html')
     if os.path.exists(spa_login):
-        return send_from_directory(FRONTEND_DIST, 'index.html')
+        return _spa_index()
     return render_template(
         'login.html',
         sso_enabled=oidc_client is not None,
@@ -770,10 +796,10 @@ def setup():
     adoptable = _adoptable_username()
     suggested = adoptable or LOCAL_USERNAME
 
-    if request.method == 'GET':
+    if request.method in ('GET', 'HEAD'):
         spa = os.path.join(FRONTEND_DIST, 'index.html')
         if os.path.exists(spa):
-            return send_from_directory(FRONTEND_DIST, 'index.html')
+            return _spa_index()
         return render_template(
             'setup.html', suggested_username=suggested, adopting=adoptable
         )
@@ -1323,9 +1349,9 @@ def settings():
     refresh does, and used to render the old template, so the same URL showed
     two different layouts. With a built frontend, the refresh gets the app too.
     """
-    if request.method == 'GET' and os.path.exists(
+    if request.method in ('GET', 'HEAD') and os.path.exists(
             os.path.join(FRONTEND_DIST, 'index.html')):
-        return send_from_directory(FRONTEND_DIST, 'index.html')
+        return _spa_index()
 
     if not _current_user_is_admin():
         abort(403)
@@ -1441,7 +1467,6 @@ def retry_job():
         url,
         retry_from_history_id=int(history_id) if history_id else None,
         priority=1,
-        user_id=session['user'],
     )
     result['auto_start'] = True
     return jsonify(result)
@@ -2815,9 +2840,11 @@ def spa_catch_all(path):
         return jsonify({'error': 'Not found'}), 404
     full_path = os.path.join(FRONTEND_DIST, path)
     if os.path.isfile(full_path):
-        return send_from_directory(FRONTEND_DIST, path)
+        response = send_from_directory(FRONTEND_DIST, path)
+        response.headers['Cache-Control'] = _dist_cache_control(path)
+        return response
     if os.path.exists(os.path.join(FRONTEND_DIST, 'index.html')):
-        return send_from_directory(FRONTEND_DIST, 'index.html')
+        return _spa_index()
     return jsonify({'error': 'Not found'}), 404
 
 

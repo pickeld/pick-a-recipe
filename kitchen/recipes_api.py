@@ -184,8 +184,11 @@ def get_image(image_id: str):
         row = conn.execute("SELECT filename FROM recipe_images WHERE id = ?", (image_id,)).fetchone()
     path = images.image_path(row["filename"]) if row else None
     if not path:
-        return jsonify({"error": "Not found"}), 404
-    response = send_file(path, mimetype="image/jpeg", max_age=86400)
+        return jsonify({"error": "Not found"}), 404, {"Cache-Control": "no-store"}
+    response = send_file(path, mimetype="image/jpeg")
+    # Behind sign-in, so shared caches must not keep a copy. Image ids are never
+    # reused for other bytes, which is what makes immutable safe.
+    response.headers["Cache-Control"] = "private, max-age=86400, immutable"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
