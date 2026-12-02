@@ -27,18 +27,36 @@ directions.
 Review both apps when a change touches any of these, including the server code
 that implements them:
 
-- `contracts/**`
+- `contracts/**`, except `contracts/parity.yaml`
 - `ui/frontend/src/lib/native/**`
 - `ui/frontend/src/lib/platform.ts`
-- `/api/mobile/*`, `/api/app/*`, `/auth/app-session`
-- push notification payloads
+- `ui/mobile_auth.py`
+- `ui/push.py` (push notification payloads)
+- in `ui/app.py`: the `/api/mobile/*`, `/api/app/*` and `/auth/app-session`
+ routes, `_mobile*` functions, and the helpers in `APP_FACING_HELPERS` in
+ `scripts/mobile_impact.py`
+
+The `Mobile impact` check requires triggered PRs to touch both `mobile/ios/`
+and `mobile/android-next/` (until P1-11), or carry `mobile-impact:none` or
+`mobile-impact:server-only`. Explain the impact on both apps in the PR. Until
+both native directories exist, a triggering PR needs an applicable label unless
+it adds both native sides. Labels never bypass the bridge version check. The
+check runs main's copy of `scripts/mobile_impact.py`, so a change to the gate
+takes effect after it merges.
 
 ## Compatibility
 
 `contracts/bridge-contract.json` carries the bridge `api_level`, a capability
-level. Every bridge addition or breaking change bumps it by one, and anything
-that needs the new capability (a `parity.yaml` rule, a web feature) is gated on
-it with `since`. The test fails if a rule's `since` is above `api_level`.
+level. While a bridge level is open, its contract can change without a bump.
+Once the base level has shipped, any bridge contract change requires exactly
+`+1`. The level never decreases or advances by more than one per PR. Anything
+that needs a new capability (a `parity.yaml` rule, a web feature) is gated on
+its level with `since`. The test fails if a rule's `since` is above
+`api_level`.
+
+`SHIPPED_API_LEVEL` in `scripts/mobile_impact.py` tracks the highest level
+spoken by a released native build. Level 1 stays open until the first native
+release PR raises the marker.
 
 Releases go out on most merges to main, so count support in time, not
 releases. The server keeps serving an older level until the first app build

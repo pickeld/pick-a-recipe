@@ -1,0 +1,46 @@
+name: Mobile impact
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: mobile-impact-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  mobile-impact:
+    name: Mobile impact
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch current PR labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api "repos/$REPO/issues/$PR/labels" --paginate --slurp > "$RUNNER_TEMP/mobile-impact-labels.json"
+      - name: Check mobile impact
+        # Run main's copy of the script, so a PR cannot relax the gate (or
+        # SHIPPED_API_LEVEL) for itself; the PR's copy only runs while main has none.
+        run: |
+          git rev-parse --verify HEAD^2 >/dev/null
+          script=scripts/mobile_impact.py
+          if git cat-file -e HEAD^1:scripts/mobile_impact.py 2>/dev/null; then
+            script="$RUNNER_TEMP/mobile_impact.py"
+            git show HEAD^1:scripts/mobile_impact.py > "$script"
+          fi
+          python "$script" --base HEAD^1 --head HEAD \
+            --labels-file "$RUNNER_TEMP/mobile-impact-labels.json"
