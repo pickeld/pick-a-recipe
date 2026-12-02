@@ -203,8 +203,8 @@ Every job was green but 2/16 (A) and 2/18 (B) methods passed. Causes:
    skips Chromium nodes that are not visible to the user, so `par.ready.login`
    was never found and the form was never filled (no `POST /auth/local/login`
    in the server log). Every later scenario needing a session cascaded.
-   Fix: sign-in now uses the real P0-9 handoff from the driver (README "The
-   server"), and the driver reads web state with `evaluateJavascript` in the
+   Fix: sign-in now tries the real P0-9 handoff from the driver (README "The
+   server"; see run 2 for why it falls back to the form), and the driver reads web state with `evaluateJavascript` in the
    visible WebView instead of the accessibility tree, tapping with UiAutomator
    at the element's centre. The fixture bar is fixed to the viewport so its
    links stay on screen after a scroll. `signin` fails loudly with the
@@ -219,6 +219,36 @@ Every job was green but 2/16 (A) and 2/18 (B) methods passed. Causes:
 4. **Samples counted twice.** `summarize.py aggregate` read both a lane's
    `samples.jsonl` and its `server/` copy. It now dedupes, and `summary.md`
    lists notes and every failed sample with its reason.
+
+### Smoke run 2 ([46971440999](https://github.com/pickeld/pick-a-recipe/actions/runs/46971440999))
+
+A's status is readable now (its `channel_audit` passes on both API levels),
+and the driver finds the ready markers through `evaluateJavascript`. Sign-in
+still failed, loudly: mobile login and the code mint answered 200, but
+`/auth/app-session` redirected to `/login`, and the server logged "app session
+handoff refused: not started by the app". Chromium sends `Sec-Fetch-*` only to
+potentially trustworthy origins (HTTPS, `localhost`), and `http://10.0.2.2` is
+neither, so the request carries no `Sec-Fetch-Site` and the login-CSRF check
+refuses it.
+
+**Production finding for P0-9 (not fixed here):** the same check refuses every
+app sign-in to a server reached over plain HTTP at anything but `localhost`,
+for example a self-hosted install at `http://192.168.1.10:5006`. The comment
+in `auth_app_session` assumes only WebViews too old for the apps omit the
+header. AGENTS.md already warns that `SESSION_COOKIE_SECURE` breaks plain
+HTTP; this is a second, independent break. Options for the owner: require
+HTTPS for the app, accept a missing header when the request also carries the
+app user agent and no `Origin`/`Referer` (weaker), or move the code into a
+POST the page cannot forge.
+
+The spike therefore keeps recording the handoff as its own scenario,
+`web_session_handoff`, expected to fail on this origin, and `signin` falls back
+to the real form in the app's WebView (Option A): native value setter and
+`input` events, submit half a second later once React has the state, then the
+page's `fetch('/api/me')` must answer 200. `cookie_persistence` now checks
+`/api/me` from the page too. Measuring through `adb reverse` on `localhost`
+would let the handoff pass, but it changes every request's network path and
+makes the page a secure context, which production plain-HTTP servers are not.
 
 ### Contract issues from the lanes
 

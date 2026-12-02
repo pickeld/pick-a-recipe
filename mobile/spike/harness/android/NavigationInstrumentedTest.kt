@@ -87,26 +87,38 @@ class NavigationInstrumentedTest {
     // Scenarios, in the order run-android.sh runs them
 
     /**
-     * The P0-9 handoff, as a native shell does it: a Bearer token from the mobile
-     * login, a one-time code from /api/mobile/web-session, then a main-frame
-     * loadUrl of /auth/app-session (Sec-Fetch-Site: none). The load runs in a
-     * WebView of the app's own process, so the session cookie lands in the store
-     * every app WebView uses. Nothing injects a cookie.
+     * First the P0-9 handoff, as a native shell does it: a Bearer token from the
+     * mobile login, a one-time code from /api/mobile/web-session, then a
+     * main-frame loadUrl of /auth/app-session in a WebView of the app's own
+     * process, so the cookie lands in the store every app WebView uses. The
+     * server refuses it on a plain-HTTP origin other than localhost, because
+     * Chromium sends no Sec-Fetch-Site there (docs/plans/p1-0-navigator-spike.md).
+     * If the app still shows /login, sign in through the real form in the app's
+     * WebView. Either way /api/me must answer 200. Nothing injects a cookie.
      */
     @Test
     fun signin() {
         val handoff = runCatching { webSessionHandoff() }
         val handoffError = handoff.exceptionOrNull()?.message
-        record("signin", "handoff", "web_session_handoff", handoffError == null, "bool", passIf(handoffError == null), handoffError ?: "landed on ${handoff.getOrNull()}")
+        record("web_session_handoff", null, "web_session_handoff", handoffError == null, "bool", passIf(handoffError == null), handoffError ?: "landed on ${handoff.getOrNull()}")
         launch()
-        val ready = waitAny(listOf(READY_EXTRACT, READY_LOGIN), LONG_WAIT)
-        val signedIn = ready == READY_EXTRACT
-        val reason = when {
-            signedIn -> ""
-            ready == READY_LOGIN -> "the app showed /login"
-            else -> "no ready marker; app at ${path().ifEmpty { "an unknown path" }}"
+        var ready = waitAny(listOf(READY_EXTRACT, READY_LOGIN), LONG_WAIT)
+        var via = "handoff"
+        var formError = ""
+        if (ready == READY_LOGIN) {
+            via = "form"
+            formError = signInWithForm()
+            ready = waitAny(listOf(READY_EXTRACT), 2 * LONG_WAIT)
         }
-        record("signin", null, "signed_in", signedIn, "bool", passIf(signedIn), reason)
+        val me = if (ready == READY_EXTRACT) apiMeStatus() else null
+        val signedIn = ready == READY_EXTRACT && me == 200
+        onMain { CookieManager.getInstance().flush() }
+        val reason = when {
+            signedIn -> "signed in by $via"
+            ready == READY_EXTRACT -> "extract rendered but /api/me answered $me"
+            else -> "still signed out after the $via; app at ${path().ifEmpty { "an unknown path" }}${if (formError.isEmpty()) "" else "; form: $formError"}"
+        }
+        record("signin", via, "signed_in", signedIn, "bool", passIf(signedIn), reason)
         if (!signedIn) {
             val tail = serverTail(40)
             Log.e(LOG_TAG, "SIGN-IN FAILED: $reason; handoff: ${handoffError ?: "ok"}\n$tail")
@@ -320,9 +332,11 @@ class NavigationInstrumentedTest {
     fun appRelaunchVerify() {
         launch(clearTask = false)
         val restored = waitStatus(LONG_WAIT) { it.optString("selected_tab") == "planner" && pathOf(it).startsWith("/library/") } != null
-        val signedIn = waitWeb(READY_RECIPE, LONG_WAIT) != null && waitWeb(READY_LOGIN, 500) == null
+        val rendered = waitWeb(READY_RECIPE, LONG_WAIT) != null && waitWeb(READY_LOGIN, 500) == null
+        val me = apiMeStatus()
+        val signedIn = rendered && me == 200
         record("app_relaunch", "verify", "case_ok", restored && signedIn, "bool", passIf(restored && signedIn), "tab=${status().optString("selected_tab")} path=${path()}")
-        record("cookie_persistence", "force_stop_proxy", "authenticated", signedIn, "bool", passIf(signedIn), "force-stop is an app-restart proxy, not a network-process kill")
+        record("cookie_persistence", "force_stop_proxy", "authenticated", signedIn, "bool", passIf(signedIn), "/api/me=$me; force-stop is an app-restart proxy, not a network-process kill")
         val network = shell("ps -A -o NAME").lines().map { it.trim() }.filter { (it == pkg || it.startsWith("$pkg:")) && it.contains("network", ignoreCase = true) }
         record("cookie_persistence", "network_process_kill", "authenticated", null, "bool", "unmeasured",
             if (network.isEmpty()) "no separately killable network process attributed to $pkg" else "found $network; killing it needs root, not run")
@@ -660,6 +674,30 @@ class NavigationInstrumentedTest {
         }
     }
 
+    /** Fills the real form in the app's WebView, then submits once React has the values. Returns a problem, or "". */
+    private fun signInWithForm(): String {
+        val fill = FILL_SCRIPT.replace("%USER%", JSONObject.quote(SPIKE_USER)).replace("%PASSWORD%", JSONObject.quote(SPIKE_PASSWORD))
+        val filled = js(fill)
+        if (filled != "\"filled\"") return "fill returned $filled"
+        SystemClock.sleep(500)
+        val submitted = js(SUBMIT_SCRIPT)
+        if (submitted != "\"submitted\"") return "submit returned $submitted"
+        SystemClock.sleep(3_000)
+        return js("(document.querySelector('[role=alert]') || {}).textContent || ''")?.trim('"').orEmpty()
+    }
+
+    /** The status of fetch('/api/me') from the visible page, with its cookies, or null. */
+    private fun apiMeStatus(): Int? {
+        js("window.__parHarnessMe = 0; fetch('/api/me', { credentials: 'same-origin' }).then(function (r) { window.__parHarnessMe = r.status }, function () { window.__parHarnessMe = -1 }); true")
+            ?: return null
+        val deadline = SystemClock.uptimeMillis() + SHORT_WAIT
+        while (SystemClock.uptimeMillis() < deadline) {
+            js("window.__parHarnessMe")?.toIntOrNull()?.takeIf { it != 0 }?.let { return it }
+            SystemClock.sleep(WEB_POLL_MS)
+        }
+        return null
+    }
+
     private fun serverTail(count: Int): String {
         val body = http("GET", "/__spike/requests?last=$count") ?: return "(serve.py did not answer)"
         val requests = runCatching { JSONObject(body).getJSONArray("requests") }.getOrNull() ?: return body.take(500)
@@ -746,6 +784,26 @@ class NavigationInstrumentedTest {
   return JSON.stringify({ x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth })
 })(%ID%)"""
         const val SCROLL_SCRIPT = "JSON.stringify(window.__parSpike ? window.__parSpike.scroll() : null)"
+
+        // React keeps the form values in state, so set them with the native setter and fire input.
+        const val FILL_SCRIPT = """(function (user, password) {
+  var u = document.querySelector('[aria-label="par.login.username"]')
+  var p = document.querySelector('[aria-label="par.login.password"]')
+  if (!u || !p) return 'no form'
+  var set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+  set.call(u, user)
+  u.dispatchEvent(new Event('input', { bubbles: true }))
+  set.call(p, password)
+  p.dispatchEvent(new Event('input', { bubbles: true }))
+  return 'filled'
+})(%USER%, %PASSWORD%)"""
+        const val SUBMIT_SCRIPT = """(function () {
+  var u = document.querySelector('[aria-label="par.login.username"]')
+  if (!u || !u.form) return 'no form'
+  if (u.form.requestSubmit) u.form.requestSubmit()
+  else document.querySelector('[aria-label="par.login.submit"]').click()
+  return 'submitted'
+})()"""
 
         // Launch extras the app reads.
         const val EXTRA_SERVER = "par.server"

@@ -71,13 +71,20 @@ Spike endpoints, never routed into the SPA: `/__spike/fixture` (recipe IDs),
 or `api` path), `/__spike/samples`, `/__spike/requests`, `/__spike/ua/<nonce>`
 (logs the request, redirects to `/`) and `/__spike/probe`.
 
-Sign-in is the real P0-9 handoff, done by the driver as a native shell would:
+Sign-in tries the real P0-9 handoff first (`web_session_handoff`), done by
+the driver as a native shell would:
 `POST /api/mobile/auth/login` for a Bearer token, `POST /api/mobile/web-session`
 for a one-time code, then `loadUrl` of `/auth/app-session?code=…&next=/` in a
 main frame (`Sec-Fetch-Site: none`). `serve.py` sets a fresh `JWT_SECRET_KEY`
 per run so those endpoints answer. The load runs in a throwaway WebView of the
 app's own process, so the session cookie lands in the store every app WebView
-uses; the driver flushes it before launching the app. Never inject a cookie.
+uses; the driver flushes it before launching the app. On `http://10.0.2.2`
+the server refuses the code: Chromium sends `Sec-Fetch-Site` only to
+potentially trustworthy origins (HTTPS, localhost), so the request looks
+cross-site. The driver then signs in through the real form in the app's own
+WebView, setting the fields with the native value setter, firing `input`, and
+submitting once React has the values. `signin` passes when the extract tab
+renders and the page's `fetch('/api/me')` answers 200. Never inject a cookie.
 The variants never load `/auth/*` themselves. When sign-in fails, `signin`
 fails with the server's last 40 requests, and `run-android.sh` raises a CI
 error and notes it in the summary.
@@ -253,7 +260,8 @@ don't translate between Hotwire and `par` envelopes.
 ## Scenarios
 
 `harness/run-android.sh` runs one test method per `am instrument`, in this
-order, per variant, on one AVD: `signin`, `ua_audit`, `channel_audit`,
+order, per variant, on one AVD: `signin` (which records `web_session_handoff`
+too), `ua_audit`, `channel_audit`,
 `push_to_paint` (each block and pool state, English), `tabs_memory` (each pool
 state), `back_restore` and `predictive_back` (English and Hebrew),
 `cook_presentation`, `renderer_death`, `app_relaunch` (prepare, force-stop,
