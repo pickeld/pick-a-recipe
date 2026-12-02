@@ -39,7 +39,15 @@
         "list": { "type": "object" }
       }
     },
-    "toast": {},
+    "toast": {
+      "events": {
+        "show": {
+          "type": "object",
+          "properties": { "message": { "type": "string" }, "kind": { "type": "string", "enum": ["error", "info", "success"] }, "key": { "type": "string" } },
+          "required": ["message", "kind", "key"]
+        }
+      }
+    },
     "wakeLock": {
       "events": {
         "set": { "type": "object", "properties": { "enabled": { "type": "boolean" }, "leaseId": { "type": "string" } }, "required": ["enabled", "leaseId"] }
@@ -47,7 +55,7 @@
     }
   },
   "events": {
-    "appResumed": {},
+    "appResumed": { "type": "object" },
     "auth.expired": {},
     "back": {},
     "language": {},

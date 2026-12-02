@@ -18,6 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { api } from '@/lib/api'
+import { hasNativeToast } from '@/lib/platform'
 import { visibleFailureNotices } from '@/lib/settings-form'
 import { useSocketEvent, useTransitionEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
@@ -125,7 +126,7 @@ export function HomePage() {
         { key: `job:${p.job_id}`, message },
         ...prev.filter((item) => item.key !== `job:${p.job_id}`),
       ])
-      toast.error(message, { duration: Infinity, id: `job-failed-${p.job_id}` })
+      if (!hasNativeToast()) toast.error(message, { duration: Infinity, id: `job-failed-${p.job_id}` })
     },
     [invalidateJobs, queryClient],
   )

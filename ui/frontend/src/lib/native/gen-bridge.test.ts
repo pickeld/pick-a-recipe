@@ -31,7 +31,7 @@ describe('gen-bridge output', () => {
     const output = generate(contract)
     assert.match(output, /export type AuthExpiredPayload = Record<string, unknown>\n/)
     assert.match(output, /\n {4}'auth\.expired': AuthExpiredPayload\n/)
-    assert.match(output, /\n {2}'toast': Record<never, never>\n/)
+    assert.match(output, /\n {2}'theme': Record<never, never>\n/)
     assert.doesNotMatch(output, /\benum\b/)
     assert.throws(() => normalize({ ...contract, components: { app: {} } }), /\/components\/app: "app" is reserved/)
   })

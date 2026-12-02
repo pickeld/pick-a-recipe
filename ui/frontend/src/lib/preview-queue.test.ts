@@ -54,11 +54,7 @@ describe('a Gemini failure stays on screen', () => {
       '../pages/job-page.tsx',
     ]) {
       const source = readFileSync(new URL(path, import.meta.url), 'utf8')
-      assert.match(
-        source,
-        /toast\.error\([\s\S]*?duration:\s*Infinity[\s\S]*?job-failed-/,
-        path,
-      )
+      assert.match(source, /toast\.error\([^;]*?duration:\s*Infinity,\s*id:\s*(?:key\b|`job-failed-)/, path)
     }
   })
 })

@@ -10,7 +10,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { appNavigate } from '@/lib/native/navigation'
-import { isPageVisible, platform } from '@/lib/platform'
+import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -54,9 +54,9 @@ function useWakeLock(): { supported: boolean; active: boolean; toggle: () => voi
     }
     const onVisibility = () => (isPageVisible() ? void acquire() : drop())
     void acquire()
-    document.addEventListener('visibilitychange', onVisibility)
+    const offVisibility = subscribePageVisibility(onVisibility)
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility)
+      offVisibility()
       drop()
     }
   }, [supported, wanted])

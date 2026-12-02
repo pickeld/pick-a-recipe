@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { api } from '@/lib/api'
 import { appNavigate } from '@/lib/native/navigation'
+import { hasNativeToast } from '@/lib/platform'
 import { useJobRoom, useSocketEvent, useTransitionEvent } from '@/lib/socket'
 import type { Job, JobProgressPayload, JobCompletePayload, JobFailedPayload, JobTransitionPayload } from '@/types'
 
@@ -95,6 +96,7 @@ export function JobPage() {
       (data: JobFailedPayload) => {
         if (data.job_id !== jobId) return
         invalidate()
+        if (hasNativeToast()) return
         toast.error(data.error?.trim() || 'The job failed.', {
           duration: Infinity,
           id: `job-failed-${data.job_id}`,

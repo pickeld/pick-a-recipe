@@ -140,6 +140,12 @@ Bridge wire rules, the same for both shells:
   components and per-call timeouts come later (P0-12, P2-1).
 - Native replies within 5 s and acknowledges before any picker or permission
   prompt.
+- Each tab is its own WebView. An off-screen tab reports
+  `document.visibilityState === 'hidden'` and fires `visibilitychange` when it
+  changes. On foreground, emit `appResumed` to every loaded WebView.
+- `toast.show` is fire-and-forget and arrives from every tab, twice from a
+  WebView on a job page: show it once per `key` across WebViews, and keep a
+  `kind: "error"` toast until the user dismisses it.
 
 ## WebView session
 

@@ -17,6 +17,7 @@
     "src/lib/route-titles.test.ts",
     "src/lib/platform.test.ts",
     "src/lib/timer-backend.test.ts",
+    "src/lib/socket.test.ts",
     "../../scripts/gen-bridge.d.mts",
     "playwright.config.ts",
     "e2e/**/*.ts"

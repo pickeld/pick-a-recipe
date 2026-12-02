@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { installSocketLifecycle } from '@/lib/socket'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
 import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
@@ -32,9 +33,17 @@ const queryClient = new QueryClient({
   },
 })
 
+function SocketLifecycle() {
+  const client = useQueryClient()
+  // A refetch already in flight may predate the reconnect, so it starts over.
+  useEffect(() => installSocketLifecycle((queryKey) => void client.invalidateQueries({ queryKey }, { cancelRefetch: true })), [client])
+  return null
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <SocketLifecycle />
       <ThemeProvider>
         <BrowserRouter>
           <NativeNavigationHost />

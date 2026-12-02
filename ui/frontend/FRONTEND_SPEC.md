@@ -24,6 +24,7 @@ Single source of truth for everyone working in `ui/frontend`. Read this before t
 8. Real-time through `useSocketEvent` / `useJobRoom` from `@/lib/socket`.
 9. Query invalidation over manual cache mutation. On socket events, call `queryClient.invalidateQueries({queryKey: [...]})`.
 10. Navigation through the app seam: `AppLink` (`@/components/app-link`) for links, `appNavigate` (`@/lib/native/navigation`) in handlers. In the native apps these propose a visit to the shell instead of moving the WebView.
+11. In the native apps every tab is its own WebView, and each one gets every socket event. A toast for a socket event goes to the app's `toast.show` under a stable key when `hasNativeToast()` (`@/lib/platform`), with sonner otherwise; a dialog a socket event opens waits for `usePageVisible()` (`@/hooks/use-page-visible`).
 
 ## Navigation seam lint
 
