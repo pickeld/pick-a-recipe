@@ -1,27 +1,34 @@
-"""scripts/next-version.sh: calendar versions, vYY.M.N."""
+"""scripts/next-version.sh and release_tags.py: daily versions, vYY.MM.DD[-N]."""
 
+import datetime
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "next-version.sh")
+RELEASE_TAGS = os.path.join(ROOT, "scripts", "release_tags.py")
 VERSION_CODE = os.path.join(ROOT, "scripts", "version_code.py")
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-# What a real repo looks like before the switch: SemVer tags and a few
-# non-version tags that must be ignored.
-LEGACY_TAGS = [
+import release_tags  # noqa: E402
+import version_code  # noqa: E402
+
+# What the real repo looks like before the switch: SemVer tags, a few
+# non-version tags that must be ignored, and the monthly tags.
+SEMVER_TAGS = [
     "v1.9.24",
     "v1.9.25",
     "recovered-wip-20260920",
     "backup/pre-consolidation/x",
 ]
+MONTHLY_TAGS = [f"v26.12.{n}" for n in range(6)]
 
 
-class NextVersionTests(unittest.TestCase):
+class GitRepoTestCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -37,30 +44,37 @@ class NextVersionTests(unittest.TestCase):
         }
         # Variables a git hook or the caller may set would point the git calls
         # below at the real repository instead of the temporary one.
-        for name in ("RELEASE_YM", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                     "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"):
+        for name in ("RELEASE_DATE", "RELEASE_YM", "GIT_DIR", "GIT_WORK_TREE",
+                     "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_CONFIG_COUNT",
+                     "GIT_CONFIG_PARAMETERS"):
             self.env.pop(name, None)
         self._git("init", "-q")
-        self._git("commit", "-q", "--allow-empty", "-m", "initial")
+        self._commit("initial")
 
     def _git(self, *args):
-        subprocess.run(
+        return subprocess.run(
             ["git", *args],
             cwd=self.repo,
             env=self.env,
             check=True,
             capture_output=True,
             text=True,
-        )
+        ).stdout.strip()
+
+    def _commit(self, message):
+        self._git("commit", "-q", "--allow-empty", "-m", message)
+        return self._git("rev-parse", "HEAD")
 
     def _tag(self, *tags):
         for tag in tags:
             self._git("tag", tag)
 
-    def _run(self, release_ym=None):
+
+class NextVersionTests(GitRepoTestCase):
+    def _run(self, release_date=None):
         env = dict(self.env)
-        if release_ym is not None:
-            env["RELEASE_YM"] = release_ym
+        if release_date is not None:
+            env["RELEASE_DATE"] = release_date
         return subprocess.run(
             ["bash", SCRIPT],
             cwd=self.repo,
@@ -69,79 +83,162 @@ class NextVersionTests(unittest.TestCase):
             text=True,
         )
 
-    def _next(self, release_ym):
-        result = self._run(release_ym)
+    def _next(self, release_date):
+        result = self._run(release_date)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.strip()
+        tag = result.stdout.strip()
+        # release-apk.yml feeds this script's output to version_code.py.
+        version_code.version_code(tag)
+        return tag
 
-    def test_first_release_after_semver_tags(self):
-        self._tag(*LEGACY_TAGS)
-        self.assertEqual(self._next("26.12"), "v26.12.0")
+    def _refused(self, release_date):
+        result = self._run(release_date)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("next-version:", result.stderr)
+        self.assertEqual(result.stdout, "")
+        return result.stderr
 
-    def test_second_release_in_the_same_month(self):
-        self._tag(*LEGACY_TAGS, "v26.12.0")
-        self.assertEqual(self._next("26.12"), "v26.12.1")
+    def test_first_daily_releases_after_semver_and_monthly_tags(self):
+        self._tag(*SEMVER_TAGS, *MONTHLY_TAGS)
+        for expected in ("v26.12.02", "v26.12.02-2", "v26.12.02-3"):
+            tag = self._next("26.12.02")
+            self.assertEqual(tag, expected)
+            self._commit(tag)
+            self._tag(tag)
 
-    def test_counter_resets_in_a_new_month(self):
-        self._tag(*LEGACY_TAGS, "v26.12.0", "v26.12.1")
-        self.assertEqual(self._next("27.1"), "v27.1.0")
+    def test_old_tags_never_block(self):
+        self._tag("v26.12.5")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03")
 
-    def test_gap_in_counter_uses_max_plus_one(self):
-        self._tag("v26.12.0", "v26.12.3")
-        self.assertEqual(self._next("26.12"), "v26.12.4")
+    def test_deleted_tags_are_not_reused(self):
+        self._tag("v26.12.03", "v26.12.03-3")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03-4")
 
-    def test_counter_sorts_numerically_past_nine(self):
-        # A lexical sort would pick v26.12.9 and hand out v26.12.10 twice.
-        self._tag("v26.12.0", "v26.12.9", "v26.12.10")
-        self.assertEqual(self._next("26.12"), "v26.12.11")
+    def test_deleted_plain_tag_is_not_reused(self):
+        self._tag("v26.12.03-2")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03-3")
 
-    def test_zero_padded_counter_is_not_octal(self):
-        # A hand-made tag; 08 is not a valid octal number in bash.
-        self._tag("v26.12.0", "v26.12.08")
-        self.assertEqual(self._next("26.12"), "v26.12.9")
+    def test_suffix_counts_numerically(self):
+        # A string sort would pick -9 and hand out -10 twice.
+        self._tag("v26.12.03-9", "v26.12.03-10")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03-11")
 
-    def test_prerelease_and_junk_tags_are_ignored(self):
-        self._tag("v26.12.0", "v26.12.3", "v26.12.9-rc1", "v26.12.x")
-        self.assertEqual(self._next("26.12"), "v26.12.4")
+    def test_malformed_tags_are_ignored(self):
+        self._tag("v26.12.03-02", "v26.12.03-1", "v26.12.3x", "v26.12.03-rc1")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03")
 
-    def test_month_1_and_month_10_do_not_collide(self):
-        self._tag("v26.1.0", "v26.1.1")
-        self.assertEqual(self._next("26.10"), "v26.10.0")
+    def test_refuses_a_hundredth_release_in_a_day(self):
+        self._tag("v26.12.03-99")
+        self.assertIn("99 releases", self._refused("26.12.03"))
 
     def test_refuses_to_go_backwards(self):
-        self._tag("v26.10.0")
-        result = self._run("26.1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("next-version", result.stderr)
-        self.assertEqual(result.stdout.strip(), "")
+        self._tag("v26.12.04", "v26.12.04-2")
+        self.assertIn("v26.12.04-2", self._refused("26.12.03"))
 
-    def test_zero_padded_month_is_not_octal(self):
-        self.assertEqual(self._next("26.08"), "v26.8.0")
+    def test_new_day_month_and_year(self):
+        self._tag("v26.12.30", "v26.12.31", "v26.12.31-2")
+        self.assertEqual(self._next("27.01.01"), "v27.01.01")
+
+    def test_invalid_release_date(self):
+        for value in ("26.12.3", "26.13.01", "26.02.30", "25.12.03", "", " 26.12.03",
+                      "2026.12.03"):
+            with self.subTest(value=value):
+                self.assertIn("next-version:", self._refused(value))
 
     def test_empty_repo(self):
-        self.assertEqual(self._next("26.12"), "v26.12.0")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03")
 
     def test_real_clock(self):
         # The clock is read on both sides of the run, so a run that straddles
-        # midnight at the end of a month matches one of the two.
-        before = datetime.now(timezone.utc)
+        # midnight matches one of the two.
+        before = datetime.datetime.now(datetime.timezone.utc)
         result = self._run()
-        after = datetime.now(timezone.utc)
+        after = datetime.datetime.now(datetime.timezone.utc)
         self.assertEqual(result.returncode, 0, result.stderr)
-        tag = result.stdout.strip()
-        self.assertRegex(tag, r"^v\d{2}\.\d{1,2}\.\d+$")
-        self.assertIn(tag, {f"v{t:%y}.{t.month}.0" for t in (before, after)})
+        self.assertIn(result.stdout.strip(), {f"v{t:%y.%m.%d}" for t in (before, after)})
 
     def test_next_tag_has_a_version_code(self):
-        # release-apk.yml feeds this script's output to version_code.py.
-        self._tag(*LEGACY_TAGS, "v26.8.9")
-        tag = self._next("26.08")
-        self.assertEqual(tag, "v26.8.10")
+        self._tag(*SEMVER_TAGS, *MONTHLY_TAGS, "v26.12.08")
+        tag = self._next("26.12.08")
+        self.assertEqual(tag, "v26.12.08-2")
         result = subprocess.run(
             [sys.executable, VERSION_CODE, tag], capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "2608010\n")
+        self.assertEqual(result.stdout, "26120802\n")
+
+
+class LegacyNameTests(unittest.TestCase):
+    # None of the real monthly tags looks like a day (their last part is one
+    # digit), so the rule is tested with a made-up one: v26.12.10 as the
+    # month's eleventh release.
+    def setUp(self):
+        patcher = mock.patch.object(
+            version_code, "LEGACY_MONTHLY_TAGS", frozenset({"v26.12.10"})
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_legacy_tag_holding_todays_name_starts_the_day_at_2(self):
+        today = datetime.date(2026, 12, 10)
+        self.assertEqual(release_tags.next_tag({"v26.12.10"}, today), "v26.12.10-2")
+        self.assertEqual(
+            release_tags.next_tag({"v26.12.10", "v26.12.10-2"}, today), "v26.12.10-3"
+        )
+
+    def test_legacy_tag_is_not_a_future_day(self):
+        today = datetime.date(2026, 12, 5)
+        self.assertEqual(release_tags.next_tag({"v26.12.10"}, today), "v26.12.05")
+
+
+class OrderTests(GitRepoTestCase):
+    def _run(self, *args):
+        result = subprocess.run(
+            [sys.executable, RELEASE_TAGS, *args],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_mixed_repo(self):
+        self._tag("v1.9.24", "v1.9.25", "recovered-wip-x")
+        self._commit("monthly")
+        self._tag("v26.12.0", "v26.12.1", "v26.12.2")
+        old = self._commit("monthly 3")
+        self._tag("v26.12.3", "v26.12.3x")
+        self._commit("monthly 4")
+        self._tag("v26.12.4", "v26.12.5")
+        self._commit("daily")
+        self._tag("v26.12.03")
+        self._commit("daily 2")
+        self._tag("v26.12.03-2")
+        unreleased = self._commit("unreleased")
+        self.assertEqual(self._run("highest"), "v26.12.03-2\n")
+        self.assertEqual(self._run("containing", old), "v26.12.3\n")
+        self.assertEqual(self._run("containing", unreleased), "")
+
+    def test_semver_tags_order_numerically(self):
+        self._tag("v1.9.9", "v1.9.10", "v1.10.0-rc1")
+        self.assertEqual(self._run("highest"), "v1.9.10\n")
+
+    def test_no_tags(self):
+        head = self._git("rev-parse", "HEAD")
+        self.assertEqual(self._run("highest"), "")
+        self.assertEqual(self._run("containing", head), "")
+
+    def test_git_error_fails(self):
+        result = subprocess.run(
+            [sys.executable, RELEASE_TAGS, "containing", "not-a-commit"],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("release_tags: git tag failed", result.stderr)
 
 
 if __name__ == "__main__":

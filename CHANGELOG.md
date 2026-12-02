@@ -1,6 +1,6 @@
 # Changelog
 
-Released versions here stop at 1.4.0. Later releases and their notes are on the GitHub Releases page. From v26.12.0 on, versions are calendar based (vYY.M.N).
+Released versions here stop at 1.4.0. Later releases and their notes are on the GitHub Releases page. From v26.12.0 on, versions are calendar based: v26.12.0 to v26.12.5 counted the month's releases (vYY.M.N), and later releases are named by UTC day, vYY.MM.DD, with -2, -3 for later releases the same day (vYY.MM.DD-N).
 
 ## [Unreleased]
 

@@ -55,7 +55,9 @@ run `node scripts/gen-bridge.mjs` from the repository root and commit
 Bridge wire rules, the same for both shells:
 
 - The app appends `PickARecipeApp/<build> (<ios|android>; bridge <N>)` to the
-  stock user agent: platform in lowercase, one space before `(`.
+  stock user agent: platform in lowercase, one space before `(`. `<build>` is
+  the integer build code (Android versionCode, iOS CFBundleVersion), never the
+  release tag.
 - Every message is `{id, component, event, data}`, with `data.metadata.{url,v}`.
   Ids are opaque strings. A reply echoes the request's `id`, `component` and
   `event`.
@@ -86,7 +88,8 @@ About 600 changed lines or fewer, excluding generated code. Split larger work.
 - Frontend development: [ui/README.md](ui/README.md) ("Frontend development")
 - Frontend conventions: [ui/frontend/FRONTEND_SPEC.md](ui/frontend/FRONTEND_SPEC.md)
 - Legacy Flutter app: [mobile/README.md](mobile/README.md)
-- Release versions (vYY.M.N) and commit prefixes:
+- Release versions (vYY.MM.DD, then -2, -3 for later releases the same UTC
+  day) and commit prefixes:
   [.github/workflows/release.yml](.github/workflows/release.yml)
 
 Server tests:

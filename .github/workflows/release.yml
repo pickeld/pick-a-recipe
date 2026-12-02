@@ -5,10 +5,11 @@
 # part: work out the next version, write the notes from the commits, publish
 # the release, and ask release-apk.yml for a matching APK.
 #
-# Versions are calendar based, vYY.M.N: v26.12.0, v26.12.1, then v27.1.0.
-# YY.M is the UTC month the release is published in, and N counts that month's
-# releases from 0 (scripts/next-version.sh). The number says when a release
-# shipped, not how big it is.
+# Versions are calendar based, by the UTC day the release is published:
+# v26.12.03 for the day's first release, then v26.12.03-2, v26.12.03-3 for
+# later ones the same day, and v26.12.04 the next day (scripts/next-version.sh,
+# which runs scripts/release_tags.py). The number says when a release shipped,
+# not how big it is. A day takes at most 99 releases; the hundredth is refused.
 #
 # Most commit subjects here are plain English rather than Conventional
 # Commits, so they are only used to decide whether to release, and to group
@@ -24,9 +25,12 @@
 #   feat: / fix:                "New features" / "Fixes"
 #   everything else             "Other changes"
 #
-# Tags up to v1.9.25 are SemVer. They still serve as the base for the notes
-# (the newest v* tag is where the commit range starts), and v26.12.0 sorts
-# above them.
+# Tags up to v1.9.25 are SemVer, and v26.12.0 to v26.12.5 counted the month's
+# releases (vYY.M.N). Both still serve as the base for the notes (the newest v*
+# tag is where the commit range starts), and both sort below every daily tag.
+# Mixed together, the formats do not sort as strings (sort -V and v:refname put
+# v26.12.5 above v26.12.03), so tags are only ever ordered by
+# scripts/release_tags.py, which compares them by meaning.
 #
 # This runs after CI rather than directly on push, so a commit that breaks the
 # tests never becomes a tagged release. `workflow_run` only fires for workflow
@@ -100,7 +104,7 @@ jobs:
           # necessarily the commit CI just went green on — main may have moved.
           ref: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
           # Full history and tags: the notes cover every commit since the last
-          # v* tag, and this month's v* tags give the next number.
+          # v* tag, and today's v* tags give the next number.
           fetch-depth: 0
           fetch-tags: true
 
@@ -142,7 +146,7 @@ jobs:
           # The next calendar number is always the highest, so this would
           # otherwise publish older code as the newest release, and the APK
           # built from it would take installed users backwards.
-          RELEASED_IN=$(git tag --list 'v[0-9]*' --contains "$SHA" --sort=v:refname | head -1)
+          RELEASED_IN=$(python3 scripts/release_tags.py containing "$SHA")
           if [[ -n $RELEASED_IN ]]; then
             echo "::notice::$SHA is already part of $RELEASED_IN"
             echo "release=false" >> "$GITHUB_OUTPUT"
@@ -155,7 +159,7 @@ jobs:
           # version tag in the repo rather than restarting from zero.
           LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SHA" 2>/dev/null || true)
           if [[ -z "$LAST_TAG" ]]; then
-            LAST_TAG=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
+            LAST_TAG=$(python3 scripts/release_tags.py highest)
           fi
           echo "Previous release: ${LAST_TAG:-none}"
 
@@ -278,11 +282,14 @@ jobs:
           TAG: ${{ steps.plan.outputs.tag }}
           SHA: ${{ steps.plan.outputs.sha }}
         # --target pins the tag to the commit CI tested, not to wherever main
-        # has drifted to while this job was queued.
+        # has drifted to while this job was queued. --latest marks the new
+        # release Latest outright rather than leave it to GitHub, whose legacy
+        # rule goes by SemVer and reads 26.12.03-2 as a prerelease of 26.12.03.
         run: |
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
+            --latest \
             --title "$TAG" \
             --notes-file notes.md
 
