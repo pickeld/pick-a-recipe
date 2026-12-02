@@ -1,5 +1,5 @@
 import { BRIDGE_API_LEVEL } from '../src/lib/native/bridge-types.ts'
-import { ICS_URL, expect, openIcsFeed, recipe, sent, test } from './fixtures.ts'
+import { ICS_URL, NATIVE_REPLIES, expect, openIcsFeed, recipe, sent, test } from './fixtures.ts'
 
 test('renders the content without web chrome and sends the page title', async ({ page }) => {
   await page.goto('/')
@@ -111,8 +111,48 @@ test('opens a recipe source in the app browser, never in the WebView', async ({ 
   expect(popups).toEqual([])
 })
 
+test('shows the app’s timer snapshots and leaves the alarm to the app', async ({ page }) => {
+  const start = new Date('2026-12-02T12:00:00Z').getTime()
+  await page.clock.install({ time: start })
+  await page.goto('/')
+  await expect.poll(() => sent(page, 'timers', 'list')).toHaveLength(1)
+  await page.clock.pauseAt(start + 10_000)
+  const timer = { id: 't1', label: 'Pasta', recipe: 'Soup', endsAt: start + 75_000, duration: 600, done: false }
+  const broadcast = (timers: object[], revision: number) =>
+    page.evaluate(([list, rev]) => window.__par?.emit('timersChanged', { timers: list, revision: rev }), [timers, revision] as const)
+
+  await broadcast([timer], 1)
+  const chip = page.locator('div.rounded-full', { hasText: 'Pasta' })
+  await expect(chip).toContainText('1:05')
+  await page.clock.runFor(5000)
+  await expect(chip).toContainText('1:00')
+  await chip.getByRole('button', { name: 'Pause' }).click()
+  await expect.poll(() => sent(page, 'timers', 'toggle')).toEqual([expect.objectContaining({ data: expect.objectContaining({ id: 't1' }) })])
+
+  await page.clock.runFor(70_000)
+  await expect(chip).toContainText('0:00')
+  await broadcast([{ ...timer, done: true }], 2)
+  await expect(chip.getByRole('button', { name: 'Pause' })).toHaveCount(0)
+  await page.clock.runFor(1000)
+  await expect(page.getByText('Timer done: Pasta')).toHaveCount(0)
+  expect(await sent(page, 'haptic', 'play')).toEqual([])
+})
+
+test.describe('with an app that never answers timers.list', () => {
+  test.use({ nativeReplies: { 'wakeLock.set': NATIVE_REPLIES['wakeLock.set'] } })
+
+  test('says the timers could not be loaded once the reply times out', async ({ page }) => {
+    await page.clock.install()
+    await page.goto('/')
+    await expect.poll(() => sent(page, 'timers', 'list')).toHaveLength(1)
+    await expect(page.getByText('Could not load your timers.')).toHaveCount(0)
+    await page.clock.runFor(5000)
+    await expect(page.getByText('Could not load your timers.')).toBeVisible()
+  })
+})
+
 test.describe('with wake-lock grants left to the test', () => {
-  test.use({ nativeReplies: {} })
+  test.use({ nativeReplies: { 'timers.list': NATIVE_REPLIES['timers.list'] } })
 
   test('keeps the cook screen awake through the app and lets go when hidden or when the app navigates away', async ({ page }) => {
     await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))

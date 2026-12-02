@@ -5,6 +5,7 @@ import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
 import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
 import { Toaster } from '@/components/ui/sonner'
+import { TimerAlerts } from '@/components/kitchen/timers'
 import { LoginPage } from '@/pages/login-page'
 import { SetupPage } from '@/pages/setup-page'
 import { HomePage } from '@/pages/home-page'
@@ -68,6 +69,7 @@ export default function App() {
           </Routes>
           </Suspense>
           <Toaster position="bottom-center" richColors closeButton />
+          <TimerAlerts />
         </BrowserRouter>
       </ThemeProvider>
     </QueryClientProvider>

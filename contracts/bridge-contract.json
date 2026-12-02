@@ -30,6 +30,15 @@
       }
     },
     "theme": {},
+    "timers": {
+      "events": {
+        "start": { "type": "object", "properties": { "id": { "type": "string" }, "seconds": { "type": "number" }, "label": { "type": "string" }, "recipe": { "type": "string" } }, "required": ["id", "seconds", "label", "recipe"] },
+        "toggle": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] },
+        "add": { "type": "object", "properties": { "id": { "type": "string" }, "seconds": { "type": "number" } }, "required": ["id", "seconds"] },
+        "remove": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] },
+        "list": { "type": "object" }
+      }
+    },
     "toast": {},
     "wakeLock": {
       "events": {
@@ -47,6 +56,29 @@
     "overlayState": { "type": "object", "properties": { "open": { "type": "boolean" } }, "required": ["open"] },
     "refresh": {},
     "refreshDone": {},
+    "timersChanged": {
+      "type": "object",
+      "properties": {
+        "revision": { "type": "number" },
+        "timers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "recipe": { "type": "string" },
+              "endsAt": { "type": "number" },
+              "duration": { "type": "number" },
+              "pausedLeft": { "type": "number" },
+              "done": { "type": "boolean" }
+            },
+            "required": ["id", "label", "recipe", "endsAt", "duration", "done"]
+          }
+        }
+      },
+      "required": ["revision", "timers"]
+    },
     "visitCompleted": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
     "visitProposed": { "type": "object", "properties": { "path": { "type": "string" }, "action": { "type": "string", "enum": ["advance", "replace"] } }, "required": ["path", "action"] },
     "visitRendered": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
