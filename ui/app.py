@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 from flask import Flask, abort, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
 from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
+import app_contract
 import app_login_codes
 import mobile_auth
 import passwords
@@ -69,30 +70,25 @@ if os.environ.get('TRUST_PROXY', 'true').lower() in ('true', '1', 'yes'):
 # Path to the Vite SPA build output (ui/frontend/dist/)
 FRONTEND_DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frontend', 'dist')
 
-CONTRACTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'contracts')
-
-
 def _load_app_compat() -> dict:
-    """Read what /api/app/handshake reports from contracts/, once.
+    """Read the bridge range and minimum app builds the handshake reports, once.
 
-    A missing or malformed contract stops startup, so a broken build never
-    tells an app it is compatible.
+    A missing or malformed bridge-contract.json or app-compat.json stops
+    startup, so a broken build never tells an app it is compatible.
     """
-    def read(name):
-        with open(os.path.join(CONTRACTS_DIR, name), 'rb') as fh:
+    def read(path):
+        with open(path, 'rb') as fh:
             return fh.read()
 
     def at_least(value, low):
         return type(value) is int and value >= low
 
-    bridge = json.loads(read('bridge-contract.json'))
-    compat = json.loads(read('app-compat.json'))
-    api_max = bridge.get('api_level') if isinstance(bridge, dict) else None
+    bridge = app_contract.load_bridge_json(read(app_contract.BRIDGE_JSON))
+    app_contract.validate_bridge_contract(bridge)
+    compat = json.loads(read(app_contract.APP_COMPAT_JSON))
+    api_max = bridge['api_level']
     api_min = compat.get('bridge_api_min') if isinstance(compat, dict) else None
     builds = compat.get('min_app_build') if isinstance(compat, dict) else None
-    if not at_least(api_max, 1):
-        raise RuntimeError(
-            'contracts/bridge-contract.json api_level must be an integer of at least 1')
     if not (at_least(api_min, 1) and api_min <= api_max):
         raise RuntimeError(
             'contracts/app-compat.json bridge_api_min must be an integer from 1 '
@@ -105,12 +101,31 @@ def _load_app_compat() -> dict:
     return {
         'bridge_api': {'min': api_min, 'max': api_max},
         'min_app_build': {'ios': builds['ios'], 'android': builds['android']},
-        # Apps refetch the path configuration when this changes.
-        'path_config_version': hashlib.sha256(read('parity.yaml')).hexdigest(),
     }
 
 
+contract_log = setup_logger('app-contract')
+
+
+def _load_path_configs(api_level: int) -> tuple[str | None, dict | None]:
+    """Compile contracts/parity.yaml for every bridge level, once.
+
+    Returns the path_config_version and {level: (body, ETag)}, or (None, None)
+    when the file does not load. Deploys do not wait for CI, so a bad file
+    must not stop the site: it is logged, and the handshake and path-config
+    answer 503 instead, so no app is told it is compatible.
+    """
+    try:
+        return app_contract.load_path_configs(app_contract.PARITY_YAML, api_level)
+    except Exception as exc:
+        contract_log.error('%s failed to load; /api/app/handshake and /api/app/path-config '
+                           'answer 503 until it is fixed: %s', app_contract.PARITY_YAML, exc)
+        return None, None
+
+
 APP_COMPAT = _load_app_compat()
+# Apps refetch the path configuration when the version changes.
+APP_PATH_CONFIG_VERSION, APP_PATH_CONFIGS = _load_path_configs(APP_COMPAT['bridge_api']['max'])
 
 # Byte-identical to APP_UA_PATTERN in ui/frontend/src/lib/native/app-mode.ts.
 APP_UA_PATTERN = re.compile(
@@ -2198,12 +2213,14 @@ def api_app_handshake():
     if match:
         handshake_log.debug('handshake: platform=%s build=%s bridge=%s',
                             match.group(2), match.group(1), match.group(3))
+    if APP_PATH_CONFIGS is None:
+        return _app_contract_unavailable()
     response = jsonify({
         'schema': 1,
         'web_build': _web_build(),
         'bridge_api': dict(APP_COMPAT['bridge_api']),
         'min_app_build': dict(APP_COMPAT['min_app_build']),
-        'path_config_version': APP_COMPAT['path_config_version'],
+        'path_config_version': APP_PATH_CONFIG_VERSION,
         'features': {
             'local_auth': LOCAL_AUTH,
             'oidc': oidc_client is not None,
@@ -2216,6 +2233,43 @@ def api_app_handshake():
     })
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+def _app_contract_unavailable():
+    """What both app endpoints answer while contracts/parity.yaml fails to load."""
+    response = jsonify({'error': 'app contract unavailable'})
+    response.status_code = 503
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+_ASCII_DIGITS = re.compile(r'[0-9]+')
+
+
+@app.route('/api/app/path-config', methods=['GET'])
+def api_app_path_config():
+    """The compiled contracts/parity.yaml for the app's bridge level.
+
+    Open before sign-in and first-run setup, like the handshake. `bridge`
+    defaults to the oldest level served; a newer one gets the newest config.
+    """
+    if APP_PATH_CONFIGS is None:
+        return _app_contract_unavailable()
+    top = APP_COMPAT['bridge_api']['max']
+    raw = request.args.get('bridge')
+    if raw is None:
+        level = APP_COMPAT['bridge_api']['min']
+    else:
+        digits = raw.lstrip('0')
+        if not (_ASCII_DIGITS.fullmatch(raw) and digits):
+            return jsonify({'error': 'bridge must be a positive integer'}), 400
+        # Compared by length first so a huge number never reaches int().
+        level = top if len(digits) > len(str(top)) else min(int(digits), top)
+    body, etag = APP_PATH_CONFIGS[level]
+    response = app.response_class(body, mimetype='application/json')
+    response.set_etag(etag)
+    response.headers['Cache-Control'] = 'no-cache'
+    return response.make_conditional(request)
 
 
 # ===== Mobile (Android app) auth =====

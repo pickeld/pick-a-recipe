@@ -1,14 +1,16 @@
 """Rules for the native-app contract files in contracts/.
 
 contracts/parity.yaml says how the native apps present each web route and
-contracts/bridge-contract.json describes the bridge. The checks live here,
-importable without Flask, so tests, server startup and the path-config export
-apply the same rules.
+contracts/bridge-contract.json describes the bridge. The checks and the
+path-configuration compiler live here, importable without Flask, so tests,
+server startup and the path-config export apply the same rules.
 """
 
+import hashlib
 import json
 import os
 import re
+from pathlib import Path
 
 import yaml
 
@@ -269,3 +271,118 @@ def assert_since_within_api_level(rules: list[dict], api_level: int) -> None:
             f'Rules above bridge api_level {api_level} (bump api_level in '
             'contracts/bridge-contract.json with the capability): ' + ', '.join(too_new)
         )
+
+
+# How each parity presentation maps onto Hotwire path-configuration properties.
+_PRESENTATION_PROPERTIES = {
+    'push': {'context': 'default', 'presentation': 'default'},
+    'replace_root': {'context': 'default', 'presentation': 'replace_root'},
+    'fullscreen': {'context': 'modal', 'presentation': 'default', 'modal_style': 'full'},
+    'modal': {'context': 'modal', 'presentation': 'default', 'modal_style': 'large',
+              'uri': 'hotwire://fragment/web/modal/sheet'},
+    'native_auth': {'presentation': 'none'},
+    'external': {'presentation': 'none', 'open_externally': True},
+}
+
+def path_regex(pattern: str) -> str:
+    """An anchored, case-insensitive regex for a validated route pattern.
+
+    Matches any number of trailing slashes, as React Router does, and any
+    query string. Literal segments are letters, digits, _ and -, so they need
+    no escaping in any regex dialect.
+    """
+    body = ''.join('/' + ('[^/?]+' if s.startswith(':') else s) for s in _segments(pattern))
+    return f'(?i)^{body}/*(?:\\?.*)?$' if body else '(?i)^/+(?:\\?.*)?$'
+
+
+def _compile_rule(rule):
+    properties = dict(_PRESENTATION_PROPERTIES[rule['presentation']])
+    properties['par_presentation'] = rule['presentation']
+    properties['pull_to_refresh_enabled'] = rule['pull_to_refresh']
+    for field in ('tab', 'title_key'):
+        if rule[field] is not None:
+            properties[field] = rule[field]
+    if rule.get('read_only'):
+        properties['read_only'] = True
+    return {'patterns': [path_regex(rule['pattern'])], 'properties': properties}
+
+
+def compile_path_config(parity: dict, level: int) -> dict:
+    """The path configuration an app at bridge `level` gets, without settings.version.
+
+    `parity` must already pass validate_parity. Rules keep their YAML order.
+    """
+    rules = [r for r in parity['rules'] if r['since'] <= level]
+    roots = {r['tab']: r['pattern'] for r in rules if r['presentation'] == 'replace_root'}
+    tabs = []
+    for tab in parity['tabs']:
+        if tab in parity['native_root_tabs']:
+            tabs.append({'id': tab, 'native_root': True})
+        elif tab in roots:
+            tabs.append({'id': tab, 'root': roots[tab]})
+    return {
+        'settings': {'schema': 1, 'bridge': level, 'tabs': tabs},
+        'rules': [{'patterns': ['.*'], 'properties': {
+            'context': 'default', 'presentation': 'default', 'pull_to_refresh_enabled': False,
+        }}] + [_compile_rule(r) for r in rules],
+    }
+
+
+def tab_root_errors(parity: dict) -> list[str]:
+    """Rules that reach a bridge level before their tab's replace_root rule does.
+
+    Such a level would place the rule on a tab it does not show. Native root
+    tabs are always shown. `parity` must already pass validate_parity.
+    """
+    root_since = {r['tab']: r['since'] for r in parity['rules'] if r['presentation'] == 'replace_root'}
+    return [
+        f"rule {r['pattern']!r} has since {r['since']}, below since {root_since[r['tab']]} "
+        f"of the replace_root rule for tab {r['tab']!r}"
+        for r in parity['rules']
+        if r['tab'] in root_since and r['since'] < root_since[r['tab']]
+    ]
+
+
+def _serialize(document):
+    return (json.dumps(document, sort_keys=True, indent=2) + '\n').encode()
+
+
+def build_path_configs(parity: dict, api_level: int) -> tuple[str, dict[int, tuple[bytes, str]]]:
+    """Return (path_config_version, {level: (response body, ETag)}) for levels 1..api_level.
+
+    The version hashes every level's document, in level order, before the
+    version goes in, so it changes with what any app receives and not with
+    YAML comments. Each ETag hashes that level's final bytes.
+    """
+    errors = tab_root_errors(parity)
+    if errors:
+        raise ValueError('Invalid path configuration:\n- ' + '\n- '.join(errors))
+    documents = {level: compile_path_config(parity, level) for level in range(1, api_level + 1)}
+    digest = hashlib.sha256()
+    for level in sorted(documents):
+        digest.update(_serialize(documents[level]))
+    version = digest.hexdigest()
+    configs = {}
+    for level, document in documents.items():
+        document['settings']['version'] = version
+        body = _serialize(document)
+        configs[level] = (body, hashlib.sha256(body).hexdigest())
+    return version, configs
+
+
+def load_path_configs(parity_file: str | Path, api_level: int) -> tuple[str, dict[int, tuple[bytes, str]]]:
+    """Load, validate and compile parity_file; raise ValueError naming the file."""
+    try:
+        parity = load_parity_yaml(Path(parity_file).read_text(encoding='utf-8'))
+    except yaml.YAMLError as exc:
+        raise ValueError(f'{parity_file}: {exc}') from None
+    errors = validate_parity(parity)
+    if not errors:
+        try:
+            assert_since_within_api_level(parity['rules'], api_level)
+        except AssertionError as exc:
+            errors = [str(exc)]
+        errors += tab_root_errors(parity)
+    if errors:
+        raise ValueError(f'Invalid {parity_file}:\n- ' + '\n- '.join(errors))
+    return build_path_configs(parity, api_level)
