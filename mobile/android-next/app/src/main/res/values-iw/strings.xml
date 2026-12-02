@@ -23,7 +23,7 @@
     <string name="startup_update_server_body">גרסת השרת אינה תואמת לאפליקציה. יש לעדכן את השרת או לפנות למי שמנהל אותו.</string>
     <string name="startup_unreachable_title">לא ניתן לבדוק את השרת</string>
     <string name="startup_unreachable_body">יש לבדוק את הכתובת ואת החיבור לרשת ולנסות שוב. אם השרת מפנה ל־HTTPS, יש להזין את כתובת ה־HTTPS שלו.</string>
-    <string name="startup_tls_body">לא ניתן ליצור חיבור HTTPS מהימן. יש לפנות למי שמנהל את השרת כדי לבדוק את התעודה שלו.</string>
+    <string name="startup_tls_body">לא ניתן ליצור חיבור HTTPS מהימן. יש לפנות למי שמנהל את השרת כדי לבדוק את התעודה שלו. אם השרת משתמש ב־HTTP, יש להזין כתובת שמתחילה ב־\u2066http://\u2069</string>
     <string name="startup_storage_title">לא ניתן לגשת לכתובת השמורה</string>
     <string name="startup_storage_body">האפליקציה לא הצליחה לקרוא או לשמור את כתובת השרת. אפשר לנסות שוב.</string>
     <string name="startup_webview_title">עדכון Android System WebView</string>

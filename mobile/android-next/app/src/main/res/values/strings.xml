@@ -25,7 +25,7 @@
     <string name="startup_update_server_body">This server version is incompatible with the app. Update the server or contact its administrator.</string>
     <string name="startup_unreachable_title">Could not check the server</string>
     <string name="startup_unreachable_body">Check the address and network connection, then try again. If the server redirects to HTTPS, enter its HTTPS address.</string>
-    <string name="startup_tls_body">Could not establish a trusted HTTPS connection. Ask your server administrator to check its certificate.</string>
+    <string name="startup_tls_body">Could not establish a trusted HTTPS connection. Ask your server administrator to check its certificate. If the server uses HTTP, enter an address starting with http://</string>
     <string name="startup_storage_title">Could not access the saved address</string>
     <string name="startup_storage_body">The app could not read or save the server address. Try again.</string>
     <string name="startup_webview_title">Update Android System WebView</string>

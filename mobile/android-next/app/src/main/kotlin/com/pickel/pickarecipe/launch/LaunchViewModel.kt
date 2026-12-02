@@ -18,7 +18,8 @@ sealed interface LaunchState {
 
     data class Picker(val input: String = "", val invalid: Boolean = false) : LaunchState
 
-    data object Checking : LaunchState
+    /** [baseUrl] is shown, so a rewrite such as a dropped `user@` prefix is visible. */
+    data class Checking(val baseUrl: String) : LaunchState
 
     data object Saving : LaunchState
 
@@ -53,7 +54,7 @@ class LaunchViewModel(
 
     fun submit(input: String) {
         val url = normaliseServerUrl(input)
-        val busy = mutableState.value.let { it == LaunchState.Checking || it == LaunchState.Saving }
+        val busy = mutableState.value.let { it is LaunchState.Checking || it == LaunchState.Saving }
         when {
             url == null -> mutableState.value = LaunchState.Picker(input, invalid = true)
             // A second tap before the picker goes away must not start a second request.
@@ -99,7 +100,7 @@ class LaunchViewModel(
 
     private suspend fun check(url: String) {
         candidate = url
-        mutableState.value = LaunchState.Checking
+        mutableState.value = LaunchState.Checking(url)
         when (val verdict = StartupGate.evaluate(client.fetch(url), versionCode, debug)) {
             is GateVerdict.Blocked -> block(verdict.reason) { start { check(url) } }
             is GateVerdict.Compatible -> {

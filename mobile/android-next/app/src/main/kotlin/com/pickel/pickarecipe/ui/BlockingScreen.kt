@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.launch.BlockReason
@@ -39,6 +40,7 @@ fun BlockingScreen(
     @StringRes title: Int?,
     @StringRes body: Int,
     progress: Boolean = false,
+    address: String? = null,
     actions: @Composable ColumnScope.() -> Unit = {},
 ) {
     Column(
@@ -49,6 +51,14 @@ fun BlockingScreen(
         if (progress) CircularProgressIndicator()
         title?.let { Text(stringResource(it), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center) }
         Text(stringResource(body), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        // Addresses read left to right even when the layout is right to left.
+        address?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
+                textAlign = TextAlign.Center,
+            )
+        }
         actions()
     }
 }

@@ -125,7 +125,7 @@ class LaunchViewModelTest {
         hold("a")
         val vm = viewModel(store)
         awaitArrival("a")
-        assertEquals(LaunchState.Checking, vm.state.value)
+        assertEquals(LaunchState.Checking(a), vm.state.value)
 
         onMain { vm.changeServer() }
         assertEquals(LaunchState.Picker(a), vm.state.value)

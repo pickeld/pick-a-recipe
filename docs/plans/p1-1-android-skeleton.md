@@ -222,7 +222,7 @@ Keys in `values/strings.xml` and `values-iw/strings.xml`. The first two ship in 
 | `startup_update_server_body` | This server version is incompatible with the app. Update the server or contact its administrator. | גרסת השרת אינה תואמת לאפליקציה. יש לעדכן את השרת או לפנות למי שמנהל אותו. |
 | `startup_unreachable_title` | Could not check the server | לא ניתן לבדוק את השרת |
 | `startup_unreachable_body` | Check the address and network connection, then try again. If the server redirects to HTTPS, enter its HTTPS address. | יש לבדוק את הכתובת ואת החיבור לרשת ולנסות שוב. אם השרת מפנה ל־HTTPS, יש להזין את כתובת ה־HTTPS שלו. |
-| `startup_tls_body` | Could not establish a trusted HTTPS connection. Ask your server administrator to check its certificate. | לא ניתן ליצור חיבור HTTPS מהימן. יש לפנות למי שמנהל את השרת כדי לבדוק את התעודה שלו. |
+| `startup_tls_body` | Could not establish a trusted HTTPS connection. Ask your server administrator to check its certificate. If the server uses HTTP, enter an address starting with http:// | לא ניתן ליצור חיבור HTTPS מהימן. יש לפנות למי שמנהל את השרת כדי לבדוק את התעודה שלו. אם השרת משתמש ב־HTTP, יש להזין כתובת שמתחילה ב־http:// (`http://` wrapped in U+2066/U+2069 so it stays left to right) |
 | `startup_storage_title` | Could not access the saved address | לא ניתן לגשת לכתובת השמורה |
 | `startup_storage_body` | The app could not read or save the server address. Try again. | האפליקציה לא הצליחה לקרוא או לשמור את כתובת השרת. אפשר לנסות שוב. |
 | `startup_webview_title` | Update Android System WebView | עדכון Android System WebView |
@@ -364,6 +364,9 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   `WebSettings.getDefaultUserAgent`; if that can't be read, the app lets the
   WebView through rather than block one it can't judge. Patterns use
   `[0-9]`, not `\d`, which matches any Unicode digit on Android.
+- **Checking screen.** It shows the canonical address being checked, left to
+  right even in Hebrew, so a rewrite such as `https://a@evil.com` →
+  `https://evil.com` is visible before anything is saved.
 - **Keyboard.** `LaunchActivity` hosts the picker, so it, not only
   `MainActivity`, sets `windowSoftInputMode="adjustResize"`.
 - **Tests.** `LaunchViewModelTest` runs on the JVM: `kotlinx-coroutines-test`
