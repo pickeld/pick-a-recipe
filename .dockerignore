@@ -33,6 +33,10 @@ tmp/
 # Plans
 plans/
 
+# The push relay is a separate service with its own image
+push-relay/
+.venv-push-relay/
+
 # Frontend build artifacts (rebuilt inside the image via node-build stage)
 ui/frontend/node_modules
 ui/frontend/dist
