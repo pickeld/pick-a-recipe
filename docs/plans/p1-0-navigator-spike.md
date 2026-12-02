@@ -1,0 +1,115 @@
+# P1-0 implementation plan: choose the mobile navigator
+
+**Recommend a paper gate followed by four thin prototypes, not four full navigators.** Option B is the default if Hotwire cannot meet the bridge trust rules or reliably restore React Router history. Still measure Hotwire on both platforms in the isolated spike: its retained WebView and screenshot-backed transitions are useful baselines even if it cannot ship. Decide the warm pool separately for each platform.
+
+**Resolve CI on day 1.** (See coordinator correction 1: push-triggered spike workflow on the spike branch.)
+
+## Scope and parallel work
+
+Branch `spike/p1-0-navigator` from verified `785a6ae`. Freeze fixtures, event semantics, and artifact schemas before handing out the worktrees. Only the web lane touches frontend files; only the harness lane touches workflow or shared fixtures. No spike code merges.
+
+| Lane | Files owned on the spike branch | What it delivers |
+|---|---|---|
+| Web | `ui/frontend/src/lib/native/{spike-lifecycle.ts,spike-lifecycle.test.ts,turbo-shim.ts,turbo-shim.test.ts}`; guarded integration in `main.tsx`, `App.tsx`, and the fixture route components | One built SPA for all four apps; real route-ready markers, test links, overlay controls, and the A-only Turbo adapter |
+| iOS A | `mobile/spike/ios-hotwire/{project.yml,App/HotwireHost.swift,App/ParBridge.swift,Package.resolved}` | Exact Hotwire iOS 1.3.1; four tabs, push/restore, error hook, UA and channel audit |
+| iOS B | `mobile/spike/ios-navigator/{project.yml,App/Navigator.swift,App/WebScreen.swift,App/ParBridge.swift}` | UIKit tab/navigation stacks, retained screens, cold versus one standby `WKWebView` |
+| Android A | `mobile/spike/android-hotwire/`: standalone Gradle project; `HotwireHost.kt`, `ParBridge.kt`, `OverlayBack.kt` | `dev.hotwire:core` and `navigation-fragments` 1.4.1; UA override, restore, error hook, predictive-back evidence |
+| Android B | `mobile/spike/android-navigator/`: standalone Gradle project; `Navigator.kt`, `WebScreen.kt`, `ParBridge.kt`, `OverlayBack.kt` | AndroidX tab/fragment stacks, retained screens, cold versus one standby `WebView` |
+| Fixtures, UI drivers, CI | `mobile/spike/shared/{path-config.json,scenarios.json,metrics.schema.json}`; `mobile/spike/harness/{serve.py,summarize.py,ios/NavigationUITests.swift,android/NavigationInstrumentedTest.kt}`; `.github/workflows/spike-mobile.yml` | Each variant consumes the same fixture, automation IDs, inputs, and output schema; harness sources are included by each variant's build |
+
+The local path config uses the four **web** tab roots from the parity contract (contracts/parity.yaml), a seeded `/library/:recipeId` push, and a cook-mode presentation smoke case. Keep the fixture in Pick-a-Recipe terms; A translates those rules to Hotwire properties in its own lane. No new React routes, production path-config endpoint, or dependency on P0-8 or P0-11a. After those land, replace the fixture and emitter with their real interfaces; don't port the spike stubs.
+
+**Minimum B:** Four lazy web tabs; one visible push/pop stack per tab; one recipe detail and a cook-mode smoke case; the existing login screen as a test fallback; native error/retry; persistent WebView storage; reload/recreate after renderer death; and durable selected-tab/current-URL recovery after app death. Retain the previous WebView on the stack so the live-back comparison is real. Toggle exactly one unattached standby WebView, preloaded to a neutral same-origin shell, never the recipe being measured. No production config cache, general routing engine, native authentication, or pool manager.
+
+## Web seam and bridge readiness
+
+In the spike-only build, install `spike-lifecycle.ts` before React renders. Its small interface is **propose → start → rendered → complete/fail**, correlated by visit ID with URL, action, and optional restoration ID. Expose router navigation and route-ready callbacks inside the existing React Router tree (ui/frontend/src/App.tsx); report readiness from the target content, not the outer shell or a `Suspense` fallback. Dedupe Strict Mode commits and ignore stale or cancelled visits. Route `overlayState` and native `back` through **our** `par` channel. The flag is off for normal PWA builds.
+
+For **A only**, install `window.Turbo` synchronously from the spike bootstrap, then dispatch `turbo:load` once after the first real React commit. Implement only the pinned adapters' surface: `registerAdapter`; navigator location/restoration, `startVisit`, same-page and anchor methods; session cache methods; and the visit object's identifiers, cache query, request/history/response and cancel hooks. A link calls `visitProposedToLocation`; the native callback re-enters `startVisit`; the shim emits the adapter's start/request/render/complete callbacks around the actual router transition. Propagate a real failure to `visitRequestFailedWithStatusCode`; never report a failed route as rendered.
+
+**Test restore first.** Map each Hotwire restoration ID to the tab-local React Router key/history index and actual scroll container. Restore the existing entry with a history delta, wait for the expected key and content, then restore scroll. Never push a duplicate to make an unknown restoration ID appear to work. Cover push, replace, back after a second push, cancellation, and missing IDs locally; verify real native callback order in the smoke run. Keep Turbo snapshots distinct from React content readiness and from native screenshots.
+
+**Recommend no bridge queue.** At this base, `supportsComponent()` (ui/frontend/src/lib/native/bridge.ts:147) already returns false without an available transport. The remaining gap is a visible transport whose native registry isn't ready, or a UA fallback that advertises unsupported capabilities. Install the native handler **and** dispatch registry before the first load, with an explicit supported-component list. main.tsx installs `__par` before React renders. Gate native replies/events on the current document's load and JS readiness, and on first `visitRendered` when that lifecycle gate takes over. The web-to-native bootstrap signal must not depend on a native emit. If a deliberately late adapter is allowed, its availability and support checks must stay false until it can dispatch. Keep the one-reply, five-second behavior in AGENTS.md.
+
+Register **zero** Hotwire bridge components and don't translate envelopes. A still has its second, vendor visit channel. Audit both channels against the main-frame and exact-origin rule; the reported iOS 1.3.1 `turbo` gap is a shipping blocker unless a released fix or an owner-approved, audited exact fork pin passes the check. Measure unpatched A only as an isolated diagnostic baseline. On Android, verify the overridden UA on the first request and in JS: stock UA first, Pick-a-Recipe suffix appended, with early native-mode detection (ui/frontend/index.html) and Hotwire navigation still working. An unreviewed wire exception is not a pass.
+
+## Measurement and CI
+
+Use the same dist, seeded recipe, user, route, chrome, viewport, and cache policy in paired runs. The harness serves the built SPA with `AUTH_MODE=local` and disposable data, seeds the user through `/api/setup` (ui/app.py:878), and signs in **inside the persistent WebView** via the real `/auth/local/login` (ui/app.py:972). Use `localhost:5006` on iOS and `10.0.2.2:5006` on Android, with spike-only HTTP allowances and exact origin checks. Disable service-worker caching for both variants during the controlled runs. Don't upload credentials, cookies, or cookie-bearing headers.
+
+| Measure | Procedure and decision evidence |
+|---|---|
+| **Push-to-paint** | Use native monotonic timestamps from receipt of the actual test touch to **visible target content**: React's data-ready marker after two animation frames, no earlier than the native transition exposing it. Use signposts/Trace and video to corroborate; don't use vendor `visitRendered` as the common clock. Record first visits separately. Run ≥30 samples per condition across two alternating blocks; report p50, p90, failures, and cache state. Compare A's retained session against B cold and B one-standby. A has no added pool: **N/A**, not zero benefit. |
+| **Swipe-back and RTL** | XCUITest in English and Hebrew, and equivalent Android back checks. Record start/cancel/commit, correct route, scroll and visible state, and screenshot-to-live delay. Distinguish "showed a screenshot immediately" from "restored interactive content." Capture gesture videos. |
+| **Android predictive back** | On API 35 and 36 with gesture navigation verified, send web `overlayState`. Test open-overlay commit, open-overlay cancel, and no-overlay stack pop. Log start/progress/cancel/commit; assert only commit sends `back`, overlay closes before any pop, and a second gesture pops. Report actual progress animation separately from correct commit behavior. |
+| **Liquid Glass** | Match tab/nav chrome on both iOS variants. With `.automatic`, compare screenshots and `adjustedContentInset` against CSS safe-area probes and top/bottom content bounds, in both languages and on the cook screen. Verify scroll-under, no obscured controls, and no doubled padding from `viewport-fit=cover`. |
+| **Four-tab memory** | Visit all four web tabs, return to the same screen, settle, and record view/process counts, including any eager Hotwire modal sessions. Report attributable iOS app/WebKit RSS and Android app/WebView PSS separately. Take the same measurement with B's standby retained; don't compare absolute memory across OSes. |
+| **Recovery and cookies** | Test renderer death and full app relaunch separately: verify route, selected tab, and bridge reattachment. For cookie persistence, verify the relevant network PID actually dies and changes while the app stays up; reload and check authenticated `/api/me` (ui/app.py:1941) **without re-login or cookie reinjection**. Target only a PID attributed to the test simulator. Android force-stop is an app-restart proxy, **not** a network-process kill; if the runner exposes no independently killable network process, mark the exact case unmeasured. |
+| **Errors and private API** | Inject an HTTP 500 and a connection failure; assert the native error view appears and Retry returns to the same route. Audit pinned sources and scan the compiled iOS binaries for private symbols/selectors, reviewing matches manually; check Android for hidden APIs and unsupported WebView hooks. Keep test-only fault injection out of shipping code. |
+
+**Proposed pool gate, to freeze before sampling:** choose size **one** for a platform only if it improves p90 by **both ≥75 ms and ≥20%**, the gain holds in both blocks, and the four-tab memory delta is **≤32 MiB** with no correctness regression. Otherwise choose **no pool** for P1-4/P1-8 on that platform. These are decision thresholds for simulator/emulator evidence, not device performance claims.
+
+`spike-mobile.yml` has `profile: smoke|full`, read-only permissions, the spike ref guard, timeouts, and no release secrets. Use these four jobs:
+
+| Job | Work and artifacts |
+|---|---|
+| `web` | Ubuntu, Node 22: lockfile install, shim tests, type-check/build once. Upload `frontend-dist` with source SHA and checksum, plus test/build logs. |
+| `ios` | `macos-26`: preflight the expected Xcode 26.6 / iOS 26.5 runtime, pin XcodeGen 2.49.0, use an iPhone 17 simulator if available, and run A then B with fresh app data on the same runner. Unsigned `xcodebuild test`, `CODE_SIGNING_ALLOWED=NO`, no parallel simulator tests during process measurements. Upload CSV/JSON, `.xcresult`, signposts, logs, screenshots, and `simctl` videos. |
+| `android` | Ubuntu/KVM, fail-fast disabled, API **35 and 36** `google_apis` x86_64 matrix via a pinned emulator-runner action. JDK 17; build both variants, verify gesture mode, run A then B on the same AVD with app state reset between variants. Upload CSV/JSON, test XML, Trace/logcat, meminfo, screenshots, and screen recordings. |
+| `summarize` | Run even on failure. Validate artifact schemas, aggregate paired results, and publish `summary.json`, `summary.csv`, and a run summary with links to evidence. Never convert absent samples into passes. |
+
+Each lane initializes a manifest and CSV before provisioning and uploads with `always()`. Include source SHA, versions, device/runtime/WebView revision, scenario, variant, pool state, locale, attempt, outcome, and reason. If boot fails, upload the failure and logs rather than inventing screenshots or samples.
+
+**Local Linux:** install JDK 17 and Android command-line tools under `$HOME` in the implementation phase; install platform 35/build tools and run each Gradle wrapper's `assembleDebug` and unit tests. Run frontend `npm test` and the build, plus fixture/auth and artifact-parser checks. **Hosted only:** unsigned iOS builds and simulator tests; KVM Android instrumentation, gestures, memory, process and video captures. This container has no Mac or KVM.
+
+## One-week schedule and ADR
+
+| Day | Exit criterion |
+|---|---|
+| **1** | Owner approves push and workflow placement. Freeze product gates, version pins, fixtures, and file ownership. Decide whether a maintained iOS Hotwire fork is acceptable; otherwise unpatched A is evidence only. |
+| **2** | Build lanes in parallel. Prioritize Hotwire restore, first-load UA/channel checks, and B's cold/standby toggle. Integrate after local checks; keep P0 dependencies stubbed. |
+| **3** | **Run 1: smoke**, all lanes, a few samples. Verify runtime inventory, real sign-in, artifact uploads, restore and predictive-back callback order, and whether network-process attribution is possible. |
+| **4** | Fix only decision-blocking defects. **Run 2: full** on one frozen SHA; retry failed infrastructure jobs only if necessary. |
+| **5** | Review gesture videos with the owner, record missing evidence explicitly, and get sign-off on the docs-only PR. If a hard requirement remains unproven, record a provisional choice and the specific missing evidence rather than claiming a pass. |
+
+The deliverable is ADR 0001: Mobile navigator (docs/adr/0001-mobile-navigator.md), plus a compact measurement summary in the same docs PR, under ~600 lines. Include:
+- **Decision and consequences:** A (~0.8–1.2k native glue LOC/platform plus 300–450 TS and vendor code) versus B (~1.6–2.1k native LOC/platform plus tests). Name hard failures, tradeoffs, per-platform pool **yes/no and size**, and owner sign-off.
+- **Evidence and pins:** methods, sample counts, numbers, run links, and limitations; exact Hotwire versions or **none**, actual Xcode/runtime, iOS deployment target **18**, and Android AGP/Kotlin/Gradle/JVM/`compileSdk`/**minSdk 29**. Record any evaluated web bridge package as **not shipped** if no components are registered.
+- **Compatibility and exit:** record readiness/no queue, the iOS channel and Android UA disposition, and the production capability transition. The current contract is level 1; introducing the typed lifecycle/overlay wire payloads in production needs the next capability level, expected **2** if not already allocated by P0-11a. Gate with `since`, regenerate the bridge types, and retain the documented 90-day/minimum-build compatibility window. Define what would reopen the choice, such as a fixed upstream release or failed physical-device validation. Discard spike code.
+
+**Owner decisions:** Before running, confirm whether screenshot-first back is acceptable, whether predictive back requires continuous animation or just correct overlay consumption, and whether simulator-only iOS evidence is enough to choose. Before sign-off, decide whether to accept undocumented Turbo/React Router restoration dependencies and Swift 5 mode, whether an iOS fork is maintainable, and whether the proposed pool thresholds and any unmeasured cookie case are acceptable. A trust-rule failure is not offset by a faster transition.
+
+## Coordinator corrections (override the plan above)
+
+1. **CI placement.** `workflow_dispatch` only works for a workflow on the default branch, but a `push` trigger works from the pushed branch's own workflow file. `.github/workflows/spike-mobile.yml` therefore triggers on `push: branches: [spike/p1-0-navigator]` (plus `workflow_dispatch`, harmless). `profile` defaults to `smoke` and is switched by committing `smoke` or `full` to `mobile/spike/shared/profile`. No change to `ci.yml` or any other existing workflow, and no fork or scratch repository.
+2. **Pins.** Hotwire iOS exactly 1.3.1 (SPM); Android `dev.hotwire:core` and `dev.hotwire:navigation-fragments` 1.4.1. Android B and the harness use the toolchain Hotwire Android 1.4.1 builds with: AGP 8.13.2, Kotlin 2.3.0, Gradle 9.2.0, JVM 17, `compileSdk` 35 or later, `minSdk` 29. iOS: XcodeGen 2.49.0, `macos-26` runner, Xcode 26.6 at `/Applications/Xcode_26.6.app`, iPhone 17 simulator on iOS 26.5, deployment target 18.0.
+3. **Shared harness sources** are consumed without edits: iOS variants list `../harness/ios/*.swift` in their own `project.yml`; Android variants add `../harness/android` as an `androidTest` source directory in their own `build.gradle.kts`. The contract (automation IDs, scenario IDs, metrics columns, launch arguments, per-variant entry points) is `mobile/spike/README.md`.
+4. **Partial variants.** The `ios` and `android` jobs skip a variant whose directory has no project file and record it as `absent` in the manifest, never as a pass.
+
+### Trigger audit (re-verified at 785a6ae)
+
+A push to `spike/p1-0-navigator` starts only `spike-mobile.yml`:
+
+| Workflow | Triggers | Fires on a spike push? |
+|---|---|---|
+| `ci.yml` | `pull_request` to main, `push` to main, `workflow_dispatch` | No |
+| `deploy.yml` | `push` to main, `workflow_dispatch` | No |
+| `release.yml` | `workflow_run` of `CI` completing, `workflow_dispatch` | No: CI does not run, so nothing completes |
+| `release-apk.yml` | `release: published`, `workflow_dispatch` | No |
+| `yt-dlp-update.yml` | `schedule`, `workflow_dispatch` | No |
+
+So a spike push cannot build or push the image, deploy to srv2, tag a release or build the APK. No pull request is opened from the branch, so the `pull_request` trigger never applies. `spike-mobile.yml` has `contents: read`, uses no secrets, and every job also checks `github.ref == 'refs/heads/spike/p1-0-navigator'`.
+
+### Upstream adapter facts the lanes rely on
+
+Read from the pinned sources: hotwire-native-ios 1.3.1 (`dbc4fc0`) and hotwire-native-android 1.4.1 (`56e02c8`).
+
+- iOS injects `turbo.js` as a `WKUserScript` at `.atDocumentEnd`, main frame only. Android injects it with `evaluateJavascript` from `onPageFinished`. Both call `setup()` at once if `window.Turbo` exists, otherwise wait for `turbo:load` (iOS gives up after 30 s, Android after 4 s, with `turboIsReady(false)` and `pageLoadFailed`).
+- iOS `ScriptMessageHandler` for the `turbo` channel forwards every message with no `frameInfo.isMainFrame` or `securityOrigin` check. Only the script injection is main-frame-only, so any frame that can reach `webkit.messageHandlers.turbo` can drive the session. That is the reported gap, and it fails the AGENTS.md rule.
+- Android `JavascriptChannel` registers with `addWebMessageListener(..., setOf("*"))` but gates each message in `receive()` on `isMainFrame` and `isTrustedForNativeAccess(sourceOrigin)`. The default `OriginTrustPolicy` trusts the origins in `Hotwire.config.registeredOrigins`, so the Android A lane registers exactly `http://10.0.2.2:5006` and shows that an iframe or another origin is refused.
+- iOS starts a `restore` visit when a swipe-back begins (`visitableViewWillAppear`), cancels it if the swipe is abandoned, then restores the top screen again. The shim has to restore forward as well as back.
+- Both adapters call `issueRequest`, `changeHistory` and `loadCachedSnapshot` themselves, synchronously, from `visitStarted`. Native only calls `visitLocationWithOptionsAndRestorationIdentifier`, `cancelVisitWithIdentifier`, `cacheSnapshot` and `clearSnapshotCache` (iOS), plus `visitRenderedForColdBoot` and `restoreCurrentVisit` (Android).
+
+## Changes from the plan
+
+Filled in by lane 0 (web, fixtures, UI drivers, CI). See the end of this file.
