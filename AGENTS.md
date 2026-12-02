@@ -47,6 +47,11 @@ handshake's minimum app build has been raised past the old builds. The apps
 keep speaking every level down to the minimum of the oldest server they
 support.
 
+Root bridge events use the reserved `app` component on the wire; do not add
+`app` to the contract's `components` map. After editing the bridge contract,
+run `node scripts/gen-bridge.mjs` from the repository root and commit
+`ui/frontend/src/lib/native/bridge-types.ts`.
+
 ## Localization
 
 Every new user-visible string, web or native, ships in English and Hebrew.
