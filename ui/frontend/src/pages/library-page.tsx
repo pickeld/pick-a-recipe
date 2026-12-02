@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { kitchen, type ListParams, type RecipeSummary } from '@/lib/kitchen'
 import { appNavigate } from '@/lib/native/navigation'
+import { platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -180,7 +181,9 @@ export function LibraryPage() {
           <>
             <Button variant="outline" size="sm" asChild><AppLink to="/cook-log"><History className="size-4" />{t('nav.cookLog')}</AppLink></Button>
             <Button variant="outline" size="sm" onClick={() => setCollectionsOpen(true)}><FolderHeart className="size-4" />{t('collections.title')}</Button>
-            <Button variant="outline" size="sm" asChild><a href={kitchen.libraryExportUrl()}><Download className="size-4" />{t('library.export')}</a></Button>
+            <Button variant="outline" size="sm" onClick={() => void platform.download({ url: kitchen.libraryExportUrl() }).catch(() => toast.error(t('platform.downloadFailed')))}>
+              <Download className="size-4" />{t('library.export')}
+            </Button>
             <Button variant="outline" size="sm" asChild><AppLink to="/import"><Import className="size-4" />{t('nav.import')}</AppLink></Button>
             <Button size="sm" onClick={() => setEditorOpen(true)}><Plus className="size-4" />{t('library.new')}</Button>
           </>

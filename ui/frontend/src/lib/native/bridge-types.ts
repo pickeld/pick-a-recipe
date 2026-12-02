@@ -3,9 +3,9 @@
 
 export const BRIDGE_API_LEVEL = 1
 
-export const COMPONENTS = ['app', 'badges', 'button', 'clipboard', 'page', 'theme', 'toast'] as const
+export const COMPONENTS = ['app', 'badges', 'button', 'clipboard', 'download', 'page', 'share', 'theme', 'toast'] as const
 
-export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'overlayState', 'refresh', 'refreshDone', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'] as const
+export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'open', 'overlayState', 'refresh', 'refreshDone', 'save', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
 
 export type ComponentName = (typeof COMPONENTS)[number]
 export type EventName = (typeof EVENTS)[number]
@@ -14,8 +14,10 @@ export const COMPONENT_EVENTS = {
   'app': ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'navigate', 'overlayState', 'refresh', 'refreshDone', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'],
   'badges': [],
   'button': [],
-  'clipboard': [],
+  'clipboard': ['write'],
+  'download': ['save'],
   'page': ['title'],
+  'share': ['open'],
   'theme': [],
   'toast': [],
 } as const satisfies Record<ComponentName, readonly EventName[]>
@@ -33,7 +35,10 @@ export type VisitCompletedPayload = { 'path': string }
 export type VisitProposedPayload = { 'action': 'advance' | 'replace'; 'path': string }
 export type VisitRenderedPayload = { 'path': string }
 export type VisitStartedPayload = { 'path': string }
+export type ClipboardWritePayload = { 'text': string }
+export type DownloadSavePayload = { 'base64'?: string; 'filename'?: string; 'mimeType'?: string; 'url'?: string }
 export type PageTitlePayload = { 'title': string }
+export type ShareOpenPayload = { 'text'?: string; 'title'?: string; 'url': string }
 
 export type BridgePayloadMap = {
   'app': {
@@ -53,9 +58,17 @@ export type BridgePayloadMap = {
   }
   'badges': Record<never, never>
   'button': Record<never, never>
-  'clipboard': Record<never, never>
+  'clipboard': {
+    'write': ClipboardWritePayload
+  }
+  'download': {
+    'save': DownloadSavePayload
+  }
   'page': {
     'title': PageTitlePayload
+  }
+  'share': {
+    'open': ShareOpenPayload
   }
   'theme': Record<never, never>
   'toast': Record<never, never>

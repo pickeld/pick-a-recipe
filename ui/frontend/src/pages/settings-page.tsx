@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 
 import { api } from '@/lib/api'
+import { PlatformError, platform } from '@/lib/platform'
 import type { AiProvider, AppConfig } from '@/types'
 import { useSession } from '@/hooks/use-session'
 import { AccountCard } from '@/components/settings/account-card'
@@ -174,18 +175,15 @@ export function SettingsPage() {
   async function handleExport() {
     try {
       const data = await api.exportSettings()
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
       const date = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-      a.href = url
-      a.download = `settings-${date}.json`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      await platform.download({
+        bytes: new TextEncoder().encode(JSON.stringify(data, null, 2)),
+        filename: `settings-${date}.json`,
+        mimeType: 'application/json',
+      })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to export settings')
+      if (err instanceof PlatformError) toast.error(t('platform.downloadFailed'))
+      else toast.error(err instanceof Error && err.message ? err.message : t('common.exportFailed'))
     }
   }
 

@@ -113,6 +113,8 @@ export default defineConfig({
       '/ics': { target: 'http://localhost:5006', changeOrigin: true },
     },
   },
+  // The Playwright browser project reaches the preview as lan.test (see playwright.config.ts).
+  preview: { allowedHosts: ['lan.test'] },
   build: {
     outDir: 'dist',
     sourcemap: false,

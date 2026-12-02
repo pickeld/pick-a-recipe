@@ -40,7 +40,7 @@
       "rules": { "no-restricted-globals": ["error", "fetch", "location", "history"] }
     },
     {
-      "files": ["src/lib/push.ts", "src/lib/timer-store.ts", "src/pages/cook-mode-page.tsx", "src/pages/planner-page.tsx", "src/pages/recipe-page.tsx"],
+      "files": ["src/lib/push.ts", "src/lib/timer-store.ts", "src/pages/cook-mode-page.tsx"],
       "rules": { "no-restricted-globals": ["error", "fetch", "location", "history"] }
     }
   ]

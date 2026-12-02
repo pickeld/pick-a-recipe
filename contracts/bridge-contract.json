@@ -3,7 +3,12 @@
   "components": {
     "badges": {},
     "button": {},
-    "clipboard": {},
+    "clipboard": { "events": { "write": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] } } },
+    "download": {
+      "events": {
+        "save": { "type": "object", "properties": { "base64": { "type": "string" }, "url": { "type": "string" }, "filename": { "type": "string" }, "mimeType": { "type": "string" } } }
+      }
+    },
     "page": {
       "events": {
         "title": {
@@ -11,6 +16,11 @@
           "properties": { "title": { "type": "string" } },
           "required": ["title"]
         }
+      }
+    },
+    "share": {
+      "events": {
+        "open": { "type": "object", "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "text": { "type": "string" } }, "required": ["url"] }
       }
     },
     "theme": {},
