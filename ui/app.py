@@ -9,6 +9,7 @@ import posixpath
 import re
 import sys
 import base64
+import hashlib
 import secrets
 import tempfile
 import threading
@@ -63,6 +64,78 @@ if os.environ.get('TRUST_PROXY', 'true').lower() in ('true', '1', 'yes'):
 
 # Path to the Vite SPA build output (ui/frontend/dist/)
 FRONTEND_DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frontend', 'dist')
+
+CONTRACTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'contracts')
+
+
+def _load_app_compat() -> dict:
+    """Read what /api/app/handshake reports from contracts/, once.
+
+    A missing or malformed contract stops startup, so a broken build never
+    tells an app it is compatible.
+    """
+    def read(name):
+        with open(os.path.join(CONTRACTS_DIR, name), 'rb') as fh:
+            return fh.read()
+
+    def at_least(value, low):
+        return type(value) is int and value >= low
+
+    bridge = json.loads(read('bridge-contract.json'))
+    compat = json.loads(read('app-compat.json'))
+    api_max = bridge.get('api_level') if isinstance(bridge, dict) else None
+    api_min = compat.get('bridge_api_min') if isinstance(compat, dict) else None
+    builds = compat.get('min_app_build') if isinstance(compat, dict) else None
+    if not at_least(api_max, 1):
+        raise RuntimeError(
+            'contracts/bridge-contract.json api_level must be an integer of at least 1')
+    if not (at_least(api_min, 1) and api_min <= api_max):
+        raise RuntimeError(
+            'contracts/app-compat.json bridge_api_min must be an integer from 1 '
+            'to the api_level in contracts/bridge-contract.json')
+    if (not isinstance(builds, dict) or set(builds) != {'ios', 'android'}
+            or not all(at_least(value, 0) for value in builds.values())):
+        raise RuntimeError(
+            'contracts/app-compat.json min_app_build must hold exactly ios and '
+            'android, each a nonnegative integer build')
+    return {
+        'bridge_api': {'min': api_min, 'max': api_max},
+        'min_app_build': {'ios': builds['ios'], 'android': builds['android']},
+        # Apps refetch the path configuration when this changes.
+        'path_config_version': hashlib.sha256(read('parity.yaml')).hexdigest(),
+    }
+
+
+APP_COMPAT = _load_app_compat()
+
+# Byte-identical to APP_UA_PATTERN in ui/frontend/src/lib/native/app-mode.ts.
+APP_UA_PATTERN = re.compile(
+    r'\bPickARecipeApp\/(\d+(?:\.\d+)*) \((ios|android); bridge (\d+)\)', re.ASCII)
+
+_web_build_cache: dict = {}
+
+
+def _web_build() -> str:
+    """The first 16 hex digits of index.html's sha256, or 'dev' without a build.
+
+    Read from FRONTEND_DIST on every call and cached by the file's stat, so a
+    rebuild under a running server is picked up.
+    """
+    index = os.path.join(FRONTEND_DIST, 'index.html')
+    try:
+        fh = open(index, 'rb')
+    except FileNotFoundError:
+        return 'dev'
+    with fh:
+        stat = os.fstat(fh.fileno())
+        key = (index, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+        digest = _web_build_cache.get(key)
+        if digest is None:
+            digest = hashlib.sha256(fh.read()).hexdigest()[:16]
+            _web_build_cache.clear()
+            _web_build_cache[key] = digest
+        return digest
+
 
 @app.route('/manifest.json')
 def serve_manifest():
@@ -1972,6 +2045,40 @@ def api_auth_status():
         'mobile_auth_enabled': mobile_auth.mobile_auth_enabled(),
         'auth_disabled': False,
     })
+
+
+handshake_log = setup_logger('app-handshake')
+
+
+@app.route('/api/app/handshake', methods=['GET'])
+def api_app_handshake():
+    """What a native app checks first: can it and this server work together.
+
+    Open before sign-in and first-run setup, because the app asks before it
+    shows either. A server without this route is too old for the apps.
+    """
+    match = APP_UA_PATTERN.search(request.headers.get('User-Agent', ''))
+    if match:
+        handshake_log.debug('handshake: platform=%s build=%s bridge=%s',
+                            match.group(2), match.group(1), match.group(3))
+    response = jsonify({
+        'schema': 1,
+        'web_build': _web_build(),
+        'bridge_api': dict(APP_COMPAT['bridge_api']),
+        'min_app_build': dict(APP_COMPAT['min_app_build']),
+        'path_config_version': APP_COMPAT['path_config_version'],
+        'features': {
+            'local_auth': LOCAL_AUTH,
+            'oidc': oidc_client is not None,
+            'mobile_auth': mobile_auth.mobile_auth_enabled(),
+            # Not built yet. Kept apart from push.is_available(), which only
+            # says whether this server can send web push.
+            'push_relay': False,
+            'unifiedpush': False,
+        },
+    })
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 # ===== Mobile (Android app) auth =====

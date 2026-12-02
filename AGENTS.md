@@ -18,6 +18,11 @@ Server-delivered changes need no native source churn when both apps already
 support them. A change with no effect on either app says so in the PR, with
 the reason.
 
+Temporary (owner decision, 2026-12-02): Android first, iOS parked. Contracts
+and server changes still keep both platforms in mind, but native work targets
+Android only; an Android PR states "iOS: deferred by owner decision
+2026-12-02". Remove this paragraph when iOS work resumes.
+
 Adding a web route to `ui/frontend/src/App.tsx` means adding a rule to
 `contracts/parity.yaml`. `tests/test_parity_contract.py` enforces it in both
 directions.
@@ -64,6 +69,27 @@ that speaks the newer one has been live in both stores for 90 days and the
 handshake's minimum app build has been raised past the old builds. The apps
 keep speaking every level down to the minimum of the oldest server they
 support.
+
+No app supports a server older than the first release that contains
+`GET /api/app/handshake`; the apps raise their oldest supported server under
+the same time rule. The apps call the handshake first and show a native
+screen instead of loading the web app when:
+
+- it answers 404 (any body): the server is too old;
+- its `bridge_api.max` is below the lowest level the app speaks: the server
+  is too old;
+- the app's own build is below `min_app_build[<platform>]`: the app must be
+  updated.
+
+The handshake reports the bridge range (`api_level` and
+`contracts/app-compat.json`), the minimum app build per platform, and a
+`path_config_version` that changes with `contracts/parity.yaml`. It stays
+unauthenticated and works before first-run setup. Its shape is
+`contracts/fixtures/handshake.v1.json`. Adding a key is not a breaking
+change: the apps ignore keys they don't know (Kotlin `ignoreUnknownKeys =
+true`, Swift `Decodable` with optional new fields). Removing or renaming a key,
+or changing its type or meaning, is breaking and bumps `schema`; an app that
+sees a `schema` it doesn't know treats the server as incompatible and says so.
 
 Root bridge events use the reserved `app` component on the wire; do not add
 `app` to the contract's `components` map. After editing the bridge contract,
