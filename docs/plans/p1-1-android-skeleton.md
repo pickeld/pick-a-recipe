@@ -325,8 +325,9 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   the device. The launcher and splash icon is the Flutter template's default
   logo, copied from `mobile/android`, not a Pick-a-Recipe icon; a real adaptive
   icon is a follow-up.
-- **Pending owner sign-off:** compileSdk 37.1, and trusting user CAs and
-  cleartext in release builds.
+- **Owner sign-off 2026-12-02:** compileSdk 37.1; release builds trust
+  user-installed CAs; release builds allow cleartext, with the picker's HTTP
+  warning.
 - **`values-night/colors.xml`.** Added so the splash and window background
   follow dark mode. Colours are the web app's `theme_color` `#6366F1` and
   `background_color` `#0F172A`, with `#F8FAFC` for light.

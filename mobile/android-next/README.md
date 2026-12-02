@@ -67,7 +67,8 @@ unsigned or debug-signed fallback. Debug builds and lint need none of this.
 ## Network trust
 
 The server is chosen at runtime, so `network_security_config.xml` applies
-one policy to every host:
+one policy to every host the app or its WebView contacts, not only the server
+the user picked. The owner signed this off for release builds on 2026-12-02:
 
 - **Cleartext is allowed**: many self-hosted servers are plain HTTP on a LAN,
   and Android cannot limit cleartext to private addresses.
