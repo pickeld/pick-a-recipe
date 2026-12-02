@@ -70,6 +70,7 @@ android {
         targetSdk = 36
         versionCode = parsedVersionCode ?: 1
         versionName = versionNameProp ?: "0.0.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -107,6 +108,19 @@ android {
     androidResources {
         generateLocaleConfig = true
         localeFilters += listOf("en", "iw")
+    }
+
+    // URL vectors and the handshake fixture run on the JVM and on a device, whose
+    // regex engine and URI classes differ from the JVM's.
+    sourceSets {
+        named("test") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add("src/sharedTest/resources")
+        }
+        named("androidTest") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add("src/sharedTest/resources")
+        }
     }
 
     // android.util.Log in LaunchViewModel returns defaults instead of throwing on the JVM.
@@ -152,4 +166,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }

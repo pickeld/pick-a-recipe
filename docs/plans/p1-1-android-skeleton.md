@@ -367,6 +367,19 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 - **Checking screen.** It shows the canonical address being checked, left to
   right even in Hebrew, so a rewrite such as `https://a@evil.com` →
   `https://evil.com` is visible before anything is saved.
+- **Device tests.** `app/src/androidTest/.../DeviceRuntimeTest` runs the
+  shared URL vectors, `parseMajor`/`parseChromeMajor` (ASCII digits only) and
+  the fixture parse on Android's runtime, plus a read of the device's own
+  WebView provider and user agent. The vectors and fixture live in
+  `src/sharedTest`, which both test source sets include. Run it with
+  `./gradlew connectedDebugAndroidTest` against an emulator. Follow-up: a CI
+  emulator job; CI runs only the JVM tests today.
+- **Known limitations.** "Change server" is practically unreachable once a
+  saved server checks fast: the Checking screen is gone before it can be
+  tapped, and the next screen is the main one. Process death while the picker
+  is open re-checks the old saved server on restart instead of reopening the
+  picker. Both are left for P1-2, which adds a settings route back to the
+  picker.
 - **Keyboard.** `LaunchActivity` hosts the picker, so it, not only
   `MainActivity`, sets `windowSoftInputMode="adjustResize"`.
 - **Tests.** `LaunchViewModelTest` runs on the JVM: `kotlinx-coroutines-test`
@@ -386,8 +399,8 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 ## Shared URL vectors
 
 `normaliseServerUrl` input and canonical output (`rejected` = null). Escapes
-such as `\u00a0` are the Kotlin literals in `ServerUrlTest.kt`, which
-asserts every row. iOS: deferred by owner decision 2026-12-02; check these
+such as `\u00a0` are the Kotlin literals in `sharedTest/.../UrlVectors.kt`;
+`ServerUrlTest` (JVM) and `DeviceRuntimeTest` (device) assert every row. iOS: deferred by owner decision 2026-12-02; check these
 when the iOS port resumes.
 
 | Input | Output |
