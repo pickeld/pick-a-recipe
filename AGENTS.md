@@ -25,14 +25,20 @@ Android only; an Android PR states "iOS: deferred by owner decision
 
 Adding a web route to `ui/frontend/src/App.tsx` means adding a rule to
 `contracts/parity.yaml`. `tests/test_parity_contract.py` enforces it in both
-directions.
+directions, and fails on routes declared outside `App.tsx` or through router
+APIs it cannot read (`useRoutes`, `createBrowserRouter`, namespace imports).
+Outside `App.tsx` a comment that mentions `<Route` fails too, since JSX may
+render it; write `Route` without `<`. Test files (`*.test.*`, `*.spec.*`) are
+not scanned. The rules themselves live in `ui/app_contract.py`.
 
 ## Mobile impact
 
 Review both apps when a change touches any of these, including the server code
 that implements them:
 
-- `contracts/**`, except `contracts/parity.yaml`
+- `contracts/**`, except `contracts/parity.yaml` and the generated
+ `contracts/generated/path-config.json`
+- `ui/app_contract.py` (the contract validation rules)
 - `ui/frontend/src/lib/native/**`
 - `ui/frontend/src/lib/platform.ts`
 - `ui/mobile_auth.py`, `ui/app_login_codes.py`

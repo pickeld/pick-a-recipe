@@ -127,7 +127,9 @@ class PathTests(GitRepo):
 
     def test_each_watched_path_triggers(self):
         for path in ("contracts/nested/x.json", "ui/frontend/src/lib/native/bridge.ts",
-                     "ui/frontend/src/lib/platform.ts", "ui/mobile_auth.py", "ui/push.py"):
+                     "ui/frontend/src/lib/platform.ts", "ui/mobile_auth.py", "ui/push.py",
+                     "ui/app_contract.py", "contracts/generated/other.json",
+                     "contracts/generated/path-config.json.bak"):
             with self.subTest(path=path):
                 self.assertNeedsCoverage({path: f"{path}\n"})
 
@@ -165,6 +167,15 @@ class PathTests(GitRepo):
     def test_parity_does_not_exempt_other_triggers(self):
         _, result = self.check({"contracts/parity.yaml": "rules: [x]\n", "ui/push.py": "x\n"})
         self.assertEqual(result.files, ("ui/push.py",))
+        self.assertFalse(result.passed)
+
+    def test_generated_path_config_is_exempt(self):
+        golden = {"contracts/generated/path-config.json": "{}\n"}
+        _, result = self.check(golden)
+        self.assertTrue(result.passed)
+        self.assertEqual(result.files, ())
+        _, result = self.check({**golden, "ui/app_contract.py": "x\n"})
+        self.assertEqual(result.files, ("ui/app_contract.py",))
         self.assertFalse(result.passed)
 
     def test_rename_away_from_watched_path(self):

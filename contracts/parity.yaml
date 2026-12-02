@@ -5,10 +5,22 @@
 # fails when the two disagree, so a new web route needs a rule here.
 #
 # Fields
+#   tabs          the native tab bar, in order.
+#   native_root_tabs  tabs whose root screen is native, so they take no
+#                 replace_root rule; may be empty. Only tabs the apps build a
+#                 native root for qualify (NATIVE_ROOT_SCREENS in
+#                 ui/app_contract.py). Every other tab needs exactly one
+#                 replace_root rule, with a literal pattern.
+#
+# Rule fields
 #   pattern       React Router syntax, copied verbatim from App.tsx. The server's
 #                 path-config export turns it into an anchored regex (^...$) that
 #                 ignores the query string, so /library/1/cook?servings=2 still
-#                 matches the cook rule. Patterns are disjoint, so order is free.
+#                 matches the cook rule. Segments are literals of letters,
+#                 digits, _ and - or whole :params named
+#                 :[A-Za-z_][A-Za-z0-9_]*; '/' has none. Patterns are
+#                 disjoint (no URL matches two, literals compare case-
+#                 insensitively), so order is free.
 #   presentation  native_auth  sign-in screen built natively; no WebView
 #                 external     opens in the system browser
 #                 push         pushed on the current tab's stack
@@ -27,9 +39,10 @@
 #   read_only     optional; the screen offers no edit actions. Not an auth
 #                 guarantee: the server still checks access.
 #
-# The `more` tab has a native root screen, so it has no replace_root rule.
+# Merge keys (<<) and duplicate keys are rejected.
 
 tabs: [extract, library, planner, shopping, more]
+native_root_tabs: [more]
 
 rules:
   - {pattern: "/login", presentation: native_auth, tab: null,
