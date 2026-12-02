@@ -4,6 +4,7 @@ A Flask-based web interface for video recipe extraction with authentication and 
 Supports parallel job processing with progress persistence.
 """
 
+import logging
 import os
 import posixpath
 import re
@@ -13,7 +14,6 @@ import secrets
 import tempfile
 import threading
 import json
-import math
 import unicodedata
 from datetime import datetime, timedelta
 from functools import wraps
@@ -23,7 +23,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 import requests
 from dotenv import load_dotenv
 from flask import Flask, abort, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
-from flask_socketio import SocketIO, emit, join_room, leave_room
+from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
 import mobile_auth
 import passwords
@@ -562,6 +562,34 @@ def api_admin_required(f):
 
 def _socketio_authenticated() -> bool:
     return _is_logged_in()
+
+
+def _socket_event_allowed() -> bool:
+    """For event handlers: drop a socket whose session has ended meanwhile.
+
+    A socket connected before its refresh family was revoked would otherwise
+    stay open and keep receiving its user room's broadcasts.
+    """
+    if _socketio_authenticated():
+        return True
+    disconnect()
+    return False
+
+
+class _RedactHandoffCode(logging.Filter):
+    """Keep /auth/app-session codes out of the server's own access log."""
+
+    _CODE = re.compile(r'(/auth/app-session\?(?:[^\s"]*?&)?code=)[^&\s"]*')
+
+    def filter(self, record):
+        message = record.getMessage()
+        redacted = self._CODE.sub(r'\1[redacted]', message)
+        if redacted != message:
+            record.msg, record.args = redacted, None
+        return True
+
+
+logging.getLogger('werkzeug').addFilter(_RedactHandoffCode())
 
 
 def _start_job_for_url(url: str, *, retry_from_history_id: int | None = None,
@@ -2234,19 +2262,22 @@ def auth_app_session():
         response.headers['Allow'] = 'GET'
         return _handoff_response(response)
 
-    throttle_key = f'{_client_ip()}|app-session'
-    wait = login_throttle.retry_after(throttle_key)
-    if wait > 0:
-        response = make_response('Too many attempts. Try again shortly.', 429)
-        response.headers['Retry-After'] = str(math.ceil(wait))
-        return _handoff_response(response)
+    # Only a load the app starts itself (Sec-Fetch-Site: none) or a same-origin
+    # redirect may sign the WebView in. A cross-site page could otherwise mint a
+    # code for its own account and plant it in the visitor's browser (login
+    # CSRF). The code is left unspent. WebViews old enough to omit the header
+    # are below the apps' minimum OS versions.
+    if request.headers.get('Sec-Fetch-Site') not in ('none', 'same-origin'):
+        auth_log.warning('app session handoff refused: not started by the app (%s)',
+                         _client_ip())
+        return _handoff_response(redirect(url_for('login')))
 
+    # No throttle: a code carries 256 random bits, and junk is turned away by a
+    # read before any write lock is taken (redeem_web_session_code).
     account = mobile_auth.redeem_web_session_code(request.args.get('code'))
     if account is None:
-        login_throttle.record_failure(throttle_key)
         auth_log.warning('app session handoff refused from %s', _client_ip())
         return _handoff_response(redirect(url_for('login')))
-    login_throttle.reset(throttle_key)
     _establish_session(account['username'], is_admin=account['is_admin'],
                        family_id=account['family_id'])
     auth_log.info('app session handoff: %s from %s', account['username'], _client_ip())
@@ -3010,7 +3041,7 @@ def handle_connect():
 
 @socketio.on('subscribe_job')
 def handle_subscribe_job(data):
-    if not _socketio_authenticated():
+    if not _socket_event_allowed():
         return False
     job_id = _socket_job_id(data)
     if job_id:
@@ -3025,7 +3056,7 @@ def handle_subscribe_job(data):
 
 @socketio.on('unsubscribe_job')
 def handle_unsubscribe_job(data):
-    if not _socketio_authenticated():
+    if not _socket_event_allowed():
         return False
     job_id = _socket_job_id(data)
     if job_id:
@@ -3035,7 +3066,7 @@ def handle_unsubscribe_job(data):
 
 @socketio.on('confirm_upload')
 def handle_confirm_upload(data):
-    if not _socketio_authenticated():
+    if not _socket_event_allowed():
         return False
     if not isinstance(data, dict):
         return
@@ -3057,7 +3088,7 @@ def handle_confirm_upload(data):
 
 @socketio.on('cancel_upload')
 def handle_cancel_upload(data):
-    if not _socketio_authenticated():
+    if not _socket_event_allowed():
         return False
     if not isinstance(data, dict):
         return

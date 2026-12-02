@@ -22,7 +22,7 @@ OIDC = dict(AUTH_MODE='oidc', OIDC_ISSUER_URL='https://idp.example.test',
             OIDC_CLIENT_ID='cid', OIDC_CLIENT_SECRET='secret')
 
 _PRELUDE = """
-    import hashlib, threading, time, types
+    import hashlib, os, threading, time, types
     import jwt
     import database, login_throttle, mobile_auth, passwords
     from app import app, socketio
@@ -59,11 +59,13 @@ _PRELUDE = """
     def code_for(access):
         return mint(access).get_json()['code']
 
-    def redeem(code, nxt=None, client=None, method='get'):
-        login_throttle.clear_all()
+    APP_LOAD = {'Sec-Fetch-Site': 'none'}  # what a native loadUrl / load(URLRequest) sends
+
+    def redeem(code, nxt=None, client=None, method='get', site='none'):
         query = {'code': code} if nxt is None else {'code': code, 'next': nxt}
+        headers = {} if site is None else {'Sec-Fetch-Site': site}
         return getattr(client or app.test_client(), method)('/auth/app-session',
-                                                            query_string=query)
+                                                            query_string=query, headers=headers)
 
     def handed_off(access):
         client = app.test_client()
@@ -256,20 +258,42 @@ class TestRedeem(unittest.TestCase):
             after_head = redeem(head_code).headers['Location']
 
             junk = [redeem(c).headers['Location'] for c in ('nope', 'x' * 500, '')]
-            login_throttle.clear_all()
-            no_code = app.test_client().get('/auth/app-session').headers['Location']
+            no_code = app.test_client().get('/auth/app-session', headers=APP_LOAD).headers['Location']
 
-            # Refusals slow the caller down, before SQLite is touched.
-            login_throttle.clear_all()
-            tc = app.test_client()
-            misses = [tc.get('/auth/app-session', query_string={'code': 'bad'}).status_code
-                      for _ in range(4)]
-            spared = code_for(acc)
-            reads, real_get_db = [], mobile_auth.get_db
-            mobile_auth.get_db = lambda: (reads.append(1), real_get_db())[1]
-            throttled = tc.get('/auth/app-session', query_string={'code': spared})
-            mobile_auth.get_db = real_get_db
-            spared_after = redeem(spared).headers['Location']
+            # Junk never takes the write lock.
+            locks, real_locked = [], mobile_auth._locked
+            mobile_auth._locked = lambda op: (locks.append(1), real_locked(op))[1]
+            junk_misses = [redeem(c).headers['Location']
+                           for c in ('bad', 'A' * 43, mobile_auth.secrets.token_urlsafe(32))]
+            junk_locks = len(locks)
+            mobile_auth._locked = real_locked
+
+            # Only a load the app starts, or a same-origin redirect, signs in;
+            # a refused cross-site attempt leaves the code unspent.
+            planted = code_for(acc)
+            sites = {str(site): redeem(planted, site=site).headers['Location']
+                     for site in ('cross-site', 'same-site', None)}
+            planted_after = redeem(planted).headers['Location']
+            same_origin = redeem(code_for(acc), site='same-origin').headers['Location']
+
+            # The stored account id is checked, not only the username.
+            moved = code_for(acc)
+            with database.get_db() as conn:
+                conn.execute('UPDATE mobile_web_session_codes SET user_id = user_id + 1000 '
+                             'WHERE code_hash = ?', (mobile_auth._code_digest(moved),))
+                conn.commit()
+            moved_to = redeem(moved).headers['Location']
+
+            # The server's own access log never shows a code.
+            import logging as _logging
+            werk = _logging.getLogger('werkzeug')
+            record = _logging.LogRecord('werkzeug', _logging.INFO, 'x.py', 1,
+                                        '%s - - "%s" %s', ('1.2.3.4',
+                                        'GET /auth/app-session?next=/x&code=SECRET-123 HTTP/1.1',
+                                        '302'), None)
+            for f in werk.filters:
+                f.filter(record)
+            access_line = record.getMessage()
 
             hostile = ['//evil', '/\\evil', '\\/evil', 'https://evil', 'javascript:alert(1)',
                        '/%2F%2Fevil', '/%2f%2fevil', '/%5Cevil', '/%09/evil', '/\tevil',
@@ -278,7 +302,7 @@ class TestRedeem(unittest.TestCase):
                        '/%2e%2e/api', '/x?\nq', '', 'library']
             landed = {h: redeem(code_for(acc), h).headers['Location'] for h in hostile}
             wire = app.test_client().get(
-                '/auth/app-session?code=' + code_for(acc) + '&next=%2F%2Fevil')
+                '/auth/app-session?code=' + code_for(acc) + '&next=%2F%2Fevil', headers=APP_LOAD)
             allowed = redeem(code_for(acc), '/library?x=1#y').headers['Location']
             prefix = redeem(code_for(acc), '/apiary/logout').headers['Location']
             default = redeem(code_for(acc)).headers['Location']
@@ -288,8 +312,7 @@ class TestRedeem(unittest.TestCase):
                 cookie=granted.headers.get('Set-Cookie'),
                 headers={'granted': handoff_headers(granted),
                          'refused': handoff_headers(reuse),
-                         'head': handoff_headers(head),
-                         'throttled': handoff_headers(throttled)},
+                         'head': handoff_headers(head)},
                 first_me=[first_me.status_code, first_me.get_json()['user']],
                 reuse=[reuse.status_code, reuse.headers['Location'],
                        'Set-Cookie' in reuse.headers],
@@ -301,9 +324,9 @@ class TestRedeem(unittest.TestCase):
                 recreated=recreated, baker_unrevoked=baker_unrevoked,
                 head=head.status_code, after_head=after_head,
                 junk=junk, no_code=no_code,
-                misses=misses, throttled=throttled.status_code,
-                retry_after=throttled.headers.get('Retry-After'),
-                throttled_reads=len(reads), spared_after=spared_after,
+                junk_misses=junk_misses, junk_locks=junk_locks,
+                sites=sites, planted_after=planted_after, same_origin=same_origin,
+                moved_to=moved_to, access_line=access_line,
                 landed=landed, wire=wire.headers['Location'], allowed=allowed,
                 prefix=prefix, default=default,
             )
@@ -355,12 +378,23 @@ class TestRedeem(unittest.TestCase):
         self.assertEqual(self.res['junk'], ['/login'] * 3)
         self.assertEqual(self.res['no_code'], '/login')
 
-    def test_refusals_are_throttled_before_the_database(self):
-        self.assertEqual(self.res['misses'], [302] * 4)
-        self.assertEqual(self.res['throttled'], 429)
-        self.assertEqual(self.res['retry_after'], '2')
-        self.assertEqual(self.res['throttled_reads'], 0)
-        self.assertEqual(self.res['spared_after'], '/')
+    def test_junk_codes_never_take_the_write_lock(self):
+        self.assertEqual(self.res['junk_misses'], ['/login'] * 3)
+        self.assertEqual(self.res['junk_locks'], 0)
+
+    def test_only_an_app_started_load_signs_in(self):
+        self.assertEqual(self.res['sites'], {'cross-site': '/login', 'same-site': '/login',
+                                             'None': '/login'})
+        self.assertEqual(self.res['planted_after'], '/')
+        self.assertEqual(self.res['same_origin'], '/')
+
+    def test_the_stored_account_id_must_match(self):
+        self.assertEqual(self.res['moved_to'], '/login')
+
+    def test_the_access_log_never_shows_a_code(self):
+        self.assertNotIn('SECRET-123', self.res['access_line'])
+        self.assertIn('code=[redacted]', self.res['access_line'])
+        self.assertIn('next=/x', self.res['access_line'])
 
     def test_unsafe_next_targets_land_on_the_root(self):
         for target, location in self.res['landed'].items():
@@ -426,10 +460,38 @@ class TestLiveness(unittest.TestCase):
             after_change = [me(M1['access_token']), me(M2['access_token']),
                             mine.get('/api/me').status_code]
 
-            # The role comes from the account row, not from the cookie.
+            # The role comes from the account row, not from the cookie, both ways.
             role_before = mine.get('/api/me').get_json()['is_admin']
             database.set_user_admin('cook', True)
             role_after = mine.get('/api/me').get_json()['is_admin']
+            database.set_user_admin('cook', False)
+            demoted = [mine.get('/api/me').get_json()['is_admin'],
+                       mine.get('/api/users').status_code]
+
+            # A refused code leaves a handed-off session alone, still tied to its family.
+            K = login('boss').get_json()
+            keep = handed_off(K['access_token'])
+            keep_refused = redeem('bad', client=keep).headers['Location']
+            keep_alive = keep.get('/api/me').status_code
+            mobile_auth.logout(K['refresh_token'])
+            keep_dead = keep.get('/api/me').status_code
+
+            # A socket opened before its family ended is dropped at its next event.
+            S = login('boss').get_json()
+            sweb = handed_off(S['access_token'])
+            sock = socketio.test_client(app, flask_test_client=sweb)
+            sock_live = sock.is_connected()
+            mobile_auth.logout(S['refresh_token'])
+            sock.emit('subscribe_job', {'job_id': 'x'})
+            sock_after = sock.is_connected()
+
+            # Turning mobile auth off ends handed-off sessions, not ordinary cookies.
+            J = login('boss').get_json()
+            jweb = handed_off(J['access_token'])
+            plain = app.test_client()
+            plain.post('/auth/local/login', json={'username': 'boss', 'password': PASSWORD})
+            os.environ['JWT_SECRET_KEY'] = ''
+            jwt_off = [jweb.get('/api/me').status_code, plain.get('/api/me').status_code]
 
             emit(before=before, live_connected=live_connected,
                  hit=hit, hit_reads=hit_reads, miss=miss, miss_reads=miss_reads,
@@ -437,7 +499,9 @@ class TestLiveness(unittest.TestCase):
                  after=after, dead_connected=dead_connected, bearer_alone=bearer_alone,
                  cook_before=cook_before, reset=reset.status_code, cook_after=cook_after,
                  changed=changed, after_change=after_change,
-                 role_before=role_before, role_after=role_after)
+                 role_before=role_before, role_after=role_after, demoted=demoted,
+                 keep=[keep_refused, keep_alive, keep_dead],
+                 sock=[sock_live, sock_after], jwt_off=jwt_off)
         """)
 
     def test_the_cookie_reaches_the_api_and_the_socket(self):
@@ -471,6 +535,16 @@ class TestLiveness(unittest.TestCase):
     def test_the_role_follows_the_account_row(self):
         self.assertFalse(self.res['role_before'])
         self.assertTrue(self.res['role_after'])
+        self.assertEqual(self.res['demoted'], [False, 403])
+
+    def test_a_refused_code_keeps_the_session_bound_to_its_family(self):
+        self.assertEqual(self.res['keep'], ['/login', 200, 401])
+
+    def test_an_open_socket_is_dropped_once_its_family_ends(self):
+        self.assertEqual(self.res['sock'], [True, False])
+
+    def test_turning_mobile_auth_off_ends_handed_off_sessions(self):
+        self.assertEqual(self.res['jwt_off'], [401, 200])
 
 
 class TestSingleSignOn(unittest.TestCase):
@@ -514,7 +588,8 @@ class TestDisabled(unittest.TestCase):
         res = _run_web("""
             client = app.test_client()
             minted = client.post('/api/mobile/web-session', headers=bearer('x'))
-            redeemed = client.get('/auth/app-session', query_string={'code': 'x'})
+            redeemed = client.get('/auth/app-session', query_string={'code': 'x'},
+                                  headers=APP_LOAD)
             emit(minted=minted.status_code, redeemed=redeemed.headers['Location'])
         """, JWT_SECRET_KEY='')
         self.assertEqual(res, {'minted': 503, 'redeemed': '/login'})

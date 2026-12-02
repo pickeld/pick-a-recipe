@@ -400,6 +400,11 @@ def redeem_web_session_code(code) -> dict | None:
             or not code or len(code) > _MAX_CODE_LENGTH):
         return None
     digest = _code_digest(code)
+    # A lock-free read first, so junk codes never queue for the write lock.
+    with get_db() as conn:
+        if conn.execute('SELECT 1 FROM mobile_web_session_codes '
+                        'WHERE code_hash = ? AND used_at IS NULL', (digest,)).fetchone() is None:
+            return None
 
     def redeem(cursor):
         now = int(time.time())

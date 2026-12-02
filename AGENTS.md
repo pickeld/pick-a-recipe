@@ -88,7 +88,7 @@ Bridge wire rules, the same for both shells:
   checks `frameInfo.isMainFrame` and `securityOrigin`. UA detection is not
   authentication.
 - `send()` takes exactly one reply and times out after 5 s. Multi-reply
- components and per-call timeouts come later (P0-12, P2-1).
+  components and per-call timeouts come later (P0-12, P2-1).
 
 ## WebView session
 
@@ -96,22 +96,26 @@ The WebView uses the ordinary cookie session; page JavaScript never sees a
 JWT. Both shells follow the same contract:
 
 - To sign the WebView in, `POST /api/mobile/web-session` with the Bearer
- token (response: `contracts/fixtures/web-session.v1.json`), then load
- `/auth/app-session?code=…&next=<path>` in the main frame. A code is single
- use and lives 60 s. A family holds at most 5 unspent codes; past that the
- server answers 429 with `Retry-After`.
-- The cookie lives only as long as the app's refresh family. On a main-frame
- navigation to `/login` or the bridge event `auth.expired`, mint a new code
- natively and silently load `/auth/app-session?code=…&next=<last content
- path>`, at most once per 30 s, before showing native sign-in.
+  token (response: `contracts/fixtures/web-session.v1.json`), then load
+  `/auth/app-session?code=…&next=<path>` in the main frame yourself
+  (`loadUrl` / `load(URLRequest)`), so the request carries
+  `Sec-Fetch-Site: none`. The server refuses the code on a cross-site or
+  same-site navigation and leaves it unspent. A code is single use and lives
+  60 s. A family holds at most 5 unspent codes; past that the mint answers 429
+  with `Retry-After`: wait that long and retry silently.
+- Load only codes the app minted itself. Never route an app link or
+  universal link for `/auth/*` into the WebView.
+- The cookie lives only as long as the app's refresh family, and the role
+  always comes from the account. On a main-frame navigation to `/login` or the
+  bridge event `auth.expired` (posted by the web app in app mode), mint a new
+  code natively and silently load `/auth/app-session?code=…&next=<last content
+  path>`, at most once per 30 s, before showing native sign-in.
 - Intercept a main-frame navigation to `/logout` as native sign-out:
- `POST /api/mobile/auth/logout`, then show native sign-in.
-- Accepted risk: someone who gets a fresh code (for example, mailed to a
- victim) can sign that victim's browser into the sender's account for up to
- 60 s (login CSRF).
-- Redact the query string of `/auth/app-session` from proxy access logs.
+  `POST /api/mobile/auth/logout`, then show native sign-in.
+- The server redacts the code from its own access log. Redact the query
+  string of `/auth/app-session` in any proxy log in front of it.
 - With `SESSION_COOKIE_SECURE` on, a server reached over plain HTTP never gets
- the cookie back, so the handoff fails; the 30 s rule bounds the retries.
+  the cookie back, so the handoff fails; the 30 s rule bounds the retries.
 
 ## Localization
 

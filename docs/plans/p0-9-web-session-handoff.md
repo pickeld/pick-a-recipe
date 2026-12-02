@@ -128,3 +128,12 @@ clock of `tests/test_mobile_refresh_families.py`:
   match the `users` row. It stays as defence in depth.
 - A test checks that `contracts/fixtures/web-session.v1.json` has the same keys
   as the live mint response.
+
+### Review fixes (coordinator, 2026-12-02)
+- Login CSRF: /auth/app-session refuses any request whose `Sec-Fetch-Site` is not `none` or `same-origin` (a cross-site page could mint a code for its own account per visitor). The code stays unspent. Decided now because the server can't start requiring this after shells ship. AGENTS.md: shells load the URL themselves and never route `/auth/*` app links into the WebView.
+- Throttle removed: it added no security (256-bit codes) and let one NAT/IP (or a spoofed X-Forwarded-For) lock everyone out. Junk codes are turned away by a lock-free read before `BEGIN IMMEDIATE`.
+- Werkzeug access-log filter redacts `code=` on /auth/app-session.
+- Open sockets: Socket.IO event handlers disconnect a socket whose session has ended (partial fix; broadcasts to an idle revoked socket still need the follow-up card).
+- Tests for the review's surviving mutants: demotion via the account row, a refused code keeping the session bound to its family, JWT disabled ending handed-off sessions, the stored account id check; plus cross-site refusal, junk not taking the write lock, log redaction, socket drop.
+- AGENTS.md indentation fixed; `auth.expired` noted as posted by the web app in app mode (P0-10b).
+- Rebased onto origin/main e18198d.
