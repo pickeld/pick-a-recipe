@@ -1,0 +1,256 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "App update needed" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "נדרש עדכון לאפליקציה"
+          }
+        }
+      }
+    },
+    "Change server" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בחירת שרת אחר"
+          }
+        }
+      }
+    },
+    "Check your network connection and the server address, then try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כדאי לבדוק את החיבור לרשת ואת כתובת השרת ולנסות שוב."
+          }
+        }
+      }
+    },
+    "Checking server…" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בודקים את השרת…"
+          }
+        }
+      }
+    },
+    "Choose your server" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בחירת שרת"
+          }
+        }
+      }
+    },
+    "Connect" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "חיבור לשרת"
+          }
+        }
+      }
+    },
+    "Couldn't open Settings. Open it manually, then try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא הצלחנו לפתוח את ההגדרות. יש לפתוח אותן ידנית ולנסות שוב."
+          }
+        }
+      }
+    },
+    "Couldn't reach the server" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא הצלחנו להתחבר לשרת"
+          }
+        }
+      }
+    },
+    "Enter a valid HTTP or HTTPS server address." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יש להזין כתובת שרת תקינה ב־HTTP או ב־HTTPS."
+          }
+        }
+      }
+    },
+    "HTTP is not encrypted. Anyone on the network may be able to read your traffic." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "חיבור HTTP אינו מוצפן. אנשים אחרים ברשת עלולים לקרוא את המידע שעובר בחיבור."
+          }
+        }
+      }
+    },
+    "In Settings, allow Pick-a-Recipe to access the local network, then try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בהגדרות, יש לאפשר ל־Pick-a-Recipe גישה לרשת המקומית ולנסות שוב."
+          }
+        }
+      }
+    },
+    "Invalid app build" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "גרסת האפליקציה אינה תקינה"
+          }
+        }
+      }
+    },
+    "Local network access is off" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הגישה לרשת המקומית כבויה"
+          }
+        }
+      }
+    },
+    "Open Settings" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "פתיחת ההגדרות"
+          }
+        }
+      }
+    },
+    "Rebuild Pick-a-Recipe with a valid build number." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יש לבנות את Pick-a-Recipe מחדש עם מספר בנייה תקין."
+          }
+        }
+      }
+    },
+    "Server address" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כתובת השרת"
+          }
+        }
+      }
+    },
+    "Server connected" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "החיבור לשרת הצליח"
+          }
+        }
+      }
+    },
+    "Server not recognized" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "השרת לא זוהה"
+          }
+        }
+      }
+    },
+    "Server update needed" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "נדרש עדכון לשרת"
+          }
+        }
+      }
+    },
+    "The address didn't return a compatible Pick-a-Recipe response. Check the address and try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא התקבלה מהכתובת תשובה תואמת של Pick-a-Recipe. כדאי לבדוק את הכתובת ולנסות שוב."
+          }
+        }
+      }
+    },
+    "The secure connection failed. Check that the server uses a certificate trusted by this iPhone." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "החיבור המאובטח נכשל. יש לוודא שהשרת משתמש בתעודה שה־iPhone הזה נותן בה אמון."
+          }
+        }
+      }
+    },
+    "This server is compatible. Sign-in is not available in this build." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "השרת תואם. הכניסה לחשבון עדיין לא זמינה בגרסה הזו."
+          }
+        }
+      }
+    },
+    "This server needs a newer build of Pick-a-Recipe." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "השרת דורש גרסה חדשה יותר של Pick-a-Recipe."
+          }
+        }
+      }
+    },
+    "Try again" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ניסיון חוזר"
+          }
+        }
+      }
+    },
+    "Update the Pick-a-Recipe server, then try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יש לעדכן את שרת Pick-a-Recipe ולנסות שוב."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

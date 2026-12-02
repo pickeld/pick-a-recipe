@@ -21,6 +21,17 @@ request. It stamps `CFBundleVersion` from a fixed tag through
 server's `min_app_build.ios` is compared with. `CFBundleShortVersionString`
 stays `0.0.0` until there is an iOS release workflow.
 
+## Server setup
+
+On first launch the app asks for a server address, normalised by the rules in
+`docs/plans/p1-5-ios-skeleton.md` (shared with the Android app), and warns
+before connecting to a plain-`http://` one. The address is saved only once the
+server passes the handshake; a saved address is checked again on every launch.
+A server that redirects the handshake is not followed: enter its final address.
+**Change server** clears the saved address. This build stops at **Server
+connected**; sign-in is P1-6. Copy is in English and Hebrew, in
+`PickARecipe/Resources/*.xcstrings`.
+
 ## Server handshake
 
 The app checks `GET <server>/api/app/handshake` (P0-6) before anything else.
