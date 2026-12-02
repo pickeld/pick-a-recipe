@@ -9,6 +9,7 @@ from config import config
 
 from recipe_exporter import RecipeExporter
 from helpers import coerce_num, extract_servings, setup_logger
+from kitchen.ingredients import split_quantity_unit
 from recipe_schema import clean_steps
 
 logger = setup_logger(__name__)
@@ -203,9 +204,10 @@ class Mealie(RecipeExporter):
                 title = section if section and section != current_section else None
                 current_section = section
                 raw = (item.get("raw") or item.get("normalized") or "").strip()
-                qty_s = (item.get("quantity") or "").strip()
+                qty_s, unit_name = split_quantity_unit(
+                    (item.get("quantity") or "").strip(), (item.get("unit") or "").strip(),
+                )
                 qty_num = coerce_num(qty_s) if qty_s else None
-                unit_name = (item.get("unit") or "").strip()
                 food_name = (item.get("food") or "").strip()
                 modifiers = item.get("modifiers") or []
                 if isinstance(modifiers, str):
@@ -215,6 +217,9 @@ class Mealie(RecipeExporter):
                 
                 # Build note from modifiers and notes
                 note_parts = []
+                if qty_s and not qty_num:
+                    # Mealie hides the amount; keep the text where the cook sees it.
+                    note_parts.append(qty_s)
                 if notes_from_item:
                     note_parts.append(notes_from_item)
                 if modifiers:

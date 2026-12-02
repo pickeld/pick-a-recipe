@@ -8,6 +8,7 @@ API documentation: https://docs.tandoor.dev/api/
 from config import config
 from recipe_exporter import RecipeExporter
 from helpers import coerce_num, parse_iso_duration, extract_servings, parse_nutrition_value, setup_logger
+from kitchen.ingredients import split_quantity_unit
 
 logger = setup_logger(__name__)
 
@@ -90,7 +91,11 @@ class Tandoor(RecipeExporter):
                 headers += 1
             current_section = section
 
+            qty_s, unit_name = split_quantity_unit(qty_s, unit_name)
             amount = coerce_num(qty_s)
+            if qty_s and amount <= 0:
+                # Tandoor hides the amount; keep the text where the cook sees it.
+                notes = ", ".join(p for p in (qty_s, notes) if p)[:256]
             ingredients.append({
                 "amount": amount if amount > 0 else 0,
                 "unit": {"name": unit_name} if unit_name else None,
