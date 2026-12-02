@@ -42,7 +42,7 @@ final class HandshakeVerdictTests: XCTestCase {
     func testInvalidPayloads() {
         let invalid: [Data] = [
             Data(), Data("<html>Sign in</html>".utf8), Data("[]".utf8),
-            body { $0["schema"] = 2 }, body { $0["schema"] = nil }, body { $0["schema"] = "1" },
+            body { $0["schema"] = 0 }, body { $0["schema"] = nil }, body { $0["schema"] = "1" },
             body { $0["web_build"] = "" }, body { $0["web_build"] = 7 }, body { $0["path_config_version"] = nil },
             body { $0["bridge_api"] = ["min": 0, "max": 1] }, body { $0["bridge_api"] = ["min": 2, "max": 1] },
             body { $0["bridge_api"] = ["min": 1] }, body { $0["min_app_build"] = ["ios": -1, "android": 0] },
@@ -51,6 +51,12 @@ final class HandshakeVerdictTests: XCTestCase {
         for data in invalid {
             XCTAssertEqual(verdict(data), .notPickARecipe, String(decoding: data, as: UTF8.self))
         }
+    }
+
+    func testNewerSchemaNeedsAppUpdate() {
+        XCTAssertEqual(verdict(body { $0["schema"] = 2 }), .appTooOld)
+        XCTAssertEqual(verdict(Data(#"{"schema": 3}"#.utf8)), .appTooOld)
+        XCTAssertEqual(verdict(body { $0["schema"] = 2 }, status: 404), .serverTooOld)
     }
 
     func testUnknownKeysAndFeatureValuesAreKept() throws {
