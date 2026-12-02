@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pick a Recipe (navigator spike)</string>
+    <string name="tab_extract">Extraction</string>
+    <string name="tab_library">Library</string>
+    <string name="tab_planner">Meal planner</string>
+    <string name="tab_shopping">Shopping list</string>
+    <string name="error_message">This page could not load.</string>
+    <string name="error_retry">Retry</string>
+    <string name="harness_kill_renderer">Kill the WebView renderer</string>
+</resources>

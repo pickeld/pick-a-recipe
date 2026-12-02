@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/par_tab_extract"
+        android:icon="@drawable/ic_tab_extract"
+        android:title="@string/tab_extract" />
+    <item
+        android:id="@+id/par_tab_library"
+        android:icon="@drawable/ic_tab_library"
+        android:title="@string/tab_library" />
+    <item
+        android:id="@+id/par_tab_planner"
+        android:icon="@drawable/ic_tab_planner"
+        android:title="@string/tab_planner" />
+    <item
+        android:id="@+id/par_tab_shopping"
+        android:icon="@drawable/ic_tab_shopping"
+        android:title="@string/tab_shopping" />
+</menu>
