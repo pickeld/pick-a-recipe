@@ -259,6 +259,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             WHERE used_at IS NULL;
     ''')
 
+    # The app's S256 PKCE challenge. NULL for the shipped app, which still
+    # receives its tokens in the deep-link fragment.
+    try:
+        cursor.execute('ALTER TABLE mobile_auth_nonces ADD COLUMN code_challenge TEXT')
+    except sqlite3.OperationalError:
+        pass
+
     conn.commit()
     _add_history_owner(conn)
 
@@ -1758,13 +1765,15 @@ def delete_expired_mobile_nonces(replay_grace_hours: int = 24) -> None:
         conn.commit()
 
 
-def save_mobile_nonce(nonce: str, redirect_uri: str, ttl_minutes: int = 10) -> bool:
+def save_mobile_nonce(nonce: str, redirect_uri: str, ttl_minutes: int = 10, *,
+                      code_challenge: str | None = None) -> bool:
     try:
         with get_db() as conn:
             conn.execute(
-                '''INSERT INTO mobile_auth_nonces (nonce, redirect_uri, expires_at)
-                   VALUES (?, ?, datetime('now', ?))''',
-                (nonce, redirect_uri, f'+{int(ttl_minutes)} minutes'),
+                '''INSERT INTO mobile_auth_nonces
+                       (nonce, redirect_uri, expires_at, code_challenge)
+                   VALUES (?, ?, datetime('now', ?), ?)''',
+                (nonce, redirect_uri, f'+{int(ttl_minutes)} minutes', code_challenge),
             )
             conn.commit()
             return True
@@ -1786,14 +1795,14 @@ def consume_mobile_nonce(nonce: str) -> Dict[str, Any] | None:
                WHERE nonce = ?
                  AND used_at IS NULL
                  AND expires_at > CURRENT_TIMESTAMP
-               RETURNING redirect_uri''',
+               RETURNING redirect_uri, code_challenge''',
             (nonce,),
         )
         row = cursor.fetchone()
         conn.commit()
         if not row:
             return None
-        return {'redirect_uri': row[0]}
+        return {'redirect_uri': row[0], 'code_challenge': row[1]}
 
 
 # ===== Mobile refresh-token families (rotation lives in mobile_auth) =====

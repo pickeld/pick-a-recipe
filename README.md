@@ -287,10 +287,17 @@ is refused there: group membership governs access, not any password an account
 happens to carry.
 
 For single sign-on the app cannot hold the OIDC client secret, so it opens the system
-browser, the server completes the code exchange, and the resulting token pair is
-handed back over a custom-scheme deep link (`par://auth/callback` by default,
-configurable with `MOBILE_DEEP_LINK_SCHEMES`). Tokens travel in the URL fragment,
-which browsers do not send to servers or leak via `Referer`.
+browser and the server completes the code exchange with the provider. The app
+sends a PKCE challenge (`code_challenge`, `code_challenge_method=S256`) to
+`GET /api/mobile/auth/login-url`, which confirms it with
+`code_challenge_method: "S256"` in its reply. After sign-in the browser returns to
+exactly `par://auth/callback?code=…&state=…` (the scheme is configurable with
+`MOBILE_DEEP_LINK_SCHEMES`). The code is single-use, lasts 60 seconds and is
+worthless without the verifier: the app trades it for a token pair at
+`POST /api/mobile/auth/token` with `{code, code_verifier, device_label, platform}`.
+An app that intercepts the deep link therefore gets nothing it can use. Apps that
+send no challenge (releases before this change) still receive the pair in the URL
+fragment; that path is being retired.
 
 Access tokens last 15 minutes and refresh tokens 30 days. `POST
 /api/mobile/auth/refresh` rotates them: each refresh spends the token it is given
@@ -504,7 +511,7 @@ for it.
 | `OIDC_REDIRECT_URI` | Callback URL, when `PUBLIC_URL` is not enough | derived |
 | `AUTHENTIK_*` | Deprecated aliases for the `OIDC_*` variables above | — |
 | `JWT_SECRET_KEY` | Signing key for Android app tokens; unset disables mobile auth | — |
-| `MOBILE_DEEP_LINK_SCHEMES` | Comma-separated URL schemes the app may receive tokens on | `par` |
+| `MOBILE_DEEP_LINK_SCHEMES` | Comma-separated URL schemes the app's sign-in callback (`<scheme>://auth/callback`) may use | `par` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push signing pair ([details](#notifications)) | Generated on first use |
 | `VAPID_SUBJECT` | Contact URI push services can use to reach you | `mailto:admin@pick-a-recipe.invalid` |
 | `SESSION_COOKIE_SECURE` | Set secure cookie flag (use with HTTPS) | `false` |

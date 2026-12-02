@@ -50,6 +50,7 @@ TRIGGER_FILES = frozenset({
     "ui/frontend/src/lib/platform.ts",
     "ui/mobile_auth.py",
     "ui/push.py",
+    "ui/app_login_codes.py",
 })
 APP_ROUTE = re.compile(r"/api/(mobile|app)(/|$)|/auth/app-session(/|$)")
 # Top-level functions and constants in ui/app.py that only the apps use.
@@ -64,6 +65,11 @@ APP_FACING_HELPERS = frozenset({
     "_posted_refresh_token",
     "_OAUTH_ERROR_CODES",
     "_INVALID_REFRESH",
+    "_app_redirect",
+    "_s256_challenge",
+    "_PKCE_CHALLENGE",
+    "_PKCE_VERIFIER",
+    "_SignInQueryFilter",
 })
 ROUTE_METHODS = frozenset({"route", "get", "post", "put", "patch", "delete"})
 REGISTER_CALLS = frozenset({"route", "add_url_rule"})

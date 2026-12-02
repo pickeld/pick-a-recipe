@@ -35,7 +35,7 @@ that implements them:
 - `contracts/**`, except `contracts/parity.yaml`
 - `ui/frontend/src/lib/native/**`
 - `ui/frontend/src/lib/platform.ts`
-- `ui/mobile_auth.py`
+- `ui/mobile_auth.py`, `ui/app_login_codes.py`
 - `ui/push.py` (push notification payloads)
 - in `ui/app.py`: the `/api/mobile/*`, `/api/app/*` and `/auth/app-session`
  routes, `_mobile*` functions, and the helpers in `APP_FACING_HELPERS` in

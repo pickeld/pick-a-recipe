@@ -11,6 +11,7 @@ import re
 import sys
 import base64
 import hashlib
+import hmac
 import secrets
 import tempfile
 import threading
@@ -26,6 +27,7 @@ from dotenv import load_dotenv
 from flask import Flask, abort, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
 from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
+import app_login_codes
 import mobile_auth
 import passwords
 import login_throttle
@@ -258,6 +260,9 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # Initialize database
 init_db()
+from database import get_db
+with get_db() as _conn:
+    app_login_codes.ensure_schema(_conn)
 
 # Run startup health checks (yt-dlp + configured LLM). Non-fatal: logs clear,
 # actionable errors so operators catch the top outage classes (PIC-34/PIC-42)
@@ -700,6 +705,7 @@ def _run_cleanup_scheduler() -> None:
                 cleanup_old_jobs(hours=72)
                 cleanup_expired_pending_uploads()
                 delete_expired_mobile_nonces()
+                app_login_codes.prune()
                 delete_expired_mobile_refresh_tokens()
                 prune_artifact_dirs()
             except Exception as exc:
@@ -1255,12 +1261,12 @@ def _mobile_deep_link_schemes() -> set[str]:
 
 
 def _is_allowed_deep_link(uri: str) -> bool:
-    """Only allow the app's own custom scheme, so the callback cannot be
-    redirected to an attacker-controlled target carrying live tokens."""
-    if not uri:
-        return False
-    parts = urlsplit(uri)
-    return parts.scheme.lower() in _mobile_deep_link_schemes() and not parts.netloc.startswith('.')
+    """Only the literal `<scheme>://auth/callback` of the app's own scheme.
+
+    An exact match, so the callback cannot be steered to another host, path,
+    port, query or fragment carrying live credentials.
+    """
+    return any(uri == f'{scheme}://auth/callback' for scheme in _mobile_deep_link_schemes())
 
 
 def _oidc_token_endpoints() -> tuple[str, str]:
@@ -1290,26 +1296,41 @@ _OAUTH_ERROR_CODES = frozenset({
 })
 
 
-def _mobile_idp_error(nonce_row: dict, idp_error: str):
+def _app_redirect(nonce_row: dict, state: str, params: dict):
+    """Redirect to the app's deep link.
+
+    An app that sent a PKCE challenge gets `params` and its `state` in the
+    query. The shipped app, which sent none, keeps getting them in the
+    fragment, without the state.
+    """
+    if nonce_row.get('code_challenge'):
+        target = f"{nonce_row['redirect_uri']}?{urlencode({**params, 'state': state})}"
+    else:
+        target = f"{nonce_row['redirect_uri']}#{urlencode(params)}"
+    response = redirect(target)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+def _mobile_idp_error(nonce_row: dict, idp_error: str, *, state: str):
     """Hand an identity-provider error back to the app over its deep link."""
     code = idp_error if idp_error in _OAUTH_ERROR_CODES else 'server_error'
     print(f'[MobileAuth] identity provider returned error={code}')
-    return redirect(f'{nonce_row["redirect_uri"]}#{urlencode({"error": code})}')
+    return _app_redirect(nonce_row, state, {'error': code})
 
 
-def _mobile_oidc_callback(code: str | None, nonce_row: dict):
-    """Finish sign-in for the Android app and hand tokens back via deep link.
+def _mobile_oidc_callback(code: str | None, nonce_row: dict, *, state: str):
+    """Finish sign-in for the app and hand the result back via deep link.
 
     Runs the authorization-code exchange server-side (the client secret must
-    not ship in the app), then redirects to the app's custom scheme with a
-    freshly minted JWT pair in the URL fragment. Fragments are not sent to
-    servers or logged in the Referer header, unlike query parameters.
+    not ship in the app). An app that sent a PKCE challenge gets a one-time
+    code to redeem at /api/mobile/auth/token with its verifier. The shipped
+    app gets a freshly minted JWT pair in the URL fragment instead.
     """
-    redirect_uri = nonce_row['redirect_uri']
 
     def fail(reason: str, log: str):
         print(f'[MobileAuth] {log}')
-        return redirect(f'{redirect_uri}#{urlencode({"error": reason})}')
+        return _app_redirect(nonce_row, state, {'error': reason})
 
     if not code:
         return fail('invalid_request', 'callback without an authorization code')
@@ -1318,8 +1339,8 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict):
 
     try:
         token_endpoint, userinfo_endpoint = _oidc_token_endpoints()
-    except Exception as exc:
-        return fail('server_misconfigured', f'OIDC discovery failed: {exc}')
+    except Exception:
+        return fail('server_misconfigured', 'OIDC discovery failed')
 
     try:
         token_resp = requests.post(
@@ -1345,15 +1366,17 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict):
         )
         userinfo_resp.raise_for_status()
         userinfo = userinfo_resp.json() or {}
-    except Exception as exc:
-        return fail('token_exchange_failed', f'token exchange failed: {exc}')
+    except Exception:
+        return fail('token_exchange_failed', 'token exchange failed')
 
     sub, username, is_admin = _resolve_oidc_identity(userinfo)
     if not sub:
         return fail('invalid_identity', 'identity provider returned no subject claim')
     if username is None:
-        return fail('not_authorized', f'sub={sub} is not in an authorized group')
+        return fail('not_authorized', 'account is not in an authorized group')
 
+    # Group membership is checked and the admin flag recorded here, once. The
+    # app code carries no role: bearer requests read users.is_admin live.
     user = upsert_oidc_user(
         sub=sub,
         username=username,
@@ -1362,13 +1385,22 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict):
         avatar_url=userinfo.get('picture'),
         is_admin=is_admin,
     )
+
+    if nonce_row.get('code_challenge'):
+        try:
+            app_code = app_login_codes.issue(
+                user_id=user['id'], username=user['username'],
+                code_challenge=nonce_row['code_challenge'])
+        except Exception:
+            return fail('server_error', 'could not store the app sign-in code')
+        print('[MobileAuth] issued app sign-in code')
+        return _app_redirect(nonce_row, state, {'code': app_code})
+
     pair = mobile_auth.start_family(user['username'], user_id=user['id'])
     if pair is None:
-        return fail('server_error', f"account {user['username']} vanished before issuance")
-    print(f"[MobileAuth] issued token pair for {user['username']}")
-    response = redirect(f'{redirect_uri}#{urlencode(pair)}')
-    response.headers['Cache-Control'] = 'no-store'
-    return response
+        return fail('server_error', 'account vanished before issuance')
+    print('[MobileAuth] issued token pair')
+    return _app_redirect(nonce_row, state, pair)
 
 
 @app.route('/auth/callback')
@@ -1389,9 +1421,15 @@ def auth_callback():
     if state:
         nonce_row = consume_mobile_nonce(state)
         if nonce_row is not None:
+            # Nonces issued before the deep-link check became exact are
+            # checked again, so none of them can still redirect elsewhere.
+            if not _is_allowed_deep_link(nonce_row['redirect_uri']):
+                print('[MobileAuth] rejected sign-in state with a disallowed redirect')
+                return jsonify({'error': 'This sign-in link is no longer valid. '
+                                         'Please sign in again.'}), 400
             if idp_error:
-                return _mobile_idp_error(nonce_row, idp_error)
-            return _mobile_oidc_callback(request.args.get('code'), nonce_row)
+                return _mobile_idp_error(nonce_row, idp_error, state=state)
+            return _mobile_oidc_callback(request.args.get('code'), nonce_row, state=state)
         if mobile_nonce_exists(state):
             print('[MobileAuth] rejected replayed or expired sign-in state')
             return jsonify({'error': 'This sign-in link has already been used or '
@@ -2244,16 +2282,29 @@ def api_mobile_login_url():
     if not _is_allowed_deep_link(redirect_uri):
         return jsonify({'error': 'redirect must use an allowed app scheme'}), 400
 
+    challenges = request.args.getlist('code_challenge')
+    methods = request.args.getlist('code_challenge_method')
+    code_challenge = None
+    if challenges or methods:
+        if (len(challenges) != 1 or methods != ['S256']
+                or not _PKCE_CHALLENGE.fullmatch(challenges[0])):
+            return jsonify({'error': 'Send one code_challenge of 43 base64url '
+                                     'characters with code_challenge_method=S256, '
+                                     'or neither.'}), 400
+        code_challenge = challenges[0]
+
     nonce = secrets.token_urlsafe(32)
-    if not save_mobile_nonce(nonce, redirect_uri):
+    if not save_mobile_nonce(nonce, redirect_uri, code_challenge=code_challenge):
         return jsonify({'error': 'Could not start sign-in. Please try again.'}), 500
 
     try:
         meta = oidc_client.load_server_metadata()
-    except Exception as exc:
-        print(f'[MobileAuth] OIDC discovery failed: {exc}')
+    except Exception:
+        print('[MobileAuth] OIDC discovery failed')
         return jsonify({'error': 'Single sign-on is misconfigured on this server.'}), 503
 
+    # The app's challenge stays here. The server, not the app, redeems the
+    # provider's code, so the provider never sees it.
     params = {
         'response_type': 'code',
         'client_id': OIDC_CLIENT_ID,
@@ -2261,10 +2312,79 @@ def api_mobile_login_url():
         'scope': OIDC_SCOPES,
         'state': nonce,
     }
-    return jsonify({
+    body = {
         'auth_url': f"{meta['authorization_endpoint']}?{urlencode(params)}",
         'state': nonce,
-    })
+    }
+    # The new app opens the browser only after seeing this, so a server that
+    # would still put tokens in the fragment never gets the chance.
+    if code_challenge:
+        body['code_challenge_method'] = 'S256'
+    return jsonify(body)
+
+
+_PKCE_CHALLENGE = re.compile(r'[A-Za-z0-9_-]{43}')
+_PKCE_VERIFIER = re.compile(r'[A-Za-z0-9\-._~]{43,128}')
+
+
+def _s256_challenge(verifier: str) -> str:
+    """RFC 7636 S256: base64url, unpadded, of the SHA-256 of the verifier."""
+    digest = hashlib.sha256(verifier.encode('ascii')).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+
+
+class _SignInQueryFilter(logging.Filter):
+    """Log sign-in requests by path only.
+
+    Their query strings carry the provider's authorization code, the sign-in
+    state and the app's PKCE challenge.
+    """
+    _QUERY = re.compile(r'(/auth/callback|/api/mobile/auth/login-url)\?(?:.*(?= HTTP/)|\S*)')
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._QUERY.sub(r'\1', arg) if isinstance(arg, str) else arg
+                                for arg in record.args)
+        return True
+
+
+logging.getLogger('werkzeug').addFilter(_SignInQueryFilter())
+
+
+@app.route('/api/mobile/auth/token', methods=['POST'])
+def api_mobile_token():
+    """Redeem a one-time app sign-in code and its PKCE verifier for a pair.
+
+    Every rejection is the same 400 invalid_grant. The code is spent before
+    the verifier is looked at, so a wrong guess costs the code.
+    """
+    if not mobile_auth.mobile_auth_enabled():
+        return jsonify({'error': 'Mobile auth is not configured. Set JWT_SECRET_KEY.'}), 503
+
+    payload = request.get_json(silent=True)
+    source = payload if isinstance(payload, dict) else {}
+    code = source.get('code')
+    verifier = source.get('code_verifier')
+    invalid = _token_response({'error': 'invalid_grant'}), 400
+
+    if not isinstance(code, str) or not code or len(code) > 128:
+        return invalid
+    grant = app_login_codes.redeem(code)
+    if grant is None:
+        return invalid
+    if (not isinstance(verifier, str) or not _PKCE_VERIFIER.fullmatch(verifier)
+            or not hmac.compare_digest(_s256_challenge(verifier), grant['code_challenge'])):
+        print('[MobileAuth] rejected app sign-in code: verifier mismatch')
+        return invalid
+
+    pair = mobile_auth.start_family(
+        grant['username'], user_id=grant['user_id'],
+        device_label=source.get('device_label'), platform=source.get('platform'))
+    if pair is None:
+        print('[MobileAuth] rejected app sign-in code: account changed')
+        return invalid
+    print('[MobileAuth] issued token pair for app sign-in code')
+    return _token_response(pair)
 
 
 _INVALID_REFRESH = 'Invalid or expired refresh token'
