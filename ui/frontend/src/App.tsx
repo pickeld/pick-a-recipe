@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
+import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
 import { Toaster } from '@/components/ui/sonner'
 import { LoginPage } from '@/pages/login-page'
 import { SetupPage } from '@/pages/setup-page'
@@ -35,27 +36,33 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <BrowserRouter>
+          <NativeNavigationHost />
           <Suspense fallback={null}>
           <Routes>
-            {/* Login is a bare page — Flask handles the actual OIDC redirect */}
-            <Route path="/login" element={<LoginPage />} />
-            {/* Bare too: no shell, since there is no session to render one for */}
-            <Route path="/setup" element={<SetupPage />} />
-            {/* Public share links work without a session */}
-            <Route path="/s/:token" element={<SharedRecipePage />} />
-            {/* Full screen, so the kitchen display has nothing else on it */}
-            <Route path="/library/:recipeId/cook" element={<CookModePage />} />
+            {/* RenderedOutlet tells the native app when a screen has painted; redirects stay outside it */}
+            <Route element={<RenderedOutlet />}>
+              {/* Login is a bare page — Flask handles the actual OIDC redirect */}
+              <Route path="/login" element={<LoginPage />} />
+              {/* Bare too: no shell, since there is no session to render one for */}
+              <Route path="/setup" element={<SetupPage />} />
+              {/* Public share links work without a session */}
+              <Route path="/s/:token" element={<SharedRecipePage />} />
+              {/* Full screen, so the kitchen display has nothing else on it */}
+              <Route path="/library/:recipeId/cook" element={<CookModePage />} />
+            </Route>
             <Route element={<AppShell />}>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/jobs/:jobId" element={<JobPage />} />
-              <Route path="/tasks" element={<TasksPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/library" element={<LibraryPage />} />
-              <Route path="/library/:recipeId" element={<RecipePage />} />
-              <Route path="/planner" element={<PlannerPage />} />
-              <Route path="/shopping" element={<ShoppingPage />} />
-              <Route path="/import" element={<ImportPage />} />
-              <Route path="/cook-log" element={<CookLogPage />} />
+              <Route element={<RenderedOutlet />}>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/jobs/:jobId" element={<JobPage />} />
+                <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/library" element={<LibraryPage />} />
+                <Route path="/library/:recipeId" element={<RecipePage />} />
+                <Route path="/planner" element={<PlannerPage />} />
+                <Route path="/shopping" element={<ShoppingPage />} />
+                <Route path="/import" element={<ImportPage />} />
+                <Route path="/cook-log" element={<CookLogPage />} />
+              </Route>
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

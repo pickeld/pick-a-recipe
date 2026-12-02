@@ -3,11 +3,13 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { useOverlayRoot } from "@/components/ui/use-overlay"
 
 function AlertDialog({
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
-  return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
+  const overlay = useOverlayRoot(props)
+  return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} {...overlay} />
 }
 
 function AlertDialogTrigger({

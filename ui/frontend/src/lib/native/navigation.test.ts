@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
+
+import { emit, setAdapter, type BridgeEnvelope } from './bridge.ts'
+import { appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, localPath, setBrowserNavigator, shouldIntercept } from './navigation.ts'
+import { pushOverlay } from './overlay-stack.ts'
+
+const ORIGIN = 'https://recipes.example'
+const APP_UA = 'Mozilla/5.0 PickARecipeApp/100 (android; bridge 1)'
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+const globals = globalThis as Record<string, unknown>
+
+let sent: BridgeEnvelope[]
+let routed: Array<[string, { replace: boolean }]>
+let cleanup: Array<() => void>
+
+const stubUserAgent = (userAgent: string) =>
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent }, configurable: true, writable: true })
+const useTransport = (available = true) => setAdapter({ isAvailable: () => available, send: (message) => void sent.push(message) })
+const sentOf = (event: string) => sent.filter((m) => m.event === event).map(({ data }) => ({ path: data.path, action: data.action }))
+
+type Fake = { closest(selector: string): Fake | null; getAttribute(name: string): string | null; hasAttribute(name: string): boolean }
+
+function element(tag: string, attrs: Record<string, string> = {}, parent: Fake | null = null): Fake {
+  const self: Fake = {
+    closest: (sel) => ((sel === 'a[href]' ? tag === 'a' && 'href' in attrs : sel.slice(1, -1) in attrs) ? self : (parent?.closest(sel) ?? null)),
+    getAttribute: (name) => attrs[name] ?? null,
+    hasAttribute: (name) => name in attrs,
+  }
+  return self
+}
+
+const link = (href: string, attrs: Record<string, string> = {}) => element('span', {}, element('a', { href, ...attrs }))
+const click = (target: unknown, extra: Record<string, unknown> = {}) => ({
+  target, button: 0, metaKey: false, altKey: false, ctrlKey: false, shiftKey: false, defaultPrevented: false,
+  preventDefault() {
+    this.defaultPrevented = true
+  },
+  ...extra,
+})
+
+beforeEach(() => {
+  sent = []
+  routed = []
+  const win: Record<string, unknown> = { location: { href: `${ORIGIN}/library?q=soup`, origin: ORIGIN } }
+  win.top = win
+  globals.window = win
+  stubUserAgent(APP_UA)
+  useTransport()
+  cleanup = [setBrowserNavigator((path, options) => void routed.push([path, options]))]
+})
+
+afterEach(() => {
+  cleanup.forEach((off) => off())
+  setAdapter(null)
+  mock.timers.reset()
+  delete globals.window
+  delete globals.reportError
+  if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator)
+})
+
+describe('inbound navigate', () => {
+  it('accepts only local SPA paths, keeping query and hash', () => {
+    assert.equal(localPath('/library/7?tab=notes#step-2'), '/library/7?tab=notes#step-2')
+    assert.equal(localPath('/apis'), '/apis')
+    for (const bad of [undefined, 7, '', 'library', '//evil.example/x', '/\\evil.example', `${ORIGIN}/library`, '/%E0%A4%A',
+      '/with space', '/tab\there', '/api', '/api/me', '/auth/login', '/logout', '/socket.io/?EIO=4', '/%61pi/me', '/x/../api/me']) {
+      assert.equal(localPath(bad), null, String(bad))
+    }
+  })
+
+  it('routes valid requests directly, never proposing them back, and rejects malformed ones', () => {
+    assert.equal(handleNativeNavigate({ path: '/planner?week=2#today' }), true)
+    assert.equal(handleNativeNavigate({ path: '/shopping', action: 'replace' }), true)
+    for (const bad of [null, 'x', {}, { path: '//evil.example' }, { path: '/api/x' }, { path: '/ok', action: 'push' }, { path: '/ok', action: null }]) {
+      assert.equal(handleNativeNavigate(bad), false)
+    }
+    assert.deepEqual(routed, [['/planner?week=2#today', { replace: false }], ['/shopping', { replace: true }]])
+    assert.deepEqual(sent, [])
+  })
+
+  it('a navigator cleanup only clears its own registration', () => {
+    const later = mock.fn()
+    const offLater = setBrowserNavigator(later)
+    cleanup[0]()
+    assert.equal(handleNativeNavigate({ path: '/tasks' }), true)
+    offLater()
+    assert.equal(handleNativeNavigate({ path: '/tasks' }), false)
+    assert.equal(later.mock.callCount(), 1)
+  })
+})
+
+describe('appNavigate', () => {
+  it('routes in the browser, proposes in the app, and falls back without a transport', () => {
+    stubUserAgent('Mozilla/5.0')
+    appNavigate('/tasks', { replace: true })
+    stubUserAgent(APP_UA)
+    appNavigate('/library/3?x=1#y')
+    appNavigate('/tasks', { replace: true })
+    useTransport(false)
+    appNavigate('/planner')
+    assert.deepEqual(routed, [['/tasks', { replace: true }], ['/planner', { replace: false }]])
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3?x=1#y', action: 'advance' }, { path: '/tasks', action: 'replace' }])
+  })
+
+  it('closes transient menus, not dialogs, after a proposal', () => {
+    const menu = mock.fn()
+    const dialog = mock.fn()
+    cleanup.push(pushOverlay(dialog), pushOverlay(menu, { transient: true }))
+    appNavigate('/tasks')
+    assert.deepEqual([menu.mock.callCount(), dialog.mock.callCount()], [1, 0])
+  })
+})
+
+describe('installNavigation', () => {
+  it('is inert in the browser', () => {
+    stubUserAgent('Mozilla/5.0')
+    const invalidate = mock.fn(async () => {})
+    const off = installNavigation({ invalidate })
+    emit('navigate', { path: '/tasks' })
+    emit('refresh', {})
+    off()
+    assert.deepEqual([routed.length, invalidate.mock.callCount(), sent.length], [0, 0, 0])
+  })
+
+  it('routes navigate, closes the top overlay on back, and stops after teardown', () => {
+    const close = mock.fn()
+    cleanup.push(pushOverlay(close))
+    const off = installNavigation({ invalidate: async () => {} })
+    emit('navigate', { path: '/tasks', action: 'replace' })
+    emit('navigate', { path: '//evil.example' })
+    emit('back', {})
+    off()
+    emit('navigate', { path: '/planner' })
+    emit('back', {})
+    assert.deepEqual(routed, [['/tasks', { replace: true }]])
+    assert.equal(close.mock.callCount(), 1)
+    assert.deepEqual(sentOf('visitProposed'), [])
+  })
+
+  it('posts refreshDone after invalidation settles, reporting a rejection', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const reported = mock.fn()
+    globals.reportError = reported
+    const failure = new Error('offline')
+    let fail = false
+    cleanup.push(installNavigation({ invalidate: () => new Promise((ok, no) => setTimeout(() => (fail ? no(failure) : ok(null)), 1000)) }))
+    const done = () => sentOf('refreshDone').length
+    emit('refresh', {})
+    mock.timers.tick(999)
+    await new Promise(setImmediate)
+    assert.equal(done(), 0)
+    mock.timers.tick(1)
+    await new Promise(setImmediate)
+    fail = true
+    emit('refresh', {})
+    mock.timers.tick(1000)
+    await new Promise(setImmediate)
+    assert.equal(done(), 2)
+    assert.deepEqual(reported.mock.calls.map((call) => call.arguments[0]), [failure])
+  })
+})
+
+describe('click interception', () => {
+  it('proposes plain clicks on local anchors and leaves excluded ones alone', () => {
+    assert.equal(shouldIntercept(click(link('/library/7?tab=notes'))), '/library/7?tab=notes')
+    assert.equal(shouldIntercept(click(link('planner', { target: '_self' }))), '/planner')
+    assert.equal(shouldIntercept(click(link(`${ORIGIN}/tasks#top`))), '/tasks#top')
+    const excluded = [
+      click(link('/tasks'), { defaultPrevented: true }),
+      click(link('/tasks'), { button: 1 }),
+      ...['metaKey', 'altKey', 'ctrlKey', 'shiftKey'].map((key) => click(link('/tasks'), { [key]: true })),
+      click(element('span')),
+      click(null),
+      ...([['target', '_blank'], ['download', ''], ['data-app-link', '']] as const).map(([name, value]) => click(link('/tasks', { [name]: value }))),
+      click(element('a', { href: '/tasks' }, element('div', { 'data-native-ignore': '' }))),
+      ...['https://other.example/tasks', 'mailto:chef@example.com', '#step-2', '/library?q=soup#step-2'].map((href) => click(link(href))),
+      ...['/api/recipes/1/export', '/auth/login', '/logout', '/socket.io/'].map((href) => click(link(href))),
+    ]
+    for (const event of excluded) assert.equal(shouldIntercept(event), null)
+  })
+
+  it('cancels the click in capture phase only after a successful proposal', () => {
+    const added: Array<[string, EventListener, boolean]> = []
+    const removed = mock.fn()
+    const off = installClickInterceptor({ addEventListener: (...args: [string, EventListener, boolean]) => void added.push(args), removeEventListener: removed } as unknown as Document)
+    const [type, listener, capture] = added[0]
+    assert.deepEqual([type, capture], ['click', true])
+    const handled = click(link('/tasks'))
+    listener(handled as unknown as Event)
+    useTransport(false)
+    const fallback = click(link('/planner'))
+    listener(fallback as unknown as Event)
+    assert.deepEqual([handled.defaultPrevented, fallback.defaultPrevented], [true, false])
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/tasks', action: 'advance' }])
+    off()
+    assert.deepEqual(removed.mock.calls[0].arguments, ['click', listener, true])
+  })
+
+  it('installs nothing in the browser', () => {
+    stubUserAgent('Mozilla/5.0')
+    const doc = { addEventListener: mock.fn(), removeEventListener: mock.fn() }
+    installClickInterceptor(doc as unknown as Document)()
+    assert.equal(doc.addEventListener.mock.callCount() + doc.removeEventListener.mock.callCount(), 0)
+  })
+})

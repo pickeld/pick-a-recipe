@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { kitchen, type ListParams, type RecipeSummary } from '@/lib/kitchen'
 import { cn } from '@/lib/utils'
+import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -35,7 +36,7 @@ function useDebounced<T>(value: T, ms = 250): T {
 export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
   const { t } = useTranslation()
   return (
-    <Link to={`/library/${recipe.id}`} className="group flex h-full flex-col gap-2.5 rounded-2xl focus-visible:outline-none">
+    <AppLink to={`/library/${recipe.id}`} className="group flex h-full flex-col gap-2.5 rounded-2xl focus-visible:outline-none">
       <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-muted shadow-sm ring-1 ring-black/5 transition-shadow group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-ring dark:ring-white/10">
         <RecipeImage
           src={recipe.image_url}
@@ -68,7 +69,7 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
           </div>
         )}
       </div>
-    </Link>
+    </AppLink>
   )
 }
 

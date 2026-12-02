@@ -30,7 +30,7 @@ NATIVE_ROOT_TABS = ("more",)
 REQUIRED_RULE_FIELDS = ("pattern", "presentation", "tab", "title_key", "pull_to_refresh", "since")
 OPTIONAL_RULE_FIELDS = ("read_only",)
 REQUIRED_COMPONENTS = ("clipboard",)
-REQUIRED_EVENTS = ("overlayState",)
+REQUIRED_EVENTS = ("navigate", "overlayState", "visitProposed")
 
 QUOTES = "'\"`"
 ATTR_NAME = re.compile(r"[A-Za-z_][\w-]*")

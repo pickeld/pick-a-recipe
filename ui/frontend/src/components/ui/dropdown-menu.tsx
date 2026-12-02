@@ -4,12 +4,14 @@ import * as React from "react"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useOverlayRoot } from "@/components/ui/use-overlay"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  const overlay = useOverlayRoot(props, true)
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} {...overlay} />
 }
 
 function DropdownMenuPortal({

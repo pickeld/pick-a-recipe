@@ -22,12 +22,13 @@
     "back": {},
     "language": {},
     "localeChanged": {},
-    "overlayState": {},
+    "navigate": { "type": "object", "properties": { "path": { "type": "string" }, "action": { "type": "string", "enum": ["advance", "replace"] } }, "required": ["path"] },
+    "overlayState": { "type": "object", "properties": { "open": { "type": "boolean" } }, "required": ["open"] },
     "refresh": {},
     "refreshDone": {},
-    "visitCompleted": {},
-    "visitProposed": {},
-    "visitRendered": {},
-    "visitStarted": {}
+    "visitCompleted": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
+    "visitProposed": { "type": "object", "properties": { "path": { "type": "string" }, "action": { "type": "string", "enum": ["advance", "replace"] } }, "required": ["path", "action"] },
+    "visitRendered": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
+    "visitStarted": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }
   }
 }
