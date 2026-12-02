@@ -1,19 +1,101 @@
 package com.pickel.pickarecipe.launch
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.pickel.pickarecipe.BuildConfig
+import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.main.MainActivity
+import com.pickel.pickarecipe.server.HandshakeClient
+import com.pickel.pickarecipe.server.ServerStore
+import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.server.serverDataStore
+import com.pickel.pickarecipe.ui.BlockingScreen
+import com.pickel.pickarecipe.ui.ServerPickerScreen
+import com.pickel.pickarecipe.ui.messages
+import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
+import com.pickel.pickarecipe.webview.WebViewVersion
 
-/** Owns startup. Later cards add server selection and sign-in before the handoff. */
+/** Owns startup: server choice and compatibility now, sign-in later, then hands off once. */
 @SuppressLint("CustomSplashScreen") // Installs the system splash; draws none of its own.
 class LaunchActivity : ComponentActivity() {
+    private val viewModel: LaunchViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                LaunchViewModel(
+                    store = ServerStore(applicationContext.serverDataStore),
+                    client = HandshakeClient(appUserAgent(BuildConfig.VERSION_CODE)),
+                    webViewSupported = { WebViewVersion.isSupported(applicationContext) },
+                    versionCode = BuildConfig.VERSION_CODE,
+                    debug = BuildConfig.DEBUG,
+                )
+            }
+        }
+    }
+
+    private var handedOff = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        startActivity(Intent(this, MainActivity::class.java))
+        setContent {
+            PickARecipeTheme {
+                val state by viewModel.state.collectAsStateWithLifecycle()
+                LaunchedEffect(state) { (state as? LaunchState.Ready)?.let { handOff(it.baseUrl) } }
+                Surface(Modifier.fillMaxSize()) { LaunchContent(state) }
+            }
+        }
+    }
+
+    @Composable
+    private fun LaunchContent(state: LaunchState) {
+        when (state) {
+            LaunchState.Reading, is LaunchState.Ready -> BlockingScreen(null, R.string.startup_reading, progress = true)
+            LaunchState.Saving -> BlockingScreen(null, R.string.startup_saving, progress = true)
+            is LaunchState.Checking -> BlockingScreen(null, R.string.startup_checking, progress = true, address = state.baseUrl) {
+                OutlinedButton(viewModel::changeServer) { Text(stringResource(R.string.startup_change_server)) }
+            }
+            is LaunchState.Picker -> ServerPickerScreen(state.input, state.invalid, viewModel::submit)
+            is LaunchState.Blocked -> {
+                val (title, body) = state.reason.messages()
+                BlockingScreen(title, body) {
+                    if (state.reason == BlockReason.WebView) {
+                        Button({ if (!WebViewVersion.openStorePage(this@LaunchActivity)) viewModel.playStoreUnavailable() }) {
+                            Text(stringResource(R.string.startup_open_play))
+                        }
+                        if (state.playFailed) Text(stringResource(R.string.startup_open_play_failed))
+                    }
+                    OutlinedButton(viewModel::retry) { Text(stringResource(R.string.startup_retry)) }
+                    if (state.reason.canChangeServer) {
+                        OutlinedButton(viewModel::changeServer) { Text(stringResource(R.string.startup_change_server)) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handOff(baseUrl: String) {
+        if (handedOff) return
+        handedOff = true
+        startActivity(MainActivity.intent(this, baseUrl))
         finish()
     }
 }
