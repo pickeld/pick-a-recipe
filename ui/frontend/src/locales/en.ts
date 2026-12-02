@@ -210,6 +210,7 @@ const en = {
     done: 'Timer done: {{label}}',
   },
   cook: {
+    title: 'Cook mode',
     exit: 'Exit cook mode',
     stepOf: 'Step {{n}} of {{total}}',
     previous: 'Previous',
