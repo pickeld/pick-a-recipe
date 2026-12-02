@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
 import { ChefHat, ExternalLink, Printer } from 'lucide-react'
 
+import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { Badge } from '@/components/ui/badge'
@@ -15,6 +16,7 @@ import { TimerTray } from '@/components/kitchen/timers'
 /** Read-only public view of a recipe shared by link; rendered without the app shell or a session. */
 export function SharedRecipePage() {
   const { t } = useTranslation()
+  usePageTitle()
   const { token = '' } = useParams()
   const [servings, setServings] = useState<number | null>(null)
   const [checked, setChecked] = useState<Set<number>>(new Set())

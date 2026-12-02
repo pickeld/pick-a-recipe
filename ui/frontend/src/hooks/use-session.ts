@@ -3,9 +3,10 @@ import { api } from '@/lib/api'
 import type { SessionUser } from '@/types'
 
 /**
- * Current Flask session user. Returns null while loading or when logged out
- * (the api layer hard-redirects to /login on 401, so a thrown query here is
- * transient).
+ * Current Flask session user. Returns null while loading or when logged out.
+ * On a 401 the api layer hard-redirects to /login, so a thrown query here is
+ * transient in a browser. In the native app it tells the app instead and the
+ * page stays put, so the error stays until the app has signed in again.
  */
 export function useSession() {
   return useQuery<SessionUser>({

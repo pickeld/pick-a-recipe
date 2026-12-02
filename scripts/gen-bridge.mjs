@@ -97,15 +97,14 @@ export function normalize(contract) {
   if (!Number.isSafeInteger(apiLevel) || apiLevel < 1) fail('/api_level', 'must be a positive integer')
   const componentEntries = sortedEntries(contract.components, '/components', true)
   if (componentEntries.some(([name]) => name === APP)) fail(at('/components', APP), '"app" is reserved for root events')
-  const events = sortedEntries(contract.events, '/events', true).map(([name, schema]) => ({
-    name,
-    schema: normalizeSchema(schema, at('/events', name), true),
-  }))
+  const eventsAt = (record, path) =>
+    sortedEntries(record, path, true).map(([name, schema]) => ({ name, schema: normalizeSchema(schema, at(path, name), true) }))
+  const events = eventsAt(contract.events, '/events')
   const components = componentEntries.map(([name, schema]) => {
-    if (!isRecord(schema) || Object.keys(schema).length > 0) {
-      fail(at('/components', name), `component messages are not defined yet; use {} until P0-10b defines components.${name}.events`)
-    }
-    return { name, events: [] }
+    const path = at('/components', name)
+    if (!isRecord(schema)) fail(path, 'component must be an object')
+    checkKeys(schema, ['events'], path)
+    return { name, events: schema.events === undefined ? [] : eventsAt(schema.events, at(path, 'events')) }
   })
   components.push({ name: APP, events })
   const typeNames = new Map()

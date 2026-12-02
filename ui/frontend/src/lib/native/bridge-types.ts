@@ -5,7 +5,7 @@ export const BRIDGE_API_LEVEL = 1
 
 export const COMPONENTS = ['app', 'badges', 'button', 'clipboard', 'page', 'theme', 'toast'] as const
 
-export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'overlayState', 'refresh', 'refreshDone', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'] as const
+export const EVENTS = ['appResumed', 'auth.expired', 'back', 'language', 'localeChanged', 'overlayState', 'refresh', 'refreshDone', 'title', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted'] as const
 
 export type ComponentName = (typeof COMPONENTS)[number]
 export type EventName = (typeof EVENTS)[number]
@@ -15,7 +15,7 @@ export const COMPONENT_EVENTS = {
   'badges': [],
   'button': [],
   'clipboard': [],
-  'page': [],
+  'page': ['title'],
   'theme': [],
   'toast': [],
 } as const satisfies Record<ComponentName, readonly EventName[]>
@@ -32,6 +32,7 @@ export type VisitCompletedPayload = Record<string, unknown>
 export type VisitProposedPayload = Record<string, unknown>
 export type VisitRenderedPayload = Record<string, unknown>
 export type VisitStartedPayload = Record<string, unknown>
+export type PageTitlePayload = { 'title': string }
 
 export type BridgePayloadMap = {
   'app': {
@@ -51,7 +52,9 @@ export type BridgePayloadMap = {
   'badges': Record<never, never>
   'button': Record<never, never>
   'clipboard': Record<never, never>
-  'page': Record<never, never>
+  'page': {
+    'title': PageTitlePayload
+  }
   'theme': Record<never, never>
   'toast': Record<never, never>
 }

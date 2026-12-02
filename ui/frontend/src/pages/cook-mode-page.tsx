@@ -6,6 +6,7 @@ import { CheckCircle2, ChevronLeft, ChevronRight, List, Sun, SunDim, X } from 'l
 import { toast } from 'sonner'
 
 import { useDirection } from '@/i18n'
+import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { Button } from '@/components/ui/button'
@@ -60,6 +61,7 @@ export function CookModePage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const { t } = useTranslation()
+  usePageTitle()
   const dir = useDirection()
   const [units] = useUnitPreference()
   const servings = Number(params.get('servings')) || null

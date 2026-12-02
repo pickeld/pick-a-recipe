@@ -28,7 +28,6 @@ describe('gen-bridge output', () => {
     const ir = normalize(contract)
     const app = ir.components.find((component) => component.name === 'app')
     assert.deepEqual(app?.events.map((event) => event.name), Object.keys(contract.events).sort())
-    assert.ok(ir.components.filter((c) => c.name !== 'app').every((c) => c.events.length === 0))
     const output = generate(contract)
     assert.match(output, /export type AuthExpiredPayload = Record<string, unknown>\n/)
     assert.match(output, /\n {4}'auth\.expired': AuthExpiredPayload\n/)
@@ -68,14 +67,41 @@ describe('gen-bridge output', () => {
     assert.match(output, /export type YPayload = Record<string, unknown>\n/)
   })
 
-  it('rejects component schemas until components define their events', () => {
-    for (const schema of [{ type: 'object' }, 'oops']) {
-      assert.throws(
-        () => normalize({ ...contract, components: { toast: schema } }),
-        /^Error: \/components\/toast: component messages are not defined yet; use \{\} until P0-10b defines components\.toast\.events$/,
-      )
-    }
-    assert.ok(normalize(contract).components.every((component) => !Object.hasOwn(component, 'schema')))
+  it('accepts component events and types them under the component', () => {
+    const page = normalize(contract).components.find((component) => component.name === 'page')
+    assert.deepEqual(page?.events, [
+      { name: 'title', schema: { kind: 'object', properties: [{ name: 'title', required: true, schema: { kind: 'string' } }] } },
+    ])
+    const output = generate(contract)
+    assert.match(output, /export type PageTitlePayload = \{ 'title': string \}\n/)
+    assert.match(output, /\n {2}'page': \{\n {4}'title': PageTitlePayload\n {2}\}\n/)
+    assert.match(output, /\n {2}'page': \['title'\],\n/)
+    const empty = normalize({ ...contract, components: { toast: {}, badges: { events: {} } } })
+    assert.ok(empty.components.filter((c) => c.name !== 'app').every((c) => c.events.length === 0))
+  })
+
+  it('rejects malformed component events with the contract path', () => {
+    const page = (events: unknown) => ({ ...contract, components: { page: { events } } })
+    const cases: Array<[unknown, RegExp]> = [
+      [{ ...contract, components: { toast: 'oops' } }, /^Error: \/components\/toast: component must be an object$/],
+      [{ ...contract, components: { toast: { type: 'object' } } }, /\/components\/toast\/type: unsupported keyword/],
+      [page([]), /\/components\/page\/events: expected an object/],
+      [page({ title: { type: 'string' } }), /\/components\/page\/events\/title: payload root must be an object/],
+      [page({ title: { type: 'object', properties: { metadata: {} } } }), /\/components\/page\/events\/title\/properties\/metadata: "metadata" is reserved/],
+      [page({ 'a.b': {}, aB: {} }), /\/components\/page\/events\/aB: identifier "aB" collides with "a.b"/],
+    ]
+    for (const [input, error] of cases) assert.throws(() => normalize(input), error)
+  })
+
+  it('rejects component events whose payload type collides with another component or a root event', () => {
+    assert.throws(
+      () => normalize({ api_level: 1, components: { page: { events: { title: {} } } }, events: { pageTitle: {} } }),
+      /type name "PageTitlePayload" collides/,
+    )
+    assert.throws(
+      () => normalize({ api_level: 1, components: { page: { events: { 'title.bar': {} } }, 'page-title': { events: { bar: {} } } }, events: {} }),
+      /type name "PageTitleBarPayload" collides/,
+    )
   })
 
   it('rejects names that emit the same payload type', () => {

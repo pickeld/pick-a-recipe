@@ -79,9 +79,10 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Type-check bridge tests
-        # Kept out of tsconfig.json: it reaches ../../scripts, and the image
-        # build copies only ui/frontend.
+      - name: Type-check tests
+        # Bridge tests, route-title tests and the Playwright specs. Kept out of
+        # tsconfig.json: it reaches ../../scripts, and the image build copies
+        # only ui/frontend.
         run: npx tsc -p tsconfig.test.json --noEmit
 
       - name: Build
@@ -92,6 +93,28 @@ jobs:
 
       - name: Check dist assets
         run: node ../../scripts/check-dist-assets.mjs
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/frontend/package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        # System packages are not cached, so --with-deps runs even on a hit.
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: End-to-end tests
+        # Serves the dist built above with vite preview.
+        run: npx playwright test
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: ui/frontend/playwright-report/
+          retention-days: 14
 
   image:
     name: Docker image (${{ matrix.arch }})
