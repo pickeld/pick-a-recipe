@@ -18,6 +18,10 @@ Released versions here stop at 1.4.0. Later releases and their notes are on the 
 - **Cook log**: History and yearly stats.
 - **Hebrew and English**: The new screens are translated, with right-to-left layout. Hebrew is the default.
 
+### Bug Fixes
+
+- **Units written into the quantity** (#81): A quantity such as "300g" or "1/3 TL" no longer shows as "300g g" or reaches Tandoor and Mealie with the amount and unit hidden. The unit moves to the unit field, fractions and ranges are read, and a quantity that still can't be read is kept in the ingredient's note.
+
 ## [1.4.0] - 2026-01-21
 
 ### New Features

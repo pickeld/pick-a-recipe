@@ -9,6 +9,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from kitchen.quantities import parse_quantity
+
 
 # ==============================================================================
 # Logging Configuration
@@ -277,8 +279,10 @@ def create_http_session() -> requests.Session:
 # ==============================================================================
 
 def coerce_num(val: str) -> float:
-    """Convert string quantity to float, handling ranges and locales.
-    
+    """Convert string quantity to float, handling ranges, fractions and locales.
+
+    Anything that is not a whole amount gives 0; a range gives its low end.
+
     Examples:
         >>> coerce_num("2.5")
         2.5
@@ -286,18 +290,15 @@ def coerce_num(val: str) -> float:
         3.0
         >>> coerce_num("1,5")
         1.5
+        >>> coerce_num("1/2")
+        0.5
+        >>> coerce_num("300g")
+        0
     """
     if not val:
         return 0
-    v = str(val).strip()
-    # Handle range -> take first number
-    if "-" in v:
-        v = v.split("-")[0].strip()
-    v = v.replace(",", ".")
-    try:
-        return float(v)
-    except ValueError:
-        return 0
+    quantity = parse_quantity(val, strict=True)
+    return quantity.value if quantity.known else 0
 
 
 def parse_nutrition_value(value: str | None) -> float:
@@ -456,6 +457,7 @@ Ingredients:
   Rules:
   - "food" MUST be the core ingredient name only (e.g., "flour", "chicken breast", "olive oil").
   - "unit" MUST be a measurement unit only (e.g., "g", "kg", "ml", "cup", "tbsp", "tsp", "piece").
+  - "quantity" MUST be the number or range only. The unit belongs only in "unit", never in "quantity": write "quantity": "300", "unit": "g", not "quantity": "300g".
   - Do NOT include modifiers or prep instructions in "food" or "unit" - put them in "notes".
   - Do NOT invent quantities. If missing/unclear → "quantity": "" and "unit": "".
   - If on_screen_text and audio_transcript disagree, trust on_screen_text for ingredients and amounts.
@@ -511,6 +513,7 @@ Ingredients:
   Rules:
   - "food" MUST be the core ingredient name only (e.g., "flour", "chicken breast", "olive oil").
   - "unit" MUST be a measurement unit only (e.g., "g", "kg", "ml", "cup", "tbsp", "tsp", "piece").
+  - "quantity" MUST be the number or range only. The unit belongs only in "unit", never in "quantity": write "quantity": "300", "unit": "g", not "quantity": "300g".
   - Do NOT include modifiers or prep instructions in "food" or "unit" - put them in "notes".
   - Do NOT invent quantities. If missing/unclear → "quantity": "" and "unit": "".
   - Preserve numeric ranges literally, e.g., "3-4".

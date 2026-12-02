@@ -110,12 +110,70 @@ def _parse_single(text: str) -> float | None:
     return total if seen else None
 
 
-def parse_quantity(text: str | float | int | None) -> Quantity:
-    """Parse a free-text quantity. Unknown text gives ``Quantity(None)``."""
+_GLYPHS = "".join(_UNICODE_FRACTIONS)
+_STRICT_AMOUNT = re.compile(
+    rf"(?P<whole>\d+)(?:\s*(?P<glyph>[{_GLYPHS}])|\s+(?P<num>\d+)\s*[/⁄]\s*(?P<den>\d+))"
+    rf"|(?P<fnum>\d+)\s*[/⁄]\s*(?P<fden>\d+)"
+    rf"|(?P<decimal>\d*[.,]\d+|\d+[.,]?)"
+    rf"|(?P<lone>[{_GLYPHS}])"
+)
+_STRICT_RANGE_SPLIT = re.compile(r"\s*(?:-|–|—|\bto\b)\s*")
+# "1,000" / "1.500" may be a thousands separator or a decimal: refuse to guess.
+_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:[.,]\d{3})+")
+
+
+def _parse_strict_single(text: str) -> float | None:
+    match = _STRICT_AMOUNT.fullmatch(text.strip())
+    if not match:
+        return None
+    if match["whole"]:
+        whole = int(match["whole"])
+        if match["glyph"]:
+            return whole + _UNICODE_FRACTIONS[match["glyph"]]
+        num, den = int(match["num"]), int(match["den"])
+        return whole + num / den if 0 < num < den else None
+    if match["fnum"]:
+        den = int(match["fden"])
+        return int(match["fnum"]) / den if den else None
+    if match["decimal"]:
+        if _THOUSANDS.fullmatch(match["decimal"]):
+            return None
+        return float(match["decimal"].replace(",", "."))
+    return _UNICODE_FRACTIONS[match["lone"]]
+
+
+def _parse_strict(text: str) -> Quantity:
+    text = " ".join(text.split())
+    if not text:
+        return Quantity(None)
+    parts = _STRICT_RANGE_SPLIT.split(text)
+    if len(parts) > 2:
+        return Quantity(None)
+    values = [_parse_strict_single(p) for p in parts]
+    if any(v is None for v in values):
+        return Quantity(None)
+    low = values[0]
+    if low <= 0:  # type: ignore[operator]
+        return Quantity(None)
+    if len(values) == 2 and values[1] > low:  # type: ignore[operator]
+        return Quantity(low, values[1])
+    return Quantity(low)
+
+
+def parse_quantity(text: str | float | int | None, *, strict: bool = False) -> Quantity:
+    """Parse a free-text quantity. Unknown text gives ``Quantity(None)``.
+
+    ``strict`` accepts only a whole amount: a decimal ("1.5", "1,5"), a fraction
+    ("1/3", "½"), a mixed fraction ("1 1/2", "1½") or a range of two of those
+    ("3-4"). Words and leftovers ("2 große", "2 x 400g", "300g") give
+    ``Quantity(None)`` instead of a guess.
+    """
     if text is None:
         return Quantity(None)
     if isinstance(text, (int, float)):
         return Quantity(float(text)) if text > 0 else Quantity(None)
+    if strict:
+        return _parse_strict(str(text))
     normalized = _normalize(str(text))
     if not normalized:
         return Quantity(None)

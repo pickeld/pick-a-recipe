@@ -27,6 +27,71 @@ def _is_unit(token: str) -> bool:
     return bool(family) or canonicalize_unit(token) != token.strip()
 
 
+# Recognised in a structured quantity only; the stored unit keeps its spelling.
+_GERMAN_UNITS = {
+    "el": "tbsp", "esslöffel": "tbsp", "tl": "tsp", "teelöffel": "tsp",
+    "zehe": "clove", "zehen": "clove", "prise": "pinch", "prisen": "pinch",
+    "stück": "piece", "stk": "piece", "bund": "bunch", "dose": "can", "dosen": "can",
+}
+
+_AMOUNT_THEN_UNIT = re.compile(r"^(?P<amount>.*[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])\s*(?P<unit>[^\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]+)$")
+
+
+def _unit_key(unit: str) -> str:
+    """Canonical, casefolded form of a known unit; "" when it is not one."""
+    token = unit.strip().rstrip(".").strip()
+    if not token:
+        return ""
+    folded = token.casefold()
+    if folded in _GERMAN_UNITS:
+        return _GERMAN_UNITS[folded]
+    return canonicalize_unit(token).casefold() if _is_unit(token) else ""
+
+
+def _unit_word(unit: str) -> str:
+    """Casefolded unit with a trailing "." and a plural "s" removed."""
+    word = unit.strip().rstrip(".").strip().casefold()
+    return word[:-1] if len(word) > 1 and word.endswith("s") else word
+
+
+def _same_unit(suffix: str, unit: str) -> bool:
+    """True when ``suffix`` names the same unit as ``unit``.
+
+    The same word always counts. Otherwise both must map to one canonical unit,
+    except for the broad "piece" and "pinch" groups, where "cloves" and "slices"
+    share a key but are not the same unit.
+    """
+    if _unit_word(suffix) == _unit_word(unit):
+        return True
+    key = _unit_key(suffix)
+    return bool(key) and key not in ("piece", "pinch") and key == _unit_key(unit)
+
+
+def split_quantity_unit(quantity: str, unit: str) -> tuple[str, str]:
+    """Move a unit written into ``quantity`` ("300g", "1/3 TL") out of it.
+
+    The suffix is taken only when the rest is a whole amount and the suffix is
+    either a known unit or the same word as ``unit``. It fills an empty
+    ``unit`` as written and is dropped when it repeats ``unit``. A different
+    unit, an unknown word or a unit with no amount leaves both fields as they
+    were.
+    """
+    quantity, unit = " ".join(quantity.split()), " ".join(unit.split())
+    if not quantity or parse_quantity(quantity, strict=True).known:
+        return quantity, unit
+    match = _AMOUNT_THEN_UNIT.match(quantity)
+    if not match:
+        return quantity, unit
+    amount, suffix = match["amount"].strip(), match["unit"].strip()
+    if not parse_quantity(amount, strict=True).known:
+        return quantity, unit
+    if unit:
+        return (amount, unit) if _same_unit(suffix, unit) else (quantity, unit)
+    if _unit_key(suffix):
+        return amount, suffix.rstrip(".")
+    return quantity, unit
+
+
 def parse_ingredient_line(line: str) -> dict:
     """Best-effort split. Anything not understood stays in ``food``."""
     raw = " ".join(str(line or "").split())

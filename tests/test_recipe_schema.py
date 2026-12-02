@@ -250,6 +250,130 @@ class PostprocessSectionTests(unittest.TestCase):
         self.assertEqual(recipe["recipeIngredients"][0]["section"], "For the sauce")
 
 
+def _fields(recipe):
+    return [(i["quantity"], i["unit"], i["food"]) for i in recipe["recipeIngredients"]]
+
+
+class PostprocessQuantityUnitTests(unittest.TestCase):
+    """A unit written into the quantity ("300g") moves to ``unit`` (issue #81)."""
+
+    def test_glued_and_spaced_units_are_split(self):
+        recipe = _postprocess([
+            _ing("Nudeln", "300g", "g"),
+            _ing("Mehl", "1.5kg"),
+            _ing("Zucker", "1,5kg"),
+            _ing("Gemüsebrühe", "250ml", "ml"),
+            _ing("Muskat", "1/3 TL", "TL"),
+            _ing("Knoblauch", "2 Zehen"),
+            _ing("Hefe", "3-4 g"),
+        ])
+        self.assertEqual(_fields(recipe), [
+            ("300", "g", "Nudeln"),
+            ("1.5", "kg", "Mehl"),
+            ("1,5", "kg", "Zucker"),
+            ("250", "ml", "Gemüsebrühe"),
+            ("1/3", "TL", "Muskat"),
+            ("2", "Zehen", "Knoblauch"),
+            ("3-4", "g", "Hefe"),
+        ])
+
+    def test_german_units_keep_their_spelling(self):
+        recipe = _postprocess([_ing("Hefeflocken", "2", "EL"), _ing("Salz", "1/2 TL", "tl")])
+        self.assertEqual(_fields(recipe), [("2", "EL", "Hefeflocken"), ("1/2", "tl", "Salz")])
+        self.assertEqual(recipe["recipeIngredient"], ["2 EL Hefeflocken", "1/2 tl Salz"])
+
+    def test_unclear_quantities_are_left_alone(self):
+        recipe = _postprocess([
+            _ing("Milch", "300g", "ml"),
+            _ing("Butter", "g", "g"),
+            _ing("Kartoffeln", "2 große"),
+            _ing("Tomaten", "2 x 400g"),
+            _ing("Salz", ""),
+        ])
+        self.assertEqual(_fields(recipe), [
+            ("300g", "ml", "Milch"),
+            ("g", "g", "Butter"),
+            ("2 große", "", "Kartoffeln"),
+            ("2 x 400g", "", "Tomaten"),
+            ("", "", "Salz"),
+        ])
+
+    def test_split_happens_before_dedup(self):
+        recipe = _postprocess([
+            dict(_ing("pasta", "200g", "g"), raw="200g pasta"),
+            dict(_ing("pasta", "100", "g"), raw="100 g pasta"),
+        ])
+        self.assertEqual(_fields(recipe), [("300", "g", "pasta")])
+        self.assertEqual(recipe["recipeIngredients"][0]["raw"], "300 g pasta")
+
+    def test_split_row_merged_into_another_refreshes_its_line(self):
+        recipe = _postprocess([
+            dict(_ing("pasta", "200", "g"), raw="200 g pasta"),
+            dict(_ing("pasta", "100g", "g"), raw="100g pasta"),
+        ])
+        self.assertEqual(recipe["recipeIngredients"][0]["raw"], "300 g pasta")
+
+    def test_raw_is_refreshed_only_for_split_rows(self):
+        recipe = _postprocess([
+            dict(_ing("Nudeln", "300g", "g"), raw="300g g Nudeln"),
+            dict(_ing("Knoblauch", "2 Zehen", notes="gehackt"), raw="2 Zehen Knoblauch, gehackt"),
+            dict(_ing("Hefeflocken", "2", "EL"), raw="2 EL Hefeflocken"),
+            dict(_ing("Kartoffeln", "2 große"), raw="2 große Kartoffeln"),
+        ])
+        self.assertEqual([i["raw"] for i in recipe["recipeIngredients"]], [
+            "300 g Nudeln", "2 Zehen Knoblauch, gehackt", "2 EL Hefeflocken", "2 große Kartoffeln",
+        ])
+
+    def test_sections_and_dedup_key_are_unchanged(self):
+        recipe = _postprocess([
+            _ing("Knoblauch", "2 Zehen", section="Bohnen-Kürbis-Sauce"),
+            _ing("Knoblauch", "1 Zehe", section="Chili-Tofu"),
+        ])
+        self.assertEqual(
+            [(i["section"], i["quantity"], i["unit"]) for i in recipe["recipeIngredients"]],
+            [("Bohnen-Kürbis-Sauce", "2", "Zehen"), ("Chili-Tofu", "1", "Zehe")],
+        )
+
+
+class ApplyConfirmedRecipeRawTests(unittest.TestCase):
+    def _stored(self):
+        from chef import postprocess_recipe
+        return postprocess_recipe({"name": "Pasta", "recipeIngredients": [
+            dict(_ing("Nudeln", "300", "g"), raw="300 g Nudeln"),
+            dict(_ing("Salz", "1", "TL"), raw="1 TL Salz"),
+        ], "recipeInstructions": [{"text": "Kochen."}]}, "https://example.com")
+
+    def _confirm(self, stored, rows):
+        from unittest.mock import patch
+
+        from chef import apply_confirmed_recipe
+        with patch("chef.lookup_recipe_nutrition", return_value=None):
+            return apply_confirmed_recipe(stored, {"recipeIngredients": rows})
+
+    def test_edited_quantity_drops_the_carried_over_line(self):
+        stored = self._stored()
+        rows = [dict(i) for i in stored["recipeIngredients"]]
+        rows[0]["quantity"] = "500"
+        result = self._confirm(stored, rows)
+        self.assertEqual([i["raw"] for i in result["recipeIngredients"]], ["500 g Nudeln", "1 TL Salz"])
+
+    def test_match_is_by_content_not_position(self):
+        stored = self._stored()
+        rows = [dict(i) for i in reversed(stored["recipeIngredients"])]
+        result = self._confirm(stored, rows)
+        self.assertEqual([i["raw"] for i in result["recipeIngredients"]], ["1 TL Salz", "300 g Nudeln"])
+
+    def test_untouched_and_new_lines_are_kept(self):
+        stored = self._stored()
+        rows = [dict(i) for i in stored["recipeIngredients"]]
+        rows.append({"food": "Pfeffer", "quantity": "", "unit": "", "notes": "", "raw": "Pfeffer aus der Mühle"})
+        result = self._confirm(stored, rows)
+        self.assertEqual(
+            [i["raw"] for i in result["recipeIngredients"]],
+            ["300 g Nudeln", "1 TL Salz", "Pfeffer aus der Mühle"],
+        )
+
+
 class StepSectionSchemaTests(unittest.TestCase):
     def test_step_section_is_required_for_openai_and_gemini(self):
         step = RECIPE_JSON_SCHEMA["$defs"]["HowToStep"]
