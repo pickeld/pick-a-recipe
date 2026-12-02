@@ -26,9 +26,9 @@ describe('gen-bridge output', () => {
 
   it('puts root events under the reserved app component with their wire names unchanged', () => {
     const ir = normalize(contract)
-    const app = ir.components.find((component: { name: string }) => component.name === 'app')
-    assert.deepEqual(app.events.map((event: { name: string }) => event.name), Object.keys(contract.events).sort())
-    assert.ok(ir.components.filter((c: { name: string }) => c.name !== 'app').every((c: { events: [] }) => c.events.length === 0))
+    const app = ir.components.find((component) => component.name === 'app')
+    assert.deepEqual(app?.events.map((event) => event.name), Object.keys(contract.events).sort())
+    assert.ok(ir.components.filter((c) => c.name !== 'app').every((c) => c.events.length === 0))
     const output = generate(contract)
     assert.match(output, /export type AuthExpiredPayload = Record<string, unknown>\n/)
     assert.match(output, /\n {4}'auth\.expired': AuthExpiredPayload\n/)
@@ -75,7 +75,7 @@ describe('gen-bridge output', () => {
         /^Error: \/components\/toast: component messages are not defined yet; use \{\} until P0-10b defines components\.toast\.events$/,
       )
     }
-    assert.ok(normalize(contract).components.every((component: object) => !Object.hasOwn(component, 'schema')))
+    assert.ok(normalize(contract).components.every((component) => !Object.hasOwn(component, 'schema')))
   })
 
   it('rejects names that emit the same payload type', () => {
