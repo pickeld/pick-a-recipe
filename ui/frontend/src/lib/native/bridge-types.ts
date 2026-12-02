@@ -5,7 +5,7 @@ export const BRIDGE_API_LEVEL = 1
 
 export const COMPONENTS = ['app', 'badges', 'browser', 'button', 'clipboard', 'download', 'haptic', 'page', 'share', 'theme', 'timers', 'toast', 'wakeLock'] as const
 
-export const EVENTS = ['add', 'appResumed', 'auth.expired', 'back', 'language', 'list', 'localeChanged', 'navigate', 'open', 'overlayState', 'play', 'refresh', 'refreshDone', 'remove', 'save', 'set', 'start', 'timersChanged', 'title', 'toggle', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
+export const EVENTS = ['add', 'appResumed', 'auth.expired', 'back', 'language', 'list', 'localeChanged', 'navigate', 'open', 'overlayState', 'play', 'refresh', 'refreshDone', 'remove', 'save', 'set', 'show', 'start', 'timersChanged', 'title', 'toggle', 'visitCompleted', 'visitProposed', 'visitRendered', 'visitStarted', 'write'] as const
 
 export type ComponentName = (typeof COMPONENTS)[number]
 export type EventName = (typeof EVENTS)[number]
@@ -22,7 +22,7 @@ export const COMPONENT_EVENTS = {
   'share': ['open'],
   'theme': [],
   'timers': ['add', 'list', 'remove', 'start', 'toggle'],
-  'toast': [],
+  'toast': ['show'],
   'wakeLock': ['set'],
 } as const satisfies Record<ComponentName, readonly EventName[]>
 
@@ -51,6 +51,7 @@ export type TimersListPayload = Record<string, unknown>
 export type TimersRemovePayload = { 'id': string }
 export type TimersStartPayload = { 'id': string; 'label': string; 'recipe': string; 'seconds': number }
 export type TimersTogglePayload = { 'id': string }
+export type ToastShowPayload = { 'key': string; 'kind': 'error' | 'info' | 'success'; 'message': string }
 export type WakeLockSetPayload = { 'enabled': boolean; 'leaseId': string }
 
 export type BridgePayloadMap = {
@@ -98,7 +99,9 @@ export type BridgePayloadMap = {
     'start': TimersStartPayload
     'toggle': TimersTogglePayload
   }
-  'toast': Record<never, never>
+  'toast': {
+    'show': ToastShowPayload
+  }
   'wakeLock': {
     'set': WakeLockSetPayload
   }

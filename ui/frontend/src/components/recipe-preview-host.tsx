@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
+import { usePageVisible } from '@/hooks/use-page-visible'
 import { api } from '@/lib/api'
+import { isNativeApp } from '@/lib/native/app-mode'
+import { isPageVisible } from '@/lib/platform'
 import { pickUnseenPreview } from '@/lib/preview-queue'
 import { useSocketEvent } from '@/lib/socket'
 import type { PendingUpload, RecipeData } from '@/types'
@@ -33,6 +36,7 @@ export function RecipePreviewHost() {
   const queryClient = useQueryClient()
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const shown = useRef<Set<string>>(new Set())
+  const visible = usePageVisible()
 
   const { data } = useQuery({
     queryKey: ['pending-uploads'],
@@ -41,8 +45,10 @@ export function RecipePreviewHost() {
     refetchInterval: 15000,
   })
 
+  // A hidden page (another app tab, or a background browser tab) leaves the upload unseen for when it is back.
   const openPreview = useCallback((upload: PendingUpload) => {
     if (!upload.upload_id || !upload.recipe || shown.current.has(upload.upload_id)) return
+    if (!isPageVisible()) return
     shown.current.add(upload.upload_id)
     setPreview({
       uploadId: upload.upload_id,
@@ -56,10 +62,10 @@ export function RecipePreviewHost() {
   }, [])
 
   useEffect(() => {
-    if (preview) return
+    if (preview || !visible) return
     const next = pickUnseenPreview(data?.pending_uploads ?? [], shown.current)
     if (next) openPreview(next)
-  }, [data, preview, openPreview])
+  }, [data, preview, visible, openPreview])
 
   useSocketEvent(
     'recipe_preview',
@@ -123,7 +129,8 @@ export function RecipePreviewHost() {
 
   return (
     <Dialog
-      open={preview !== null}
+      // In the app a hidden tab keeps the draft but must not hold an open overlay.
+      open={preview !== null && (visible || !isNativeApp())}
       onOpenChange={(open) => {
         if (!open) setPreview(null)
       }}

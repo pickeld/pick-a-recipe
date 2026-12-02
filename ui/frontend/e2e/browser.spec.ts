@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { ICS_URL, expect, openIcsFeed, recipe, test } from './fixtures.ts'
+import { ICS_URL, expect, openIcsFeed, recipe, setVisibility, startVisibility, test } from './fixtures.ts'
 
 declare global {
   interface Window {
@@ -119,3 +119,20 @@ for (const constructs of [false, true]) {
     await expect(page.getByText('Timer done: Eggs')).toHaveCount(constructs ? 0 : 1)
   })
 }
+
+test('a background tab leaves a waiting preview for when it is back', async ({ page }) => {
+  const upload = {
+    upload_id: 'u1', job_id: 'j1', output_target: 'Tandoor', best_image_index: 0, selected_image_index: 0, candidate_images: [],
+    recipe: { '@context': 'https://schema.org', '@type': 'Recipe', url: '', name: 'Waiting Soup' },
+  }
+  await page.route(/\/api\/pending-uploads$/, (route) => route.fulfill({ json: { pending_uploads: [upload] } }))
+  await startVisibility(page, 'hidden')
+  const fetched = page.waitForResponse(/\/api\/pending-uploads$/)
+  await page.goto('/')
+  await fetched
+  await expect(page.getByRole('heading', { name: 'Pick-a-Recipe' })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+  await setVisibility(page, 'visible')
+  await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+})

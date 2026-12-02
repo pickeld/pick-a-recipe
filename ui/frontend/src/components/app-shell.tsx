@@ -11,6 +11,8 @@ import { useKitchenLive } from '@/components/kitchen/use-kitchen-live'
 import { Separator } from '@/components/ui/separator'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { isNativeApp } from '@/lib/native/app-mode'
+import { post, reportListenerError as reportFailure } from '@/lib/native/bridge'
+import { hasNativeToast } from '@/lib/platform'
 import { useSocketEvent } from '@/lib/socket'
 import type { JobFailedPayload } from '@/types'
 
@@ -19,8 +21,13 @@ function JobFailureNotice() {
     'job_failed',
     useCallback((payload: JobFailedPayload) => {
       const message = payload.error?.trim() || 'The job failed.'
+      const key = `job-failed-${payload.job_id}`
+      if (hasNativeToast()) {
+        if (!post('toast', 'show', { kind: 'error', message, key })) reportFailure(new Error(`toast.show not delivered: ${key}`))
+        return
+      }
       // Stay up until dismissed. A short toast was gone before it could be read.
-      toast.error(message, { duration: Infinity, id: `job-failed-${payload.job_id}` })
+      toast.error(message, { duration: Infinity, id: key })
     }, []),
   )
   return null

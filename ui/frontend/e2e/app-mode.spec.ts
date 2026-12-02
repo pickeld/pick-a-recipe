@@ -1,5 +1,20 @@
 import { BRIDGE_API_LEVEL } from '../src/lib/native/bridge-types.ts'
-import { ICS_URL, NATIVE_REPLIES, expect, openIcsFeed, recipe, sent, test } from './fixtures.ts'
+import type { Page } from '@playwright/test'
+import {
+  ICS_URL,
+  NATIVE_REPLIES,
+  expect,
+  lastOverlayState,
+  open,
+  openIcsFeed,
+  recipe,
+  sent,
+  setVisibility,
+  startVisibility,
+  stubSocket,
+  test,
+  type SocketStub,
+} from './fixtures.ts'
 
 test('renders the content without web chrome and sends the page title', async ({ page }) => {
   await page.goto('/')
@@ -194,4 +209,119 @@ test('the screen stays on as soon as the app grants the lease', async ({ page })
   await page.goto('/library/a/cook')
   await expect(page.getByRole('button', { name: 'Screen stays on' })).toHaveAttribute('aria-pressed', 'true')
   expect((await sent(page, 'wakeLock', 'set')).map((m) => m.data.enabled)).toEqual([true])
+})
+
+test.describe('one WebView per tab', () => {
+  const JOB = {
+    id: 'j1', url: 'https://video.example/1', status: 'running', progress: 40, current_stage: 'transcribe', stage_message: null,
+    video_title: 'Soup video', error_message: null, created_at: '2026-01-01 10:00:00', updated_at: '2026-01-01 10:00:00',
+    retry_from_history_id: null, llm_tokens_used: 0, queue_priority: 0, user_id: 'cook', attempts: 1, next_run_at: null,
+    lease_expires_at: null, state_changed_at: null,
+  }
+  const UPLOAD = {
+    upload_id: 'u1', job_id: 'j1', output_target: 'Tandoor', best_image_index: 0, selected_image_index: 0, candidate_images: [],
+    recipe: { '@context': 'https://schema.org', '@type': 'Recipe', url: '', name: 'Waiting Soup' },
+  }
+
+  async function webView(page: Page, visibility: DocumentVisibilityState, path = '/'): Promise<SocketStub> {
+    await startVisibility(page, visibility)
+    const socket = await stubSocket(page)
+    await open(page, path)
+    await expect.poll(() => socket.open).toBe(1)
+    return socket
+  }
+
+  const joins = (socket: SocketStub) => socket.received.filter((m) => m.event === 'subscribe_job').map((m) => [m.connection, ...m.args])
+
+  test('every WebView hands a job failure to the app toast under one key', async ({ page, context }) => {
+    const other = await context.newPage()
+    const sockets = [await webView(page, 'visible'), await webView(other, 'hidden')]
+    for (const socket of sockets) socket.emit('job_failed', { job_id: 'j1', error: 'Video unavailable' })
+    for (const view of [page, other]) {
+      await expect.poll(async () => (await sent(view, 'toast', 'show')).map((m) => m.data)).toEqual([
+        expect.objectContaining({ kind: 'error', message: 'Video unavailable', key: 'job-failed-j1' }),
+      ])
+      await expect(view.getByText('Video unavailable')).toBeVisible()
+      await expect(view.locator('[data-sonner-toast]')).toHaveCount(0)
+    }
+  })
+
+  test('a job page leaves the failure toast to the app', async ({ page }) => {
+    await page.route(/\/api\/jobs\/j1$/, (route) => route.fulfill({ json: JOB }))
+    const socket = await webView(page, 'visible', '/jobs/j1')
+    const refetched = page.waitForResponse(/\/api\/jobs\/j1$/)
+    socket.emit('job_failed', { job_id: 'j1', error: 'Video unavailable' })
+    await refetched
+    await expect.poll(async () => (await sent(page, 'toast', 'show')).map((m) => m.data.key)).toEqual(['job-failed-j1'])
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+  })
+
+  test('a pending preview waits for its WebView to be on screen', async ({ page, context }) => {
+    await context.route(/\/api\/pending-uploads$/, (route) => route.fulfill({ json: { pending_uploads: [UPLOAD] } }))
+    const other = await context.newPage()
+    await webView(page, 'visible')
+    await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+
+    const fetched = other.waitForResponse(/\/api\/pending-uploads$/)
+    await webView(other, 'hidden')
+    await fetched
+    await expect(other.getByRole('dialog')).toHaveCount(0)
+    await expect(other.locator('[data-sonner-toast]')).toHaveCount(0)
+    await setVisibility(other, 'visible')
+    await expect(other.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+
+    await page.getByLabel('Name', { exact: true }).fill('Edited Soup')
+    await setVisibility(page, 'hidden')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await lastOverlayState(page)).toEqual({ open: false })
+    await setVisibility(page, 'visible')
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Edited Soup')
+  })
+
+  test('a preview pushed to a hidden WebView waits for it to be on screen', async ({ page }) => {
+    let pending: object[] = []
+    await page.route(/\/api\/pending-uploads$/, (route) => route.fulfill({ json: { pending_uploads: pending } }))
+    const loaded = page.waitForResponse(/\/api\/pending-uploads$/)
+    const socket = await webView(page, 'hidden')
+    await loaded
+    pending = [UPLOAD]
+    const refetched = page.waitForResponse(/\/api\/pending-uploads$/)
+    socket.emit('recipe_preview', { ...UPLOAD, image_data: null })
+    await refetched
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await setVisibility(page, 'visible')
+    await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+  })
+
+  test('a hidden WebView idles its socket after exactly 60 s and the resume rejoins the job room', async ({ page }) => {
+    const start = new Date('2026-12-02T12:00:00Z').getTime()
+    await page.clock.install({ time: start })
+    const fetches: string[] = []
+    await page.route(/\/api\/jobs\/j1$/, (route) => route.fulfill({ json: JOB }))
+    page.on('request', (request) => fetches.push(new URL(request.url()).pathname))
+    const socket = await webView(page, 'visible', '/jobs/j1')
+    await expect.poll(() => joins(socket)).toEqual([[1, 'j1']])
+
+    await page.clock.pauseAt(start + 60_000)
+    await setVisibility(page, 'hidden')
+    await page.clock.runFor(59_999)
+    // Real time for a disconnect to reach the stub, had the grace been shorter.
+    await page.waitForTimeout(300)
+    expect(socket.open).toBe(1)
+    await page.clock.runFor(1)
+    await expect.poll(() => socket.open).toBe(0)
+
+    // The app came back, but this tab is still off screen: refetch and rejoin, then idle again later.
+    fetches.length = 0
+    await page.evaluate(() => window.__par?.emit('appResumed', {}))
+    await expect.poll(() => joins(socket)).toEqual([[1, 'j1'], [2, 'j1']])
+    await expect.poll(() => fetches).toEqual(expect.arrayContaining(['/api/jobs/j1', '/api/pending-uploads']))
+    await page.clock.runFor(60_000)
+    await expect.poll(() => socket.open).toBe(0)
+
+    await setVisibility(page, 'visible')
+    await expect.poll(() => joins(socket)).toEqual([[1, 'j1'], [2, 'j1'], [3, 'j1']])
+    expect(socket.connections).toBe(3)
+  })
 })

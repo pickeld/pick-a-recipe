@@ -1,4 +1,4 @@
-import { expect, test as base, type BrowserContext, type Locator, type Page } from '@playwright/test'
+import { expect, test as base, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 
 export { expect }
 
@@ -7,6 +7,7 @@ export type Envelope = { id: string; component: string; event: string; data: Rec
 declare global {
   interface Window {
     __sent: Envelope[]
+    __setVisibility?: (state: DocumentVisibilityState) => void
   }
 }
 
@@ -76,6 +77,65 @@ async function recordBridge(context: BrowserContext, replies: NativeReplies): Pr
       },
     })
   }, replies)
+}
+
+/** This page's document.visibilityState, as a shell reports it for a tab on or off screen. */
+export async function startVisibility(page: Page, state: DocumentVisibilityState): Promise<void> {
+  await page.addInitScript((initial) => {
+    let current = initial
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => current })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => current === 'hidden' })
+    window.__setVisibility = (next) => {
+      current = next
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  }, state)
+}
+
+export const setVisibility = (page: Page, state: DocumentVisibilityState) => page.evaluate((s) => window.__setVisibility?.(s), state)
+
+// Far beyond any clock jump in a test, so the client never declares the server dead.
+const HEARTBEAT_MS = 600_000
+
+export type SocketStub = {
+  /** Connections opened so far, and how many are still open. */
+  connections: number
+  open: number
+  /** Events the page emitted, with the 1-based connection that carried each. */
+  received: { connection: number; event: string; args: unknown[] }[]
+  /** Sends a server event on every open connection. */
+  emit(event: string, data: unknown): void
+}
+
+/** A Socket.IO server for one page: completes the Engine.IO and namespace handshakes and records emits. */
+export async function stubSocket(page: Page): Promise<SocketStub> {
+  const open = new Set<WebSocketRoute>()
+  const stub: SocketStub = {
+    connections: 0,
+    open: 0,
+    received: [],
+    emit: (event, data) => open.forEach((ws) => ws.send(`42${JSON.stringify([event, data])}`)),
+  }
+  await page.routeWebSocket(/\/socket\.io\//, (ws) => {
+    const connection = ++stub.connections
+    open.add(ws)
+    stub.open = open.size
+    ws.onClose(() => {
+      open.delete(ws)
+      stub.open = open.size
+    })
+    ws.onMessage((message) => {
+      const text = String(message)
+      if (text === '2') ws.send('3')
+      else if (text === '40' || text.startsWith('40{')) ws.send(`40${JSON.stringify({ sid: `s${connection}` })}`)
+      else if (text.startsWith('42')) {
+        const [event, ...args] = JSON.parse(text.slice(2))
+        stub.received.push({ connection, event, args })
+      }
+    })
+    ws.send(`0${JSON.stringify({ sid: `e${connection}`, upgrades: [], pingInterval: HEARTBEAT_MS, pingTimeout: HEARTBEAT_MS, maxPayload: 1e6 })}`)
+  })
+  return stub
 }
 
 export const sent = (page: Page, component: string, event: string) =>

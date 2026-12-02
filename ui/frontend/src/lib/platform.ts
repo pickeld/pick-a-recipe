@@ -216,9 +216,28 @@ async function playHaptic(style: HapticStyle): Promise<boolean> {
   }
 }
 
-/** False while the page is hidden (another tab, or the app in the background) and outside a document. */
+/**
+ * False while the page is hidden (another tab, or the app in the background) and outside a document.
+ * In the app every tab is its own WebView; only the tab on screen reports 'visible'.
+ */
 export function isPageVisible(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'visible'
+}
+
+/** Calls `listener` on every visibility change until the returned function runs. */
+export function subscribePageVisibility(listener: () => void): () => void {
+  if (typeof document === 'undefined') return () => {}
+  const doc = document
+  doc.addEventListener('visibilitychange', listener)
+  return () => doc.removeEventListener('visibilitychange', listener)
+}
+
+/**
+ * True when socket-driven toasts go to the app's `toast.show`: every tab's WebView gets the event,
+ * hidden or not, and the app shows one toast per key. Otherwise sonner shows them.
+ */
+export function hasNativeToast(): boolean {
+  return isNativeApp() && supportsComponent('toast')
 }
 
 /** A server-relative path (for example a share link) as an absolute URL on this origin. */

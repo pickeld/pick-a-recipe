@@ -9,26 +9,119 @@
  */
 import { useEffect } from 'react'
 import { io, type Socket } from 'socket.io-client'
+import { isNativeApp } from './native/app-mode.ts'
+import { on } from './native/bridge.ts'
+import { isPageVisible, subscribePageVisibility } from './platform.ts'
 import type {
   ClientToServerEvents,
   JobStatus,
   JobTransitionPayload,
   ServerToClientEvents,
-} from '@/types'
+} from '../types.ts'
 
 export type PickARecipeSocket = Socket<ServerToClientEvents, ClientToServerEvents>
+type SocketFactory = (options: { autoConnect: boolean }) => PickARecipeSocket
 
+export const HIDDEN_IDLE_MS = 60_000
+export const RESUME_QUERY_PREFIXES = [['jobs'], ['job'], ['pending-uploads'], ['tasks']] as const
+// visibilitychange and the shell's appResumed report the same return a moment apart.
+export const RESUME_FOLD_MS = 1_000
+
+const defaultFactory: SocketFactory = ({ autoConnect }) =>
+  io({
+    // Same origin in prod; Vite proxies /socket.io in dev
+    withCredentials: true,
+    transports: ['websocket', 'polling'],
+    autoConnect,
+  })
+
+let createSocket = defaultFactory
 let socket: PickARecipeSocket | null = null
+let idle = false
+let reconnected: (() => void) | null = null
 
 export function getSocket(): PickARecipeSocket {
-  if (!socket) {
-    socket = io({
-      // Same origin in prod; Vite proxies /socket.io in dev
-      withCredentials: true,
-      transports: ['websocket', 'polling'],
-    })
+  if (socket) return socket
+  // A page that mounts while the app is idle gets a socket that waits for the resume.
+  const s = createSocket({ autoConnect: !idle })
+  // Rooms and missed events come back only with a new connection; the page load's own connect fetched already.
+  let first = !idle
+  s.on('connect', () => {
+    if (!first) reconnected?.()
+    first = false
+  })
+  socket = s
+  return s
+}
+
+/** For tests: replaces how the singleton is made and forgets the current one. */
+export function setSocketFactory(factory: SocketFactory | null): void {
+  createSocket = factory ?? defaultFactory
+  socket = null
+  idle = false
+}
+
+/**
+ * Mount once. Every reconnect refetches whatever the socket may have missed.
+ * In the app, a WebView hidden for 60 s also drops its connection (iOS
+ * suspends it anyway); coming back on screen, or the shell's appResumed,
+ * reconnects and refetches.
+ */
+export function installSocketLifecycle(invalidate: (key: readonly string[]) => void): () => void {
+  const refetch = () => {
+    for (const key of RESUME_QUERY_PREFIXES) invalidate(key)
   }
-  return socket
+  reconnected = refetch
+  const offNative = isNativeApp() ? idleWhileHidden(refetch) : () => {}
+  return () => {
+    if (reconnected === refetch) reconnected = null
+    offNative()
+  }
+}
+
+function idleWhileHidden(refetch: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let folding: ReturnType<typeof setTimeout> | null = null
+
+  const cancel = () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+  const startGrace = () => {
+    cancel()
+    timer = setTimeout(() => {
+      timer = null
+      if (isPageVisible()) return
+      idle = true
+      socket?.disconnect()
+    }, HIDDEN_IDLE_MS)
+  }
+  const wake = () => {
+    idle = false
+    if (socket && !socket.active) socket.connect()
+  }
+  // Refetches even when the socket stayed connected; a reconnect refetches again once it is back in its rooms.
+  const resume = () => {
+    cancel()
+    wake()
+    if (folding === null) {
+      refetch()
+      folding = setTimeout(() => (folding = null), RESUME_FOLD_MS)
+    }
+    if (!isPageVisible()) startGrace()
+  }
+
+  const offVisibility = subscribePageVisibility(() => (isPageVisible() ? resume() : startGrace()))
+  const offResumed = on('appResumed', resume)
+  if (!isPageVisible()) startGrace()
+  return () => {
+    cancel()
+    if (folding !== null) clearTimeout(folding)
+    folding = null
+    offVisibility()
+    offResumed()
+    if (idle) wake()
+  }
 }
 
 /**
@@ -83,6 +176,28 @@ function useRawSocketEvent(
   }, [event, handler])
 }
 
+/**
+ * Rooms belong to one server-side connection, so this joins on every connect.
+ * Room commands are sent only while connected: socket.io would buffer them and
+ * replay a stale one after a reconnect.
+ */
+export function joinJobRoom(s: PickARecipeSocket, jobId: string, onSubscribed?: () => void): () => void {
+  const join = () => {
+    s.emit('subscribe_job', jobId)
+  }
+  const subscribed = (p: { job_id: string; status: string }) => {
+    if (p.job_id === jobId) onSubscribed?.()
+  }
+  s.on('connect', join)
+  s.on('subscribed', subscribed)
+  if (s.connected) join()
+  return () => {
+    s.off('connect', join)
+    s.off('subscribed', subscribed)
+    if (s.connected) s.emit('unsubscribe_job', jobId)
+  }
+}
+
 /** Join a job room; re-subscribes if jobId changes. */
 export function useJobRoom(
   jobId: string | undefined,
@@ -90,16 +205,7 @@ export function useJobRoom(
 ): void {
   useEffect(() => {
     if (!jobId) return
-    const s = getSocket()
-    s.emit('subscribe_job', jobId)
-    const onSubscribed = (p: { job_id: string; status: string }) => {
-      if (p.job_id === jobId) opts?.onSubscribed?.()
-    }
-    s.on('subscribed', onSubscribed)
-    return () => {
-      s.off('subscribed', onSubscribed)
-      s.emit('unsubscribe_job', jobId)
-    }
+    return joinJobRoom(getSocket(), jobId, () => opts?.onSubscribed?.())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId])
 }
