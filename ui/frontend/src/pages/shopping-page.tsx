@@ -24,6 +24,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Checkbox, EmptyState, PageHeader, errorText } from '@/components/kitchen/bits'
+import { SpikeFixture } from '@/lib/native/spike-ui'
 
 const QUEUE_KEY = 'shopping:queue'
 const LIST_KEY = 'shopping:list'
@@ -218,6 +219,7 @@ export function ShoppingPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
+      {!isLoading && <SpikeFixture route="shopping" />}
       <PageHeader
         title={t('shopping.title')}
         description={view ? t('shopping.remaining', { count: openCount }) : undefined}

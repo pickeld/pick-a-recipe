@@ -156,21 +156,20 @@ export class TurboShim {
     this.lifecycle = lifecycle
     this.origin = options.origin
     this.newId = options.newId ?? randomId
-    const shim = this
+    const location = () => this.location()
+    const currentVisit = () => this.currentVisit
     this.navigator = {
       get location() {
-        return shim.location()
+        return location()
       },
       get restorationIdentifier() {
-        return shim.lifecycle.restorationIdentifier()
+        return lifecycle.restorationIdentifier()
       },
       get currentVisit() {
-        return shim.currentVisit
+        return currentVisit()
       },
       view: {
-        scrollToAnchorFromLocation(location: URL) {
-          shim.lifecycle.scrollToAnchor(getAnchor(location))
-        },
+        scrollToAnchorFromLocation: (anchorLocation: URL) => lifecycle.scrollToAnchor(getAnchor(anchorLocation)),
       },
       startVisit: (location, restorationIdentifier, visitOptions) => this.startVisit(location, restorationIdentifier, visitOptions),
       locationWithActionIsSamePage: (location, action) => this.locationWithActionIsSamePage(location, action),

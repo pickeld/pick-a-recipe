@@ -22,6 +22,7 @@ import { hasNativeToast } from '@/lib/platform'
 import { visibleFailureNotices } from '@/lib/settings-form'
 import { useSocketEvent, useTransitionEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
+import { SpikeFixture } from '@/lib/native/spike-ui'
 import type {
   Job,
   JobProgressPayload,
@@ -241,6 +242,7 @@ export function HomePage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-8 px-4 py-8">
+      {!jobsLoading && !historyLoading && <SpikeFixture route="extract" />}
       <div className="space-y-1 text-center">
         <h1 className="text-2xl font-bold">Pick-a-Recipe</h1>
         <p className="text-sm text-muted-foreground">

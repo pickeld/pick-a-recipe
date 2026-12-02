@@ -19,6 +19,7 @@ import { errorText } from '@/components/kitchen/bits'
 import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
 import { useUnitPreference } from '@/pages/recipe-page'
+import { SpikeFixture } from '@/lib/native/spike-ui'
 
 /** Keep the screen on while cooking: released while hidden, re-acquired when the screen comes back. */
 function useWakeLock(): { supported: boolean; active: boolean; toggle: () => void } {
@@ -99,7 +100,14 @@ export function CookModePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [dir, go, recipeId])
 
-  if (error) return <p className="p-6 text-destructive">{errorText(error)}</p>
+  if (error) {
+    return (
+      <>
+        <SpikeFixture route="cook" error={error} recipeId={recipeId} />
+        <p className="p-6 text-destructive">{errorText(error)}</p>
+      </>
+    )
+  }
   if (!recipe) return <div className="flex h-svh items-center justify-center text-muted-foreground">{t('common.loading')}</div>
 
   const contentDir = recipeDirection(recipe)
@@ -131,6 +139,7 @@ export function CookModePage() {
         go(forward ? 1 : -1)
       }}
     >
+      <SpikeFixture route="cook" recipeId={recipe.id} />
       <header className="flex items-center gap-2 border-b px-4 py-2">
         <Button variant="ghost" size="icon" asChild aria-label={t('cook.exit')}>
           <AppLink to={`/library/${recipe.id}`}><X /></AppLink>

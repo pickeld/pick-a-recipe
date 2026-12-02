@@ -7,6 +7,7 @@ import { AppShell } from '@/components/app-shell'
 import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
 import { Toaster } from '@/components/ui/sonner'
 import { TimerAlerts } from '@/components/kitchen/timers'
+import { SpikeRoot } from '@/lib/native/spike-ui'
 import { LoginPage } from '@/pages/login-page'
 import { SetupPage } from '@/pages/setup-page'
 import { HomePage } from '@/pages/home-page'
@@ -47,6 +48,8 @@ export default function App() {
       <ThemeProvider>
         <BrowserRouter>
           <NativeNavigationHost />
+          {/* P1-0 spike only: renders nothing unless built with VITE_PAR_SPIKE=1 */}
+          <SpikeRoot />
           <Suspense fallback={null}>
           <Routes>
             {/* RenderedOutlet tells the native app when a screen has painted; redirects stay outside it */}

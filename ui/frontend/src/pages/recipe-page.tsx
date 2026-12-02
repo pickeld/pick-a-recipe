@@ -34,6 +34,7 @@ import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/ki
 import { AddToPlanDialog } from '@/components/kitchen/plan-dialog'
 import { RecipeEditor, valuesFromRecipe, valuesToPatch } from '@/components/kitchen/recipe-editor'
 import { IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
+import { SpikeFixture } from '@/lib/native/spike-ui'
 
 const UNITS_KEY = 'kitchen-units'
 
@@ -211,7 +212,12 @@ export function RecipePage() {
     )
   }
   if (error || !recipe) {
-    return <p className="text-destructive">{error ? errorText(error) : t('recipe.notFound')}</p>
+    return (
+      <>
+        <SpikeFixture route="recipe" error={error ?? { status: 404 }} recipeId={recipeId} />
+        <p className="text-destructive">{error ? errorText(error) : t('recipe.notFound')}</p>
+      </>
+    )
   }
 
   const contentDir = recipeDirection(recipe)
@@ -269,6 +275,7 @@ export function RecipePage() {
 
   return (
     <div className="recipe-print mx-auto max-w-5xl">
+      <SpikeFixture route="recipe" recipeId={recipe.id} />
       <div className="no-print mb-3 flex items-center justify-between gap-2">
         <Button variant="ghost" size="sm" asChild>
           <AppLink to="/library"><ArrowLeft className="size-4 rtl:rotate-180" />{t('nav.library')}</AppLink>

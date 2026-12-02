@@ -30,6 +30,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox, PageHeader, RecipeImage, errorText } from '@/components/kitchen/bits'
 import { RecipePicker } from '@/components/kitchen/recipe-picker'
+import { SpikeFixture } from '@/lib/native/spike-ui'
 
 type View = 'week' | 'month'
 
@@ -265,7 +266,7 @@ export function PlannerPage() {
   const weekStartIso = weekStart(anchor)
   const weekEndIso = addDays(weekStartIso, 6)
   const key = ['kitchen', 'plan', start, end]
-  const { data } = useQuery({ queryKey: key, queryFn: () => kitchen.plan(start, end) })
+  const { data, error: planError } = useQuery({ queryKey: key, queryFn: () => kitchen.plan(start, end) })
 
   const byCell = useMemo(() => {
     const m = new Map<string, PlanEntry[]>()
@@ -367,6 +368,7 @@ export function PlannerPage() {
 
   return (
     <div className="mx-auto max-w-[1400px]">
+      {(data || planError) && <SpikeFixture route="planner" error={planError} />}
       <PageHeader
         title={t('plan.title')}
         actions={

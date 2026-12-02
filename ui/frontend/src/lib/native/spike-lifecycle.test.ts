@@ -178,7 +178,7 @@ describe('restore', () => {
     assert.equal(t.view.scroll.top, 420)
     assert.equal(t.browser.stack.length, 2, 'no entry was pushed')
     const done = t.named('visitCompleted').at(-1)
-    assert.deepEqual((done?.restore as { scroll: unknown }).scroll, {
+    assert.deepEqual((done?.restore as { scroll: unknown } | undefined)?.scroll, {
       expected: { container: 'element', top: 420, left: 0 },
       actual: { container: 'element', top: 420, left: 0 },
     })

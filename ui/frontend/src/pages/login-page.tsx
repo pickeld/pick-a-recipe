@@ -6,6 +6,10 @@ import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { SPIKE, SpikeFixture } from '@/lib/native/spike-ui'
+
+// P1-0 spike only: stable names for the UI drivers.
+const spikeLabel = (name: string) => (SPIKE ? { 'aria-label': `par.login.${name}` } : {})
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<{ outcome: 'accepted' | 'dismissed' }>
@@ -96,6 +100,7 @@ function PasswordForm() {
           spellCheck={false}
           required
           autoFocus
+          {...spikeLabel('username')}
         />
       </div>
       <div className="flex flex-col gap-1.5">
@@ -110,9 +115,10 @@ function PasswordForm() {
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="current-password"
           required
+          {...spikeLabel('password')}
         />
       </div>
-      <Button type="submit" size="lg" className="w-full" disabled={submitting}>
+      <Button type="submit" size="lg" className="w-full" disabled={submitting} {...spikeLabel('submit')}>
         {submitting ? 'Signing in…' : 'Sign in'}
       </Button>
     </form>
@@ -156,6 +162,7 @@ export function LoginPage() {
 
         <Card className="w-full">
           <CardContent className="flex flex-col gap-3 pt-4">
+            {!isLoading && <SpikeFixture route="login" />}
             {isLoading ? (
               <div className="h-9 w-full animate-pulse rounded-lg bg-muted" />
             ) : localAuth ? (

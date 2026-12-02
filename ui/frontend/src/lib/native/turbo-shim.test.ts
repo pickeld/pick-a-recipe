@@ -282,7 +282,7 @@ describe('turbo shim with the Android 1.4.1 adapter', () => {
     await t.settle()
     assert.deepEqual(t.browser.log.slice(-1), ['replace /library/1'])
     assert.equal(t.browser.stack.length, 2)
-    assert.equal((t.lastCompleted()?.restore as { outcome: string }).outcome, 'missing-id')
+    assert.equal((t.lastCompleted()?.restore as { outcome: string } | undefined)?.outcome, 'missing-id')
   })
 
   it('cancels a visit mid-flight and restores the previous screen forward again', async () => {
@@ -321,7 +321,7 @@ describe('turbo shim with the Android 1.4.1 adapter', () => {
       await t.settle()
       assert.deepEqual(t.names(), ORDER)
       assert.equal(t.browser.stack.length, 2)
-      assert.equal((t.lastCompleted()?.restore as { outcome: string }).outcome, 'missing-id')
+      assert.equal((t.lastCompleted()?.restore as { outcome: string } | undefined)?.outcome, 'missing-id')
     }
   })
 

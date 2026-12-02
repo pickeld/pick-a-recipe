@@ -2,11 +2,15 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import './index.css'
-import './i18n'
+import i18n from './i18n'
 import App from './App.tsx'
 import { isNativeApp } from './lib/native/app-mode.ts'
 import { installNativeBridge } from './lib/native/bridge.ts'
+import { installSpikeLifecycle } from './lib/native/spike-lifecycle.ts'
+import { installTurboShim } from './lib/native/turbo-shim.ts'
 import { claimReload as claimReloadIn } from './lib/reload-guard.ts'
+
+const SPIKE = import.meta.env.VITE_PAR_SPIKE === '1'
 
 function claimReload(): boolean {
   let store: Storage | undefined
@@ -49,7 +53,8 @@ async function removeServiceWorker(controlled: boolean): Promise<void> {
   if (controlled && claimReload()) window.location.reload()
 }
 
-if (isNativeApp()) {
+// P1-0 spike: controlled runs measure without a worker cache, in a browser too.
+if (isNativeApp() || SPIKE) {
   if ('serviceWorker' in navigator) void removeServiceWorker(navigator.serviceWorker.controller !== null)
 } else {
   // Installed PWAs stay open for days, so poll for a new deploy; autoUpdate
@@ -68,6 +73,18 @@ if (isNativeApp()) {
 }
 
 installNativeBridge()
+
+if (SPIKE) {
+  // The harness picks the language with ?par_locale=en|he on the first load; the choice then persists.
+  const url = new URL(window.location.href)
+  const locale = url.searchParams.get('par_locale')
+  if (locale === 'en' || locale === 'he') void i18n.changeLanguage(locale)
+  if (url.searchParams.has('par_locale')) {
+    url.searchParams.delete('par_locale')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+  }
+  installTurboShim(window, installSpikeLifecycle(window))
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
