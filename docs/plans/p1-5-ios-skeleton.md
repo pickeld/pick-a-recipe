@@ -280,3 +280,11 @@ Checked against the Flutter `normaliseServerUrl` with Dart 3.14.2: 51 of the 58 
 ### Coordinator change (2026-12-02)
 - A 2xx JSON body with an integer `schema` greater than 1 now maps to `.appTooOld` ("App update needed"), not `.notPickARecipe`, matching the Android app (P1-1b). `schema` 0, missing or non-integer still maps to `.notPickARecipe`. A 404 still wins. Test: `testNewerSchemaNeedsAppUpdate`. Not yet compiled: the Linux Swift sandbox could not link when re-run, and the owner parked iOS before CI ran.
 - 2026-12-02: the owner parked iOS (P1-5) in favour of Android. These branches stay local and unpushed until iOS resumes.
+
+**PR B (`t3/p1-5b-ios-server-setup`)**
+
+- **HTTP warning** appears under the field as soon as the typed address normalises to `http://`, so it is on screen before Connect; Connect then proceeds without a second confirmation.
+- **Status screen** also shows the address being checked, left to right, under the message.
+- **Probe wiring.** `LocalNetworkProbing` lives in `HandshakeCheck.swift` so the denial tests run without Network.framework; only `NWLocalNetworkProbe` is in `LocalNetworkProbe.swift`. The probe runs after `timedOut`, `cannotFindHost`, `cannotConnectToHost`, `networkConnectionLost`, `notConnectedToInternet` or `dnsLookupFailed`, never after a TLS code. The first `waiting` state decides: denial only with `unsatisfiedReason == .localNetworkDenied`; otherwise it is inconclusive. `ServerURL.endpoint(of:)` takes host and effective port from the canonical address itself, IPv6 without brackets, rather than from `URLComponents`.
+- **Catalogs.** `Localizable.xcstrings` holds the Hebrew values only; the English source keys are the values. The `recipes.example.com` placeholder is a plain string, not a catalog entry, since it is the same in both languages.
+- **Size.** B is about 770 changed lines, 276 of them `Localizable.xcstrings` (27 keys at about 10 lines of JSON each). Without the catalog it is under 500. If that is too large, the Hebrew can move to `he.lproj/Localizable.strings` (one line per key, about 30 lines) at the cost of Xcode's catalog tooling; no string is dropped either way.
