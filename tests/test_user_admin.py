@@ -162,7 +162,7 @@ class TestSettingsFormIsAdminOnly(unittest.TestCase):
             # regression cannot make the Bearer test fail too.
             app_module._persist_config(seeded)
 
-            pair = mobile_auth.issue_token_pair('cook', is_admin=False)
+            pair = mobile_auth.start_family('cook', user_id=database.get_user('cook')['id'])
             bearer_post = app.test_client().post(
                 '/settings', data=hostile,
                 headers={'Authorization': 'Bearer ' + pair['access_token']})

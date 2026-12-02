@@ -43,7 +43,7 @@ from database import (
     cleanup_expired_pending_uploads, cleanup_old_jobs,
     save_push_subscription, get_push_subscriptions, delete_push_subscription,
     save_mobile_nonce, consume_mobile_nonce, delete_expired_mobile_nonces,
-    mobile_nonce_exists,
+    mobile_nonce_exists, delete_expired_mobile_refresh_tokens,
 )
 from job_manager import (
     init_job_manager, get_job_manager, resolve_max_concurrent,
@@ -332,7 +332,11 @@ else:
 
 
 def _bearer_identity() -> dict | None:
-    """Resolve Authorization: Bearer <jwt> to {'username', 'is_admin'}, cached per request.
+    """Resolve Authorization: Bearer <jwt> to {'username', 'is_admin', 'family_id'}.
+
+    Cached per request, misses included, so a request costs one database read
+    however many checks it runs. The token only counts while its sign-in
+    family is live, and admin rights come from the account row, not the token.
 
     Cookie sessions take precedence everywhere; Bearer is only consulted when
     no session exists, so the web/PWA path behaves exactly as before.
@@ -345,11 +349,7 @@ def _bearer_identity() -> dict | None:
     except RuntimeError:
         header = ''
     if header.startswith('Bearer '):
-        payload = mobile_auth.decode_token(header[len('Bearer '):].strip(), expected_type='access')
-        if payload:
-            user = get_user(payload.get('sub') or '')
-            if user:
-                identity = {'username': user['username'], 'is_admin': bool(user['is_admin'])}
+        identity = mobile_auth.bearer_account(header[len('Bearer '):].strip())
     g._mobile_identity = identity
     return identity
 
@@ -569,6 +569,7 @@ def _run_cleanup_scheduler() -> None:
                 cleanup_old_jobs(hours=72)
                 cleanup_expired_pending_uploads()
                 delete_expired_mobile_nonces()
+                delete_expired_mobile_refresh_tokens()
                 prune_artifact_dirs()
             except Exception as exc:
                 print(f"[Cleanup] error: {exc}")
@@ -1189,9 +1190,13 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict):
         avatar_url=userinfo.get('picture'),
         is_admin=is_admin,
     )
-    pair = mobile_auth.issue_token_pair(user['username'], is_admin=is_admin)
+    pair = mobile_auth.start_family(user['username'], user_id=user['id'])
+    if pair is None:
+        return fail('server_error', f"account {user['username']} vanished before issuance")
     print(f"[MobileAuth] issued token pair for {user['username']}")
-    return redirect(f'{redirect_uri}#{urlencode(pair)}')
+    response = redirect(f'{redirect_uri}#{urlencode(pair)}')
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @app.route('/auth/callback')
@@ -2011,9 +2016,14 @@ def api_mobile_password_login():
             response.headers['Retry-After'] = str(rejected.retry_after)
         return response, rejected.status
 
+    pair = mobile_auth.start_family(
+        user['username'], user_id=user['id'],
+        device_label=source.get('device_label'), platform=source.get('platform'))
+    if pair is None:
+        # Deleted, or deleted and recreated, since the password was checked.
+        return jsonify({'error': _INVALID_CREDENTIALS}), 401
     auth_log.info('app sign-in: %s from %s', user['username'], _client_ip())
-    return jsonify(mobile_auth.issue_token_pair(
-        user['username'], is_admin=bool(user['is_admin'])))
+    return _token_response(pair)
 
 
 @app.route('/api/mobile/auth/login-url', methods=['GET'])
@@ -2051,25 +2061,53 @@ def api_mobile_login_url():
     })
 
 
+_INVALID_REFRESH = 'Invalid or expired refresh token'
+
+
+def _token_response(pair: dict):
+    response = jsonify(pair)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+def _posted_refresh_token() -> str | None:
+    body = request.get_json(silent=True)
+    token = body.get('refresh_token') if isinstance(body, dict) else None
+    return token if isinstance(token, str) and token else None
+
+
 @app.route('/api/mobile/auth/refresh', methods=['POST'])
 def api_mobile_refresh():
-    """Exchange a valid refresh token for a fresh token pair."""
+    """Spend a refresh token for the next pair in its family.
+
+    Any 401 here is final for that token, and the app signs out on it. A replay
+    within the grace window gets the same pair as the first attempt did.
+    """
     if not mobile_auth.mobile_auth_enabled():
         return jsonify({'error': 'Mobile auth is not configured. Set JWT_SECRET_KEY.'}), 503
 
-    body = request.get_json(silent=True) or {}
-    payload = mobile_auth.decode_token(body.get('refresh_token') or '', expected_type='refresh')
-    if payload is None:
-        return jsonify({'error': 'Invalid or expired refresh token'}), 401
+    token = _posted_refresh_token()
+    _, pair = mobile_auth.rotate(token) if token else (None, None)
+    if pair is None:
+        return jsonify({'error': _INVALID_REFRESH}), 401
+    return _token_response(pair)
 
-    # Re-read the user so revoked accounts and changed admin rights take effect
-    # on refresh rather than persisting for the life of the refresh token.
-    user = get_user(payload.get('sub') or '')
-    if not user:
-        return jsonify({'error': 'Invalid or expired refresh token'}), 401
 
-    return jsonify(mobile_auth.issue_token_pair(
-        user['username'], is_admin=bool(user['is_admin'])))
+@app.route('/api/mobile/auth/logout', methods=['POST'])
+def api_mobile_logout():
+    """End the sign-in a refresh token belongs to, for this device only.
+
+    Needs no other credential: holding the refresh token is the proof. 204
+    whether or not the token was still live, so it reveals nothing about it.
+    """
+    if not mobile_auth.mobile_auth_enabled():
+        return jsonify({'error': 'Mobile auth is not configured. Set JWT_SECRET_KEY.'}), 503
+
+    token = _posted_refresh_token()
+    if token is None:
+        return jsonify({'error': _INVALID_REFRESH}), 400
+    mobile_auth.logout(token)
+    return '', 204
 
 
 @app.route('/api/mobile/me', methods=['GET'])
@@ -2187,11 +2225,11 @@ def api_update_user(username: str):
             passwords.validate(password)
         except passwords.WeakPassword as exc:
             return jsonify({'error': str(exc)}), 400
-        set_user_password(username, passwords.hash_password(password))
-        # Their sessions keep working: the cookie is checked against the account
-        # existing, not against the password. Signing them out here would be
-        # security theatre if they are the ones who asked for the reset, and a
-        # nuisance if they are not.
+        set_user_password(username, passwords.hash_password(password),
+                          revoke_app_sessions=True)
+        # Their browser sessions keep working: the cookie is checked against
+        # the account existing, not against the password. Their app sign-ins
+        # end, since a reset usually means a device or password was lost.
         auth_log.info('password reset for %s by %s', username, actor)
 
     return jsonify({'user': _public_user(get_user(username))})
@@ -2256,7 +2294,12 @@ def api_change_own_password():
     except passwords.WeakPassword as exc:
         return jsonify({'error': str(exc)}), 400
 
-    set_user_password(user['username'], passwords.hash_password(new_password))
+    # Signs the account's other app devices out. The one making the change, if
+    # it is the app, stays signed in; browser sessions are left alone.
+    identity = _current_identity() or {}
+    set_user_password(user['username'], passwords.hash_password(new_password),
+                      revoke_app_sessions=True,
+                      keep_family=identity.get('family_id'))
     auth_log.info('password changed by %s', user['username'])
     return jsonify({'status': 'changed'})
 

@@ -1,56 +1,326 @@
-"""Mobile JWT token issuance and verification.
+"""Mobile JWT issuance, rotation and revocation.
 
-The Android app authenticates through the OIDC provider via a browser round-trip that
-hands back an access/refresh JWT pair over a deep-link redirect (see
-/api/mobile/auth/login-url in ui/app.py). Tokens are HS256-signed with
-JWT_SECRET_KEY; without that env var the whole mobile surface stays disabled.
+The app signs in once per device and gets a refresh-token family: every
+refresh spends the token it presents and hands back the family's next one.
+Tokens are HS256-signed with JWT_SECRET_KEY; without that env var the whole
+mobile surface stays disabled.
+
+Neither tokens nor their hashes are stored. A pair is derived from its
+mobile_refresh_tokens row alone, so a token replayed inside the grace window
+gets back exactly the bytes it was first sent. Replaying one after that is
+taken as theft and ends the family.
 """
 
+import enum
+import logging
 import os
+import secrets
 import time
+import unicodedata
 
 import jwt
 
+from database import GRACE_SECONDS, get_db, revoke_user_families  # noqa: F401
+
 ACCESS_TTL_SECONDS = 900
 REFRESH_TTL_SECONDS = 30 * 24 * 3600
+FAMILY_LIFETIME_SECONDS = 90 * 24 * 3600
+DEVICE_LABEL_MAX = 64
 
 _ALGORITHM = 'HS256'
 _TYPE_CLAIM = 'type'
+_PLATFORMS = frozenset({'android', 'ios'})
+# Bounds the walk to a family's tip, so a corrupted chain cannot loop.
+_MAX_CHAIN = 64
+
+log = logging.getLogger('pick-a-recipe.mobile-auth')
+
+
+class RotationStatus(enum.Enum):
+    FRESH = 'fresh'
+    GRACE = 'grace'
+    REUSE = 'reuse'
+    REVOKED = 'revoked'
+    EXPIRED = 'expired'
+    INVALID = 'invalid'
 
 
 def mobile_auth_enabled() -> bool:
     return bool(os.environ.get('JWT_SECRET_KEY', '').strip())
 
 
-def issue_token_pair(username: str, *, is_admin: bool = False,
-                     refresh_ttl: int = REFRESH_TTL_SECONDS) -> dict:
-    secret = os.environ['JWT_SECRET_KEY']
-    now = int(time.time())
-    base_claims = {'sub': username, 'adm': is_admin, 'iat': now}
+def _new_id() -> str:
+    return secrets.token_urlsafe(18)
+
+
+def clean_device_label(label) -> str | None:
+    """A label safe to store and show: printable, trimmed, at most 64 characters."""
+    if not isinstance(label, str):
+        return None
+    kept = ''.join(ch for ch in label
+                   if unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs'))
+    kept = kept.strip()[:DEVICE_LABEL_MAX].strip()
+    return kept or None
+
+
+def _encode(row, kind: str, jti: str, exp: int) -> str:
+    # Claim order is fixed so a row always encodes to the same bytes.
+    claims = {
+        'sub': row['username'],
+        'iat': row['issued_at'],
+        _TYPE_CLAIM: kind,
+        'exp': exp,
+        'jti': jti,
+        'fam': row['family_id'],
+    }
+    return jwt.encode(claims, os.environ['JWT_SECRET_KEY'], algorithm=_ALGORITHM,
+                      headers={'alg': _ALGORITHM, 'typ': 'JWT'})
+
+
+def _derive_pair(row) -> dict:
+    """The token pair for a row, from its columns only: no clock, no role."""
+    access_exp = min(row['issued_at'] + ACCESS_TTL_SECONDS, row['expires_at'])
     return {
-        'access_token': jwt.encode(
-            {**base_claims, _TYPE_CLAIM: 'access', 'exp': now + ACCESS_TTL_SECONDS},
-            secret, algorithm=_ALGORITHM),
-        'refresh_token': jwt.encode(
-            {**base_claims, _TYPE_CLAIM: 'refresh', 'exp': now + refresh_ttl},
-            secret, algorithm=_ALGORITHM),
+        'access_token': _encode(row, 'access', row['jti'] + '.a', access_exp),
+        'refresh_token': _encode(row, 'refresh', row['jti'], row['expires_at']),
         'token_type': 'Bearer',
-        'expires_in': ACCESS_TTL_SECONDS,
+        'expires_in': access_exp - row['issued_at'],
     }
 
 
-def decode_token(token: str, *, expected_type: str) -> dict | None:
-    """Return claims for a valid `token` of `expected_type`, else None."""
-    if not token or not mobile_auth_enabled():
-        return None
+def _decode(token, expected_type: str) -> tuple[dict | None, RotationStatus | None]:
+    """(claims, None) for a well-formed token, else (None, why it was refused)."""
+    if not isinstance(token, str) or not token or not mobile_auth_enabled():
+        return None, RotationStatus.INVALID
     try:
-        payload = jwt.decode(
+        # The leeway only absorbs clock skew. Whether a refresh token is still
+        # live is decided by its row's expires_at, read under the lock.
+        claims = jwt.decode(
             token, os.environ['JWT_SECRET_KEY'],
-            algorithms=[_ALGORITHM],
-            options={'require': ['exp', 'sub', _TYPE_CLAIM]},
+            algorithms=[_ALGORITHM], leeway=30,
+            options={'require': ['exp', 'iat', 'sub', 'jti', 'fam', _TYPE_CLAIM]},
         )
+    except jwt.ExpiredSignatureError:
+        return None, RotationStatus.EXPIRED
     except jwt.PyJWTError:
+        return None, RotationStatus.INVALID
+    if claims.get(_TYPE_CLAIM) != expected_type:
+        return None, RotationStatus.INVALID
+    for name in ('iat', 'exp'):
+        if type(claims[name]) is not int:
+            return None, RotationStatus.INVALID
+    for name in ('sub', 'jti', 'fam'):
+        if not isinstance(claims[name], str) or not claims[name]:
+            return None, RotationStatus.INVALID
+    return claims, None
+
+
+def decode_token(token: str, *, expected_type: str) -> dict | None:
+    """Claims for a well-formed, unexpired `token` of `expected_type`, else None.
+
+    Says nothing about whether its family is still live; that takes the
+    database (see `bearer_account`).
+    """
+    claims, _ = _decode(token, expected_type)
+    return claims
+
+
+def _row_for(cursor, claims: dict):
+    """The row a refresh token was derived from, or None if it does not match."""
+    row = cursor.execute('SELECT * FROM mobile_refresh_tokens WHERE jti = ?',
+                         (claims['jti'],)).fetchone()
+    if (row is None
+            or row['username'] != claims['sub']
+            or row['family_id'] != claims['fam']
+            or row['issued_at'] != claims['iat']
+            or row['expires_at'] != claims['exp']):
         return None
-    if payload.get(_TYPE_CLAIM) != expected_type:
+    return row
+
+
+def _locked(operation):
+    """Run `operation(cursor)` inside one BEGIN IMMEDIATE transaction."""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('BEGIN IMMEDIATE')
+        try:
+            result = operation(cursor)
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def _insert_row(cursor, row: dict) -> None:
+    cursor.execute(
+        '''INSERT INTO mobile_refresh_tokens
+               (jti, family_id, username, user_id, device_label, platform,
+                created_at, issued_at, expires_at)
+           VALUES (:jti, :family_id, :username, :user_id, :device_label, :platform,
+                   :created_at, :issued_at, :expires_at)''',
+        row,
+    )
+
+
+def start_family(username: str, *, user_id: int, device_label=None,
+                 platform=None) -> dict | None:
+    """Open a new family for a sign-in and return its first pair.
+
+    None if `username` no longer names account `user_id`: it was deleted, or
+    deleted and recreated, between the credential check and now.
+    """
+    row = {
+        'jti': _new_id(),
+        'family_id': _new_id(),
+        'username': username,
+        'user_id': user_id,
+        'device_label': clean_device_label(device_label),
+        'platform': (platform if isinstance(platform, str) and platform in _PLATFORMS
+                     else 'other'),
+    }
+
+    def insert(cursor):
+        owner = cursor.execute('SELECT id FROM users WHERE username = ?',
+                               (username,)).fetchone()
+        if owner is None or owner['id'] != user_id:
+            return None
+        now = int(time.time())
+        row.update(created_at=now, issued_at=now,
+                   expires_at=now + REFRESH_TTL_SECONDS)
+        _insert_row(cursor, row)
+        return row
+
+    return _derive_pair(row) if _locked(insert) else None
+
+
+def _revoke_family_rows(cursor, family_id: str, now: int) -> None:
+    cursor.execute(
+        'UPDATE mobile_refresh_tokens SET revoked_at = ? '
+        'WHERE family_id = ? AND revoked_at IS NULL',
+        (now, family_id),
+    )
+
+
+def _tip_of(cursor, row, now: int):
+    """Follow replaced_by from a spent row to its family's live tip, or None."""
+    current = row
+    for _ in range(_MAX_CHAIN):
+        if current['used_at'] is None:
+            if current['revoked_at'] is None and current['expires_at'] > now:
+                return current
+            return None
+        if not current['replaced_by']:
+            return None
+        current = cursor.execute(
+            'SELECT * FROM mobile_refresh_tokens WHERE jti = ? AND family_id = ?',
+            (current['replaced_by'], row['family_id']),
+        ).fetchone()
+        if current is None:
+            return None
+    return None
+
+
+def rotate(refresh_token) -> tuple[RotationStatus, dict | None]:
+    """Spend a refresh token. A pair comes back only for FRESH and GRACE.
+
+    Database errors propagate: they are the server's fault, not the token's,
+    and the app has to keep its pair and retry rather than sign out.
+    """
+    claims, status = _decode(refresh_token, 'refresh')
+    if claims is None:
+        return status, None
+
+    def spend(cursor):
+        row = _row_for(cursor, claims)
+        if row is None:
+            return RotationStatus.INVALID, None
+        now = int(time.time())
+        if row['revoked_at'] is not None:
+            return RotationStatus.REVOKED, None
+        if now >= row['expires_at']:
+            return RotationStatus.EXPIRED, None
+        if cursor.execute('SELECT 1 FROM users WHERE id = ? AND username = ?',
+                          (row['user_id'], row['username'])).fetchone() is None:
+            return RotationStatus.INVALID, None
+
+        if row['used_at'] is None:
+            successor = {
+                'jti': _new_id(),
+                'family_id': row['family_id'],
+                'username': row['username'],
+                'user_id': row['user_id'],
+                'device_label': row['device_label'],
+                'platform': row['platform'],
+                'created_at': row['created_at'],
+                'issued_at': now,
+                'expires_at': min(now + REFRESH_TTL_SECONDS,
+                                  row['created_at'] + FAMILY_LIFETIME_SECONDS),
+            }
+            cursor.execute(
+                'UPDATE mobile_refresh_tokens SET used_at = ?, replaced_by = ? '
+                'WHERE jti = ? AND used_at IS NULL AND revoked_at IS NULL',
+                (now, successor['jti'], row['jti']),
+            )
+            _insert_row(cursor, successor)
+            return RotationStatus.FRESH, _derive_pair(successor)
+
+        if now < row['used_at'] + GRACE_SECONDS:
+            tip = _tip_of(cursor, row, now)
+            if tip is None:
+                log.error('refresh family %s… for %s has no live tip; refusing',
+                          row['family_id'][:8], row['username'])
+                return RotationStatus.INVALID, None
+            return RotationStatus.GRACE, _derive_pair(tip)
+
+        _revoke_family_rows(cursor, row['family_id'], now)
+        log.warning('refresh token reused after the grace window: revoked '
+                    'family %s… for %s', row['family_id'][:8], row['username'])
+        return RotationStatus.REUSE, None
+
+    return _locked(spend)
+
+
+def logout(refresh_token) -> None:
+    """End the family a refresh token belongs to. Anything unusable is a no-op.
+
+    A spent but unexpired token still counts, so an app that lost the newest
+    pair can still sign its device out.
+    """
+    claims, _ = _decode(refresh_token, 'refresh')
+    if claims is None:
+        return
+
+    def revoke(cursor):
+        row = _row_for(cursor, claims)
+        now = int(time.time())
+        if row is not None and row['revoked_at'] is None and now < row['expires_at']:
+            _revoke_family_rows(cursor, row['family_id'], now)
+
+    _locked(revoke)
+
+
+def bearer_account(access_token: str) -> dict | None:
+    """{'username', 'is_admin', 'family_id'} for a live access token, else None.
+
+    One query: the account row, gated on its family still having a live tip.
+    """
+    claims, _ = _decode(access_token, 'access')
+    if claims is None:
         return None
-    return payload
+    with get_db() as conn:
+        row = conn.execute(
+            '''SELECT u.username, u.is_admin FROM users AS u
+               WHERE u.username = ? AND EXISTS (
+                   SELECT 1 FROM mobile_refresh_tokens AS t
+                   WHERE t.family_id = ? AND t.user_id = u.id
+                     AND t.username = u.username
+                     AND t.used_at IS NULL AND t.revoked_at IS NULL
+                     AND t.expires_at > ?)''',
+            (claims['sub'], claims['fam'], int(time.time())),
+        ).fetchone()
+    if row is None:
+        return None
+    return {'username': row['username'], 'is_admin': bool(row['is_admin']),
+            'family_id': claims['fam']}
+

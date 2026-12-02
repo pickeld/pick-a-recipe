@@ -32,7 +32,7 @@ _SCRIPT = f"""
     get_job_manager().start_job = lambda job_id, *a, **k: started.append(job_id)
 
     def bearer(username):
-        pair = mobile_auth.issue_token_pair(username, is_admin=False)
+        pair = mobile_auth.start_family(username, user_id=database.get_user(username)['id'])
         return {{'Authorization': 'Bearer ' + pair['access_token']}}
 
     def sign_in(username):

@@ -292,11 +292,16 @@ handed back over a custom-scheme deep link (`par://auth/callback` by default,
 configurable with `MOBILE_DEEP_LINK_SCHEMES`). Tokens travel in the URL fragment,
 which browsers do not send to servers or leak via `Referer`.
 
-Access tokens last 15 minutes and refresh tokens 30 days; `POST
-/api/mobile/auth/refresh` re-reads the account on every refresh, so removing
-someone from the authorized group — or deleting or demoting a local account —
-takes effect within the access-token lifetime rather than lasting for the life of
-the refresh token.
+Access tokens last 15 minutes and refresh tokens 30 days. `POST
+/api/mobile/auth/refresh` rotates them: each refresh spends the token it is given
+and returns the next pair. The same token presented again within 60 seconds gets
+that pair back, so a lost response does not cost the session; presented later, it
+ends the session. Every app session ends after 90 days however often it is
+refreshed, and sooner on `POST /api/mobile/auth/logout` or when the account is
+deleted. Changing your own password signs out your other app devices but keeps
+the one making the change; an admin reset signs out all of them. Identity-provider
+group changes are not re-checked until the next sign-in, at most 90 days later.
+Clients follow the [session contract](mobile/README.md#session-contract-for-every-client-including-the-swift-and-kotlin-ports).
 
 Bearer tokens are accepted on the existing API endpoints alongside cookie
 sessions; cookies take precedence when both are present.

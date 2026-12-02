@@ -6,6 +6,7 @@ Uses SQLite to store configuration, user data, jobs, and recipe history.
 import os
 import json
 import sqlite3
+import time
 import uuid
 from datetime import datetime
 from contextlib import contextmanager
@@ -122,6 +123,7 @@ def init_db():
         conn.commit()
 
         _migrate_schema(conn)
+        delete_expired_mobile_refresh_tokens()
 
         # Initialize default config values if not exist
         cursor.execute('SELECT COUNT(*) FROM config')
@@ -204,6 +206,38 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         cursor.execute('ALTER TABLE mobile_auth_nonces ADD COLUMN used_at TIMESTAMP')
     except sqlite3.OperationalError:
         pass
+
+    # One row per refresh token the app has been handed, chained by
+    # replaced_by into a family per sign-in. user_id pins a family to the account
+    # row it was opened for, so a later account with the same username cannot
+    # use it. Times are Unix seconds. Tokens are re-derived from a row, never
+    # stored. The partial unique index is what keeps a family to a single live
+    # tip under concurrent rotation.
+    cursor.executescript('''
+        CREATE TABLE IF NOT EXISTS mobile_refresh_tokens (
+            jti TEXT PRIMARY KEY NOT NULL,
+            family_id TEXT NOT NULL,
+            username TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            device_label TEXT,
+            platform TEXT NOT NULL CHECK (platform IN ('android', 'ios', 'other')),
+            created_at INTEGER NOT NULL,
+            issued_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            replaced_by TEXT,
+            revoked_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_mobile_refresh_family
+            ON mobile_refresh_tokens (family_id);
+        CREATE INDEX IF NOT EXISTS idx_mobile_refresh_user
+            ON mobile_refresh_tokens (username);
+        CREATE INDEX IF NOT EXISTS idx_mobile_refresh_expiry
+            ON mobile_refresh_tokens (expires_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mobile_refresh_tip
+            ON mobile_refresh_tokens (family_id)
+            WHERE used_at IS NULL AND revoked_at IS NULL;
+    ''')
 
     conn.commit()
     _add_history_owner(conn)
@@ -503,16 +537,27 @@ def claim_first_local_admin(username: str, password_hash: str) -> Optional[Dict[
         return get_user(username)
 
 
-def set_user_password(username: str, password_hash: str) -> bool:
-    """Store a new password hash for an existing account."""
+def set_user_password(username: str, password_hash: str, *,
+                      revoke_app_sessions: bool = False,
+                      keep_family: Optional[str] = None) -> bool:
+    """Store a new password hash for an existing account.
+
+    With `revoke_app_sessions`, the account's app sign-ins end in the same
+    transaction, apart from `keep_family`. Off for the rehash on sign-in, where
+    the password has not changed.
+    """
     with get_db() as conn:
         cursor = conn.cursor()
+        cursor.execute('BEGIN IMMEDIATE')
         cursor.execute(
             'UPDATE users SET password_hash = ? WHERE username = ?',
             (password_hash, username),
         )
+        changed = cursor.rowcount > 0
+        if changed and revoke_app_sessions:
+            revoke_user_families(username, except_family=keep_family, conn=conn)
         conn.commit()
-        return cursor.rowcount > 0
+        return changed
 
 
 def get_user(username: str) -> Optional[Dict[str, Any]]:
@@ -605,6 +650,8 @@ def delete_user(username: str) -> bool:
     with it. Its history is deleted rather than set to NULL: an ownerless entry
     is readable by every account, so that would publish private history.
     Entries that were already ownerless, and recipes saved to the Library, stay.
+    Its app sign-ins are revoked, so a later account with the same name cannot
+    inherit them.
 
     One transaction, so a failure part-way cannot leave an account deleted with
     its jobs still addressable, or vice versa.
@@ -629,6 +676,7 @@ def delete_user(username: str) -> bool:
         cursor.execute('DELETE FROM recipe_history WHERE user_id = ?', (username,))
         cursor.execute('DELETE FROM recipe_jobs WHERE user_id = ?', (username,))
         cursor.execute('DELETE FROM push_subscriptions WHERE username = ?', (username,))
+        revoke_user_families(username, conn=conn)
         cursor.execute('DELETE FROM users WHERE username = ?', (username,))
         conn.commit()
         return True
@@ -1726,6 +1774,46 @@ def consume_mobile_nonce(nonce: str) -> Dict[str, Any] | None:
         if not row:
             return None
         return {'redirect_uri': row[0]}
+
+
+# ===== Mobile refresh-token families (rotation lives in mobile_auth) =====
+
+# How long a spent refresh token still answers with its family's current pair,
+# so a response lost in transit does not cost the app its session. Rows are
+# also kept this long past expiry before pruning.
+GRACE_SECONDS = 60
+
+
+def revoke_user_families(username: str, *, except_family: Optional[str] = None,
+                         conn: Optional[sqlite3.Connection] = None) -> int:
+    """Revoke every app sign-in of `username`, apart from `except_family`.
+
+    Pass `conn` to run inside the caller's open transaction; it is then left to
+    the caller to commit. Rows already revoked keep their original time.
+    """
+    sql = ('UPDATE mobile_refresh_tokens SET revoked_at = ? '
+           'WHERE username = ? AND revoked_at IS NULL')
+    params: list = [int(time.time()), username]
+    if except_family is not None:
+        sql += ' AND family_id != ?'
+        params.append(except_family)
+    if conn is not None:
+        return conn.execute(sql, params).rowcount
+    with get_db() as own:
+        count = own.execute(sql, params).rowcount
+        own.commit()
+        return count
+
+
+def delete_expired_mobile_refresh_tokens() -> int:
+    """Prune refresh-token rows once they are past expiry and the grace margin."""
+    with get_db() as conn:
+        count = conn.execute(
+            'DELETE FROM mobile_refresh_tokens WHERE expires_at <= ?',
+            (int(time.time()) - GRACE_SECONDS,),
+        ).rowcount
+        conn.commit()
+        return count
 
 
 def mobile_nonce_exists(nonce: str) -> bool:

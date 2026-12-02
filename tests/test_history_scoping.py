@@ -44,7 +44,7 @@ _APP_PRELUDE = """
 
     def bearer(username):
         user = database.get_user(username)
-        pair = mobile_auth.issue_token_pair(username, is_admin=bool(user['is_admin']))
+        pair = mobile_auth.start_family(username, user_id=user['id'])
         return app.test_client(), {'Authorization': 'Bearer ' + pair['access_token']}
 
     TRANSPORTS = {'cookie': cookie, 'bearer': bearer}

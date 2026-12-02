@@ -75,13 +75,12 @@ class MobileAuthTestCase(unittest.TestCase):
 
     def _issue_pair(self, username='bearer_user'):
         from database import upsert_oidc_user, get_user
-        if not get_user(username):
-            upsert_oidc_user(
-                sub=f'{username}-sub', username=username,
-                email=f'{username}@example.com', name=username.title(),
-                avatar_url=None, is_admin=False,
-            )
-        return self.mobile_auth.issue_token_pair(username, is_admin=False)
+        user = get_user(username) or upsert_oidc_user(
+            sub=f'{username}-sub', username=username,
+            email=f'{username}@example.com', name=username.title(),
+            avatar_url=None, is_admin=False,
+        )
+        return self.mobile_auth.start_family(username, user_id=user['id'])
 
 
 class TestJwtInfrastructure(MobileAuthTestCase):
@@ -94,14 +93,21 @@ class TestJwtInfrastructure(MobileAuthTestCase):
         pair = self._issue_pair()
         self.assertIsNone(self.mobile_auth.decode_token(pair['refresh_token'], expected_type='access'))
 
-    def test_expired_token_rejected(self):
+    def _access_expired_by(self, seconds: int) -> str:
         original = self.mobile_auth.ACCESS_TTL_SECONDS
-        self.mobile_auth.ACCESS_TTL_SECONDS = -10
+        self.mobile_auth.ACCESS_TTL_SECONDS = -seconds
         try:
-            pair = self._issue_pair()
+            return self._issue_pair()['access_token']
         finally:
             self.mobile_auth.ACCESS_TTL_SECONDS = original
-        self.assertIsNone(self.mobile_auth.decode_token(pair['access_token'], expected_type='access'))
+
+    def test_expired_token_rejected(self):
+        self.assertIsNone(self.mobile_auth.decode_token(
+            self._access_expired_by(60), expected_type='access'))
+
+    def test_clock_skew_within_the_leeway_is_tolerated(self):
+        self.assertIsNotNone(self.mobile_auth.decode_token(
+            self._access_expired_by(10), expected_type='access'))
 
     def test_tampered_signature_rejected(self):
         pair = self._issue_pair()
@@ -197,6 +203,14 @@ class TestMobileCallback(MobileAuthTestCase):
         claims = parse_qs(fragment)
         self.assertIsNotNone(self.mobile_auth.decode_token(claims['access_token'][0], expected_type='access'))
         self.assertIsNotNone(self.mobile_auth.decode_token(claims['refresh_token'][0], expected_type='refresh'))
+        self.assertEqual(claims['token_type'], ['Bearer'])
+        self.assertEqual(claims['expires_in'], ['900'])
+        self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
+        # A real family was opened: the pair is accepted, not merely decodable.
+        me = client.get('/api/mobile/me', headers={
+            'Authorization': f"Bearer {claims['access_token'][0]}"})
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.get_json(), {'username': 'mobile_user', 'is_admin': False})
 
     def test_idp_error_travels_back_over_the_deep_link(self):
         """An error during app sign-in must not land on the web login page.
