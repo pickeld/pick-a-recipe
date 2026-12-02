@@ -1,4 +1,12 @@
-yt-dlp[curl-cffi]
+# Pinned so the image is built and tested with a known yt-dlp, and so a new
+# release is a real commit that rebuilds the cached pip layer. Do not bump by
+# hand: .github/workflows/yt-dlp-update.yml checks PyPI daily, runs CI on the
+# new version and releases it. The container still upgrades past this pin on
+# startup (see the Dockerfile CMD).
+yt-dlp[curl-cffi]==2026.11.23
+# Compares versions in scripts/yt_dlp_latest.py, which CI also runs inside the
+# image to check the yt-dlp it actually contains.
+packaging
 faster_whisper
 openai
 # Only needed for a provider configured with the Anthropic API type; imported

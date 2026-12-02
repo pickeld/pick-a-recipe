@@ -56,5 +56,9 @@ ENV PYTHONPATH=/app
 # Refresh yt-dlp on startup so extractors keep up with the sites, but do not
 # wait on the network. A NAS often has no DNS yet when the container is first
 # started, and a failed upgrade used to keep the server from listening at all.
-# The image already contains a working yt-dlp.
+# The image already contains a working yt-dlp: the version pinned in
+# requirements.txt, which is what CI builds and tests. This upgrade can still
+# move past the pin, which is kept on purpose for containers that run for
+# weeks between image updates; .github/workflows/yt-dlp-update.yml moves the
+# pin itself daily.
 CMD ["sh", "-c", "pip install --disable-pip-version-check --retries 0 --timeout 15 --upgrade \"yt-dlp[curl-cffi]\" || echo '[startup] yt-dlp upgrade skipped'; exec python ui/app.py"]
