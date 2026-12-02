@@ -2968,6 +2968,16 @@ kitchen_web.init_app(
     start_backfill=os.getenv('KITCHEN_BACKFILL', 'true').lower() not in ('false', '0', 'no'),
 )
 
+import admin_devices  # noqa: E402
+
+admin_devices.init_app(
+    app,
+    admin_required=api_admin_required,
+    current_identity=_current_identity,
+    private_json=_private_json,
+    auth_log=auth_log,
+)
+
 
 # ===== SPA Catch-All Route =====
 # Must be registered AFTER every explicit route so those keep precedence.
