@@ -1,20 +1,17 @@
 // P1-0 navigator spike only; never merged. main.tsx installs this only in a
 // VITE_PAR_SPIKE=1 build. Contract: mobile/spike/README.md.
 //
-// On the wire it speaks P0-11a's navigation events exactly
-// (feat/p0-11a-navigation-seam): visitProposed {path, action},
-// visitStarted / visitRendered / visitCompleted {path}, overlayState {open},
-// inbound navigate {path, action?} and back. Everything else it knows (visit
-// IDs, outcomes, restore reports, timings) goes only to window.__parSpike.
+// It runs on main's navigation seam (lib/native/navigation.ts): the seam
+// proposes links (visitProposed), runs inbound navigate, back and refresh, and
+// the overlay stack posts overlayState. The spike posts only visitStarted /
+// visitRendered / visitCompleted {path}, with content-ready timing, and in a
+// spike build NativeNavigationHost leaves those to it. Everything else it knows
+// (visit IDs, outcomes, restore reports, timings) goes only to window.__parSpike.
 import { isNativeApp } from './app-mode.ts'
-import { hasNativeTransport, on, post } from './bridge.ts'
-import type {
-  OverlayStatePayload,
-  VisitCompletedPayload,
-  VisitProposedPayload,
-  VisitRenderedPayload,
-  VisitStartedPayload,
-} from './bridge-types.ts'
+import { post } from './bridge.ts'
+import type { VisitCompletedPayload, VisitRenderedPayload, VisitStartedPayload } from './bridge-types.ts'
+import { isServerPath } from './navigation.ts'
+import { pushOverlay } from './overlay-stack.ts'
 
 export type VisitAction = 'load' | 'advance' | 'replace' | 'restore'
 /** Who started the visit: the document load, a Hotwire `startVisit`, a native `navigate`, or the page itself. */
@@ -75,12 +72,14 @@ export type VisitHandle = {
   cancel(reason?: string): void
 }
 
+/** Registers the open overlay with main's overlay stack; `close` runs on native back. Returns its release. */
+export type OverlayRegistry = (close: () => void) => () => void
+
 export type LifecycleOptions = {
   initialPath?: string
   newId?: () => string
   timeoutMs?: number
-  /** True when a native transport can take a proposal (variant B). */
-  nativeAvailable?: () => boolean
+  overlayRegistry?: OverlayRegistry
 }
 
 export const VISIT_TIMEOUT_MS = 15_000
@@ -126,7 +125,8 @@ export class SpikeLifecycle {
   private readonly emitEvent: Emit
   private readonly newId: () => string
   private readonly timeoutMs: number
-  private readonly nativeAvailable: () => boolean
+  private readonly overlayRegistry: OverlayRegistry
+  private releaseOverlay: (() => void) | null = null
   private router: RouterPort | null = null
   private committed: RouterEntry | null = null
   private readonly entries = new Map<string, Entry>()
@@ -144,7 +144,7 @@ export class SpikeLifecycle {
     this.emitEvent = emit
     this.newId = options.newId ?? randomId
     this.timeoutMs = options.timeoutMs ?? VISIT_TIMEOUT_MS
-    this.nativeAvailable = options.nativeAvailable ?? (() => false)
+    this.overlayRegistry = options.overlayRegistry ?? (() => () => {})
     // Posted before React renders: the web-to-native readiness signal, with no native emit needed.
     this.begin({ id: this.newId(), action: 'load', source: 'document', path: options.initialPath ?? '/', restorationId: this.newId() })
   }
@@ -289,26 +289,10 @@ export class SpikeLifecycle {
     this.proposer = proposer
   }
 
-  /** Routes an eligible same-origin link. False leaves the click to React Router. */
+  /** Hands an eligible link to Turbo once an adapter registered. False leaves it to main's seam (AppLink, click interceptor). */
   followLink(url: URL): boolean {
-    if (this.proposer) {
-      this.proposer(url)
-      return true
-    }
-    const current = this.committed ? new URL(this.committed.path, this.view.origin) : null
-    const samePageAnchor = url.hash !== '' && current !== null && withoutHash(current.href) === withoutHash(url.href)
-    if (samePageAnchor || !this.nativeAvailable()) return false
-    this.propose(url, 'par')
-    return true
-  }
-
-  /** P0-11a's inbound `navigate {path, action?}`: runs in this router and is never proposed back. */
-  handleNavigate(data: unknown): boolean {
-    if (typeof data !== 'object' || data === null) return false
-    const { path, action = 'advance' } = data as Record<string, unknown>
-    const local = localPath(path, this.view.origin)
-    if ((action !== 'advance' && action !== 'replace') || local === null || !this.router) return false
-    this.start({ location: local, action, source: 'native' })
+    if (!this.proposer) return false
+    this.proposer(url)
     return true
   }
 
@@ -321,6 +305,12 @@ export class SpikeLifecycle {
   setOverlay(open: boolean, reason = 'web'): void {
     if (open === this.overlayOpen) return
     this.overlayOpen = open
+    if (open) {
+      this.releaseOverlay = this.overlayRegistry(() => this.setOverlay(false, 'back'))
+    } else {
+      this.releaseOverlay?.()
+      this.releaseOverlay = null
+    }
     this.emitEvent('overlayState', { open, id: OVERLAY_ID, reason, t: this.view.now() })
     for (const listener of [...this.overlayListeners]) listener()
   }
@@ -330,16 +320,6 @@ export class SpikeLifecycle {
     return () => {
       this.overlayListeners.delete(listener)
     }
-  }
-
-  /** Native `back`: closes the overlay, never the page. */
-  handleBack(): boolean {
-    if (!this.overlayOpen) {
-      this.emitEvent('overlayState', { open: false, id: OVERLAY_ID, reason: 'back-ignored', t: this.view.now() })
-      return false
-    }
-    this.setOverlay(false, 'back')
-    return true
   }
 
   // Internals
@@ -520,69 +500,32 @@ type AnchorLike = {
   closest(selector: string): unknown
 }
 
-// Flask serves these itself (the service worker's navigateFallbackDenylist), and
-// mobile/spike/harness/serve.py serves /__spike, so they stay real navigations.
-const SERVER_PATH = /^\/(api|socket\.io|auth|ics|__spike)(\/|$)|^\/(logout|share|healthz)$/
-
-/** P0-11a's `localPath`: a same-origin SPA path with query and hash, or null. */
-export function localPath(raw: unknown, origin: string): string | null {
-  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//')) return null
-  if ([...raw].some((char) => char === '\\' || char <= ' ' || char === '\u007f')) return null
-  let url: URL
-  let decoded: string
-  try {
-    url = new URL(raw, origin)
-    decoded = decodeURIComponent(url.pathname)
-  } catch {
-    return null
-  }
-  if (url.origin !== origin || url.pathname.startsWith('//')) return null
-  if (SERVER_PATH.test(url.pathname) || SERVER_PATH.test(decoded)) return null
-  return url.pathname + url.search + url.hash
-}
-
 /**
- * The P0-11a wire message for a lifecycle event, or null when none is sent: a
- * failed or cancelled visit, a back with no overlay open, and a proposal Turbo
- * already carries.
+ * The wire message for a lifecycle event, or null when the spike sends none: a
+ * failed or cancelled visit, and proposals and overlay state, which main's
+ * seam posts itself.
  */
 export function wireMessage(event: LifecycleEvent, data: Record<string, unknown>): WireMessage | null {
   const path = String(data.path)
   switch (event) {
     case 'visitProposed':
-      // Variant A gets the tap through Turbo; one proposal per tap.
-      if (data.navigator === 'turbo') return null
-      return { event, data: { path, action: data.action === 'replace' ? 'replace' : 'advance' } }
+    case 'overlayState':
+      return null
     case 'visitStarted':
     case 'visitRendered':
       return { event, data: { path } }
     case 'visitCompleted':
       return data.outcome === 'completed' ? { event, data: { path } } : null
-    case 'overlayState':
-      return data.reason === 'back-ignored' ? null : { event, data: { open: data.open === true } }
   }
 }
 
 export type WireMessage =
-  | { event: 'visitProposed'; data: VisitProposedPayload }
   | { event: 'visitStarted'; data: VisitStartedPayload }
   | { event: 'visitRendered'; data: VisitRenderedPayload }
   | { event: 'visitCompleted'; data: VisitCompletedPayload }
-  | { event: 'overlayState'; data: OverlayStatePayload }
 
 function postWire(message: WireMessage): void {
-  switch (message.event) {
-    case 'visitProposed':
-      post('app', message.event, message.data)
-      break
-    case 'visitStarted':
-    case 'visitRendered':
-    case 'visitCompleted':
-      post('app', message.event, message.data)
-      break
-    case 'overlayState':
-      post('app', message.event, message.data)
-  }
+  post('app', message.event, message.data)
 }
 
 /** The URL of a plain left click on a same-origin SPA link, as Turbo Drive would take it; otherwise null. */
@@ -596,12 +539,14 @@ export function eligibleLink(event: ClickLike, origin: string): URL | null {
   if ((frame && frame !== '_self') || anchor.hasAttribute('download')) return null
   if (anchor.closest('[data-native-ignore]') || anchor.closest('[data-turbo="false"]')) return null
   let url: URL
+  let decoded: string
   try {
     url = new URL(anchor.href, origin)
+    decoded = decodeURIComponent(url.pathname)
   } catch {
     return null
   }
-  if (url.origin !== origin || localPath(url.pathname + url.search + url.hash, origin) === null) return null
+  if (url.origin !== origin || isServerPath(url.pathname) || isServerPath(decoded)) return null
   return url
 }
 
@@ -694,7 +639,7 @@ export function installSpikeLifecycle(win: Window = window): SpikeLifecycle {
   const view = browserView(win)
   const lifecycle = new SpikeLifecycle(view, emit, {
     initialPath: pathname + search + hash,
-    nativeAvailable: () => isNativeApp() && hasNativeTransport(),
+    overlayRegistry: (close) => pushOverlay(close),
   })
   active = lifecycle
   win.__parSpike = { lifecycle, events, scroll: () => view.readScroll() }
@@ -722,11 +667,5 @@ export function installSpikeLifecycle(win: Window = window): SpikeLifecycle {
     },
     { capture: true, passive: true },
   )
-  on('back', () => {
-    lifecycle.handleBack()
-  })
-  on('navigate', (data) => {
-    lifecycle.handleNavigate(data)
-  })
   return lifecycle
 }

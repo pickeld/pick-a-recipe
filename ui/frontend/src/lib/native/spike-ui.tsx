@@ -1,11 +1,11 @@
 // P1-0 navigator spike only; never merged. Everything here renders nothing
 // unless the bundle was built with VITE_PAR_SPIKE=1. Contract: mobile/spike/README.md.
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
-import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import { on, post } from '@/lib/native/bridge'
+import { AppLink } from '@/components/app-link'
 import { spikeLifecycle, type SpikeLifecycle } from '@/lib/native/spike-lifecycle'
 
 export const SPIKE = import.meta.env.VITE_PAR_SPIKE === '1'
@@ -43,12 +43,11 @@ function useOverlayOpen(lifecycle: SpikeLifecycle | null): boolean {
   )
 }
 
-/** Router callbacks, refresh, and the overlay. Mounted once, first inside BrowserRouter. */
+/** Router callbacks and the overlay. Mounted once inside BrowserRouter; main's seam handles refresh and back. */
 function Root() {
   const navigate = useNavigate()
   const location = useLocation()
   const navigationType = useNavigationType()
-  const queryClient = useQueryClient()
   const lifecycle = spikeLifecycle()
 
   useLayoutEffect(() => {
@@ -66,15 +65,6 @@ function Root() {
       navigationType,
     )
   }, [lifecycle, location, navigationType])
-
-  // P0-11a: refresh invalidates every query, then refreshDone, even on failure.
-  useEffect(
-    () =>
-      on('refresh', () => {
-        void queryClient.invalidateQueries().finally(() => post('app', 'refreshDone', {}))
-      }),
-    [queryClient],
-  )
 
   return <Overlay lifecycle={lifecycle} />
 }
@@ -121,19 +111,25 @@ function RouteFixture({ route, error, recipeId }: FixtureProps) {
   const ids = fixture.data?.recipeIds ?? []
   const first = ids[0]
   const other = ids.find((id) => id !== recipeId)
-  const link = 'rounded-md border px-2 py-1 text-xs'
+  const link = 'rounded-md border bg-background px-2 py-1 text-xs'
+  const marker = status === null ? `par.ready.${route}` : `par.failed.${route}`
+  // Fixed, so the test links stay on screen however far the page is scrolled.
   return (
-    <section data-par-route={route} data-par-key={key} className="no-print mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-2 text-xs">
-      <span className="sr-only">{status === null ? `par.ready.${route}` : `par.failed.${route}`}</span>
+    <section
+      data-par-route={route}
+      data-par-key={key}
+      className="no-print fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+0.5rem)] z-40 flex flex-wrap items-center gap-2 rounded-lg border border-dashed bg-background/90 p-2 text-xs"
+    >
+      <span className="sr-only" data-par-id={marker}>{marker}</span>
       <span className="text-muted-foreground">{text.title}</span>
       {route !== 'recipe' && route !== 'cook' && route !== 'login' && first && (
-        <Link to={`/library/${first}`} aria-label="par.link.recipe" className={link}>{text.recipe}</Link>
+        <AppLink to={`/library/${first}`} aria-label="par.link.recipe" className={link}>{text.recipe}</AppLink>
       )}
       {route === 'recipe' && recipeId && (
         <>
-          {other && <Link to={`/library/${other}`} aria-label="par.link.recipe2" className={link}>{text.recipe2}</Link>}
-          <Link to={`/library/${recipeId}/cook`} aria-label="par.link.cook" className={link}>{text.cook}</Link>
-          <Link to="/library/999999999" aria-label="par.link.missing" className={link}>{text.missing}</Link>
+          {other && <AppLink to={`/library/${other}`} aria-label="par.link.recipe2" className={link}>{text.recipe2}</AppLink>}
+          <AppLink to={`/library/${recipeId}/cook`} aria-label="par.link.cook" className={link}>{text.cook}</AppLink>
+          <AppLink to="/library/999999999" aria-label="par.link.missing" className={link}>{text.missing}</AppLink>
         </>
       )}
       {route !== 'login' && (

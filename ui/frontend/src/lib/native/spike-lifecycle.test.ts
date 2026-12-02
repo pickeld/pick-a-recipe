@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { FakeBrowser, FakeView, ORIGIN, recorder, sequentialIds, settle } from './spike-fakes.ts'
-import { OVERLAY_ID, SpikeLifecycle, eligibleLink, localPath, wireMessage, type LifecycleOptions } from './spike-lifecycle.ts'
+import { OVERLAY_ID, SpikeLifecycle, eligibleLink, wireMessage, type LifecycleOptions } from './spike-lifecycle.ts'
 
 function setup(initialPath = '/library', options: LifecycleOptions = {}) {
   const view = new FakeView()
@@ -293,8 +293,8 @@ describe('restore', () => {
   })
 })
 
-describe('P0-11a wire', () => {
-  it('sends exactly the P0-11a shapes, and nothing for failed, cancelled or ignored events', async () => {
+describe('wire on main\'s seam', () => {
+  it('sends only the visit events, and nothing for failed or cancelled visits, proposals or overlays', async () => {
     const t = setup()
     await t.settle()
     t.browser.failing.set('/library/9', 500)
@@ -302,11 +302,8 @@ describe('P0-11a wire', () => {
     await t.settle()
     t.browser.held.add('/library/2')
     t.lifecycle.start({ location: '/library/2', action: 'advance', source: 'turbo' }).cancel()
-    t.lifecycle.followLink(new URL('/planner', ORIGIN))
     t.lifecycle.setOverlay(true)
-    t.lifecycle.handleBack()
-    t.lifecycle.handleBack()
-    t.lifecycle.propose(new URL('/shopping?list=2#top', ORIGIN), 'par')
+    t.lifecycle.setOverlay(false)
     t.lifecycle.propose(new URL('/planner', ORIGIN), 'turbo')
     const wire = t.events.map(({ event, ...data }) => wireMessage(event as never, data)).filter((m) => m !== null)
     assert.deepEqual(wire, [
@@ -315,33 +312,16 @@ describe('P0-11a wire', () => {
       { event: 'visitCompleted', data: { path: '/library' } },
       { event: 'visitStarted', data: { path: '/library/9' } },
       { event: 'visitStarted', data: { path: '/library/2' } },
-      { event: 'overlayState', data: { open: true } },
-      { event: 'overlayState', data: { open: false } },
-      { event: 'visitProposed', data: { path: '/shopping?list=2#top', action: 'advance' } },
     ])
   })
 
-  it('runs a native navigate in place and rejects what P0-11a rejects', async () => {
+  it('tracks a navigation it did not start, as main\'s native navigate makes', async () => {
     const t = setup()
     await t.settle()
-    assert.equal(t.lifecycle.handleNavigate({ path: '/planner' }), true)
+    t.browser.navigate('/planner', false)
     await t.settle()
-    assert.equal(t.lifecycle.handleNavigate({ path: '/library?x=1', action: 'replace' }), true)
-    await t.settle()
-    assert.deepEqual(t.browser.log, ['push /planner', 'replace /library?x=1'])
-    assert.equal(t.named('visitCompleted').at(-1)?.source, 'native')
-    assert.equal(t.named('visitProposed').length, 0, 'never proposed back')
-    for (const bad of [{ path: '//evil.example' }, { path: '/api/me' }, { path: 'library' }, { path: '/x', action: 'restore' }, null, 'x']) {
-      assert.equal(t.lifecycle.handleNavigate(bad), false)
-    }
-  })
-
-  it('validates paths like P0-11a localPath', () => {
-    assert.equal(localPath('/library/1?servings=2#steps', ORIGIN), '/library/1?servings=2#steps')
-    assert.equal(localPath('/a/../planner', ORIGIN), '/planner')
-    for (const bad of ['//host', '/..//host', '/%61pi/me', '/auth/app-session', '/logout', '/a\\b', '/a b', 'http://localhost:5006/', 7]) {
-      assert.equal(localPath(bad, ORIGIN), null, String(bad))
-    }
+    const done = t.named('visitCompleted').at(-1)
+    assert.deepEqual([done?.path, done?.action, done?.source, done?.outcome], ['/planner', 'advance', 'web', 'completed'])
   })
 
   it('treats a page replacing its own URL as the same visit, keeping its ID', async () => {
@@ -357,21 +337,28 @@ describe('P0-11a wire', () => {
 })
 
 describe('overlay and native back', () => {
-  it('closes an open overlay on back and posts each state once', async () => {
-    const t = setup()
+  it('registers the open overlay with the overlay stack, which closes it on back', () => {
+    const closers: Array<() => void> = []
+    let released = 0
+    const t = setup('/library', {
+      overlayRegistry: (close) => {
+        closers.push(close)
+        return () => released++
+      },
+    })
     let changes = 0
     t.lifecycle.subscribeOverlay(() => changes++)
     t.lifecycle.setOverlay(true)
     t.lifecycle.setOverlay(true)
-    assert.equal(t.lifecycle.handleBack(), true)
+    assert.equal(closers.length, 1, 'registered once')
+    closers[0]()
     assert.equal(t.lifecycle.overlay, false)
-    assert.equal(t.lifecycle.handleBack(), false)
+    assert.equal(released, 1)
     assert.deepEqual(
       t.named('overlayState').map((e) => [e.open, e.reason, e.id]),
       [
         [true, 'web', OVERLAY_ID],
         [false, 'back', OVERLAY_ID],
-        [false, 'back-ignored', OVERLAY_ID],
       ],
     )
     assert.equal(changes, 2)
@@ -411,21 +398,15 @@ describe('links', () => {
     assert.equal(eligibleLink(click(null), ORIGIN), null)
   })
 
-  it('proposes to native B only with a transport, and leaves same-page anchors to the page', async () => {
-    let native = false
-    const t = setup('/library', { nativeAvailable: () => native })
+  it('leaves links to main\'s seam until a Turbo adapter takes them, then hands it every link', async () => {
+    const t = setup('/library')
     await t.settle()
     assert.equal(t.lifecycle.followLink(new URL('/library/1', ORIGIN)), false)
-    native = true
-    assert.equal(t.lifecycle.followLink(new URL('/library#top', ORIGIN)), false)
-    assert.equal(t.lifecycle.followLink(new URL('/library/1', ORIGIN)), true)
-    assert.deepEqual(
-      t.named('visitProposed').map((e) => [e.path, e.navigator, e.action]),
-      [['/library/1', 'par', 'advance']],
-    )
+    assert.equal(t.named('visitProposed').length, 0)
     const taken: string[] = []
-    t.lifecycle.setProposer((url) => taken.push(url.pathname))
+    t.lifecycle.setProposer((url) => taken.push(url.pathname + url.hash))
     assert.equal(t.lifecycle.followLink(new URL('/library#top', ORIGIN)), true)
-    assert.deepEqual(taken, ['/library'])
+    assert.equal(t.lifecycle.followLink(new URL('/library/1', ORIGIN)), true)
+    assert.deepEqual(taken, ['/library#top', '/library/1'])
   })
 })

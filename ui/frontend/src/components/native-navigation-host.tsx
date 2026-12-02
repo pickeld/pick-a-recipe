@@ -9,6 +9,9 @@ import { installClickInterceptor, installNavigation, setBrowserNavigator } from 
 
 const fullPath = (location: Location) => location.pathname + location.search + location.hash
 
+// P1-0 spike only: spike-lifecycle posts the visit events itself, once the target content is ready.
+const VISITS_ON_WIRE = import.meta.env.VITE_PAR_SPIKE !== '1'
+
 /**
  * Same visit as the last one: the same history entry, or a replace to the same URL
  * (a page rewriting its own query, e.g. Library's filters, gets a new key each time).
@@ -31,7 +34,7 @@ export function NativeNavigationHost() {
 
   // A layout effect, so it always precedes the RenderedMarker frame for the same location.
   useLayoutEffect(() => {
-    if (!isNativeApp()) return
+    if (!isNativeApp() || !VISITS_ON_WIRE) return
     const same = sameVisit(started.current, location, navigationType === 'REPLACE')
     started.current = { key: location.key, path: fullPath(location) }
     if (!same) post('app', 'visitStarted', { path: fullPath(location) })
@@ -47,7 +50,7 @@ export function RenderedMarker() {
   const visit = useRef<{ key: string; path: string; frame: number | null } | null>(null)
 
   useLayoutEffect(() => {
-    if (!isNativeApp()) return
+    if (!isNativeApp() || !VISITS_ON_WIRE) return
     const current = visit.current
     if (current && sameVisit(current, location, navigationType === 'REPLACE')) {
       current.key = location.key // keep any pending frame; report nothing new
