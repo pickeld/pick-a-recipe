@@ -189,11 +189,11 @@ URL. Two rules cannot be worked around, because either would leave the instance
 with no way back in: you cannot remove your own admin rights, and you cannot
 remove the last admin's.
 
-Deleting an account removes its queued and in-progress jobs and its pending
-uploads. Recipes that finished are left alone — they belong to the instance, and
-the person leaving is usually not the only one who cares about them. Deleting or
-demoting someone takes effect on their next request rather than whenever their
-cookie expires, so revoking access is immediate.
+Deleting an account removes its queued and in-progress jobs, its pending
+uploads and its extraction history. Recipes saved to the Library, Mealie or
+Tandoor are left alone, and so are older history entries that could not be
+traced to an account. Deleting or demoting someone takes effect on their next request rather
+than whenever their cookie expires, so revoking access is immediate.
 
 Changing your own password requires your current one, so a borrowed session
 cannot be used to lock you out of your own account.

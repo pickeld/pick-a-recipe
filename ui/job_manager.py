@@ -489,6 +489,7 @@ class JobManager:
             thumbnail_data=thumbnail_data,
             status='success',
             output_target=output_target,
+            user_id=job.get('user_id'),
         )
         db_complete_job(job_id)
         with get_db() as conn:
@@ -532,6 +533,7 @@ class JobManager:
             thumbnail_data=None,
             status='failed',
             error_message=error_message,
+            user_id=job.get('user_id'),
         )
         if job['status'] not in TERMINAL_STATES:
             db_fail_job(job_id, error_message)

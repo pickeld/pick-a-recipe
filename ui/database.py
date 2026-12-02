@@ -99,7 +99,8 @@ def init_db():
             )
         ''')
         
-        # Create recipe_history table for completed recipes
+        # Create recipe_history table for completed recipes. Its user_id owner
+        # column is added by _add_history_owner, for new and old databases alike.
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS recipe_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,22 +205,71 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.OperationalError:
         pass
 
-    # Legacy cleanup: retries used to accumulate one failed row per attempt.
-    # Keep the newest failure per URL, then drop failures a success
-    # already superseded.
-    cursor.execute('''
-        DELETE FROM recipe_history WHERE status = 'failed' AND id NOT IN (
-            SELECT MAX(id) FROM recipe_history WHERE status = 'failed'
-            GROUP BY url
-        )
-    ''')
-    cursor.execute('''
-        DELETE FROM recipe_history WHERE status = 'failed' AND url IN (
-            SELECT url FROM recipe_history WHERE status = 'success'
-        )
-    ''')
-
     conn.commit()
+    _add_history_owner(conn)
+
+
+def _add_history_owner(conn: sqlite3.Connection) -> None:
+    """Give recipe_history an owner column, attributed from the job that wrote it.
+
+    The ALTER, backfill and cleanup run only while the column is absent. Rows
+    left without an owner (their job was purged, or never had one) stay NULL on
+    purpose: everyone may read them and only admins may manage them, so a later
+    boot must never hand them to somebody. Fresh databases take this path too,
+    which keeps them identical to upgraded ones.
+    """
+    cursor = conn.cursor()
+    cursor.execute('BEGIN IMMEDIATE')
+    try:
+        columns = {row[1] for row in cursor.execute('PRAGMA table_info(recipe_history)')}
+        if 'user_id' not in columns:
+            cursor.execute('ALTER TABLE recipe_history ADD COLUMN user_id TEXT')
+            # Before the cleanup below, whose EXISTS would otherwise scan the
+            # whole table (inline thumbnails included) once per failed row.
+            cursor.execute(
+                'CREATE INDEX IF NOT EXISTS idx_recipe_history_owner_url '
+                'ON recipe_history (user_id, url)'
+            )
+            cursor.execute('''
+                UPDATE recipe_history SET user_id = (
+                    SELECT j.user_id FROM recipe_jobs AS j
+                    WHERE j.id = recipe_history.job_id
+                )
+                WHERE user_id IS NULL AND EXISTS (
+                    SELECT 1 FROM recipe_jobs AS j
+                    WHERE j.id = recipe_history.job_id AND j.user_id IS NOT NULL
+                )
+            ''')
+            # Retries used to leave one failed row per attempt. Keep the newest
+            # failure per owner and URL, then drop failures a later success by
+            # the same owner superseded, as the write path does. Ownerless rows
+            # are left as they are.
+            cursor.execute('''
+                DELETE FROM recipe_history
+                WHERE status = 'failed' AND user_id IS NOT NULL AND id NOT IN (
+                    SELECT MAX(id) FROM recipe_history
+                    WHERE status = 'failed' AND user_id IS NOT NULL
+                    GROUP BY user_id, url
+                )
+            ''')
+            cursor.execute('''
+                DELETE FROM recipe_history
+                WHERE status = 'failed' AND user_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM recipe_history AS s
+                    WHERE s.status = 'success'
+                      AND s.user_id = recipe_history.user_id
+                      AND s.url = recipe_history.url
+                      AND s.id > recipe_history.id
+                )
+            ''')
+        cursor.execute(
+            'CREATE INDEX IF NOT EXISTS idx_recipe_history_owner_url '
+            'ON recipe_history (user_id, url)'
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 _USERS_COLUMNS = (
@@ -546,9 +596,10 @@ def delete_user(username: str) -> bool:
 
     Ownership is recorded as the username string, not the row id, so leaving the
     rows behind would hand them to the next account created with the same name.
-    Queued jobs and pending uploads go with the account; entries in
-    recipe_history do not, because that table has no owner column — extracted
-    recipes belong to the instance and outlive whoever queued them.
+    Queued jobs, pending uploads and the account's own recipe_history entries go
+    with it. Its history is deleted rather than set to NULL: an ownerless entry
+    is readable by every account, so that would publish private history.
+    Entries that were already ownerless, and recipes saved to the Library, stay.
 
     One transaction, so a failure part-way cannot leave an account deleted with
     its jobs still addressable, or vice versa.
@@ -570,6 +621,7 @@ def delete_user(username: str) -> bool:
                   OR job_id IN (SELECT id FROM recipe_jobs WHERE user_id = ?)''',
             (username, username),
         )
+        cursor.execute('DELETE FROM recipe_history WHERE user_id = ?', (username,))
         cursor.execute('DELETE FROM recipe_jobs WHERE user_id = ?', (username,))
         cursor.execute('DELETE FROM push_subscriptions WHERE username = ?', (username,))
         cursor.execute('DELETE FROM users WHERE username = ?', (username,))
@@ -823,17 +875,20 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
                          recipe_name: Optional[str], recipe_data: Optional[Dict],
                          thumbnail_path: Optional[str], thumbnail_data: Optional[str],
                          status: str, error_message: Optional[str] = None,
-                         output_target: Optional[str] = None) -> Optional[int]:
+                         output_target: Optional[str] = None, *,
+                         user_id: Optional[str]) -> Optional[int]:
     """Create a history entry for a completed/failed recipe extraction.
 
-    Maintains a per-URL cleanliness invariant at write time:
-    - a success entry removes all older failed entries for the same URL
-      (a retry that landed supersedes the attempts that didn't);
-    - a failed entry replaces any previous failure for the same URL
-      (only the latest error is worth keeping).
+    user_id must be the job's stored owner. The row is written only while that
+    job still exists with that owner, so a job deleted in the meantime (with
+    its account, say) leaves nothing behind; that returns None.
 
-    Read paths can therefore trust there is at most one relevant row per
-    outcome per URL — no EXISTS-based hiding needed.
+    Maintains a per-owner, per-URL cleanliness invariant at write time:
+    - a success entry removes the same owner's older failed entries for the URL
+      (a retry that landed supersedes the attempts that didn't);
+    - a failed entry replaces the same owner's previous failure for the URL
+      (only the latest error is worth keeping).
+    Ownerless rows are never removed here.
     """
     with get_db() as conn:
         cursor = conn.cursor()
@@ -841,17 +896,22 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
         cursor.execute('''
             INSERT INTO recipe_history
             (job_id, url, video_title, recipe_name, recipe_data, thumbnail_path,
-             thumbnail_data, status, error_message, output_target)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             thumbnail_data, status, error_message, output_target, user_id)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM recipe_jobs WHERE id = ? AND user_id IS ?)
         ''', (job_id, url, video_title, recipe_name, recipe_json, thumbnail_path,
-              thumbnail_data, status, error_message, output_target))
+              thumbnail_data, status, error_message, output_target, user_id,
+              job_id, user_id))
+        if cursor.rowcount == 0:
+            conn.rollback()
+            return None
         new_id = cursor.lastrowid
 
-        if status in ('success', 'failed'):
+        if status in ('success', 'failed') and user_id is not None:
             cursor.execute(
                 "DELETE FROM recipe_history "
-                "WHERE url = ? AND status = 'failed' AND id != ?",
-                (url, new_id),
+                "WHERE url = ? AND user_id = ? AND status = 'failed' AND id != ?",
+                (url, user_id, new_id),
             )
         conn.commit()
         return new_id

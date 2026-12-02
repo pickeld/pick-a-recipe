@@ -394,6 +394,9 @@ const en = {
     none: 'Nothing logged yet',
     hint: 'Use "Mark cooked" on a recipe to log it.',
   },
+  users: {
+    deleteBody: 'Their queued extractions, pending uploads and extraction history are deleted with the account. Recipes saved to the Library are kept.',
+  },
 }
 
 export default en
