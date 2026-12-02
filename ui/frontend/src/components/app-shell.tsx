@@ -1,6 +1,5 @@
 import { Suspense, useCallback } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
-import { useTranslation } from 'react-i18next'
+import { Outlet } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -10,19 +9,10 @@ import { TimerTray } from '@/components/kitchen/timers'
 import { SousChefBubble } from '@/components/souschef/souschef-bubble'
 import { useKitchenLive } from '@/components/kitchen/use-kitchen-live'
 import { Separator } from '@/components/ui/separator'
+import { usePageTitle } from '@/hooks/use-page-title'
+import { isNativeApp } from '@/lib/native/app-mode'
 import { useSocketEvent } from '@/lib/socket'
 import type { JobFailedPayload } from '@/types'
-
-const TITLES: Record<string, string> = {
-  '/': 'nav.extract',
-  '/tasks': 'nav.tasks',
-  '/settings': 'nav.settings',
-  '/library': 'nav.library',
-  '/planner': 'nav.planner',
-  '/shopping': 'nav.shopping',
-  '/import': 'nav.import',
-  '/cook-log': 'nav.cookLog',
-}
 
 function JobFailureNotice() {
   useSocketEvent(
@@ -41,25 +31,37 @@ function KitchenLive() {
   return null
 }
 
-function titleKey(path: string): string {
-  if (TITLES[path]) return TITLES[path]
-  if (path.startsWith('/jobs/')) return 'nav.jobProgress'
-  if (path.startsWith('/library/')) return 'nav.library'
-  return 'nav.app'
-}
-
 export function AppShell() {
-  const location = useLocation()
-  const { t } = useTranslation()
-  const title = t(titleKey(location.pathname))
-
-  return (
-    <SidebarProvider>
+  const title = usePageTitle()
+  const hosts = (
+    <>
       <JobFailureNotice />
       <KitchenLive />
       <RecipePreviewHost />
       <TimerTray />
       <SousChefBubble />
+    </>
+  )
+  const outlet = (
+    <Suspense fallback={null}>
+      <Outlet />
+    </Suspense>
+  )
+
+  // The native app supplies the navigation and title bar. The document itself
+  // scrolls, so the WebView's pull-to-refresh can tell when it is at the top.
+  if (isNativeApp()) {
+    return (
+      <>
+        {hosts}
+        <main className="min-w-0 p-4 md:p-6">{outlet}</main>
+      </>
+    )
+  }
+
+  return (
+    <SidebarProvider>
+      {hosts}
       <AppSidebar />
       <SidebarInset>
         <header className="no-print flex h-14 shrink-0 items-center gap-2 border-b px-4">
@@ -67,11 +69,7 @@ export function AppShell() {
           <Separator orientation="vertical" className="me-2 !h-4" />
           <h1 className="text-sm font-semibold">{title}</h1>
         </header>
-        <div className="min-w-0 flex-1 overflow-auto p-4 md:p-6">
-          <Suspense fallback={null}>
-            <Outlet />
-          </Suspense>
-        </div>
+        <div className="min-w-0 flex-1 overflow-auto p-4 md:p-6">{outlet}</div>
       </SidebarInset>
     </SidebarProvider>
   )

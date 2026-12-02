@@ -11,5 +11,11 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/lib/native/*.test.ts", "../../scripts/gen-bridge.d.mts"]
+  "include": [
+    "src/lib/native/*.test.ts",
+    "src/lib/route-titles.test.ts",
+    "../../scripts/gen-bridge.d.mts",
+    "playwright.config.ts",
+    "e2e/**/*.ts"
+  ]
 }

@@ -1,9 +1,14 @@
 /**
  * Typed fetch wrapper for the Pick-a-Recipe REST API.
  *
- * Session-cookie auth (Flask session). A 401 anywhere means "not logged in"
- * — we redirect to /login, which is served by Flask and starts OIDC.
+ * Session-cookie auth (Flask session). A 401 anywhere means "not logged in".
+ * In a browser we redirect to /login, which is served by Flask and starts
+ * OIDC. In the native app, sign-in is a native screen, so we tell the app
+ * with the bridge `auth.expired` event instead and stay on the page.
  */
+
+import { isNativeApp } from '@/lib/native/app-mode'
+import { post } from '@/lib/native/bridge'
 
 export class ApiError extends Error {
   status: number
@@ -13,6 +18,18 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
   }
+}
+
+// Once per document. Set before posting, so the requests that fail together
+// when a session ends tell the app once, not once each.
+let authExpiredPosted: boolean | undefined
+
+function tellAppAuthExpired(): boolean {
+  if (authExpiredPosted === undefined) {
+    authExpiredPosted = false
+    authExpiredPosted = post('app', 'auth.expired', {})
+  }
+  return authExpiredPosted
 }
 
 export async function request<T>(
@@ -30,12 +47,14 @@ export async function request<T>(
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   })
 
-  // handle401 opts out of the redirect. The sign-in call needs to: a 401 there
-  // means the password was wrong, and bouncing to /login would reload the page
-  // and discard the message explaining why.
+  // handle401 opts out of the redirect and the native event. The sign-in call
+  // needs to: a 401 there means the password was wrong, and bouncing to /login
+  // would reload the page and discard the message explaining why.
   if (res.status === 401 && !handle401) {
-    // Session expired / not logged in → let the server-rendered login take over
-    window.location.href = '/login'
+    // Session expired / not logged in → the native sign-in screen or the
+    // server-rendered login takes over. /login is the fallback when the app's
+    // bridge cannot be reached.
+    if (!isNativeApp() || !tellAppAuthExpired()) window.location.href = '/login'
     throw new ApiError(401, 'Not authenticated')
   }
 
@@ -331,7 +350,7 @@ export const api = {
 
   // ===== Own account =====
   // handle401 is off: a 401 here means the session really is gone, and the
-  // redirect to /login is the right answer. A wrong current password is a 403.
+  // usual sign-in hand-off is the right answer. A wrong current password is a 403.
   changeOwnPassword: (currentPassword: string, newPassword: string) =>
     request<{ status: string }>('/api/me/password', {
       method: 'POST',

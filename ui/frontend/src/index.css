@@ -140,6 +140,24 @@ input:-webkit-autofill {
     @apply font-sans;
     }
 }
+
+/* Native app: controls behave like native ones, so a long press on them
+   neither selects text nor opens the link menu. Everything else, recipe text
+   included, stays selectable on every route, shell or bare. */
+html.native-app {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.native-app :is(button, a, label, nav, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='radio'], [role='switch'], [role='checkbox'], [role='slider']) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html.native-app :is(input, textarea, [contenteditable]:not([contenteditable='false'])) {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
 /* Printed recipes: just the recipe, no app chrome. */
 @media print {
   .no-print,

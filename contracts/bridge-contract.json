@@ -4,7 +4,15 @@
     "badges": {},
     "button": {},
     "clipboard": {},
-    "page": {},
+    "page": {
+      "events": {
+        "title": {
+          "type": "object",
+          "properties": { "title": { "type": "string" } },
+          "required": ["title"]
+        }
+      }
+    },
     "theme": {},
     "toast": {}
   },

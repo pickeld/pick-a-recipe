@@ -18,16 +18,25 @@ import {
 } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { isNativeApp } from '@/lib/native/app-mode'
 
 /**
  * Per-browser notification opt-in. Shown to every user, admin or not — this is
  * a personal preference, not instance configuration.
  *
+ * Hidden in the native app: its WebViews run no service worker, so web push
+ * cannot work there, and native push is not built yet.
+ */
+export function NotificationsCard() {
+  return isNativeApp() ? null : <BrowserNotificationsCard />
+}
+
+/**
  * Subscriptions are per browser, not per account, so the state here is read
  * from the PushManager rather than the server: signing in elsewhere should not
  * make this device claim it is subscribed.
  */
-export function NotificationsCard() {
+function BrowserNotificationsCard() {
   const supported = isPushSupported()
 
   const [subscribed, setSubscribed] = useState(false)
