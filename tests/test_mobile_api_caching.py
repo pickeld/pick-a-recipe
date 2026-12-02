@@ -183,6 +183,16 @@ _SCRIPT = f"""
         out['escape_leaked'] = any(b'outside-dist' in r.data for r in escapes)
         missing_api = alice.get('/api/no-such-route')
         out['missing_api'] = [missing_api.status_code, missing_api.get_json()]
+        gone = '/assets/index-Zz98Yx76.js'
+        out['missing_asset'] = {{
+            'GET ' + gone: page(alice.get(gone)),
+            'HEAD ' + gone: page(alice.head(gone)),
+            'anon GET ' + gone: page(anon.get(gone)),
+            'GET /foo/../assets/x-AbCdEfGh.js': page(alice.get('/foo/../assets/x-AbCdEfGh.js')),
+            'GET /assets': page(alice.get('/assets')),
+            'GET /assets/': page(alice.get('/assets/')),
+        }}
+        out['assets_lookalike'] = page(alice.get('/assets-old'))
 
     # ----- No build at all: legacy templates -----
     with section('legacy'):
@@ -338,6 +348,18 @@ class TestMobileApiAndCaching(unittest.TestCase):
     def test_unknown_api_route_is_a_json_404(self):
         self.need('build')
         self.assertEqual(self.res['missing_api'], [404, {'error': 'Not found'}])
+
+    def test_missing_assets_are_an_uncached_404_not_the_shell(self):
+        # A WebView holding an old index.html asks for chunks a deploy removed.
+        self.need('build')
+        for path, got in self.res['missing_asset'].items():
+            with self.subTest(path):
+                self.assertEqual((got['status'], got['cc'], got['spa']), (404, 'no-store', False))
+
+    def test_paths_that_only_look_like_assets_still_get_the_shell(self):
+        self.need('build')
+        got = self.res['assets_lookalike']
+        self.assertEqual((got['status'], got['cc'], got['spa']), (200, 'no-cache', True))
 
     def test_without_a_build_pages_render_their_templates(self):
         self.need('legacy')
