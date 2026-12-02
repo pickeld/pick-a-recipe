@@ -192,7 +192,7 @@ _SCRIPT = f"""
             'GET /assets': page(alice.get('/assets')),
             'GET /assets/': page(alice.get('/assets/')),
         }}
-        out['assets_lookalike'] = page(alice.get('/assets-old'))
+        out['assets_lookalike'] = {{p: page(alice.get(p)) for p in ('/assets-old', '/assets/../nope')}}
 
     # ----- No build at all: legacy templates -----
     with section('legacy'):
@@ -201,6 +201,7 @@ _SCRIPT = f"""
                    '/login': anon.get('/login')}}
         out['legacy'] = {{p: [r.status_code, b'<title>' in r.data, b'spa-shell' in r.data]
                           for p, r in legacy.items()}}
+        out['legacy_missing_asset'] = page(alice.get('/assets/index-Zz98Yx76.js'))
 
     out['errors'] = errors
     emit(**out)
@@ -358,14 +359,20 @@ class TestMobileApiAndCaching(unittest.TestCase):
 
     def test_paths_that_only_look_like_assets_still_get_the_shell(self):
         self.need('build')
-        got = self.res['assets_lookalike']
-        self.assertEqual((got['status'], got['cc'], got['spa']), (200, 'no-cache', True))
+        for path, got in self.res['assets_lookalike'].items():
+            with self.subTest(path):
+                self.assertEqual((got['status'], got['cc'], got['spa']), (200, 'no-cache', True))
 
     def test_without_a_build_pages_render_their_templates(self):
         self.need('legacy')
         for path, (status, templated, spa) in self.res['legacy'].items():
             with self.subTest(path):
                 self.assertEqual((status, templated, spa), (200, True, False))
+
+    def test_without_a_build_a_missing_asset_is_still_a_plain_404(self):
+        self.need('legacy')
+        got = self.res['legacy_missing_asset']
+        self.assertEqual((got['status'], got['cc'], got['spa']), (404, 'no-store', False))
 
 
 if __name__ == '__main__':

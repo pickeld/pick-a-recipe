@@ -36,3 +36,8 @@ Each piece: `cd ui/frontend && npm ci && npm test && npx tsc -p tsconfig.test.js
 
 ## Changes from the plan
 - 10b-A only. No departures in behaviour. Small additions: the missing-asset 404 body is plain text (`Not found`), the `_HASHED_ASSET` comment in ui/app.py now points at the vite.config.ts pin and the checker, and the tests also cover `/assets/` and an anonymous request for a missing chunk.
+
+### Review fixes (coordinator, 2026-12-02)
+- Tests: `/assets/../nope` still gets the shell; with no build, a missing asset is a plain 404 with no-store.
+- vite.config.ts comment: the checker fails CI, not the build.
+- Rebased onto origin/main e18198d.

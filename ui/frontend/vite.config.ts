@@ -118,7 +118,7 @@ export default defineConfig({
     sourcemap: false,
     rolldownOptions: {
       // Pinned to the names _HASHED_ASSET in ui/app.py caches as immutable;
-      // scripts/check-dist-assets.mjs fails the build if they drift apart.
+      // scripts/check-dist-assets.mjs fails CI if they drift apart.
       output: {
         entryFileNames: 'assets/[name]-[hash:8].js',
         chunkFileNames: 'assets/[name]-[hash:8].js',
