@@ -4,6 +4,8 @@
  */
 import { useSyncExternalStore } from 'react'
 
+import { platform } from '@/lib/platform'
+
 export interface KitchenTimer {
   id: string
   label: string
@@ -125,5 +127,5 @@ export function beep() {
   } catch {
     // No audio: the toast and vibration still fire.
   }
-  navigator.vibrate?.([300, 150, 300])
+  void platform.haptic.play('warning')
 }

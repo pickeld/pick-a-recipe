@@ -34,7 +34,7 @@ Single source of truth for everyone working in `ui/frontend`. Read this before t
 - **Not caught** (reviews must): aliases such as `const w = window; w.location`, `top`/`parent`/`frames.location`, `document.defaultView.location`, `Reflect.get(window, 'location')`, `window.open('/x')`, and dynamic `import()`/`require` of the router packages.
 - **Exempt (the seam itself)**: `src/lib/native/**`, `src/lib/platform.ts`, `app-link.tsx`, `native-navigation-host.tsx`, `src/lib/api.ts`, `src/main.tsx`.
 - **Bare `navigator`, permanent**: `src/i18n.ts`, `login-page.tsx`, `shopping-page.tsx`. Language detection, the iOS Safari install check and `navigator.onLine` are not platform capabilities.
-- **Bare `navigator`, TODO(P0-12)**: `src/lib/push.ts`, `src/lib/timer-store.ts`, `cook-mode-page.tsx`. P0-12 removes each entry as it moves clipboard, wakeLock, vibrate and push into `src/lib/platform.ts`.
+- **Bare `navigator`, TODO(P0-12)**: `src/lib/push.ts`. P0-12 removes the entry when it moves push into `src/lib/platform.ts`.
 
 Both `navigator` overrides relax only bare `navigator`. Override entries are not stale-checked: a P0-12 PR that moves code into the facade must delete the file's TODO entry in the same PR. Any other exception is an inline `// oxlint-disable-next-line <rule> -- <reason>` on the line above (JSX: `{/* … */}`). Lint fails on a disable that no longer suppresses anything.
 
