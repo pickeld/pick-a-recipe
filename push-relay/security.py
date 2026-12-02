@@ -1,4 +1,4 @@
-"""Endpoint sealing for the push relay.
+"""Endpoint sealing and VAPID verification for the push relay.
 
 The relay keeps no database. Each endpoint ID is an AES-SIV sealed record of
 the device and the VAPID key allowed to push to it, so the same registration
@@ -8,19 +8,29 @@ under the same sealing key always yields the same endpoint.
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import re
+import time
 from dataclasses import dataclass
 from typing import Optional
 
+import jwt
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
 ID_VERSION = '1'
 _MAX_ID_CHARS = 2048
+_MAX_EXP_AHEAD_S = 24 * 60 * 60
+_SKEW_S = 60
 _KID = re.compile(r'[A-Za-z0-9]{1,16}')
 _B64URL = re.compile(r'[A-Za-z0-9_-]*={0,2}')
+_JWT = re.compile(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*')
+
+
+class InvalidVapid(Exception):
+    """The VAPID credentials are well formed but do not verify."""
 
 
 def b64url_decode(text: str) -> bytes:
@@ -115,3 +125,58 @@ class KeyRing:
         ):
             return None
         return reg if len(reg.vapid_fp) == 16 else None
+
+
+@dataclass(frozen=True)
+class VapidCredentials:
+    token: str
+    raw_key: bytes
+    public_key: ec.EllipticCurvePublicKey
+
+
+def parse_vapid_header(value: str) -> Optional[VapidCredentials]:
+    """`vapid t=<jwt>,k=<key>`, or None when it is absent, another scheme or malformed."""
+    scheme, _, params = (value or '').strip().partition(' ')
+    if scheme.lower() != 'vapid':
+        return None
+    fields = {}
+    for part in params.split(','):
+        name, sep, val = part.strip().partition('=')
+        name = name.strip().lower()
+        if not sep or name in fields:
+            return None
+        fields[name] = val.strip()
+    if set(fields) != {'t', 'k'} or not _JWT.fullmatch(fields['t']):
+        return None
+    try:
+        raw, public_key = parse_p256_key(fields['k'])
+    except ValueError:
+        return None
+    return VapidCredentials(fields['t'], raw, public_key)
+
+
+def verify_vapid(credentials: VapidCredentials, audience: str) -> None:
+    """Verify an RFC 8292 JWT for `audience` with ES256 only; raise InvalidVapid."""
+    try:
+        claims = jwt.decode(
+            credentials.token,
+            credentials.public_key,
+            algorithms=['ES256'],
+            audience=audience,
+            leeway=_SKEW_S,
+            options={'require': ['aud', 'exp'], 'strict_aud': True},
+        )
+    except (ValueError, jwt.PyJWTError) as exc:
+        raise InvalidVapid() from exc
+    exp = claims['exp']
+    if type(exp) is not int or exp > time.time() + _MAX_EXP_AHEAD_S + _SKEW_S:
+        raise InvalidVapid()
+    sub = claims.get('sub')
+    if sub is not None and not (
+        isinstance(sub, str) and sub.startswith(('mailto:', 'https://')) and len(sub) <= 256
+    ):
+        raise InvalidVapid()
+
+
+def same_key(raw_key: bytes, fingerprint: bytes) -> bool:
+    return hmac.compare_digest(key_fingerprint(raw_key), fingerprint)

@@ -1,2 +1,3 @@
 -r requirements.txt
 pytest==9.2.0
+pywebpush==2.5.0

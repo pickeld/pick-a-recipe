@@ -2,7 +2,10 @@
 
 A device registers its platform token (FCM or APNs) and the VAPID public key
 allowed to push to it; the relay seals both into an opaque endpoint ID and
-keeps no database.
+keeps no database. A Web Push sender (pywebpush on the main server) posts an
+aes128gcm record to that endpoint; the relay checks the record's shape and
+the sender's VAPID signature, then hands the ciphertext unread to a platform
+sender. It never holds a decryption key.
 
 Settings for RelayConfig.from_env:
 
@@ -14,18 +17,23 @@ Settings for RelayConfig.from_env:
     RATE_SOURCE_48_PER_MINUTE, RATE_SOURCE_48_BURST              300, 120 per IPv6 /48, every route
     RATE_REGISTER_PER_MINUTE, RATE_REGISTER_BURST                10, 5 per source on /register
     RATE_REGISTER_48_PER_MINUTE, RATE_REGISTER_48_BURST          30, 15 per IPv6 /48 on /register
+    RATE_PUSH_DEVICE_PER_MINUTE, RATE_PUSH_DEVICE_BURST          30, 10 per device
+    RATE_PUSH_VAPID_PER_HOUR, RATE_PUSH_VAPID_BURST              1000, 30 per VAPID key
 
 A source is an IPv4 address or an IPv6 /64; IPv4-mapped and NAT64 addresses
 count as the IPv4 address they carry. Every bucket belongs to one caller;
 there is no shared budget that some callers could spend for everyone.
-Registration is stateless, so it needs none.
+Registration is stateless, so it needs none. /push spends its VAPID-key and
+device buckets only for verified, bound pushes.
 
-Logs carry outcome codes only: never tokens, endpoint paths or bodies.
+Logs carry outcome codes only: never tokens, endpoint paths, JWTs or bodies.
 """
 
 import json
 import logging
+import math
 import re
+import secrets
 import traceback
 from dataclasses import dataclass
 from typing import Mapping, Optional, Protocol
@@ -35,11 +43,29 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from limits import Limiter, Rate, source_keys
-from security import KeyRing, Registration, key_fingerprint, parse_p256_key
+from security import (
+    InvalidVapid,
+    KeyRing,
+    Registration,
+    key_fingerprint,
+    parse_p256_key,
+    parse_vapid_header,
+    same_key,
+    verify_vapid,
+)
 
 logger = logging.getLogger('push_relay')
 
 MAX_REGISTER_BYTES = 1024
+MAX_PUSH_BYTES = 4096
+MAX_TTL_S = 28 * 24 * 60 * 60
+MAX_RETRY_AFTER_S = 60 * 60
+# RFC 8291 aes128gcm header: salt (16), rs (4), idlen (1), keyid (65).
+_ECE_HEADER = 86
+_ECE_TAG = 16
+_URGENCIES = frozenset({'very-low', 'low', 'normal', 'high'})
+_TOPIC = re.compile(r'[A-Za-z0-9_-]{1,32}')
+_TTL = re.compile(r'[0-9]{1,10}')
 _APP_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 _TOKENS = {
     'fcm': re.compile(r'[A-Za-z0-9_:-]{32,512}'),
@@ -57,6 +83,37 @@ class PushOptions:
     topic: Optional[str] = None
 
 
+class DeliveryError(Exception):
+    """A provider refused or failed a send. Messages must not carry upstream text."""
+
+    status = 503
+    code = 'provider_unavailable'
+
+
+class DeadToken(DeliveryError):
+    status, code = 410, 'endpoint_gone'
+
+
+class Throttled(DeliveryError):
+    status, code = 429, 'rate_limited'
+
+    def __init__(self, retry_after: int = 60):
+        super().__init__()
+        self.retry_after = retry_after
+
+
+class Transient(DeliveryError):
+    pass
+
+
+class Permanent(DeliveryError):
+    status, code = 502, 'provider_rejected'
+
+
+class TooLarge(DeliveryError):
+    status, code = 413, 'payload_too_large'
+
+
 class Sender(Protocol):
     def send(self, device: Registration, ciphertext: bytes, options: PushOptions) -> None: ...
 
@@ -71,6 +128,8 @@ class RelayConfig:
     source48_rate: Rate = Rate(300, 60, 120)
     register_rate: Rate = Rate(10, 60, 5)
     register48_rate: Rate = Rate(30, 60, 15)
+    device_rate: Rate = Rate(30, 60, 10)
+    vapid_rate: Rate = Rate(1000, 3600, 30)
 
     def __post_init__(self):
         host = self.origin[len('https://'):] if self.origin.startswith('https://') else ''
@@ -89,8 +148,8 @@ class RelayConfig:
                 raise ValueError(f'{name} must be a whole number')
             return int(raw) if raw else default
 
-        def rate(name: str, count: int, burst: int) -> Rate:
-            return Rate(number(f'RATE_{name}_PER_MINUTE', count), 60, number(f'RATE_{name}_BURST', burst))
+        def rate(name: str, count: int, burst: int, unit: str = 'MINUTE', period_s: int = 60) -> Rate:
+            return Rate(number(f'RATE_{name}_PER_{unit}', count), period_s, number(f'RATE_{name}_BURST', burst))
 
         apps = (env.get('ALLOWED_APP_IDS') or '').split(',')
         return cls(
@@ -102,6 +161,8 @@ class RelayConfig:
             source48_rate=rate('SOURCE_48', 300, 120),
             register_rate=rate('REGISTER', 10, 5),
             register48_rate=rate('REGISTER_48', 30, 15),
+            device_rate=rate('PUSH_DEVICE', 30, 10),
+            vapid_rate=rate('PUSH_VAPID', 1000, 30, 'HOUR', 3600),
         )
 
 
@@ -133,6 +194,39 @@ def _read_capped(limit: int) -> Optional[bytes]:
     return None if size > limit else b''.join(chunks)
 
 
+def _ece_shape_ok(body: bytes) -> bool:
+    if len(body) <= _ECE_HEADER + _ECE_TAG:
+        return False
+    record_size = int.from_bytes(body[16:20], 'big')
+    single_record = 18 <= record_size and len(body) - _ECE_HEADER <= record_size
+    return single_record and body[20] == 65 and body[21] == 0x04
+
+
+def _push_options() -> Optional[PushOptions]:
+    # WSGI servers join repeated headers with ", ", which the patterns below reject.
+    ttl = request.headers.getlist('TTL')
+    urgency = request.headers.getlist('Urgency')
+    topic = request.headers.getlist('Topic')
+    if len(ttl) != 1 or len(urgency) > 1 or len(topic) > 1:
+        return None
+    if not _TTL.fullmatch(ttl[0].strip()):
+        return None
+    urgency_value = urgency[0].strip() if urgency else 'normal'
+    topic_value = topic[0].strip() if topic else None
+    if urgency_value not in _URGENCIES or (topic and not _TOPIC.fullmatch(topic_value)):
+        return None
+    return PushOptions(min(int(ttl[0]), MAX_TTL_S), urgency_value, topic_value)
+
+
+def _retry_after(value) -> str:
+    """A sender's retry hint as whole seconds in [1, MAX_RETRY_AFTER_S]."""
+    try:
+        seconds = math.ceil(float(value))
+    except (TypeError, ValueError, OverflowError):
+        seconds = 60
+    return str(min(max(seconds, 1), MAX_RETRY_AFTER_S))
+
+
 def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
     senders = dict(senders)
     if not set(senders) <= set(_TOKENS):
@@ -145,6 +239,8 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.trusted_proxies, x_proto=0, x_host=0)
     source_limits = (Limiter(config.source_rate), Limiter(config.source48_rate))
     register_limits = (Limiter(config.register_rate), Limiter(config.register48_rate))
+    device_limit = Limiter(config.device_rate)
+    vapid_limit = Limiter(config.vapid_rate)
 
     def limited(limiter: Limiter, key: str) -> Optional[Response]:
         wait = limiter.take(key)
@@ -211,6 +307,60 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
         logger.info('registered a %s device', device.platform)
         endpoint_id = config.seal_keys.seal(device, config.origin)
         return jsonify(endpoint=f'{config.origin}/push/{endpoint_id}'), 201
+
+    @app.post('/push/<endpoint_id>')
+    def push(endpoint_id: str):
+        body = _read_capped(MAX_PUSH_BYTES)
+        if body is None:
+            return _error(413, 'payload_too_large')
+        device = config.seal_keys.open(endpoint_id, config.origin)
+        if device is None:
+            return _error(404, 'unknown_endpoint')
+        if device.app_id not in config.allowed_app_ids:
+            # Not 404 or 410: senders delete subscriptions on those, and the list can be edited back.
+            return _error(403, 'app_not_allowed')
+        encodings = request.headers.getlist('Content-Encoding')
+        if len(encodings) != 1 or encodings[0].strip().lower() != 'aes128gcm':
+            return _error(415, 'unsupported_encoding')
+        options = _push_options()
+        if options is None or not _ece_shape_ok(body):
+            return _error(400, 'invalid_push')
+        credentials = parse_vapid_header(request.headers.get('Authorization', ''))
+        if credentials is None:
+            return _error(401, 'vapid_required', {'WWW-Authenticate': 'vapid'})
+        try:
+            verify_vapid(credentials, audience=config.origin)
+        except InvalidVapid:
+            logger.debug('push rejected: invalid_vapid')
+            return _error(403, 'invalid_vapid')
+        if not same_key(credentials.raw_key, device.vapid_fp):
+            logger.debug('push rejected: vapid_key_mismatch')
+            return _error(403, 'vapid_key_mismatch')
+        sender = senders.get(device.platform)
+        if sender is None:
+            return _error(503, 'platform_unavailable')
+        # Only verified, bound pushes get here. A sender at its key limit spends
+        # nothing from the device's bucket. A provider-quota breaker belongs in
+        # PR 2, right before send, so every token it spends is a real send.
+        blocked = (
+            limited(vapid_limit, key_fingerprint(credentials.raw_key).hex())
+            or limited(device_limit, device.device_fingerprint())
+        )
+        if blocked:
+            return blocked
+        try:
+            sender.send(device, body, options)
+        except DeliveryError as exc:
+            logger.warning('%s delivery failed: %s', device.platform, exc.code)
+            retry = {'Retry-After': _retry_after(exc.retry_after)} if isinstance(exc, Throttled) else None
+            return _error(exc.status, exc.code, retry)
+        except Exception as exc:
+            logger.error('%s sender raised %s', device.platform, type(exc).__name__)
+            return _error(503, 'provider_unavailable')
+        resp = Response(status=201)
+        resp.headers['Location'] = f'/m/{secrets.token_urlsafe(16)}'
+        resp.headers['TTL'] = str(options.ttl)
+        return resp
 
     @app.errorhandler(HTTPException)
     @app.errorhandler(500)
