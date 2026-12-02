@@ -27,6 +27,52 @@ def _is_unit(token: str) -> bool:
     return bool(family) or canonicalize_unit(token) != token.strip()
 
 
+# Recognised in a structured quantity only; the stored unit keeps its spelling.
+_GERMAN_UNITS = {
+    "el": "tbsp", "esslöffel": "tbsp", "tl": "tsp", "teelöffel": "tsp",
+    "zehe": "clove", "zehen": "clove", "prise": "pinch", "prisen": "pinch",
+    "stück": "piece", "stk": "piece", "bund": "bunch", "dose": "can", "dosen": "can",
+}
+
+_AMOUNT_THEN_UNIT = re.compile(r"^(?P<amount>.*[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])\s*(?P<unit>[^\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]+)$")
+
+
+def _unit_key(unit: str) -> str:
+    """Canonical, casefolded form of a known unit; "" when it is not one."""
+    token = unit.strip().rstrip(".").strip()
+    if not token:
+        return ""
+    folded = token.casefold()
+    if folded in _GERMAN_UNITS:
+        return _GERMAN_UNITS[folded]
+    return canonicalize_unit(token).casefold() if _is_unit(token) else ""
+
+
+def split_quantity_unit(quantity: str, unit: str) -> tuple[str, str]:
+    """Move a unit written into ``quantity`` ("300g", "1/3 TL") out of it.
+
+    The suffix is taken only when it is a known unit and the rest is a whole
+    amount. It fills an empty ``unit`` as written and is dropped when it repeats
+    ``unit``. A different unit, an unknown word or a unit with no amount leaves
+    both fields as they were.
+    """
+    quantity, unit = quantity.strip(), unit.strip()
+    if not quantity or parse_quantity(quantity, strict=True).known:
+        return quantity, unit
+    match = _AMOUNT_THEN_UNIT.match(quantity)
+    if not match:
+        return quantity, unit
+    amount, suffix = match["amount"].strip(), match["unit"].strip()
+    suffix_key = _unit_key(suffix)
+    if not suffix_key or not parse_quantity(amount, strict=True).known:
+        return quantity, unit
+    if not unit:
+        return amount, suffix.rstrip(".")
+    if _unit_key(unit) == suffix_key:
+        return amount, unit
+    return quantity, unit
+
+
 def parse_ingredient_line(line: str) -> dict:
     """Best-effort split. Anything not understood stays in ``food``."""
     raw = " ".join(str(line or "").split())

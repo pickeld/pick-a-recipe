@@ -23,6 +23,7 @@ from recipe_schema import (
     recipe_dict_from_extraction,
 )
 from chef_tools import CHEF_TOOLS, MAX_CALLS, ToolRun
+from kitchen.ingredients import split_quantity_unit
 from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition, nutrition_from_estimate
 from units import normalize_ingredient_units
 
@@ -98,6 +99,14 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
     # Keyed on (section, food): the same food in two blocks ("Sauce", "Marinade")
     # stays two rows.
     seen_foods: dict[tuple[str, str], int] = {}
+    # Rows whose unit came out of the quantity, or that a split row was added
+    # into: their source line no longer matches the fields.
+    refresh_raw: set[int] = set()
+
+    def append(row: dict, was_split: bool) -> None:
+        if was_split:
+            refresh_raw.add(len(clean))
+        clean.append(row)
 
     for i in ingredients:
         if not isinstance(i, dict):
@@ -110,6 +119,9 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
         raw_from_llm = (i.get("raw") or "").strip()
         if not food:
             continue
+        split = split_quantity_unit(qty, unit)
+        was_split = split != (qty, unit)
+        qty, unit = split
 
         food_key = (section.casefold(), food.casefold())
         raw_line = raw_from_llm or " ".join(p for p in [qty, unit, food, notes] if p).strip()
@@ -137,15 +149,21 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
                                 existing["notes"] = f"{existing['notes']}, {notes}"
                             else:
                                 existing["notes"] = notes
+                        if was_split:
+                            refresh_raw.add(existing_idx)
                     else:
-                        clean.append(row)
+                        append(row, was_split)
                 except ValueError:
-                    clean.append(row)
+                    append(row, was_split)
             else:
-                clean.append(row)
+                append(row, was_split)
         else:
             seen_foods[food_key] = len(clean)
-            clean.append(row)
+            append(row, was_split)
+
+    for idx in refresh_raw:
+        row = clean[idx]
+        row["raw"] = " ".join(p for p in [row["quantity"], row["unit"], row["food"], row["notes"]] if p)
 
     clean = group_ingredients_by_section(clean)
     data["recipeIngredients"] = clean
@@ -168,6 +186,35 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
     return data
 
 
+_RAW_FIELDS = ("food", "quantity", "unit", "notes")
+
+
+def _raw_fields(item: dict) -> tuple[str, ...]:
+    return tuple(" ".join(str(item.get(key) or "").split()) for key in _RAW_FIELDS)
+
+
+def _drop_stale_raw(previous: list, edited: list) -> list:
+    """Clear ``raw`` on edited rows whose fields changed under a carried-over line.
+
+    The preview form sends each row's stored ``raw`` back unchanged, even after
+    its quantity or unit was edited. A ``raw`` equal to a stored row's line is
+    kept only if some stored row with that line still has the same fields.
+    Rows without ``food`` (bare ``{raw, section}`` lines) are left alone.
+    """
+    fields_by_raw: dict[str, set[tuple[str, ...]]] = {}
+    for item in previous:
+        if isinstance(item, dict) and str(item.get("raw") or "").strip():
+            fields_by_raw.setdefault(str(item["raw"]).strip(), set()).add(_raw_fields(item))
+    out = []
+    for item in edited:
+        if isinstance(item, dict) and "food" in item:
+            raw = str(item.get("raw") or "").strip()
+            if raw in fields_by_raw and _raw_fields(item) not in fields_by_raw[raw]:
+                item = {**item, "raw": ""}
+        out.append(item)
+    return out
+
+
 def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     """Merge a preview edit onto the stored recipe and re-normalize."""
     if not isinstance(patch, dict):
@@ -182,7 +229,9 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     if "recipeIngredients" in patch:
         if not isinstance(patch["recipeIngredients"], list):
             raise RecipeEditError("Ingredients must be a list")
-        merged["recipeIngredients"] = patch["recipeIngredients"]
+        merged["recipeIngredients"] = _drop_stale_raw(
+            (existing or {}).get("recipeIngredients") or [], patch["recipeIngredients"],
+        )
     if "recipeInstructions" in patch:
         if not isinstance(patch["recipeInstructions"], list):
             raise RecipeEditError("Instructions must be a list")
