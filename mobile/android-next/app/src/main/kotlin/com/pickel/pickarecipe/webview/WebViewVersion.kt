@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.webkit.WebSettings
 import androidx.core.net.toUri
 import androidx.webkit.WebViewCompat
 
@@ -12,13 +13,46 @@ object WebViewVersion {
     const val MIN_WEBVIEW_MAJOR = 111
 
     private const val DEFAULT_PROVIDER = "com.google.android.webview"
-    private val MAJOR = Regex("^(\\d+)(\\.|$)")
+
+    /** Providers whose `versionName` is the Chromium version. */
+    private val CHROMIUM_VERSIONED = setOf(DEFAULT_PROVIDER, "com.android.webview")
+
+    // [0-9], not \d: Android's ICU regex matches any Unicode digit with \d.
+    private val MAJOR = Regex("^([0-9]+)(\\.|$)")
+    private val CHROME_MAJOR = Regex("Chrome/([0-9]+)\\.")
 
     /** The decimal major of a WebView `versionName`, or null if there is none. */
     fun parseMajor(versionName: String?): Int? =
         versionName?.let { MAJOR.find(it) }?.groupValues?.get(1)?.toIntOrNull()
 
+    /** The Chromium major in a WebView user agent, or null if there is none. */
+    fun parseChromeMajor(userAgent: String?): Int? =
+        userAgent?.let { CHROME_MAJOR.find(it) }?.groupValues?.get(1)?.toIntOrNull()
+
     fun isSupported(versionName: String?): Boolean = (parseMajor(versionName) ?: 0) >= MIN_WEBVIEW_MAJOR
+
+    /**
+     * Whether the [provider] package can run the web app. Other vendors' WebViews
+     * use their own `versionName`, so for them the Chromium major comes from the
+     * user agent; if that can't be read either, the app lets them through rather
+     * than block a WebView it can't judge.
+     */
+    fun isSupported(provider: String?, versionName: String?, userAgent: () -> String?): Boolean = when (provider) {
+        null -> false
+        in CHROMIUM_VERSIONED -> isSupported(versionName)
+        else -> parseChromeMajor(userAgent())?.let { it >= MIN_WEBVIEW_MAJOR } ?: true
+    }
+
+    fun isSupported(context: Context): Boolean {
+        val info = current(context)
+        return isSupported(info?.packageName, info?.versionName) {
+            try {
+                WebSettings.getDefaultUserAgent(context)
+            } catch (e: RuntimeException) {
+                null
+            }
+        }
+    }
 
     fun current(context: Context): PackageInfo? = WebViewCompat.getCurrentWebViewPackage(context)
 

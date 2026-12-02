@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.normaliseServerUrl
-import com.pickel.pickarecipe.webview.WebViewVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +35,7 @@ sealed interface LaunchState {
 class LaunchViewModel(
     private val store: ServerStore,
     private val client: HandshakeClient,
-    private val webViewVersionName: () -> String?,
+    private val webViewSupported: () -> Boolean,
     private val versionCode: Int,
     private val debug: Boolean,
 ) : ViewModel() {
@@ -120,7 +119,7 @@ class LaunchViewModel(
     }
 
     private fun checkWebView(url: String) {
-        if (WebViewVersion.isSupported(webViewVersionName())) {
+        if (webViewSupported()) {
             mutableState.value = LaunchState.Ready(url)
         } else {
             block(BlockReason.WebView) { checkWebView(url) }

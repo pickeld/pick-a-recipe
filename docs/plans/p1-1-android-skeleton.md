@@ -355,6 +355,12 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   storage-read screen offers "Change server" so a store that keeps failing
   doesn't trap the user; a corrupt store file is replaced with an empty one
   (`ReplaceFileCorruptionHandler`), which opens the picker.
+- **WebView version.** For `com.google.android.webview` and
+  `com.android.webview` the major comes from `versionName`. Other vendors
+  number their own packages, so for them it comes from `Chrome/<major>` in
+  `WebSettings.getDefaultUserAgent`; if that can't be read, the app lets the
+  WebView through rather than block one it can't judge. Patterns use
+  `[0-9]`, not `\d`, which matches any Unicode digit on Android.
 - **Keyboard.** `LaunchActivity` hosts the picker, so it, not only
   `MainActivity`, sets `windowSoftInputMode="adjustResize"`.
 - **Tests.** `LaunchViewModelTest` runs on the JVM: `kotlinx-coroutines-test`

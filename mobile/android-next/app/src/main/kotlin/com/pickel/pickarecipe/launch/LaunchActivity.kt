@@ -42,7 +42,7 @@ class LaunchActivity : ComponentActivity() {
                 LaunchViewModel(
                     store = ServerStore(applicationContext.serverDataStore),
                     client = HandshakeClient(appUserAgent(BuildConfig.VERSION_CODE)),
-                    webViewVersionName = { WebViewVersion.current(applicationContext)?.versionName },
+                    webViewSupported = { WebViewVersion.isSupported(applicationContext) },
                     versionCode = BuildConfig.VERSION_CODE,
                     debug = BuildConfig.DEBUG,
                 )

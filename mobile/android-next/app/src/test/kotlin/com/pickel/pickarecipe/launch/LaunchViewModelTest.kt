@@ -8,6 +8,7 @@ import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.server.fixture
 import com.pickel.pickarecipe.server.serverCorruptionHandler
+import com.pickel.pickarecipe.webview.WebViewVersion
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -96,7 +97,7 @@ class LaunchViewModelTest {
     private fun <T> onMain(block: () -> T): T = runBlocking(main) { block() }
 
     private fun viewModel(store: ServerStore) = onMain {
-        LaunchViewModel(store, HandshakeClient(appUserAgent(5)), { webView }, versionCode = 5, debug = false)
+        LaunchViewModel(store, HandshakeClient(appUserAgent(5)), { WebViewVersion.isSupported(webView) }, versionCode = 5, debug = false)
     }
 
     private fun LaunchViewModel.await(predicate: (LaunchState) -> Boolean): LaunchState = runBlocking {
