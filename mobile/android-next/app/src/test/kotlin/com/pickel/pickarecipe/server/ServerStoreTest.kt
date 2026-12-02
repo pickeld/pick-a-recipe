@@ -48,6 +48,17 @@ class ServerStoreTest {
     }
 
     @Test
+    fun replacesACorruptFileWithAnEmptyStore() = runBlocking {
+        val file = File(folder.root, "corrupt.preferences_pb").apply { writeBytes(byteArrayOf(0x0a, 0x7f, 0x01, 0x02)) }
+        val corrupt = ServerStore(
+            PreferenceDataStoreFactory.create(corruptionHandler = serverCorruptionHandler(), scope = scope) { file },
+        )
+        assertNull(corrupt.read())
+        corrupt.save("https://recipes.example.com")
+        assertEquals("https://recipes.example.com", corrupt.read())
+    }
+
+    @Test
     fun reportsAWriteFailure() {
         val failing = object : DataStore<Preferences> {
             override val data = flowOf(emptyPreferences())

@@ -346,9 +346,13 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   percent-encodes non-ASCII characters in it. Ports with leading zeros count by
   value, so `:0443` is the default port and is dropped. Internationalized host
   names are refused, as in the Dart version.
-- **Buttons.** The storage-read and WebView screens offer no "Change server":
-  neither failure is about the address. "Try again" on the WebView screen
-  rechecks only the provider.
+- **Buttons.** The WebView screen offers no "Change server": the failure is
+  not about the address. "Try again" there rechecks only the provider. The
+  storage-read screen offers "Change server" so a store that keeps failing
+  doesn't trap the user; a corrupt store file is replaced with an empty one
+  (`ReplaceFileCorruptionHandler`), which opens the picker.
+- **Keyboard.** `LaunchActivity` hosts the picker, so it, not only
+  `MainActivity`, sets `windowSoftInputMode="adjustResize"`.
 - **Tests.** `LaunchViewModel` has no JVM test: it needs the Android main
   dispatcher and `Log`. The gate, client, store, URL and WebView logic it calls
   are covered. No emulator here (no KVM), so the device smoke tests (startup,

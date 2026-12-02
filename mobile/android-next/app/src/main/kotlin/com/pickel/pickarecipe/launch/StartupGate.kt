@@ -7,7 +7,7 @@ import com.pickel.pickarecipe.server.ParsedHandshake
 import com.pickel.pickarecipe.server.parseHandshake
 
 enum class BlockReason(val canChangeServer: Boolean = true) {
-    StorageRead(canChangeServer = false),
+    StorageRead,
     StorageWrite,
     Unreachable,
     Tls,

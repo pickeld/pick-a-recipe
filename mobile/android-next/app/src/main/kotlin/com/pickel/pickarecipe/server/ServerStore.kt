@@ -2,13 +2,21 @@ package com.pickel.pickarecipe.server
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 
-val Context.serverDataStore: DataStore<Preferences> by preferencesDataStore("server")
+/** A file that can't be read as preferences is replaced with an empty one, which opens the picker. */
+fun serverCorruptionHandler() = ReplaceFileCorruptionHandler { emptyPreferences() }
+
+val Context.serverDataStore: DataStore<Preferences> by preferencesDataStore(
+    "server",
+    corruptionHandler = serverCorruptionHandler(),
+)
 
 /** The last server address that passed the handshake. Never holds credentials. */
 class ServerStore(private val dataStore: DataStore<Preferences>) {

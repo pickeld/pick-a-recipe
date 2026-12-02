@@ -13,7 +13,8 @@
         <activity
             android:name=".launch.LaunchActivity"
             android:exported="true"
-            android:theme="@style/Theme.PickARecipe.Starting">
+            android:theme="@style/Theme.PickARecipe.Starting"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
