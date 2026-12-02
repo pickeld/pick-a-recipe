@@ -114,10 +114,12 @@ _GLYPHS = "".join(_UNICODE_FRACTIONS)
 _STRICT_AMOUNT = re.compile(
     rf"(?P<whole>\d+)(?:\s*(?P<glyph>[{_GLYPHS}])|\s+(?P<num>\d+)\s*[/⁄]\s*(?P<den>\d+))"
     rf"|(?P<fnum>\d+)\s*[/⁄]\s*(?P<fden>\d+)"
-    rf"|(?P<decimal>\d+(?:[.,]\d+)?)"
+    rf"|(?P<decimal>\d*[.,]\d+|\d+[.,]?)"
     rf"|(?P<lone>[{_GLYPHS}])"
 )
 _STRICT_RANGE_SPLIT = re.compile(r"\s*(?:-|–|—|\bto\b)\s*")
+# "1,000" / "1.500" may be a thousands separator or a decimal: refuse to guess.
+_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:[.,]\d{3})+")
 
 
 def _parse_strict_single(text: str) -> float | None:
@@ -134,12 +136,17 @@ def _parse_strict_single(text: str) -> float | None:
         den = int(match["fden"])
         return int(match["fnum"]) / den if den else None
     if match["decimal"]:
+        if _THOUSANDS.fullmatch(match["decimal"]):
+            return None
         return float(match["decimal"].replace(",", "."))
     return _UNICODE_FRACTIONS[match["lone"]]
 
 
 def _parse_strict(text: str) -> Quantity:
-    parts = _STRICT_RANGE_SPLIT.split(text.strip())
+    text = " ".join(text.split())
+    if not text:
+        return Quantity(None)
+    parts = _STRICT_RANGE_SPLIT.split(text)
     if len(parts) > 2:
         return Quantity(None)
     values = [_parse_strict_single(p) for p in parts]

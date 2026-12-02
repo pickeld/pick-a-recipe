@@ -71,10 +71,18 @@ def test_parse_quantity_unknown(text):
         ("2 to 3", 2, 3),
         ("4-2", 4, None),
         (" 200 ", 200, None),
+        (".5", 0.5, None),
+        ("5.", 5, None),
+        ("0,250", 0.25, None),
+        ("10,5", 10.5, None),
+        ("1" + " " * 8000 + "/2", 0.5, None),  # long whitespace collapses first
     ],
 )
 def test_parse_quantity_strict(text, value, high):
     q = parse_quantity(text, strict=True)
+    if value is None:
+        assert q.value is None
+        return
     assert q.value == pytest.approx(value)
     if high is None:
         assert q.max is None
@@ -85,7 +93,8 @@ def test_parse_quantity_strict(text, value, high):
 @pytest.mark.parametrize(
     "text",
     ["", "0", "-2", "1/0", "300g", "250ml", "1.5kg", "2 Zehen", "2 EL", "2 große", "2 x 400g",
-     "3 4", "1 3/2", "1-2-3", "a", "a pinch", "about 2", "חצי", "כ-200", "to taste", None],
+     "3 4", "1 3/2", "1-2-3", "a", "a pinch", "about 2", "חצי", "כ-200", "to taste", ".", ",",
+     "1,000", "1.000", "1.500", "12,345,678", None],
 )
 def test_parse_quantity_strict_rejects_partial_matches(text):
     assert parse_quantity(text, strict=True).value is None
@@ -177,3 +186,40 @@ def test_to_base_and_back():
     assert to_base(2, "כפות")[1] == "volume"
     assert to_base(3, "")[1] == "count"
     assert to_base(1, "can")[1] == "unit:can"
+
+
+@pytest.mark.parametrize(
+    "quantity, unit, expected",
+    [
+        # Review of #81: thousands separators are refused, not read as 1.
+        ("1,000g", "", ("1,000g", "")),
+        ("1.000 g", "g", ("1.000 g", "g")),
+        # Different count units share the "piece" key but are not the same unit.
+        ("2 cloves", "piece", ("2 cloves", "piece")),
+        ("2 cloves", "slices", ("2 cloves", "slices")),
+        ("2 dashes", "pinch", ("2 dashes", "pinch")),
+        ("2 cloves", "clove", ("2", "clove")),
+        # The same word as the unit field is dropped even when it is not a known unit.
+        ("1-2 Becher", "Becher", ("1-2", "Becher")),
+        ("200 Gramm", "Gramm", ("200", "Gramm")),
+        ("1 Packung", "packung", ("1", "packung")),
+        # An unknown word with an empty unit stays put.
+        ("1 Packung", "", ("1 Packung", "")),
+        ("2 große", "", ("2 große", "")),
+        (".5 cup", "", (".5", "cup")),
+    ],
+)
+def test_split_quantity_unit_review_cases(quantity, unit, expected):
+    from kitchen.ingredients import split_quantity_unit
+
+    assert split_quantity_unit(quantity, unit) == expected
+
+
+def test_split_quantity_unit_long_whitespace_is_fast():
+    import time
+
+    from kitchen.ingredients import split_quantity_unit
+
+    start = time.perf_counter()
+    split_quantity_unit("1" + " " * 8000 + "g", "")
+    assert time.perf_counter() - start < 0.5

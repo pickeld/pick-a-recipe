@@ -163,7 +163,8 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
 
     for idx in refresh_raw:
         row = clean[idx]
-        row["raw"] = " ".join(p for p in [row["quantity"], row["unit"], row["food"], row["notes"]] if p)
+        line = " ".join(p for p in [row["quantity"], row["unit"], row["food"]] if p)
+        row["raw"] = f"{line}, {row['notes']}" if row["notes"] else line
 
     clean = group_ingredients_by_section(clean)
     data["recipeIngredients"] = clean

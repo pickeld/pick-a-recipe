@@ -48,28 +48,47 @@ def _unit_key(unit: str) -> str:
     return canonicalize_unit(token).casefold() if _is_unit(token) else ""
 
 
+def _unit_word(unit: str) -> str:
+    """Casefolded unit with a trailing "." and a plural "s" removed."""
+    word = unit.strip().rstrip(".").strip().casefold()
+    return word[:-1] if len(word) > 1 and word.endswith("s") else word
+
+
+def _same_unit(suffix: str, unit: str) -> bool:
+    """True when ``suffix`` names the same unit as ``unit``.
+
+    The same word always counts. Otherwise both must map to one canonical unit,
+    except for the broad "piece" and "pinch" groups, where "cloves" and "slices"
+    share a key but are not the same unit.
+    """
+    if _unit_word(suffix) == _unit_word(unit):
+        return True
+    key = _unit_key(suffix)
+    return bool(key) and key not in ("piece", "pinch") and key == _unit_key(unit)
+
+
 def split_quantity_unit(quantity: str, unit: str) -> tuple[str, str]:
     """Move a unit written into ``quantity`` ("300g", "1/3 TL") out of it.
 
-    The suffix is taken only when it is a known unit and the rest is a whole
-    amount. It fills an empty ``unit`` as written and is dropped when it repeats
-    ``unit``. A different unit, an unknown word or a unit with no amount leaves
-    both fields as they were.
+    The suffix is taken only when the rest is a whole amount and the suffix is
+    either a known unit or the same word as ``unit``. It fills an empty
+    ``unit`` as written and is dropped when it repeats ``unit``. A different
+    unit, an unknown word or a unit with no amount leaves both fields as they
+    were.
     """
-    quantity, unit = quantity.strip(), unit.strip()
+    quantity, unit = " ".join(quantity.split()), " ".join(unit.split())
     if not quantity or parse_quantity(quantity, strict=True).known:
         return quantity, unit
     match = _AMOUNT_THEN_UNIT.match(quantity)
     if not match:
         return quantity, unit
     amount, suffix = match["amount"].strip(), match["unit"].strip()
-    suffix_key = _unit_key(suffix)
-    if not suffix_key or not parse_quantity(amount, strict=True).known:
+    if not parse_quantity(amount, strict=True).known:
         return quantity, unit
-    if not unit:
+    if unit:
+        return (amount, unit) if _same_unit(suffix, unit) else (quantity, unit)
+    if _unit_key(suffix):
         return amount, suffix.rstrip(".")
-    if _unit_key(unit) == suffix_key:
-        return amount, unit
     return quantity, unit
 
 

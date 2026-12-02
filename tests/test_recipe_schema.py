@@ -321,7 +321,7 @@ class PostprocessQuantityUnitTests(unittest.TestCase):
             dict(_ing("Kartoffeln", "2 große"), raw="2 große Kartoffeln"),
         ])
         self.assertEqual([i["raw"] for i in recipe["recipeIngredients"]], [
-            "300 g Nudeln", "2 Zehen Knoblauch gehackt", "2 EL Hefeflocken", "2 große Kartoffeln",
+            "300 g Nudeln", "2 Zehen Knoblauch, gehackt", "2 EL Hefeflocken", "2 große Kartoffeln",
         ])
 
     def test_sections_and_dedup_key_are_unchanged(self):

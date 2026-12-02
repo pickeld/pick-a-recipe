@@ -46,3 +46,13 @@ Also add a CHANGELOG.md entry if the repo keeps an Unreleased section.
 - Tandoor joins the unread quantity and the existing note with ", "; Mealie adds it as the first of its " | "-joined note parts, matching how it already joins notes and modifiers.
 - The exporter tests are in a new file, `tests/test_exporter_quantities.py`, with `tests/test_exporter_sections.py` left as is.
 - Tests were run locally on Python 3.13 (no 3.11 interpreter in this environment); CI uses 3.11.
+
+### After review
+
+- Strict mode refuses thousands separators ("1,000", "1.500"): they could be a decimal or a separator, so the text goes to the note instead of a wrong amount. It now accepts ".5" and "5." as `float()` did.
+- The "repeats the unit" check needs the same word (ignoring case, a trailing "." and a plural "s") when the canonical unit is the broad "piece" or "pinch" group, so "2 cloves" with unit "piece" stays as it was instead of losing "cloves".
+- A suffix that is the same word as a non-empty unit field is dropped even when it is not a known unit ("1-2 Becher" / "Becher" → "1-2"). Free text with an unknown word and an empty unit still stays put.
+- Strict parsing and the split collapse whitespace first, so long whitespace runs stay fast.
+- A rebuilt line puts notes after a comma ("2 Zehen Knoblauch, gehackt"), matching how source lines write them.
+- Behaviour change worth knowing: the old parser read the low end of a range even with text after it ("1-2 Becher" → 1, "2-" → 2). Strict mode rejects text after an amount unless the split above removes a unit first; what is still rejected goes to the note.
+- "Stk." is stored as "Stk" (a trailing "." is dropped when the split fills an empty unit).
