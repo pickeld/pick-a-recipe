@@ -228,6 +228,11 @@ jobs:
             echo "::error::No release: scripts/next-version.sh refused to pick a tag (the reason is in the log)"
             exit 1
           fi
+          # release-apk.yml needs a versionCode for the tag; fail before publishing.
+          if ! python3 scripts/version_code.py -- "$TAG" >/dev/null; then
+            echo "::error::No release: the next tag is not a valid calendar version for the APK versionCode (details above)"
+            exit 1
+          fi
 
           {
             if ((${#breaking[@]})); then

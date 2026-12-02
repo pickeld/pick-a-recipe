@@ -2,15 +2,14 @@
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
 
-SCRIPT = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "scripts",
-    "next-version.sh",
-)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "scripts", "next-version.sh")
+VERSION_CODE = os.path.join(ROOT, "scripts", "version_code.py")
 
 # What a real repo looks like before the switch: SemVer tags and a few
 # non-version tags that must be ignored.
@@ -132,6 +131,17 @@ class NextVersionTests(unittest.TestCase):
         tag = result.stdout.strip()
         self.assertRegex(tag, r"^v\d{2}\.\d{1,2}\.\d+$")
         self.assertIn(tag, {f"v{t:%y}.{t.month}.0" for t in (before, after)})
+
+    def test_next_tag_has_a_version_code(self):
+        # release-apk.yml feeds this script's output to version_code.py.
+        self._tag(*LEGACY_TAGS, "v26.8.9")
+        tag = self._next("26.08")
+        self.assertEqual(tag, "v26.8.10")
+        result = subprocess.run(
+            [sys.executable, VERSION_CODE, tag], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2608010\n")
 
 
 if __name__ == "__main__":
