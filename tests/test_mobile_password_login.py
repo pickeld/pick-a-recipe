@@ -66,25 +66,34 @@ class TestPasswordLogin(unittest.TestCase):
                 'Authorization': 'Bearer ' + body['access_token']})
 
             plain = login('cook').get_json()
-            plain_claims = mobile_auth.decode_token(plain['access_token'],
-                                                   expected_type='access')
+            plain_me = app.test_client().get('/api/mobile/me', headers={
+                'Authorization': 'Bearer ' + plain['access_token']}).get_json()
+
+            # Rights are read from the account on every request, so a
+            # promotion applies to a token issued before it.
+            database.set_user_admin('cook', True)
+            promoted = app.test_client().get('/api/mobile/me', headers={
+                'Authorization': 'Bearer ' + plain['access_token']}).get_json()
 
             emit(
                 status=ok.status_code,
+                no_store=ok.headers.get('Cache-Control'),
                 token_type=body.get('token_type'),
                 expires_in=body.get('expires_in'),
                 access_sub=access and access.get('sub'),
-                access_admin=access and access.get('adm'),
+                access_has_adm='adm' in (access or {}),
                 refresh_sub=refresh and refresh.get('sub'),
                 me_status=me.status_code,
                 me_user=me.get_json().get('username'),
                 me_admin=me.get_json().get('is_admin'),
-                plain_admin=plain_claims.get('adm'),
+                plain_admin=plain_me.get('is_admin'),
+                promoted_admin=promoted.get('is_admin'),
             )
         """)
 
     def test_returns_a_usable_token_pair(self):
         self.assertEqual(self.res['status'], 200)
+        self.assertEqual(self.res['no_store'], 'no-store')
         self.assertEqual(self.res['token_type'], 'Bearer')
         self.assertEqual(self.res['expires_in'], 900)
         self.assertEqual(self.res['access_sub'], 'boss')
@@ -95,9 +104,11 @@ class TestPasswordLogin(unittest.TestCase):
         self.assertEqual(self.res['me_user'], 'boss')
         self.assertTrue(self.res['me_admin'])
 
-    def test_admin_rights_are_carried_and_not_invented(self):
-        self.assertTrue(self.res['access_admin'])
+    def test_admin_rights_come_from_the_account_not_the_token(self):
+        self.assertFalse(self.res['access_has_adm'])
+        self.assertTrue(self.res['me_admin'])
         self.assertFalse(self.res['plain_admin'])
+        self.assertTrue(self.res['promoted_admin'])
 
 
 class TestRefusals(unittest.TestCase):

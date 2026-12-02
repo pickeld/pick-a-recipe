@@ -331,10 +331,10 @@ _PRELUDE = """
     def bearer(username):
         # The account has to exist: _bearer_identity re-reads it from the
         # database rather than trusting the token's claims.
-        database.upsert_oidc_user(
+        user = database.upsert_oidc_user(
             sub='sub-' + username, username=username, is_admin=False,
         )
-        pair = mobile_auth.issue_token_pair(username, is_admin=False)
+        pair = mobile_auth.start_family(username, user_id=user['id'])
         return {'Authorization': 'Bearer ' + pair['access_token']}
 
     SUB = {

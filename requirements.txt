@@ -19,7 +19,7 @@ flask
 flask-socketio
 google-genai
 authlib
-PyJWT
+PyJWT>=2.10,<3
 argon2-cffi
 beautifulsoup4
 # Web Push for job-outcome notifications. Brings py-vapid and cryptography,
