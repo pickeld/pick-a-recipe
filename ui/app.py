@@ -723,7 +723,8 @@ def _spa_index():
     return response
 
 
-# Vite's default output name for anything it bundles or imports:
+# Vite's output name for anything it bundles or imports, pinned in
+# vite.config.ts and checked by scripts/check-dist-assets.mjs:
 # assets/<name>-<8-char base64url content hash>.<ext>. A new build gives changed
 # content a new name, so these can be cached for good. Anything else in dist/
 # keeps its name across builds and has to be revalidated.
@@ -3263,6 +3264,14 @@ def spa_catch_all(path):
     if os.path.isfile(full_path):
         response = send_from_directory(FRONTEND_DIST, path)
         response.headers['Cache-Control'] = _dist_cache_control(path)
+        return response
+    # A chunk from a replaced build must fail as a load error, not parse the
+    # shell as JavaScript, and the failure must not be cached either.
+    normalized = posixpath.normpath(path)
+    if normalized == 'assets' or normalized.startswith('assets/'):
+        response = make_response('Not found\n', 404)
+        response.mimetype = 'text/plain'
+        response.headers['Cache-Control'] = 'no-store'
         return response
     if os.path.exists(os.path.join(FRONTEND_DIST, 'index.html')):
         return _spa_index()

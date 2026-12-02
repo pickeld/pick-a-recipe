@@ -183,6 +183,16 @@ _SCRIPT = f"""
         out['escape_leaked'] = any(b'outside-dist' in r.data for r in escapes)
         missing_api = alice.get('/api/no-such-route')
         out['missing_api'] = [missing_api.status_code, missing_api.get_json()]
+        gone = '/assets/index-Zz98Yx76.js'
+        out['missing_asset'] = {{
+            'GET ' + gone: page(alice.get(gone)),
+            'HEAD ' + gone: page(alice.head(gone)),
+            'anon GET ' + gone: page(anon.get(gone)),
+            'GET /foo/../assets/x-AbCdEfGh.js': page(alice.get('/foo/../assets/x-AbCdEfGh.js')),
+            'GET /assets': page(alice.get('/assets')),
+            'GET /assets/': page(alice.get('/assets/')),
+        }}
+        out['assets_lookalike'] = {{p: page(alice.get(p)) for p in ('/assets-old', '/assets/../nope')}}
 
     # ----- No build at all: legacy templates -----
     with section('legacy'):
@@ -191,6 +201,7 @@ _SCRIPT = f"""
                    '/login': anon.get('/login')}}
         out['legacy'] = {{p: [r.status_code, b'<title>' in r.data, b'spa-shell' in r.data]
                           for p, r in legacy.items()}}
+        out['legacy_missing_asset'] = page(alice.get('/assets/index-Zz98Yx76.js'))
 
     out['errors'] = errors
     emit(**out)
@@ -339,11 +350,29 @@ class TestMobileApiAndCaching(unittest.TestCase):
         self.need('build')
         self.assertEqual(self.res['missing_api'], [404, {'error': 'Not found'}])
 
+    def test_missing_assets_are_an_uncached_404_not_the_shell(self):
+        # A WebView holding an old index.html asks for chunks a deploy removed.
+        self.need('build')
+        for path, got in self.res['missing_asset'].items():
+            with self.subTest(path):
+                self.assertEqual((got['status'], got['cc'], got['spa']), (404, 'no-store', False))
+
+    def test_paths_that_only_look_like_assets_still_get_the_shell(self):
+        self.need('build')
+        for path, got in self.res['assets_lookalike'].items():
+            with self.subTest(path):
+                self.assertEqual((got['status'], got['cc'], got['spa']), (200, 'no-cache', True))
+
     def test_without_a_build_pages_render_their_templates(self):
         self.need('legacy')
         for path, (status, templated, spa) in self.res['legacy'].items():
             with self.subTest(path):
                 self.assertEqual((status, templated, spa), (200, True, False))
+
+    def test_without_a_build_a_missing_asset_is_still_a_plain_404(self):
+        self.need('legacy')
+        got = self.res['legacy_missing_asset']
+        self.assertEqual((got['status'], got['cc'], got['spa']), (404, 'no-store', False))
 
 
 if __name__ == '__main__':

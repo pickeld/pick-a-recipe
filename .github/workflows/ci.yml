@@ -90,6 +90,9 @@ jobs:
         # only surface as a failed deploy after merge.
         run: npm run build
 
+      - name: Check dist assets
+        run: node ../../scripts/check-dist-assets.mjs
+
   image:
     name: Docker image (${{ matrix.arch }})
     # Every architecture deploy.yml publishes, on the same native runners. The
