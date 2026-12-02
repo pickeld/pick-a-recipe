@@ -94,6 +94,167 @@ class TestConfigIsAdminOnly(unittest.TestCase):
         self.assertEqual(self.res['anon_get'], 401)
 
 
+class TestSettingsFormIsAdminOnly(unittest.TestCase):
+    """The legacy /settings form writes the same keys as /api/config.
+
+    It was login-only, so any signed-in user could redirect the Mealie host or
+    an AI provider's base_url (keeping the stored key) to their own server.
+    """
+
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _run_local("""
+            import json, os, tempfile
+            import app as app_module
+            import mobile_auth
+
+            admin, user = seed()
+            seeded = {
+                'mealie_host': 'https://mealie.synthetic.test',
+                'mealie_api_key': 'mealie-key-SYNTH-1',  # gitleaks:allow (synthetic)
+                'tandoor_host': 'https://tandoor.synthetic.test',
+                'tandoor_api_key': 'tandoor-key-SYNTH-2',
+                'hf_token': 'hf-token-SYNTH-3',
+                'ai_providers': json.dumps([{
+                    'id': 'gateway', 'name': 'Gateway',
+                    'api_type': 'openai-compatible',
+                    'api_key': 'provider-key-SYNTH-4',  # gitleaks:allow (synthetic)
+                    'base_url': 'https://gateway.synthetic.test/v1',
+                    'model': 'some/model',
+                }]),
+                'tandoor_enabled': 'true',
+                'mealie_enabled': 'true',
+                'nutrition_lookup_enabled': 'true',
+                'confirm_before_upload': 'true',
+            }
+            app_module._persist_config(seeded)
+            secrets = ['mealie-key-SYNTH-1', 'tandoor-key-SYNTH-2', 'hf-token-SYNTH-3',  # gitleaks:allow (synthetic)
+                       'provider-key-SYNTH-4', 'https://gateway.synthetic.test/v1',
+                       'https://mealie.synthetic.test', 'https://tandoor.synthetic.test']
+
+            def snapshot():
+                config = database.load_config()
+                providers = json.loads(config.get('ai_providers') or '[]')
+                state = {key: config.get(key) for key in (
+                    'mealie_host', 'tandoor_enabled', 'mealie_enabled',
+                    'nutrition_lookup_enabled', 'confirm_before_upload')}
+                state['base_url'] = providers[0].get('base_url') if providers else None
+                return state
+
+            # Redirects keys to another server; the checkboxes are left out on
+            # purpose, so a save that got through would also turn them off.
+            hostile = {
+                'mealie_host': 'https://attacker.test',
+                'provider_id[]': 'gateway',
+                'provider_name[]': 'Gateway',
+                'provider_api_type[]': 'openai-compatible',
+                'provider_api_key[]': '',
+                'provider_base_url[]': 'https://attacker.test/v1',
+                'provider_model[]': 'some/model',
+            }
+            before = snapshot()
+
+            cookie_post = user.post('/settings', data=hostile)
+            after_cookie = snapshot()
+            # Start the Bearer attempt from the seeded state, so a cookie-path
+            # regression cannot make the Bearer test fail too.
+            app_module._persist_config(seeded)
+
+            pair = mobile_auth.issue_token_pair('cook', is_admin=False)
+            bearer_post = app.test_client().post(
+                '/settings', data=hostile,
+                headers={'Authorization': 'Bearer ' + pair['access_token']})
+            after_bearer = snapshot()
+
+            shell_dir = tempfile.mkdtemp()
+            shell = '<!doctype html><div id="fixture-shell"></div>'
+            with open(os.path.join(shell_dir, 'index.html'), 'w') as fh:
+                fh.write(shell)
+            missing = os.path.join(tempfile.mkdtemp(), 'no-frontend')
+
+            app_module.FRONTEND_DIST = shell_dir
+            anon_get = app.test_client().get('/settings')
+            anon_post = app.test_client().post('/settings', data=hostile)
+            built_get = user.get('/settings')
+            built_body = built_get.get_data(as_text=True)
+            built_get.close()
+
+            app_module.FRONTEND_DIST = missing
+            legacy_get = user.get('/settings')
+            legacy_body = legacy_get.get_data(as_text=True)
+            admin_legacy_body = admin.get('/settings').get_data(as_text=True)
+
+            rendered = []
+            real_render = app_module.render_template
+            app_module.render_template = lambda *a, **kw: (
+                rendered.append(a[0] if a else None) or real_render(*a, **kw))
+            user_head = user.head('/settings')
+            app_module.render_template = real_render
+
+            admin_post = admin.post('/settings', data={
+                'mealie_host': 'https://mealie-new.synthetic.test'})
+
+            emit(
+                before=before,
+                cookie_post=cookie_post.status_code,
+                after_cookie=after_cookie,
+                bearer_post=bearer_post.status_code,
+                after_bearer=after_bearer,
+                anon_get=anon_get.status_code,
+                anon_get_location=anon_get.headers.get('Location'),
+                anon_post=anon_post.status_code,
+                anon_post_location=anon_post.headers.get('Location'),
+                built_get=built_get.status_code,
+                built_is_shell=built_body == shell,
+                built_head=built_body[:120],
+                legacy_get=legacy_get.status_code,
+                legacy_leaks=[s for s in secrets if s in legacy_body],
+                admin_missing=[s for s in secrets if s not in admin_legacy_body],
+                user_head=user_head.status_code,
+                head_rendered=rendered,
+                admin_post=admin_post.status_code,
+                admin_post_location=admin_post.headers.get('Location'),
+                admin_saved_host=database.load_config().get('mealie_host'),
+            )
+        """, JWT_SECRET_KEY='test-only-signing-key-of-adequate-length-0123456789')
+
+    def test_non_admin_cookie_cannot_save_the_settings_form(self):
+        self.assertEqual(self.res['cookie_post'], 403)
+        self.assertEqual(self.res['after_cookie'], self.res['before'])
+        self.assertEqual(self.res['before']['mealie_host'], 'https://mealie.synthetic.test')
+        self.assertEqual(self.res['before']['tandoor_enabled'], 'true')
+
+    def test_non_admin_bearer_cannot_save_the_settings_form(self):
+        self.assertEqual(self.res['bearer_post'], 403)
+        self.assertEqual(self.res['after_bearer'], self.res['before'])
+
+    def test_anonymous_settings_is_sent_to_login_first(self):
+        for name in ('anon_get', 'anon_post'):
+            self.assertEqual(self.res[name], 302, name)
+            self.assertTrue(self.res[name + '_location'].endswith('/login'), name)
+
+    def test_admin_can_still_save_the_settings_form(self):
+        self.assertEqual(self.res['admin_post'], 302)
+        self.assertTrue(self.res['admin_post_location'].endswith('/settings'))
+        self.assertEqual(self.res['admin_saved_host'], 'https://mealie-new.synthetic.test')
+
+    def test_non_admin_cannot_read_the_legacy_settings_page(self):
+        self.assertEqual(self.res['legacy_get'], 403)
+        self.assertEqual(self.res['legacy_leaks'], [])
+        # Proves the secrets would be on the page if the guard were missing.
+        self.assertEqual(self.res['admin_missing'], [])
+
+    def test_non_admin_refresh_still_gets_the_built_app(self):
+        self.assertEqual(self.res['built_get'], 200)
+        self.assertTrue(self.res['built_is_shell'], self.res['built_head'])
+
+    def test_non_admin_head_without_a_build_renders_nothing(self):
+        self.assertEqual(self.res['user_head'], 403)
+        self.assertEqual(self.res['head_rendered'], [])
+
+
 class TestListingAndCreating(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

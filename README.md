@@ -132,6 +132,8 @@ Open `http://localhost:5006` and create your account.
 ## Configuration
 
 All configuration is managed through the web UI settings page (`/settings`).
+Instance configuration is admin-only: under OIDC, an operator must be in
+`OIDC_ADMIN_GROUP` (default `admins`) to change settings.
 
 ### Authentication
 
