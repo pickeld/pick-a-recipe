@@ -24,6 +24,9 @@ dependencies:
   # Real-time job progress (Flask-SocketIO backend, EIO4)
   socket_io_client: ^3.1.0
 
+  # PKCE challenge for the single sign-on code exchange
+  crypto: ^3.0.6
+
   # OAuth deep-link callback + Android share sheet
   app_links: ^6.3.2
   receive_sharing_intent: 1.8.1 # pinned: gradle JVM workaround assumes this version

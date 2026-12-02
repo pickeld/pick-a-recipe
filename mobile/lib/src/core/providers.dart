@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../features/auth/auth_controller.dart';
 import '../features/auth/auth_repository.dart';
+import '../features/auth/pending_sign_in.dart';
 import '../features/auth/server_controller.dart';
 import '../features/auth/server_repository.dart';
 import 'api_client.dart';
@@ -30,6 +31,13 @@ final tokenStoreProvider = Provider<TokenStore>(
 final serverStoreProvider = Provider<ServerStore>(
   (ref) => ServerStore(ref.watch(secureStoreProvider)),
 );
+
+final pendingSignInStoreProvider = Provider<PendingSignInStore>(
+  (ref) => PendingSignInStore(ref.watch(secureStoreProvider)),
+);
+
+/// Overridden in tests to age a pending sign-in without waiting.
+final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
 /// Overridden in tests to answer without a network.
 final probeClientFactoryProvider = Provider<ProbeClientFactory>(

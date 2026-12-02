@@ -9,6 +9,8 @@ then signs in whichever way that instance supports, and talks to the
 - Flutter 3.44 or newer (stable channel)
 - A running Pick-a-Recipe server with `JWT_SECRET_KEY` set — without it the
   mobile endpoints return 503 and sign-in cannot complete
+- For single sign-on, a server that confirms the S256 challenge (P0-5 A1 or
+  newer). Password sign-in works with any server.
 
 ## Which server, and which sign-in
 
@@ -81,22 +83,36 @@ Any OpenID Connect provider works — Authentik, Authelia, Keycloak, Pocket ID
 and the rest. The app never handles the OIDC client secret, and no credentials
 are entered inside the app.
 
-1. The app asks the server for an authorization URL:
-   `GET /api/mobile/auth/login-url?redirect=par://auth/callback`. The server
-   mints a single-use nonce, uses it as the OAuth `state`, and returns the
-   provider's authorization URL.
-2. The URL opens in the **system browser** — not a webview — so an existing
+1. The app makes a PKCE pair: a random 32-byte *verifier*, base64url without
+   padding, and its *challenge*, the same encoding of its SHA-256.
+2. The app asks the server for an authorization URL:
+   `GET /api/mobile/auth/login-url?redirect=par://auth/callback&code_challenge=…&code_challenge_method=S256`.
+   The server mints a single-use nonce, uses it as the OAuth `state`, stores
+   the challenge beside it, and returns the provider's authorization URL.
+3. Before opening anything, the app saves `{verifier, state, server,
+   created_at}` as one record in the platform keystore. Android may kill the
+   app while the browser is in front, and the callback then cold-starts it.
+4. The URL opens in the **system browser** — not a webview — so an existing
    provider session cookie is reused and credential entry stays outside the
    app.
-3. The provider redirects to the server's own callback,
-   `https<server>/auth/callback`. The server recognises the nonce as a mobile
-   sign-in, exchanges the code for tokens using its confidential client
+5. The provider redirects to the server's own callback,
+   `<server>/auth/callback`. The server recognises the nonce as a mobile
+   sign-in, exchanges the provider's code using its confidential client
    credentials, and checks the user's group membership.
-4. The server redirects to `par://auth/callback#access_token=…&refresh_token=…`.
-   Tokens ride in the URL **fragment**, which browsers never send to servers,
-   keeping them out of access logs and `Referer` headers.
-5. The app receives the deep link, stores the pair in the platform keystore,
-   and confirms it with `GET /api/mobile/me` before showing a signed-in UI.
+6. The server redirects to `par://auth/callback?code=…&state=…` (or
+   `?error=…&state=…`). The code is the server's own, single use and valid
+   for 60 seconds. No token is ever put in the URL.
+7. The app takes the saved record only when the `state` matches and the
+   configured server is the one that started the sign-in, deletes it, and
+   posts the code with the verifier to `POST /api/mobile/auth/token`. It
+   stores the pair it gets back and confirms it with `GET /api/mobile/me`
+   before showing a signed-in UI.
+
+Any other callback, a stray or forged one included, is ignored and leaves the
+saved record alone. The record is also dropped after 10 minutes, when the
+browser could not be opened, and on sign-out or a server switch. At startup a
+callback is handled once the saved server is known, and before the stored
+session is checked, so that check cannot use up the code's 60 seconds.
 
 Because the redirect URI registered with the provider is the server's own
 callback, **no identity-provider configuration change is needed** for the app —
@@ -139,6 +155,18 @@ the server signs every family out after 90 days however often it is refreshed.
   changed it stays signed in; an admin reset signs out all of them.
 - Password sign-in sends `device_label` and `platform` (`android`, `ios` or
   `other`) so the server can name the session.
+- **Do not open the browser without the acknowledgment.** `login-url` answers
+  `200 {auth_url, state, code_challenge_method: "S256"}`. The last field says
+  the server stored the challenge; a server without it is older, and would put
+  the tokens themselves in the redirect. Say that mobile sign-in is not
+  configured on the server, since trying again cannot help.
+- **Exchange the code once.** `POST /api/mobile/auth/token` with
+  `{code, code_verifier, device_label, platform}`, no bearer header, redirects
+  not followed, never retried on 401 or after a timeout. It answers
+  `200 {access_token, refresh_token, token_type, expires_in}`; every refused
+  grant (expired, spent, wrong verifier) is `400 {"error": "invalid_grant"}`,
+  and a server without `JWT_SECRET_KEY` answers `503`. Either way the attempt
+  is over: the user starts again, and a pair already stored stays as it was.
 
 Installs signed in before families existed carry tokens the server no longer
 accepts, and sign in once more.
@@ -155,9 +183,11 @@ to schemes listed in its `MOBILE_DEEP_LINK_SCHEMES`. Changing the scheme means
 changing both.
 
 > Custom schemes are not exclusive on Android: another installed app can
-> register `par://` and receive the redirect. Moving to verified Android App
-> Links (an `https://` callback plus a hosted `assetlinks.json`) would close
-> that gap and is tracked as follow-up work.
+> register `par://` and receive the redirect. What it gets is a code that
+> cannot be exchanged without the verifier, which never leaves this app, so it
+> can at most spoil that one sign-in. Moving to verified Android App Links (an
+> `https://` callback plus a hosted `assetlinks.json`) would close the gap
+> entirely and is tracked as follow-up work.
 
 ## Layout
 

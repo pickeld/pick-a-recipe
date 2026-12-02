@@ -9,17 +9,24 @@ const String kRefreshPath = '/api/mobile/auth/refresh';
 const String kLoginUrlPath = '/api/mobile/auth/login-url';
 const String kPasswordLoginPath = '/api/mobile/auth/login';
 const String kLogoutPath = '/api/mobile/auth/logout';
+const String kTokenPath = '/api/mobile/auth/token';
 const String kMobileMePath = '/api/mobile/me';
 
 /// Paths that carry the refresh token in their body: no bearer header, and a
 /// 401 from them is an answer, not a cue to refresh.
 const Set<String> _refreshTokenPaths = <String>{kRefreshPath, kLogoutPath};
 
+/// Sent without a bearer header. The code exchange proves itself with the
+/// PKCE verifier; a kept pair's access token has no business beside it.
+const Set<String> _noBearerPaths = <String>{..._refreshTokenPaths, kTokenPath};
+
 /// A 401 from these is the server's answer, never a cue to refresh: a wrong
-/// password must not spend (or rotate) a pair the user still holds.
+/// password must not spend (or rotate) a pair the user still holds, and a
+/// one-time code must not be sent twice.
 const Set<String> _noRefreshOn401 = <String>{
   ..._refreshTokenPaths,
   kPasswordLoginPath,
+  kTokenPath,
 };
 
 /// True when the server refused the credential itself, as opposed to failing
@@ -100,9 +107,9 @@ class AuthInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    // These authenticate with the refresh token in their body; an expired
-    // access token in the header would only muddy the result.
-    if (!_refreshTokenPaths.contains(options.path)) {
+    // These authenticate with what is in their body; an expired access token
+    // in the header would only muddy the result.
+    if (!_noBearerPaths.contains(options.path)) {
       final (:AuthTokens? tokens, :int session) =
           await _tokenStore.readSession();
       final Object? pinned = options.extra[_sessionKey];

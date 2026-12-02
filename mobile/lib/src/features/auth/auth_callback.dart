@@ -1,6 +1,4 @@
-import '../../core/token_store.dart';
-
-/// Custom scheme the backend redirects to once it has exchanged the OIDC code.
+/// Custom scheme the backend redirects to once the identity provider is done.
 /// Must stay in step with the intent filter in AndroidManifest.xml and the
 /// server's MOBILE_DEEP_LINK_SCHEMES.
 const String kAuthCallbackUri = 'par://auth/callback';
@@ -9,21 +7,35 @@ const String _scheme = 'par';
 const String _host = 'auth';
 const String _path = '/callback';
 
+/// What a failed sign-in says when there is nothing more specific to say.
+const String kSignInFailedMessage = 'Sign-in failed. Please try again.';
+
 /// Result of the `par://auth/callback` deep link.
 sealed class AuthCallback {
   const AuthCallback();
+
+  /// The nonce the link answers, or null when it did not carry exactly one.
+  /// A link without it cannot be matched to a sign-in, and so ends none.
+  String? get state;
 }
 
+/// A one-time code, worth nothing without the verifier kept on the device.
 class AuthCallbackSuccess extends AuthCallback {
-  const AuthCallbackSuccess(this.tokens);
+  const AuthCallbackSuccess({required this.code, required this.state});
 
-  final AuthTokens tokens;
+  final String code;
+
+  @override
+  final String state;
 }
 
 class AuthCallbackFailure extends AuthCallback {
-  const AuthCallbackFailure(this.code);
+  const AuthCallbackFailure(this.code, {this.state});
 
   final String code;
+
+  @override
+  final String? state;
 
   /// The server sends machine-readable codes, so the wording lives here rather
   /// than being parsed out of a response body.
@@ -38,9 +50,7 @@ class AuthCallbackFailure extends AuthCallback {
           'Could not reach the identity provider. Please try again.',
         'invalid_request' || 'invalid_grant' =>
           'Sign-in did not complete. Please try again.',
-        'missing_tokens' =>
-          'The sign-in link did not contain any credentials.',
-        _ => 'Sign-in failed. Please try again.',
+        _ => kSignInFailedMessage,
       };
 }
 
@@ -53,22 +63,30 @@ AuthCallback? parseAuthCallback(Uri uri) {
   if (uri.host.toLowerCase() != _host) return null;
   if (uri.path != _path) return null;
 
-  // Tokens arrive in the fragment rather than the query string: fragments are
-  // not sent to servers and do not leak through the Referer header.
-  final Map<String, String> params = Uri.splitQueryString(uri.fragment);
+  // Only a server that predates PKCE puts anything in the fragment, and the
+  // app never starts a sign-in with one.
+  if (uri.hasFragment) return const AuthCallbackFailure('invalid_request');
 
-  final String? error = params['error'];
-  if (error != null && error.isNotEmpty) {
-    return AuthCallbackFailure(error);
+  final Map<String, List<String>> params = uri.queryParametersAll;
+  final String? state = _single(params['state']);
+  final String? code = _single(params['code']);
+  final String? error = _single(params['error']);
+  final bool hasCode = params.containsKey('code');
+  final bool hasError = params.containsKey('error');
+
+  if (hasError && !hasCode && error != null) {
+    return AuthCallbackFailure(error, state: state);
   }
-
-  final String? access = params['access_token'];
-  final String? refresh = params['refresh_token'];
-  if (access == null || access.isEmpty || refresh == null || refresh.isEmpty) {
-    return const AuthCallbackFailure('missing_tokens');
+  if (hasCode && !hasError && code != null && state != null) {
+    return AuthCallbackSuccess(code: code, state: state);
   }
+  return AuthCallbackFailure('invalid_request', state: state);
+}
 
-  return AuthCallbackSuccess(
-    AuthTokens(accessToken: access, refreshToken: refresh),
-  );
+/// The value when there is exactly one and it is not empty.
+String? _single(List<String>? values) {
+  if (values == null || values.length != 1 || values.single.isEmpty) {
+    return null;
+  }
+  return values.single;
 }
