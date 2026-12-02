@@ -101,6 +101,11 @@ the existing endpoints, with cookies taking precedence. It picks its sign-in fro
 browser handshake for single sign-on. Both modes are covered, so the published APK
 works against an instance with no identity provider.
 
+With `JWT_SECRET_KEY` set, admins get an **App devices** card in Settings, in
+both auth modes. It lists each account's app sign-ins and can end one; that
+device is signed out on its next request. Resetting a password ends all of the
+account's app sign-ins but leaves its browser sessions signed in.
+
 See the [root README](../README.md#authentication) for the full setup.
 
 ## Configuration
