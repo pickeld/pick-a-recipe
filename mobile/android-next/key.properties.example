@@ -1,0 +1,17 @@
+# Release signing for the Kotlin app.
+#
+# The release build uses the Flutter app's identity (com.pickel.pickarecipe)
+# and must be signed with the same upload key, or Android refuses it as an
+# update. See mobile/android/key.properties.example for generating and backing
+# up that key.
+#
+# Copy this file to mobile/android-next/key.properties (gitignored) and fill it
+# in. storeFile may be absolute, or relative to mobile/android-next/app/.
+#
+# There is no fallback: without this file, all four fields and an existing
+# keystore, assembleRelease fails and names what is missing. Debug builds and
+# lint need none of it.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=upload
+storeFile=/absolute/path/to/pick-a-recipe-upload.jks

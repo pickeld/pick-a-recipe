@@ -1,0 +1,8 @@
+/local.properties
+/key.properties
+/.gradle/
+/.kotlin/
+/captures/
+/app/release/
+*.jks
+*.keystore
