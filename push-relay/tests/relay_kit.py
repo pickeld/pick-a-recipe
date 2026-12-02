@@ -8,6 +8,7 @@ import os
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from limits import Rate
 from relay import RelayConfig, create_app
 from security import KeyRing, b64url_encode
 
@@ -15,6 +16,7 @@ ORIGIN = 'https://relay.example'
 APP_ID = 'com.pickarecipe.app'
 FCM_TOKEN = 'dQw4w9WgXcQ:APA91bH' + 'x' * 60
 APNS_TOKEN = 'ab' * 32
+ROOMY = Rate(10_000, 60, 10_000)
 
 
 def seal_keys(*kids: str) -> str:
@@ -70,6 +72,10 @@ class Relay:
             origin=ORIGIN,
             seal_keys=KeyRing(keys or seal_keys('k1')),
             allowed_app_ids=frozenset({APP_ID}),
+            source_rate=ROOMY,
+            source48_rate=ROOMY,
+            register_rate=ROOMY,
+            register48_rate=ROOMY,
         )
         settings.update(overrides)
         self.senders = {p: FakeSender() for p in platforms}
@@ -84,7 +90,8 @@ class Relay:
         body.update(fields)
         return json.dumps({k: v for k, v in body.items() if v is not None}).encode()
 
-    def register(self, vapid, platform='fcm', **fields):
+    def register(self, vapid, platform='fcm', ip='127.0.0.1', **fields):
         return self.client.post(
-            '/register', data=self.registration(vapid, platform, **fields), content_type='application/json'
+            '/register', data=self.registration(vapid, platform, **fields),
+            content_type='application/json', environ_base={'REMOTE_ADDR': ip},
         )

@@ -9,6 +9,16 @@ Settings for RelayConfig.from_env:
     RELAY_ORIGIN         required; canonical https origin on 443, e.g. https://relay.example
     RELAY_SEAL_KEYS      required; "k2:<base64>,k1:<base64>". The first key seals, all open
     ALLOWED_APP_IDS      required; comma-separated app IDs that may register
+    TRUSTED_PROXY_COUNT  proxies whose X-Forwarded-For entry is trusted (default 0)
+    RATE_SOURCE_PER_MINUTE, RATE_SOURCE_BURST                    60, 30 per source, every route
+    RATE_SOURCE_48_PER_MINUTE, RATE_SOURCE_48_BURST              300, 120 per IPv6 /48, every route
+    RATE_REGISTER_PER_MINUTE, RATE_REGISTER_BURST                10, 5 per source on /register
+    RATE_REGISTER_48_PER_MINUTE, RATE_REGISTER_48_BURST          30, 15 per IPv6 /48 on /register
+
+A source is an IPv4 address or an IPv6 /64; IPv4-mapped and NAT64 addresses
+count as the IPv4 address they carry. Every bucket belongs to one caller;
+there is no shared budget that some callers could spend for everyone.
+Registration is stateless, so it needs none.
 
 Logs carry outcome codes only: never tokens, endpoint paths or bodies.
 """
@@ -22,7 +32,9 @@ from typing import Mapping, Optional, Protocol
 
 from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+from limits import Limiter, Rate, source_keys
 from security import KeyRing, Registration, key_fingerprint, parse_p256_key
 
 logger = logging.getLogger('push_relay')
@@ -54,6 +66,11 @@ class RelayConfig:
     origin: str
     seal_keys: KeyRing
     allowed_app_ids: frozenset
+    trusted_proxies: int = 0
+    source_rate: Rate = Rate(60, 60, 30)
+    source48_rate: Rate = Rate(300, 60, 120)
+    register_rate: Rate = Rate(10, 60, 5)
+    register48_rate: Rate = Rate(30, 60, 15)
 
     def __post_init__(self):
         host = self.origin[len('https://'):] if self.origin.startswith('https://') else ''
@@ -66,11 +83,25 @@ class RelayConfig:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> 'RelayConfig':
+        def number(name: str, default: int) -> int:
+            raw = (env.get(name) or '').strip()
+            if raw and not raw.isdigit():
+                raise ValueError(f'{name} must be a whole number')
+            return int(raw) if raw else default
+
+        def rate(name: str, count: int, burst: int) -> Rate:
+            return Rate(number(f'RATE_{name}_PER_MINUTE', count), 60, number(f'RATE_{name}_BURST', burst))
+
         apps = (env.get('ALLOWED_APP_IDS') or '').split(',')
         return cls(
             origin=(env.get('RELAY_ORIGIN') or '').strip(),
             seal_keys=KeyRing(env.get('RELAY_SEAL_KEYS') or ''),
             allowed_app_ids=frozenset(a.strip() for a in apps if a.strip()),
+            trusted_proxies=number('TRUSTED_PROXY_COUNT', 0),
+            source_rate=rate('SOURCE', 60, 30),
+            source48_rate=rate('SOURCE_48', 300, 120),
+            register_rate=rate('REGISTER', 10, 5),
+            register48_rate=rate('REGISTER_48', 30, 15),
         )
 
 
@@ -110,6 +141,25 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
     app = _RelayFlask('push_relay', static_folder=None)
     # Merging slashes answers with an HTML redirect; an extra slash is a JSON 404 instead.
     app.url_map.merge_slashes = False
+    if config.trusted_proxies:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.trusted_proxies, x_proto=0, x_host=0)
+    source_limits = (Limiter(config.source_rate), Limiter(config.source48_rate))
+    register_limits = (Limiter(config.register_rate), Limiter(config.register48_rate))
+
+    def limited(limiter: Limiter, key: str) -> Optional[Response]:
+        wait = limiter.take(key)
+        if not wait:
+            return None
+        logger.debug('rate limited')
+        return _error(429, 'rate_limited', {'Retry-After': str(wait)})
+
+    def limited_source(limiters: tuple[Limiter, Limiter]) -> Optional[Response]:
+        # A source refused on its own bucket spends nothing from its /48's.
+        key, prefix = source_keys(request.remote_addr)
+        blocked = limited(limiters[0], key)
+        if blocked or prefix is None:
+            return blocked
+        return limited(limiters[1], prefix)
 
     def parse_registration(raw: bytes) -> Optional[Registration]:
         try:
@@ -134,12 +184,21 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
         token = token.lower() if platform == 'apns' else token
         return Registration(platform, token, app_id, env, key_fingerprint(raw_key))
 
+    @app.before_request
+    def source_rate_limit():
+        if request.endpoint != 'healthz':
+            return limited_source(source_limits)
+        return None
+
     @app.get('/healthz')
     def healthz():
         return jsonify(status='ok')
 
     @app.post('/register')
     def register():
+        blocked = limited_source(register_limits)
+        if blocked:
+            return blocked
         raw = _read_capped(MAX_REGISTER_BYTES)
         if raw is None:
             return _error(413, 'payload_too_large')
