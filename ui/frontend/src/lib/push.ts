@@ -1,4 +1,4 @@
-import { api } from '@/lib/api'
+import { api } from './api.ts'
 
 /**
  * Browser-side Web Push subscription management.
@@ -93,7 +93,14 @@ export async function enablePush(): Promise<void> {
     applicationServerKey: decodeServerKey(key) as BufferSource,
   })
 
-  await api.pushSubscribe(subscription.toJSON())
+  try {
+    await api.pushSubscribe(subscription.toJSON())
+  } catch (err) {
+    // Left in place, the browser would report a subscription the server never
+    // stored, and the toggle would show notifications on.
+    await subscription.unsubscribe().catch(() => false)
+    throw err
+  }
 }
 
 /** Unregister this browser, server-side first. */

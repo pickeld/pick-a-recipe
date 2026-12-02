@@ -246,6 +246,17 @@ class TestDelivery(unittest.TestCase):
         body = json.loads(calls[0]['data'])['body']
         self.assertLessEqual(len(body), self.push._MAX_BODY_CHARS)
         self.assertTrue(body.endswith('…'))
+        self.assertLessEqual(len(calls[0]['data'].encode('utf-8')), 2048)
+
+    def test_payload_is_compact_utf8_json(self):
+        calls = self._capture()
+
+        self.push.notify_user('alice', title='מתכון', body='נשמר')
+
+        # Escaped, Hebrew costs 6 bytes a letter and eats the size budget.
+        self.assertIsInstance(calls[0]['data'], str)
+        self.assertIn('מתכון', calls[0]['data'])
+        self.assertNotIn(', ', calls[0]['data'])
 
 
 class TestJobLifecycleHooks(unittest.TestCase):
@@ -380,6 +391,53 @@ class TestPushEndpoints(unittest.TestCase):
                  alice_still_subscribed=len(database.get_push_subscriptions('alice')))
         """)
         self.assertEqual(out['alice_still_subscribed'], 1)
+
+    def test_subscribe_accepts_a_flat_subscription_from_the_session_cookie(self):
+        out = _run_app("""
+            # Local mode re-reads the session's account, so it needs a password.
+            database.create_local_user('alice', 'unused-hash')
+            client = app.test_client()
+            with client.session_transaction() as sess:
+                sess['user'] = 'alice'
+            resp = client.post('/api/push/subscribe', json=SUB)
+            emit(status=resp.status_code, body=resp.get_json(),
+                 stored=len(database.get_push_subscriptions('alice')))
+        """)
+        self.assertEqual(out['status'], 200)
+        self.assertEqual(out['body'], {'status': 'subscribed'})
+        self.assertEqual(out['stored'], 1)
+
+    def test_subscribe_reports_each_failure_as_a_code(self):
+        out = _run_app("""
+            import sys
+            client = app.test_client()
+            auth = bearer('alice')
+
+            def post(**kwargs):
+                resp = client.post('/api/push/subscribe', headers=auth, **kwargs)
+                return [resp.status_code, resp.get_json()]
+
+            missing_keys = post(json={'subscription': {'endpoint': SUB['endpoint']}})
+            not_json = post(data='nope', content_type='text/plain')
+            a_list = post(json=[SUB])
+            blocked = post(json={'subscription': dict(
+                SUB, endpoint='https://attacker.example/collect')})
+            blocked_stored = len(database.get_push_subscriptions('alice'))
+
+            sys.modules['app'].save_push_subscription = lambda *a: False
+            store_failed = post(json={'subscription': SUB})
+            emit(missing_keys=missing_keys, not_json=not_json, a_list=a_list,
+                 blocked=blocked, blocked_stored=blocked_stored,
+                 store_failed=store_failed)
+        """)
+        invalid = [400, {'error': 'invalid_subscription'}]
+        self.assertEqual(out['missing_keys'], invalid)
+        self.assertEqual(out['not_json'], invalid)
+        self.assertEqual(out['a_list'], invalid)
+        self.assertEqual(out['blocked'], [400, {'error': 'push_endpoint_not_allowed'}])
+        self.assertEqual(out['blocked_stored'], 0)
+        # Was a 200 {"status": "error"}, which the browser read as success.
+        self.assertEqual(out['store_failed'], [500, {'error': 'push_store_failed'}])
 
     def test_vapid_key_endpoint_serves_a_subscribable_key(self):
         out = _run_app("""

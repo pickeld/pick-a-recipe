@@ -431,6 +431,13 @@ const en = {
       missing: 'This app sign-in no longer exists.',
     },
   },
+  notifications: {
+    errors: {
+      invalid_subscription: 'The server could not read this browser’s subscription. Try turning notifications on again.',
+      push_endpoint_not_allowed: 'This server does not send to this browser’s push service. Ask your admin to allow it.',
+      push_store_failed: 'The server could not save this subscription. Try again in a moment.',
+    },
+  },
 }
 
 export default en

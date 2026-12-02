@@ -34,6 +34,7 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal, NamedTuple, Optional
 from urllib.parse import urlsplit
@@ -61,9 +62,23 @@ except ImportError as exc:  # pragma: no cover - exercised only on stale install
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='webpush')
 _key_lock = threading.Lock()
 
-# Push services reject anything larger, and payloads are encrypted before the
-# limit is applied, so leave room rather than measuring the ciphertext.
+# A notification body longer than this is unreadable on a lock screen anyway.
 _MAX_BODY_CHARS = 300
+_MAX_TITLE_CHARS = 120
+
+# Serialized UTF-8 JSON. aes128gcm adds 103 bytes, which keeps the ciphertext
+# well inside the 4,096 bytes push services accept, with room for a relay to
+# wrap it (an APNs envelope base64-encodes it).
+_MAX_PAYLOAD_BYTES = 2048
+_MAX_URL_CHARS = 512
+_MAX_TAG_CHARS = 128
+_DEFAULT_TAG = 'pick-a-recipe'
+
+# Left dangling at a cut, these render as a stray mark or reorder the ellipsis.
+_DANGLING = frozenset(
+    '\u200d\ufe0e\ufe0f\u200e\u200f'
+    '\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069'
+)
 
 # Browser push services, matched exactly. Windows hands out per-region
 # subdomains, so that one is matched as a suffix.
@@ -351,14 +366,78 @@ def _host_for_log(endpoint: object) -> str:
     return repr((host or '?')[:100])
 
 
-def _truncate(text: str) -> str:
-    text = ' '.join((text or '').split())
-    if len(text) <= _MAX_BODY_CHARS:
+def _squash(value: object) -> str:
+    text = '' if value is None else str(value)
+    # Control characters, and lone surrogates (model output and JSON-LD can
+    # carry "\ud83c"), which cannot be encoded as UTF-8 at all.
+    text = ''.join(
+        ch for ch in text
+        if unicodedata.category(ch) not in ('Cc', 'Cs') or ch.isspace()
+    )
+    return ' '.join(text.split())
+
+
+def _clip(text: str, limit: int) -> str:
+    """At most `limit` code points, ending in an ellipsis if anything was cut."""
+    if len(text) <= limit:
         return text
-    return text[: _MAX_BODY_CHARS - 1].rstrip() + '…'
+    if limit <= 0:
+        return ''
+    cut = text[: limit - 1]
+    while cut and (
+        cut[-1] in _DANGLING or cut[-1].isspace() or unicodedata.combining(cut[-1])
+    ):
+        cut = cut[:-1]
+    return cut + '…'
 
 
-def _deliver(username: str, payload: dict, ttl: int) -> None:
+def _fit_payload(payload: dict[str, str]) -> str:
+    """Serialize a notification within _MAX_PAYLOAD_BYTES of UTF-8 JSON.
+
+    The body gives way first, then the title. The link and tag are never
+    trimmed, only replaced with a safe default when malformed.
+    """
+    url = payload.get('url')
+    if (
+        not isinstance(url, str) or not url.startswith('/') or url.startswith('//')
+        or '\\' in url or not url.isascii() or not url.isprintable()
+        or len(url) > _MAX_URL_CHARS
+    ):
+        # isprintable: browsers drop tabs and newlines, so "/\t/evil" is "//evil".
+        url = '/'
+    tag = payload.get('tag')
+    if (
+        not isinstance(tag, str) or not tag or not tag.isprintable()
+        or len(tag) > _MAX_TAG_CHARS
+    ):
+        tag = _DEFAULT_TAG
+    fields = {
+        'title': _clip(_squash(payload.get('title')), _MAX_TITLE_CHARS),
+        'body': _clip(_squash(payload.get('body')), _MAX_BODY_CHARS),
+    }
+
+    def encode(**override: str) -> str:
+        return json.dumps(
+            {**fields, **override, 'url': url, 'tag': tag},
+            ensure_ascii=False, separators=(',', ':'),
+        )
+
+    for name in ('body', 'title'):
+        if len(encode().encode('utf-8')) <= _MAX_PAYLOAD_BYTES:
+            break
+        text = fields[name]
+        low, high = 0, len(text)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if len(encode(**{name: _clip(text, mid)}).encode('utf-8')) <= _MAX_PAYLOAD_BYTES:
+                low = mid
+            else:
+                high = mid - 1
+        fields[name] = _clip(text, low)
+    return encode()
+
+
+def _deliver(username: str, data: str, ttl: int) -> None:
     """Fan a payload out to every device the user has registered."""
     subscriptions = get_push_subscriptions(username)
     if not subscriptions:
@@ -369,7 +448,6 @@ def _deliver(username: str, payload: dict, ttl: int) -> None:
         return
 
     claims = _vapid_claims()
-    data = json.dumps(payload)
 
     for sub in subscriptions:
         endpoint = sub['endpoint']
@@ -463,17 +541,22 @@ def notify_user(
             )
         return
 
-    payload = {
-        'title': title,
-        'body': _truncate(body),
-        'url': url,
-        # Collapses supersedable notifications for the same job, so a user who
-        # was away does not come back to three cards about one recipe.
-        'tag': tag or 'pick-a-recipe',
-    }
+    try:
+        data = _fit_payload({
+            'title': title,
+            'body': body,
+            'url': url,
+            # Collapses supersedable notifications for the same job, so a user
+            # who was away does not come back to three cards about one recipe.
+            'tag': tag or _DEFAULT_TAG,
+        })
+    except Exception:
+        # Runs on the job's thread: a bad notification must not fail the job.
+        logger.exception('Could not build a notification for %s.', username)
+        return
 
     try:
-        _executor.submit(_deliver, username, payload, max(0, ttl))
+        _executor.submit(_deliver, username, data, max(0, ttl))
     except RuntimeError:
         # Interpreter shutting down. Nothing worth reporting.
         pass

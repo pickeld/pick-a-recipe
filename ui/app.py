@@ -3113,18 +3113,23 @@ def push_vapid_key():
 @app.route('/api/push/subscribe', methods=['POST'])
 @api_login_required
 def push_subscribe():
-    data = request.get_json() or {}
-    sub = data.get('subscription') or data
-    endpoint = sub.get('endpoint')
-    keys = sub.get('keys') or {}
-    if not endpoint or not keys.get('p256dh') or not keys.get('auth'):
-        return jsonify({'error': 'Invalid subscription'}), 400
+    # Error values are codes the settings page translates, not prose.
+    data = request.get_json(silent=True)
+    sub = (data.get('subscription') or data) if isinstance(data, dict) else {}
+    sub = sub if isinstance(sub, dict) else {}
+    keys = sub.get('keys') if isinstance(sub.get('keys'), dict) else {}
+    endpoint, p256dh, auth = sub.get('endpoint'), keys.get('p256dh'), keys.get('auth')
+    if not all(isinstance(v, str) and v for v in (endpoint, p256dh, auth)):
+        return jsonify({'error': 'invalid_subscription'}), 400
+    try:
+        push.classify_endpoint(endpoint)
+    except push.PushEndpointRejected:
+        return jsonify({'error': 'push_endpoint_not_allowed'}), 400
     # _current_username() rather than session['user']: api_login_required also
     # accepts a Bearer token, and the Android app has no session cookie to read.
-    ok = save_push_subscription(
-        _current_username(), endpoint, keys['p256dh'], keys['auth']
-    )
-    return jsonify({'status': 'subscribed' if ok else 'error'})
+    if not save_push_subscription(_current_username(), endpoint, p256dh, auth):
+        return jsonify({'error': 'push_store_failed'}), 500
+    return jsonify({'status': 'subscribed'})
 
 
 @app.route('/api/push/unsubscribe', methods=['POST'])
