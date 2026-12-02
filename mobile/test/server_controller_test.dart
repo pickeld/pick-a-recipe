@@ -22,6 +22,7 @@ const Map<String, dynamic> _localReady = <String, dynamic>{
 void main() {
   late FakeSecureStore secureStore;
   late List<String> probed;
+  late FakeAdapter wire;
 
   setUp(() {
     secureStore = FakeSecureStore();
@@ -35,6 +36,7 @@ void main() {
     String? suggested,
     DioException? failWith,
   }) {
+    wire = FakeAdapter(replies);
     final ProviderContainer container = ProviderContainer(
       overrides: [
         secureStoreProvider.overrideWithValue(secureStore),
@@ -44,9 +46,8 @@ void main() {
         probeClientFactoryProvider.overrideWithValue((String baseUrl) {
           probed.add(baseUrl);
           final Dio dio = Dio(BaseOptions(baseUrl: baseUrl));
-          dio.httpClientAdapter = failWith != null
-              ? ThrowingAdapter(failWith)
-              : FakeAdapter(replies);
+          dio.httpClientAdapter =
+              failWith != null ? ThrowingAdapter(failWith) : wire;
           return dio;
         }),
       ],
@@ -232,6 +233,54 @@ void main() {
       expect(stateOf(c).status, isNull);
       expect(await c.read(tokenStoreProvider).read(), isNull);
       expect(await secureStore.read('server.base_url'), isNull);
+    });
+
+    test('signs the device out of the old server before forgetting it',
+        () async {
+      await secureStore.write('server.base_url', 'https://recipes.example.com');
+      final ProviderContainer c = harness(<String, List<FakeReply>>{
+        kAuthStatusPath: <FakeReply>[const FakeReply(200, _localReady)],
+        kLogoutPath: <FakeReply>[const FakeReply(204)],
+      });
+      await c.read(tokenStoreProvider).save(
+            const AuthTokens(accessToken: 'a', refreshToken: 'r'),
+          );
+      await controllerOf(c).restore();
+
+      await controllerOf(c).forget();
+
+      final RequestOptions sent = wire.requests.last;
+      expect(sent.uri.toString(),
+          'https://recipes.example.com/api/mobile/auth/logout');
+      expect(sent.data, <String, String>{'refresh_token': 'r'});
+      expect(sent.headers.containsKey('Authorization'), isFalse);
+      expect(stateOf(c).baseUrl, isNull);
+    });
+
+    test('still forgets everything when the old server cannot be told',
+        () async {
+      await secureStore.write('server.base_url', 'https://recipes.example.com');
+      final ProviderContainer c = harness(
+        <String, List<FakeReply>>{},
+        failWith: DioException.connectionError(
+          requestOptions: RequestOptions(path: kLogoutPath),
+          reason: 'no route to host',
+        ),
+      );
+      await c.read(tokenStoreProvider).save(
+            const AuthTokens(accessToken: 'a', refreshToken: 'r'),
+          );
+      await controllerOf(c).restore();
+
+      await controllerOf(c).forget();
+
+      expect(probed, <String>[
+        'https://recipes.example.com',
+        'https://recipes.example.com',
+      ]);
+      expect(stateOf(c).baseUrl, isNull);
+      expect(stateOf(c).isBusy, isFalse);
+      expect(secureStore.values, isEmpty);
     });
   });
 

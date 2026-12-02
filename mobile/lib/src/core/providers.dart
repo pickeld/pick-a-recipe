@@ -59,9 +59,10 @@ final dioProvider = Provider<Dio>((ref) {
     baseUrl: baseUrl,
     tokenStore: ref.watch(tokenStoreProvider),
     // A refresh token the server no longer honours ends the session; the
-    // router reacts to the state change and shows the login screen.
+    // router reacts to the state change and shows the login screen. Local
+    // only: the server has already refused it.
     onSignedOut: () async =>
-        ref.read(authControllerProvider.notifier).signOut(),
+        ref.read(authControllerProvider.notifier).signOut(revoke: false),
   );
   ref.onDispose(dio.close);
   return dio;

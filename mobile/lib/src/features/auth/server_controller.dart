@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
 import '../../core/server_store.dart';
+import '../../core/token_store.dart';
 import 'auth_repository.dart';
 import 'server_repository.dart';
 import 'server_state.dart';
@@ -84,9 +86,10 @@ class ServerController extends Notifier<ServerState> {
   }
 
   /// Re-asks the current server, for the retry button after it was unreachable.
-  Future<void> recheck() async {
+  /// True when it answered.
+  Future<bool> recheck() async {
     final String? current = state.baseUrl;
-    if (current == null || state.isBusy) return;
+    if (current == null || state.isBusy) return false;
 
     state = state.copyWith(isBusy: true);
     try {
@@ -96,8 +99,10 @@ class ServerController extends Notifier<ServerState> {
         status: status,
         suggestedUrl: state.suggestedUrl,
       );
+      return true;
     } on AuthApiException catch (error) {
       state = state.copyWith(isBusy: false, errorMessage: error.message);
+      return false;
     }
   }
 
@@ -105,10 +110,23 @@ class ServerController extends Notifier<ServerState> {
   ///
   /// Tokens go with it: they were issued by the old server and mean nothing to
   /// a different one, and leaving them behind would attach a stranger's bearer
-  /// token to the next instance's requests.
+  /// token to the next instance's requests. The old server is told first, on
+  /// a client of its own, so the sign-out cannot reach any other address.
   Future<void> forget() async {
+    final TokenStore tokens = ref.read(tokenStoreProvider);
+    final AuthTokens? held = await tokens.read();
+    final String? origin = state.baseUrl;
+    if (held != null && origin != null) {
+      state = state.copyWith(isBusy: true);
+      final Dio client = ref.read(probeClientFactoryProvider)(origin);
+      try {
+        await AuthRepository(client).logout(held.refreshToken);
+      } finally {
+        client.close();
+      }
+    }
     await _store.clear();
-    await ref.read(tokenStoreProvider).clear();
+    await tokens.clear();
     state = ServerState(suggestedUrl: state.suggestedUrl);
   }
 

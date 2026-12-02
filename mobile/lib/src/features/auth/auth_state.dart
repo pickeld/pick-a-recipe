@@ -12,12 +12,17 @@ class AuthState {
     this.isAdmin = false,
     this.isBusy = false,
     this.errorMessage,
+    this.canResume = false,
   });
 
   const AuthState.checking() : this(status: AuthStatus.checking);
 
-  const AuthState.signedOut({String? errorMessage})
-      : this(status: AuthStatus.signedOut, errorMessage: errorMessage);
+  const AuthState.signedOut({String? errorMessage, bool canResume = false})
+      : this(
+          status: AuthStatus.signedOut,
+          errorMessage: errorMessage,
+          canResume: canResume,
+        );
 
   final AuthStatus status;
   final String? username;
@@ -27,6 +32,10 @@ class AuthState {
   /// from being tapped twice and burning two nonces.
   final bool isBusy;
   final String? errorMessage;
+
+  /// A stored pair was kept because the server could not be asked about it,
+  /// so retrying may still pick the session up.
+  final bool canResume;
 
   AuthState copyWith({
     AuthStatus? status,
@@ -43,6 +52,7 @@ class AuthState {
       // Passing null clears the message, which copyWith's usual ?? idiom
       // cannot express.
       errorMessage: errorMessage,
+      canResume: canResume,
     );
   }
 }
