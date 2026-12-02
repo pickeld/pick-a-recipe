@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, ChevronLeft, ChevronRight, List, Sun, SunDim, X } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -9,6 +9,8 @@ import { useDirection } from '@/i18n'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
+import { appNavigate } from '@/lib/native/navigation'
+import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -59,7 +61,6 @@ function useWakeLock(): { supported: boolean; active: boolean; toggle: () => voi
 export function CookModePage() {
   const { recipeId = '' } = useParams()
   const [params] = useSearchParams()
-  const navigate = useNavigate()
   const { t } = useTranslation()
   usePageTitle()
   const dir = useDirection()
@@ -86,11 +87,11 @@ export function CookModePage() {
       const back = dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft'
       if (e.key === forward || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1) }
       else if (e.key === back || e.key === 'PageUp') { e.preventDefault(); go(-1) }
-      else if (e.key === 'Escape') navigate(`/library/${recipeId}`)
+      else if (e.key === 'Escape') appNavigate(`/library/${recipeId}`)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dir, go, navigate, recipeId])
+  }, [dir, go, recipeId])
 
   if (error) return <p className="p-6 text-destructive">{errorText(error)}</p>
   if (!recipe) return <div className="flex h-svh items-center justify-center text-muted-foreground">{t('common.loading')}</div>
@@ -105,7 +106,7 @@ export function CookModePage() {
     try {
       await kitchen.markCooked(recipe.id, { servings })
       toast.success(t('cooked.done'))
-      navigate(`/library/${recipe.id}`)
+      appNavigate(`/library/${recipe.id}`)
     } catch (err) {
       toast.error(errorText(err))
     }
@@ -126,7 +127,7 @@ export function CookModePage() {
     >
       <header className="flex items-center gap-2 border-b px-4 py-2">
         <Button variant="ghost" size="icon" asChild aria-label={t('cook.exit')}>
-          <Link to={`/library/${recipe.id}`}><X /></Link>
+          <AppLink to={`/library/${recipe.id}`}><X /></AppLink>
         </Button>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium"><bdi>{recipe.name}</bdi></p>
@@ -150,7 +151,7 @@ export function CookModePage() {
             <p className="text-2xl font-semibold">{t('cook.enjoy')}</p>
             <div className="flex gap-2">
               <Button onClick={() => void markCooked()}>{t('recipe.cooked')}</Button>
-              <Button variant="outline" asChild><Link to={`/library/${recipe.id}`}>{t('cook.back')}</Link></Button>
+              <Button variant="outline" asChild><AppLink to={`/library/${recipe.id}`}>{t('cook.back')}</AppLink></Button>
             </div>
           </div>
         ) : step ? (

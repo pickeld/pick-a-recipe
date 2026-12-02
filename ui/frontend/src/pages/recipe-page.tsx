@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import {
   ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLink, Flame, FolderPlus, Heart, ImagePlus,
   Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
@@ -10,7 +10,9 @@ import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
+import { appNavigate } from '@/lib/native/navigation'
 import { cn } from '@/lib/utils'
+import { AppLink } from '@/components/app-link'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -152,7 +154,6 @@ function StatTile({ icon, label, value, tone }: { icon: ReactNode; label: string
 export function RecipePage() {
   const { recipeId = '' } = useParams()
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const qc = useQueryClient()
   const minutesLabel = useMinutesLabel()
   const [units, setUnits] = useUnitPreference()
@@ -222,7 +223,7 @@ export function RecipePage() {
       })
       void qc.invalidateQueries({ queryKey: ['kitchen', 'shopping'] })
       toast.success(t('shopping.addedFromRecipe', { count: res.added }), {
-        action: { label: t('nav.shopping'), onClick: () => navigate('/shopping') },
+        action: { label: t('nav.shopping'), onClick: () => appNavigate('/shopping') },
       })
     } catch (err) {
       toast.error(errorText(err))
@@ -256,11 +257,11 @@ export function RecipePage() {
     <div className="recipe-print mx-auto max-w-5xl">
       <div className="no-print mb-3 flex items-center justify-between gap-2">
         <Button variant="ghost" size="sm" asChild>
-          <Link to="/library"><ArrowLeft className="size-4 rtl:rotate-180" />{t('nav.library')}</Link>
+          <AppLink to="/library"><ArrowLeft className="size-4 rtl:rotate-180" />{t('nav.library')}</AppLink>
         </Button>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" asChild>
-            <Link to={`/library/${recipe.id}/cook?servings=${target}`}><ChefHat className="size-4" />{t('recipe.cook')}</Link>
+            <AppLink to={`/library/${recipe.id}/cook?servings=${target}`}><ChefHat className="size-4" />{t('recipe.cook')}</AppLink>
           </Button>
           <Button size="sm" variant="outline" onClick={() => setPlanOpen(true)}><CalendarPlus className="size-4" />{t('recipe.plan')}</Button>
           <Button size="sm" variant="outline" onClick={() => setCookedOpen(true)}><CheckCircle2 className="size-4" />{t('recipe.cooked')}</Button>
@@ -513,7 +514,7 @@ export function RecipePage() {
               onClick={async () => {
                 await kitchen.deleteRecipe(recipe.id)
                 void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
-                navigate('/library')
+                appNavigate('/library')
               }}
             >
               {t('common.delete')}

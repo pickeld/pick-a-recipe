@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import {
   Archive, ChevronDown, CloudOff, MoreHorizontal, Pencil, Plus, ShoppingBasket, Trash2,
 } from 'lucide-react'
@@ -13,6 +12,7 @@ import { kitchen, type ShoppingItem, type ShoppingPayload } from '@/lib/kitchen'
 import { formatAmount } from '@/lib/kitchen-format'
 import { applyQueue, enqueue, nowIso, remapTempId, type QueuedOp } from '@/lib/shopping-queue'
 import { cn } from '@/lib/utils'
+import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -272,7 +272,7 @@ export function ShoppingPage() {
       ) : !view ? null : openCount === 0 && !view.checked.length ? (
         <EmptyState icon={<ShoppingBasket />} title={t('shopping.empty')}>
           <span>{t('shopping.emptyHint')} </span>
-          <Link to="/planner" className="text-primary hover:underline">{t('nav.planner')}</Link>
+          <AppLink to="/planner" className="text-primary hover:underline">{t('nav.planner')}</AppLink>
         </EmptyState>
       ) : (
         <div className="grid gap-4">
