@@ -19,6 +19,20 @@ Socket.IO. Flask serves the compiled SPA from `frontend/dist/` and falls back
 to the legacy Jinja templates in `templates/` when no build exists, so older
 deployments keep working without Node.
 
+Caching of the build: `index.html` and every route that serves it are sent
+with `Cache-Control: no-cache`, so a browser or a mobile WebView without a
+service worker revalidates the shell on each load. Files in `dist/assets/`
+named the way Vite names them, `<name>-<8-char base64url hash>.<ext>` (for
+example `index-Cym_ksCI.js`), are sent as
+`public, max-age=31536000, immutable`. Every other file in `dist/`, such as
+`push-sw.js`, `workbox-*.js` or `manifest.webmanifest`, gets `no-cache`. The
+match is on the name pattern alone, so do not add a `public/assets/` folder:
+its files would land in `dist/assets/` unhashed, and one named like
+`logo-original.svg` would be cached for a year. If you change
+`build.assetsDir` or the bundler's output file names in `vite.config.ts`,
+update `_HASHED_ASSET` in `app.py` to match, or hashed files will lose their
+long cache lifetime.
+
 Design tokens follow the shadcn convention (CSS custom properties on `:root`
 and `.dark`), which keeps the palette portable for future native apps.
 
