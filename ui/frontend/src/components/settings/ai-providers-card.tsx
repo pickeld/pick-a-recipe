@@ -5,6 +5,7 @@ import { PlusIcon, SearchIcon, ServerIcon, Trash2Icon } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { hostOf, useCatalogFor } from '@/components/settings/use-catalog-for'
+import { ExternalLink } from '@/components/external-link'
 import type { AiProvider, ApiTypeSpec, CatalogModel } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
@@ -385,14 +386,13 @@ export function AiProvidersCard({
                     <p className="text-xs text-muted-foreground">
                       {keyHint}{' '}
                       {keyUrl && (
-                        <a
+                        <ExternalLink
                           href={keyUrl}
-                          target="_blank"
                           rel="noreferrer"
                           className="underline underline-offset-2 hover:text-foreground"
                         >
                           {keyLinkLabel || keyUrl}
-                        </a>
+                        </ExternalLink>
                       )}
                     </p>
                   )}

@@ -79,9 +79,9 @@ function stubDom(execCommand: () => boolean = () => true) {
   return { state, body }
 }
 
-function stubEnv({ ua = 'Mozilla/5.0', clipboard }: { ua?: string; clipboard?: unknown } = {}) {
+function stubEnv({ ua = 'Mozilla/5.0', clipboard, open }: { ua?: string; clipboard?: unknown; open?: unknown } = {}) {
   Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua, clipboard }, configurable: true, writable: true })
-  const win: Record<string, unknown> = { location: { href: HREF } }
+  const win: Record<string, unknown> = { location: { href: HREF }, open }
   win.top = win
   globals.window = win
 }
@@ -196,6 +196,34 @@ describe('urls and downloads', () => {
   it('shares only http(s) links', async () => {
     stubEnv({ clipboard: { writeText: writer() } })
     for (const bad of ['javascript:alert(1)', 'ftp://x.example/a', 'http://[bad']) await assert.rejects(platform.share({ url: bad }), code('invalidUrl'))
+  })
+
+  it('opens only http(s) links in the app browser', async () => {
+    const open = mock.fn()
+    const sent = stubApp(['browser'], () => ({ ok: true }), { open })
+    for (const bad of ['javascript:alert(1)', 'mailto:a@b.example', 'http://[bad']) await assert.rejects(platform.openExternal(bad), code('invalidUrl'))
+    await platform.openExternal('https://huggingface.co/settings/tokens')
+    assert.deepEqual(sent.map((m) => [m.component, m.event, m.data.url]), [['browser', 'open', 'https://huggingface.co/settings/tokens']])
+    stubApp(['browser'], () => ({ ok: false }), { open })
+    await assert.rejects(platform.openExternal(HREF), code('openFailed'))
+    assert.equal(open.mock.callCount(), 0)
+  })
+
+  it('never calls window.open without the app browser, in the app or the browser', async () => {
+    const open = mock.fn(() => ({ opener: null }))
+    const sent = stubApp(['clipboard', 'share', 'download'], undefined, { open })
+    await assert.rejects(platform.openExternal(HREF), code('openFailed'))
+    assert.deepEqual(sent, [])
+
+    mock.timers.enable({ apis: ['setTimeout'] })
+    stubApp(['browser'], () => undefined, { open })
+    const silent = platform.openExternal(HREF)
+    mock.timers.tick(5000)
+    await assert.rejects(silent, code('openFailed'))
+
+    stubEnv({ open })
+    await assert.rejects(platform.openExternal(HREF), code('openFailed'))
+    assert.equal(open.mock.callCount(), 0)
   })
 
   it('gives native only exact same-origin urls without credentials', async () => {

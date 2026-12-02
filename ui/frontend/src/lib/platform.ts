@@ -6,7 +6,7 @@ export type DownloadInput =
   | { bytes: Uint8Array; base64?: never; url?: never; filename: string; mimeType: string }
   | { base64: string; bytes?: never; url?: never; filename: string; mimeType: string }
   | { url: string; bytes?: never; base64?: never; filename?: never; mimeType?: never }
-export type PlatformErrorCode = 'invalidUrl' | 'copyFailed' | 'shareFailed' | 'downloadFailed'
+export type PlatformErrorCode = 'invalidUrl' | 'copyFailed' | 'shareFailed' | 'downloadFailed' | 'openFailed'
 
 export class PlatformError extends Error {
   name = 'PlatformError'
@@ -161,6 +161,14 @@ export const platform = {
     if (await viaNative('share', 'shareFailed', () => send('share', 'open', data))) return 'opened'
     await writeClipboard(href)
     return 'copied'
+  },
+
+  /** The app's system browser. Browser pages have no caller: they use a target="_blank" anchor. */
+  async openExternal(url: string): Promise<void> {
+    const href = httpUrl(url).href
+    if (await viaNative('browser', 'openFailed', () => send('browser', 'open', { url: href }))) return
+    // Never window.open: in a WebView it loads the link in the signed-in WebView (Android) or needs pop-ups (iOS).
+    throw new PlatformError('openFailed')
   },
 
   download,

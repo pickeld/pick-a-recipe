@@ -25,6 +25,14 @@ const FIXTURES: Record<string, unknown> = {
 
 export const ICS_URL = 'http://lan.test/ics/secret-token.ics'
 
+export const recipe = (id: string, sourceUrl = '') => ({
+  id, slug: id, name: `Recipe ${id.toUpperCase()}`, description: '', servings: null, base_servings: null, yield_text: '',
+  prep_time: '', cook_time: '', total_time: '', total_minutes: null, source_url: sourceUrl, source_kind: 'manual', language: 'en',
+  cuisine: '', category: '', tags: [], images: [], image_url: null, ingredients: [], steps: [], nutrition: null, collections: [],
+  user: { favorite: false, rating: null, note: '', cook_count: 0, last_cooked: null }, units: 'original',
+  created_by: 'cook', created_at: '2026-01-01', updated_at: '2026-01-01', share_links: 0,
+})
+
 /** Opens the planner's calendar feed dialog and mints a feed link; GET and POST share one fixture. */
 export async function openIcsFeed(page: Page, origin = ''): Promise<void> {
   await page.route(/\/api\/kitchen\/plan\/ics$/, (route) => route.fulfill({ json: { enabled: false, url: ICS_URL } }))
