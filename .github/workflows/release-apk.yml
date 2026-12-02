@@ -2,7 +2,13 @@
 #
 # release.yml creates the releases and dispatches this workflow for each one.
 # A release published by hand triggers it too, through `release: published`.
-# The manual trigger attaches an APK to a release that already exists.
+# A manual run attaches an APK to a release that already exists, unless
+# dry_run is set.
+#
+# scripts/version_code.py maps vYY.M.N to YY*100000 + M*1000 + N. That is the
+# Android versionCode (Flutter now, Kotlin later) and will be the iOS
+# CFBundleVersion; Android versionName and iOS CFBundleShortVersionString are
+# YY.M.N.
 #
 # Required repository secrets — mobile/android/key.properties.example has the
 # keytool command and setup steps:
@@ -28,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to attach an APK to (e.g. v26.12.0)'
+        description: 'Calendar release tag (e.g. v26.12.0). A real run must start from that tag (Use workflow from → the tag); a dry_run can start from main with any calendar tag'
         required: true
       dry_run:
         description: 'Build and sign only — leave the release untouched'
@@ -50,6 +56,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Keeps the event's checkout, and fetches the tags for the commit
+          # check below. Not switched to the tag: older tags lack the script.
+          fetch-depth: 0
 
       - name: Resolve release tag
         id: release
@@ -60,9 +70,33 @@ jobs:
             echo "::error::No release tag to work with"
             exit 1
           fi
-          # Android versionName has no leading 'v'.
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          # `--` keeps a tag such as -h from being read as an option.
+          if ! code=$(python3 scripts/version_code.py -- "$TAG"); then
+            echo "::error::The release tag is not a calendar version vYY.M.N (details above)"
+            exit 1
+          fi
+          {
+            echo "tag=$TAG"
+            # Android versionName has no leading 'v'.
+            echo "version=${TAG#v}"
+            echo "version_code=$code"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify release ref
+        # Unset for `release` events, so a published release is checked too.
+        if: ${{ !inputs.dry_run }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if ! tag_sha=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}"); then
+            echo "::error::Release tag '$TAG' is missing or does not point to a commit"
+            exit 1
+          fi
+          head_sha=$(git rev-parse HEAD)
+          if [[ $head_sha != "$tag_sha" ]]; then
+            echo "::error::HEAD ($head_sha) does not match '$TAG' ($tag_sha); dispatch with --ref '$TAG'"
+            exit 1
+          fi
 
       - name: Check signing secrets are present
         env:
@@ -120,10 +154,10 @@ jobs:
         working-directory: mobile
         env:
           VERSION: ${{ steps.release.outputs.version }}
+          VERSION_CODE: ${{ steps.release.outputs.version_code }}
         run: |
-          # build-name comes from the tag so the APK reports the same version
-          # as the release. build-number must only ever increase, which
-          # run_number guarantees; the tag cannot, since Android needs an int.
+          # Both values come from the release tag. Keep this a universal APK:
+          # --split-per-abi adds offsets that can collide with calendar codes.
           #
           # Deliberately not obfuscated. Nothing sensitive is compiled in — the
           # OIDC client secret stays server-side by design, and the API host and
@@ -133,7 +167,38 @@ jobs:
           flutter build apk --release \
             --dart-define=FLAVOR=prod \
             --build-name="$VERSION" \
-            --build-number="${{ github.run_number }}"
+            --build-number="$VERSION_CODE"
+
+      - name: Verify APK version
+        working-directory: mobile
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          VERSION_CODE: ${{ steps.release.outputs.version_code }}
+        run: |
+          # aapt2 prints the same package line; aapt is the fallback for older
+          # build-tools. Both are looked up in the newest build-tools first.
+          AAPT=""
+          for tool in aapt2 aapt; do
+            AAPT=$(find "$ANDROID_HOME/build-tools" -name "$tool" | sort -V | tail -n 1 || true)
+            [[ -x $AAPT ]] && break
+          done
+          if [[ ! -x $AAPT ]]; then
+            echo "::error::No aapt2 or aapt found under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          package=$("$AAPT" dump badging build/app/outputs/flutter-apk/app-release.apk \
+            | grep -m 1 '^package: ' || true)
+          if [[ -z $package ]]; then
+            echo "::error::aapt printed no package line for the APK"
+            exit 1
+          fi
+          echo "$package"
+          if [[ "$package " != *" versionCode='$VERSION_CODE' "* ||
+                "$package " != *" versionName='$VERSION' "* ]]; then
+            echo "::error::Expected versionCode '$VERSION_CODE' and versionName '$VERSION'"
+            exit 1
+          fi
 
       - name: Report signing certificate
         working-directory: mobile
