@@ -65,12 +65,19 @@ enum HandshakeCheck {
     static func verdict(status: Int, body: Data, baseURL: String, appBuild: Int) -> ServerVerdict {
         // Servers from before the handshake answer every unknown /api path with 404.
         if status == 404 { return .serverTooOld }
-        guard status == 200, let response = try? JSONDecoder().decode(HandshakeResponse.self, from: body),
+        guard status == 200 else { return .notPickARecipe }
+        // A newer schema is a breaking change this build cannot read: same verdict as Android.
+        if let probe = try? JSONDecoder().decode(SchemaProbe.self, from: body), probe.schema > 1 {
+            return .appTooOld
+        }
+        guard let response = try? JSONDecoder().decode(HandshakeResponse.self, from: body),
               response.isValid else { return .notPickARecipe }
         if response.minAppBuild.ios > appBuild { return .appTooOld }
         guard let level = bridgeLevel(server: response.bridgeAPI) else { return .bridgeIncompatible }
         return .ready(ServerConnection(baseURL: baseURL, handshake: response, bridgeLevel: level))
     }
+
+    private struct SchemaProbe: Decodable { let schema: Int }
 
     /// The highest level both sides speak.
     static func bridgeLevel(server: HandshakeResponse.Levels) -> Int? {
