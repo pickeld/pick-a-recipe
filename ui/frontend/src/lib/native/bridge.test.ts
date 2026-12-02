@@ -210,7 +210,7 @@ describe('replies', () => {
   it('correlates out-of-order replies, as objects or JSON, including one sent synchronously', async () => {
     const ios = stubIos()
     const first = send('app', 'refresh', {})
-    const second = send('app', 'overlayState', {})
+    const second = send('app', 'overlayState', { open: true })
     receive(JSON.stringify(reply(ios[1], { open: true })))
     receive(reply(ios[0], { done: 1 }))
     assert.deepEqual(await Promise.all([first, second]), [{ done: 1 }, { open: true }])

@@ -2,12 +2,14 @@ import * as React from "react"
 import { Select as SelectPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
+import { useOverlayRoot } from "@/components/ui/use-overlay"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
 function Select({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />
+  const overlay = useOverlayRoot(props, true)
+  return <SelectPrimitive.Root data-slot="select" {...props} {...overlay} />
 }
 
 function SelectGroup({

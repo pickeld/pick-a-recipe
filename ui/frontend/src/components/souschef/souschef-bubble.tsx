@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ChefHat, Loader2, X } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { useOverlay } from '@/components/ui/use-overlay'
 
 const SousChefChat = lazy(() => import('@/components/souschef/souschef-chat').then((m) => ({ default: m.SousChefChat })))
 
@@ -13,6 +14,8 @@ export function SousChefBubble() {
   const { t } = useTranslation()
   const location = useLocation()
   const [open, setOpen] = useState(false)
+  // Full screen on a phone: native back closes the chat before it pops the screen.
+  useOverlay(open, () => setOpen(false))
   // Stays mounted once opened, so closing the window keeps the conversation.
   const [loaded, setLoaded] = useState(false)
   const [path, setPath] = useState(location.pathname)

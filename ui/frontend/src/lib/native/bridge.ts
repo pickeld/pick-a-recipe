@@ -71,7 +71,7 @@ function randomPrefix(): string {
 
 const idPrefix = randomPrefix()
 
-function reportListenerError(error: unknown): void {
+export function reportListenerError(error: unknown): void {
   if (typeof reportError === 'function') reportError(error)
   else
     queueMicrotask(() => {
