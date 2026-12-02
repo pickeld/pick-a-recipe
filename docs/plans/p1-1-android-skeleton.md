@@ -363,6 +363,29 @@ shared URL vectors below are for cross-checking iOS when it resumes.
 
 ### P1-1b
 
+- **Verdicts (coordinator note 2).** A 2xx reply whose `schema` is an integer
+  above 1 means "update the app". Any other unreadable 2xx reply means "server
+  not recognized" (`startup_not_recognized_title`/`_body`, English and Hebrew):
+  malformed, over 64 KiB, missing fields, `schema` below 1 or not an integer,
+  or an inverted bridge range. A 404 keeps the old-server body under the new
+  title "Server update needed or wrong address".
+- **Fixture.** `app/src/sharedTest/resources/handshake.v1.json` (moved from
+  `app/src/test/resources` for the device tests) is a byte-for-byte
+  copy of `contracts/fixtures/handshake.v1.json` from the P0-6 branch (commit
+  26a4e4f). Field names and types follow `api_app_handshake` in that branch's
+  `ui/app.py`: `schema` int, `web_build` string, `bridge_api.{min,max}` int,
+  `min_app_build.{ios,android}` int, `path_config_version` string, `features`
+  object.
+- **Strict integers.** kotlinx.serialization accepts `"1"` for an `Int`, so the
+  parser rejects quoted numbers in `bridge_api` and `min_app_build` explicitly,
+  as Swift's `JSONDecoder` would. kotlinx's `parseToJsonElement` also takes unquoted words
+  such as `<html>` or `yes` as primitives, so the parsed tree is walked and
+  any unquoted primitive other than `true`, `false`, `null` or a JSON number
+  makes the reply "not recognized".
+- **Valid ranges.** A bridge range is valid when `0 <= min <= max`, so
+  `{0, 0}` reaches "update the server". Negative values or `min > max` mean
+  "not recognized". `features` is decoded as a JSON object, so a later
+  non-boolean feature does not fail the handshake.
 - **URL parsing.** Host and port are parsed by hand rather than with
   `java.net.URI`, which silently falls back to a registry authority on a bad
   port and rejects some characters in userinfo and query that are dropped
@@ -374,6 +397,22 @@ shared URL vectors below are for cross-checking iOS when it resumes.
   is the address saved. As a last step the canonical URL must also parse with
   OkHttp's `toHttpUrlOrNull`, which catches empty labels and bad IPv6 groups
   the patterns let through. U+0085 counts as whitespace, as in Dart.
+- **WebView version.** For `com.google.android.webview` and
+  `com.android.webview` the major comes from `versionName`. Other vendors
+  number their own packages, so for them it comes from `Chrome/<major>` in
+  `WebSettings.getDefaultUserAgent`; if the user agent has no `Chrome/<major>`,
+  the app lets the WebView through rather than block one it can't judge. If
+  `getDefaultUserAgent` throws, the provider can't load, so the WebView screen
+  blocks and "Try again" rechecks. Patterns use
+  `[0-9]`, not `\d`, which matches any Unicode digit on Android.
+- **Device tests.** `app/src/androidTest/.../DeviceRuntimeTest` runs the
+  shared URL vectors, `parseMajor`/`parseChromeMajor` (ASCII digits only) and
+  the fixture parse on Android's runtime, plus a read of the device's own
+  WebView provider and user agent. The vectors and fixture live in
+  `src/sharedTest`, which both test source sets include. Run it with
+  `./gradlew connectedDebugAndroidTest` against an emulator; it passed 4/4 on
+  `par-pixel-36` (Android 16, WebView 133.0.6943.137). CI compiles it
+  (`assembleDebugAndroidTest`) but doesn't run it. Follow-up: a CI emulator job.
 
 ## Shared URL vectors
 

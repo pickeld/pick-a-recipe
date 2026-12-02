@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 val compileSdkMatch = providers.gradleProperty("par.compileSdk").orNull
@@ -142,14 +143,16 @@ android {
         localeFilters += listOf("en", "iw")
     }
 
-    // URL vectors run on the JVM and on a device, whose regex engine and URI
-    // classes differ from the JVM's.
+    // URL vectors and the handshake fixture run on the JVM and on a device, whose
+    // regex engine and URI classes differ from the JVM's.
     sourceSets {
         named("test") {
             kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add("src/sharedTest/resources")
         }
         named("androidTest") {
             kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add("src/sharedTest/resources")
         }
     }
 
@@ -185,9 +188,12 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
