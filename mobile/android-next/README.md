@@ -1,7 +1,8 @@
 # Pick-a-Recipe for Android (Kotlin)
 
 The native app that will replace the Flutter placeholder in `mobile/android`
-(see the root `AGENTS.md`). Today it opens to a placeholder.
+(see the root `AGENTS.md`). Today it picks and checks a server, then opens to
+a placeholder.
 
 Parity: AGENTS.md has every change reach both native apps. iOS: deferred by
 owner decision 2026-12-02, so this app goes first.
@@ -44,14 +45,37 @@ tag=v26.12.03-2
 `verifyReleaseInputs` fails the build and lists what is missing. There is no
 unsigned or debug-signed fallback. Debug builds and lint need none of this.
 
+## Startup
+
+`LaunchActivity` reads the saved server and checks it with
+`GET <server>/api/app/handshake` before anything else, sending no cookies or
+credentials and following no redirects. `StartupGate` applies, in order:
+
+1. No answer, a redirect, or a status other than 2xx and 404: "could not check
+   the server" (a certificate problem gets its own text, never a bypass).
+2. 404: the server is too old, or the address is wrong.
+3. A reply in a newer `schema`: update the app. Anything else unreadable:
+   "server not recognized".
+4. `min_app_build.android` above this build: update the app. Debug builds log
+   this and carry on.
+5. `bridge_api.max` below 1: update the server. `bridge_api.min` above 1: update
+   the app.
+
+Only an address that passes is saved. Then the WebView must be major 111 or
+later, or the app sends the user to Google Play. An address without a scheme
+means HTTPS; the picker warns, with an open padlock, when an address is HTTP.
+
+The handshake tests read a copy of P0-6's `contracts/fixtures/handshake.v1.json`
+in `app/src/test/resources`. Once that file is on main, read it from
+`contracts/` and delete the copy.
+
 ## Network trust
 
 The user picks the server at runtime, so `network_security_config.xml` applies
 one policy to every host:
 
 - **Cleartext is allowed**: many self-hosted servers are plain HTTP on a LAN,
-  and Android cannot limit cleartext to private addresses. An address without a
-  scheme still means HTTPS.
+  and Android cannot limit cleartext to private addresses.
 - **User-installed CAs are trusted** next to the system ones, for servers signed
   by the owner's own CA. Any CA on the device, including one installed by device
   management (MDM), can therefore intercept the app's HTTPS traffic.

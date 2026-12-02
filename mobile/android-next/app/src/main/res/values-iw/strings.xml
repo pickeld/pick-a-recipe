@@ -1,4 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="main_placeholder">האפליקציה ל־Android עדיין בפיתוח.</string>
+
+    <string name="server_picker_title">חיבור לשרת שלך</string>
+    <string name="server_address_label">כתובת השרת</string>
+    <string name="server_address_invalid">יש להזין כתובת שרת תקינה ב־HTTP או ב־HTTPS.</string>
+    <string name="server_http_warning">השרת משתמש ב־HTTP. התעבורה, כולל סיסמאות, אינה מוצפנת.</string>
+    <string name="server_connect">התחברות</string>
+
+    <string name="startup_reading">כתובת השרת השמורה נטענת…</string>
+    <string name="startup_checking">תאימות השרת נבדקת…</string>
+    <string name="startup_saving">כתובת השרת נשמרת…</string>
+    <string name="startup_retry">ניסיון חוזר</string>
+    <string name="startup_change_server">שינוי שרת</string>
+    <string name="startup_old_server_title">נדרש עדכון לשרת או שהכתובת שגויה</string>
+    <string name="startup_old_server_body">השרת ישן מדי או שאינו שרת של Pick-a-Recipe. יש לבדוק את הכתובת, כולל הנתיב אם יש כזה.</string>
+    <string name="startup_not_recognized_title">השרת לא זוהה</string>
+    <string name="startup_not_recognized_body">לא התקבלה מהכתובת תשובה תואמת של Pick-a-Recipe. כדאי לבדוק את הכתובת ולנסות שוב.</string>
+    <string name="startup_update_app_title">עדכון האפליקציה</string>
+    <string name="startup_update_app_body">השרת דורש גרסה חדשה יותר של האפליקציה או החזיר תשובה שהגרסה הזו אינה יכולה לקרוא. יש להתקין את הגרסה העדכנית ולנסות שוב.</string>
+    <string name="startup_update_server_title">עדכון השרת</string>
+    <string name="startup_update_server_body">גרסת השרת אינה תואמת לאפליקציה. יש לעדכן את השרת או לפנות למי שמנהל אותו.</string>
+    <string name="startup_unreachable_title">לא ניתן לבדוק את השרת</string>
+    <string name="startup_unreachable_body">יש לבדוק את הכתובת ואת החיבור לרשת ולנסות שוב. אם השרת מפנה ל־HTTPS, יש להזין את כתובת ה־HTTPS שלו.</string>
+    <string name="startup_tls_body">לא ניתן ליצור חיבור HTTPS מהימן. יש לפנות למי שמנהל את השרת כדי לבדוק את התעודה שלו.</string>
+    <string name="startup_storage_title">לא ניתן לגשת לכתובת השמורה</string>
+    <string name="startup_storage_body">האפליקציה לא הצליחה לקרוא או לשמור את כתובת השרת. אפשר לנסות שוב.</string>
+    <string name="startup_webview_title">עדכון Android System WebView</string>
+    <string name="startup_webview_body">האפליקציה דורשת גרסה חדשה יותר של WebView. לאחר העדכון יש לחזור לכאן ולנסות שוב.</string>
+    <string name="startup_open_play">פתיחת Google Play</string>
+    <string name="startup_open_play_failed">לא ניתן לפתוח את Google Play. יש לבדוק אם קיים עדכון ל־WebView במכשיר.</string>
 </resources>

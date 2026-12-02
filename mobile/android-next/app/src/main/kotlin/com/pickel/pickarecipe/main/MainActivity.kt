@@ -1,5 +1,7 @@
 package com.pickel.pickarecipe.main
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,13 +19,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 
-/** Placeholder until P1-3 hosts the web app here. */
+/** Placeholder until P1-3 hosts the web app at the server LaunchActivity checked. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (intent.getStringExtra(EXTRA_BASE_URL) == null) {
+            startActivity(Intent(this, LaunchActivity::class.java))
+            finish()
+            return
+        }
         setContent {
             PickARecipeTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -40,5 +48,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val EXTRA_BASE_URL = "com.pickel.pickarecipe.extra.BASE_URL"
+
+        fun intent(context: Context, baseUrl: String): Intent =
+            Intent(context, MainActivity::class.java).putExtra(EXTRA_BASE_URL, baseUrl)
     }
 }
