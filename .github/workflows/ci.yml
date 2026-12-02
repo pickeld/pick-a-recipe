@@ -63,6 +63,12 @@ jobs:
           cache: npm
           cache-dependency-path: ui/frontend/package-lock.json
 
+      - name: Check generated bridge types
+        run: |
+          git ls-files --error-unmatch -- src/lib/native/bridge-types.ts > /dev/null
+          node ../../scripts/gen-bridge.mjs
+          git diff --exit-code -- src/lib/native/bridge-types.ts
+
       - name: Install dependencies
         # ci, not install: honours the lockfile exactly, as the image build does.
         run: npm ci
