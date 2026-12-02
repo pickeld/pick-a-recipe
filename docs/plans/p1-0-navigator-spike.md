@@ -160,3 +160,83 @@ P0-11a's navigation seam (`feat/p0-11a-navigation-seam` at `6880be5`, read with 
 - `serve.py`: started, seeded through `/api/setup`; curl sign-in through `/auth/local/login`, then authenticated `/api/me`; document 500 and dropped API connection (curl exit 52) each fired once; no cookies or passwords in `requests.jsonl`.
 - `summarize.py`: init, set, variant, collect (rejects an invalid sample), finish, validate (with and without jsonschema), aggregate on synthetic samples, and `check-contract` with 0 problems.
 - `actionlint` 1.7.12 (with shellcheck) on `spike-mobile.yml`: clean; `shellcheck` on `run-android.sh`: clean. All shared JSON parses; `metrics.schema.json` is a valid 2020-12 schema.
+
+## Rebase onto main and smoke-run triage (2026-12-02)
+
+### Rebased onto `9927f3e`
+
+Phase 0 is merged, so the branch was rebased (linearly, the two lane merges
+flattened) onto `origin/main` `9927f3e`. What main now provides replaced the
+spike's stubs:
+
+| Spike stub | Replaced by main's | Notes |
+|---|---|---|
+| Copied P0-11a root events in `contracts/bridge-contract.json`, regenerated `bridge-types.ts`, `bridge.test.ts` fix | Main's contract (`api_level` 1) and generated types | Dropped; `node scripts/gen-bridge.mjs` reproduces main's file byte for byte |
+| `localPath` and the server-path list in `spike-lifecycle.ts` | `localPath` / `isServerPath` in `lib/native/navigation.ts` | `eligibleLink` (Turbo only) uses `isServerPath` |
+| `visitProposed` from the spike's click listener (`followLink`, B) | `AppLink` and `installClickInterceptor` (`proposeVisit`) | The spike listener now only hands links to Turbo once a Hotwire adapter registers, and prevents default so main's seam does not also propose |
+| Inbound `navigate` and `back` handlers | `installNavigation` | A native `navigate` is now tracked as an untracked visit (`source: "web"` in diagnostics) |
+| `refresh` → `refreshDone` in `spike-ui.tsx` | `installNavigation`'s refresh | |
+| `overlayState` posted by the lifecycle | Main's overlay stack (`pushOverlay`) | The spike overlay registers there; native `back` closes it through `closeTopOverlay` |
+| Spike-only service-worker removal in `main.tsx` | Main's native-mode removal | The spike build also removes it in a plain browser (`isNativeApp() \|\| SPIKE`) |
+| Fixture links as router `Link` | `AppLink` | |
+
+Kept, on top of main: the lifecycle's `visitStarted`/`visitRendered`/
+`visitCompleted` with content-ready timing (conflicts 2 and 3 above still stand
+for P1-3) and the Turbo shim. In a spike build `NativeNavigationHost` and
+`RenderedMarker` post no visit events (`VISITS_ON_WIRE`), so B's push-to-paint
+clock sees one `visitRendered` per visit, after content. The flag-off build
+differs from main's only in chunk layout (`AppLink` becomes a shared chunk,
+about 1 KB of import glue) and three unused Tailwind classes from
+`spike-ui.tsx`; no spike strings ship.
+
+New gap found while rebasing: in A, `appNavigate` (cook-mode exit, the redirect
+after delete) calls `proposeVisit`, which posts `visitProposed` on `par` and
+skips the router. A acts only on Turbo proposals, so those programmatic
+navigations do nothing in A. The harness never uses them; production A would
+need `appNavigate` to go through Turbo's `visitProposedToLocation`.
+
+### Smoke run 1 ([46931266242](https://github.com/pickeld/pick-a-recipe/actions/runs/46931266242))
+
+Every job was green but 2/16 (A) and 2/18 (B) methods passed. Causes:
+
+1. **Sign-in never ran.** The ready markers are `sr-only` spans; UiAutomator
+   skips Chromium nodes that are not visible to the user, so `par.ready.login`
+   was never found and the form was never filled (no `POST /auth/local/login`
+   in the server log). Every later scenario needing a session cascaded.
+   Fix: sign-in now uses the real P0-9 handoff from the driver (README "The
+   server"), and the driver reads web state with `evaluateJavascript` in the
+   visible WebView instead of the accessibility tree, tapping with UiAutomator
+   at the element's centre. The fixture bar is fixed to the viewport so its
+   links stay on screen after a scroll. `signin` fails loudly with the
+   server's last 40 requests; `run-android.sh` raises a CI error and a summary
+   note.
+2. **A's status was unreadable.** Every A status read was empty (`tab=` `path=`,
+   probe `-1`), so A's `channel_audit` positive control and `app_relaunch`
+   failed for that reason alone. The driver now reads `par_harness_status`
+   from the view in-process.
+3. **B's `app_relaunch` showed `/login`**: the right tab, but signed out, the
+   sign-in cascade again. `cookie_persistence` failed for the same reason.
+4. **Samples counted twice.** `summarize.py aggregate` read both a lane's
+   `samples.jsonl` and its `server/` copy. It now dedupes, and `summary.md`
+   lists notes and every failed sample with its reason.
+
+### Contract issues from the lanes
+
+| Issue | Disposition |
+|---|---|
+| Fresh start versus relaunch (A 2, B 1) | New extra `par.fresh`, set on every launch except `appRelaunchVerify`; both variants clear saved stacks on it |
+| Tab restore per process (A 2) | Unchanged: A rebuilds only the selected tab's stack, B every tab's. The relaunch check needs only the selected tab and its top screen, so both can pass; the ADR should note the difference |
+| `wire` counts (B 2) | README now states B's reading: cumulative per process, counted when the sending WebView is visible. A already counted that way |
+| Scroll read after a swipe (A 1) | The driver reads `window.__parSpike.scroll()` itself, once two reads 150 ms apart agree |
+| `back` envelope without an `id` (A 4) | Not blocking. Main's `__par.emit(name, data)` takes no id; AGENTS.md's id rule applies to messages, not emits |
+| Hotwire's OkHttp request on a status-0 failure (A 5), `par_locale` lost over a redirect (A 6, B 8), `title_key` `nav.extract` (B 9), hidden-API recording (B 10), clock before API 35 (B 11) | Noted, not blocking |
+
+### Open questions for the ADR (Phase 0 follow-ups, not fixed here)
+
+- Should cook-mode exit and the redirect after deleting a recipe pop the native
+  stack instead of advancing? Today both propose an advance (`AppLink` or
+  `appNavigate`), so B shows the recipe as a new screen rather than returning
+  to the one under cook mode, and A does nothing for `appNavigate` (see the gap
+  above).
+- Pressing Escape on cook mode's ingredients sheet also exits cook mode (an
+  existing bug): the sheet and the page both handle the key.

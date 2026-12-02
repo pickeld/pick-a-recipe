@@ -19,6 +19,10 @@ class NavState(context: Context) {
         prefs.edit().putString(KEY_STACK + tab.id, JSONArray(urls).toString()).commit()
     }
 
+    fun clear() {
+        prefs.edit().clear().commit()
+    }
+
     fun selected(): SpikeTab? = SpikeTab.byId(prefs.getString(KEY_SELECTED, null))
 
     fun stack(tab: SpikeTab): List<String> {

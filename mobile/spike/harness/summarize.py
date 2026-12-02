@@ -358,9 +358,15 @@ def cmd_aggregate(args) -> int:
         problems += [f'{path}: {e}' for e in errors]
         manifest['_path'] = str(path.relative_to(root))
         manifests.append(manifest)
+    # A lane's samples.jsonl and its server/samples.jsonl hold the same samples; count each once.
+    seen = set()
     for path in sorted(root.rglob('samples.jsonl')):
         found, bad = read_samples(path)
-        samples += found
+        for sample in found:
+            key = json.dumps(sample, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                samples.append(sample)
         problems += bad
     profiles = {m['profile'] for m in manifests} or {'smoke'}
     profile = 'full' if 'full' in profiles else 'smoke'
@@ -394,6 +400,15 @@ def cmd_aggregate(args) -> int:
     lines += ['', '## Coverage', '', '| Job | Variant | Scenario | State | Samples |', '|---|---|---|---|---|']
     for row in summary['coverage']:
         lines.append(f'| {row["job"]} | {row["variant"]} | {row["scenario"]} | {row["state"]} | {row["samples"]} |')
+    notes = [f'- {m["job"]}: {note}' for m in manifests for note in m.get('notes', [])]
+    if notes:
+        lines += ['', '## Notes', ''] + notes
+    failed = [x for x in samples if x['outcome'] in ('fail', 'error')]
+    if failed:
+        lines += ['', '## Failed samples', '', '| API | Variant | Scenario | Case | Metric | Outcome | Reason |', '|---|---|---|---|---|---|---|']
+        for x in failed[:80]:
+            reason = str(x.get('reason') or '').replace('|', '/').replace('\n', ' ')[:160]
+            lines.append(f'| {x["api_level"]} | {x["variant"]} | {x["scenario"]} | {x.get("case") or ""} | {x["metric"]} | {x["outcome"]} | {reason} |')
     if problems:
         lines += ['', '## Invalid artifacts', ''] + [f'- {p}' for p in problems[:50]]
     (out / 'summary.md').write_text('\n'.join(lines) + '\n')

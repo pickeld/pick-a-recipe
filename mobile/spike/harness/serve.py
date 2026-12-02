@@ -4,8 +4,10 @@
 P1-0 navigator spike only; never merged. Runs ui/app.py in this process with
 AUTH_MODE=local and a disposable data directory, serves the given frontend
 dist, seeds the spike account through /api/setup and two recipes through the
-kitchen API, and prints the base URL. The WebView signs in through the real
-/auth/local/login form; nothing here hands it a cookie.
+kitchen API, and prints the base URL. Mobile auth is on (a fresh
+JWT_SECRET_KEY per run), so the driver signs the WebView in through the real
+P0-9 handoff: /api/mobile/auth/login, /api/mobile/web-session, then a main-frame
+load of /auth/app-session. Nothing here hands it a cookie.
 
     python3 mobile/spike/harness/serve.py --dist ui/frontend/dist --out /tmp/spike-server
 
@@ -20,6 +22,7 @@ Spike-only endpoints, all under /__spike/ (never routed into the SPA):
     GET    /__spike/samples      {"count": n}
     GET    /__spike/ua/<nonce>   logs the request (and its User-Agent), then redirects to /
     GET    /__spike/requests?path=P  logged requests for path P (method, status, User-Agent)
+    GET    /__spike/requests?last=N  the last N logged requests, any path
     GET    /__spike/probe        channel audit page (main frame plus two iframes)
     GET    /__spike/probe-frame  the iframe page, also served cross-origin on --probe-port
 
@@ -239,9 +242,13 @@ class SpikeMiddleware:
             start_response('302 Found', [('Location', '/'), ('Content-Length', '0'), ('Cache-Control', 'no-store')])
             return []
         if path == '/__spike/requests' and method == 'GET':
-            wanted = urllib.parse.parse_qs(environ.get('QUERY_STRING', '')).get('path', [''])[0]
+            query = urllib.parse.parse_qs(environ.get('QUERY_STRING', ''))
             log = self.out / 'requests.jsonl'
             entries = [json.loads(line) for line in open(log, encoding='utf-8')] if log.exists() else []
+            if 'last' in query:
+                last = max(1, min(int(query['last'][0]) if query['last'][0].isdigit() else 40, 500))
+                return self.json(start_response, {'requests': entries[-last:]})
+            wanted = query.get('path', [''])[0]
             return self.json(start_response, {'requests': [e for e in entries if e['path'] == wanted]})
         if path == '/__spike/probe' and method == 'GET':
             return self.respond(start_response, 200, probe_page(self.port, self.probe_port, self.probe_host), 'text/html; charset=utf-8')
@@ -358,8 +365,9 @@ def main() -> int:
         # A fresh key per run, so the app never writes ui/.flask_secret_key.
         'FLASK_SECRET_KEY': secrets.token_hex(32),
         'SESSION_COOKIE_SECURE': 'false',
+        # Turns on /api/mobile/* for the P0-9 handoff; fresh per run, like the Flask key.
+        'JWT_SECRET_KEY': secrets.token_hex(32),
     })
-    os.environ.pop('JWT_SECRET_KEY', None)
     sys.path[:0] = [str(REPO), str(REPO / 'ui')]
     os.chdir(REPO)
     import app as par_app  # noqa: E402 - must follow the environment above

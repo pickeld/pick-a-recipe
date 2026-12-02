@@ -94,6 +94,14 @@ run_variant() {
   }
 
   instrument signin -e par_locale en
+  local signin_failed=""
+  if [[ " ${failures[*]-} " == *" signin "* ]]; then
+    # Everything after this that needs a session will fail too; say so where it is seen first.
+    signin_failed="SIGN-IN FAILED; "
+    echo "::error title=Sign-in failed ($variant, API $API_LEVEL)::the P0-9 handoff did not sign the WebView in; see instrument-1-signin.txt"
+    grep -A45 'SIGN-IN FAILED' "$out/instrument-1-signin.txt" | head -50
+    note "$variant: sign-in failed, so every scenario that needs a session fails as well; instrument-1-signin.txt has the server's last requests"
+  fi
   instrument uaAudit -e par_locale en
   instrument channelAudit -e par_locale en
   local pools
@@ -138,7 +146,7 @@ run_variant() {
     "${SUMMARIZE[@]}" variant --manifest "$MANIFEST" --variant "$variant" --status test_failed --reason "every test method failed"
   else
     "${SUMMARIZE[@]}" variant --manifest "$MANIFEST" --variant "$variant" --status tested \
-      --reason "$((ran - ${#failures[@]}))/$ran methods passed${failures:+; failed: ${failures[*]}}"
+      --reason "$signin_failed$((ran - ${#failures[@]}))/$ran methods passed${failures:+; failed: ${failures[*]}}"
   fi
 }
 

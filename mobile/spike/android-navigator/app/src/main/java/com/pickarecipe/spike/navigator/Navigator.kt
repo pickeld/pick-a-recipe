@@ -55,8 +55,8 @@ data class Launch(
                 pool = if (extras.getString("par.pool") == "standby") "standby" else "off",
                 startPath = startPath,
                 harness = extras.getBoolean("par.harness", false) || extras.getString("par.harness") == "true",
-                // The driver clears the task for every case except the relaunch check.
-                fresh = intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0 || startPath != null,
+                // The driver sets par.fresh and clears the task for every case except the relaunch check.
+                fresh = extras.getBoolean("par.fresh") || intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0 || startPath != null,
             )
         }
     }

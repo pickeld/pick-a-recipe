@@ -200,7 +200,8 @@ class HotwireHost : HotwireActivity(), ParBridge.Sink {
             initialTab = SpikeTab.byId(saved.getString(STATE_TAB)) ?: SpikeTab.EXTRACT
             return
         }
-        if (launch.startPath != null) return
+        if (launch.fresh) navState.clear()
+        if (launch.fresh || launch.startPath != null) return
         val tab = navState.selected() ?: return
         initialTab = tab
         // Only the selected tab's stack is rebuilt; the others open at their roots.

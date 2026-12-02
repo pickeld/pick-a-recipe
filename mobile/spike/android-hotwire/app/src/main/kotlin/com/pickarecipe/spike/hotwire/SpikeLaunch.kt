@@ -13,6 +13,8 @@ data class SpikeLaunch(
     val pool: String,
     val startPath: String?,
     val harness: Boolean,
+    /** par.fresh: start at the tab roots and forget the saved stacks; only a relaunch check leaves it off. */
+    val fresh: Boolean,
 ) {
     val rtl get() = locale == "he"
 
@@ -24,6 +26,7 @@ data class SpikeLaunch(
         const val EXTRA_POOL = "par.pool"
         const val EXTRA_START_PATH = "par.start_path"
         const val EXTRA_HARNESS = "par.harness"
+        const val EXTRA_FRESH = "par.fresh"
         const val DEFAULT_SERVER = "http://10.0.2.2:5006"
 
         fun from(intent: Intent?): SpikeLaunch {
@@ -39,6 +42,7 @@ data class SpikeLaunch(
                 pool = "n/a",
                 startPath = startPath,
                 harness = harness,
+                fresh = intent != null && intent.getBooleanExtra(EXTRA_FRESH, false),
             )
         }
     }

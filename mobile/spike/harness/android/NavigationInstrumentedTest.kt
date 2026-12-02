@@ -2,21 +2,33 @@
 // android-navigator: each adds this directory as an androidTest source dir and
 // must not edit it. Contract: mobile/spike/README.md.
 //
-// Black box: UiAutomator for taps and gestures, the app's par_harness_status
-// view for its native timings and state, and serve.py over HTTP for fixtures,
-// faults and samples. harness/run-android.sh runs one test method per
-// `am instrument`, in a fixed order, so every method starts a fresh process.
+// UiAutomator makes every tap and gesture, so the app sees real touches. The
+// driver runs in the app's process, so it reads the par_harness_status view and
+// the visible WebView's DOM (ready markers, element positions, scroll) directly
+// rather than through the accessibility tree, which hides the sr-only markers.
+// serve.py answers over HTTP for fixtures, faults, samples and sign-in.
+// harness/run-android.sh runs one test method per `am instrument`, in a fixed
+// order, so every method starts a fresh process.
 package com.pickarecipe.spike.harness
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Point
+import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiDevice
@@ -24,15 +36,20 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
-import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,18 +86,32 @@ class NavigationInstrumentedTest {
 
     // Scenarios, in the order run-android.sh runs them
 
+    /**
+     * The P0-9 handoff, as a native shell does it: a Bearer token from the mobile
+     * login, a one-time code from /api/mobile/web-session, then a main-frame
+     * loadUrl of /auth/app-session (Sec-Fetch-Site: none). The load runs in a
+     * WebView of the app's own process, so the session cookie lands in the store
+     * every app WebView uses. Nothing injects a cookie.
+     */
     @Test
     fun signin() {
+        val handoff = runCatching { webSessionHandoff() }
+        val handoffError = handoff.exceptionOrNull()?.message
+        record("signin", "handoff", "web_session_handoff", handoffError == null, "bool", passIf(handoffError == null), handoffError ?: "landed on ${handoff.getOrNull()}")
         launch()
         val ready = waitAny(listOf(READY_EXTRACT, READY_LOGIN), LONG_WAIT)
-        if (ready == READY_LOGIN) {
-            web(LOGIN_USERNAME).apply { click(); text = SPIKE_USER }
-            web(LOGIN_PASSWORD).apply { click(); text = SPIKE_PASSWORD }
-            web(LOGIN_SUBMIT).click()
+        val signedIn = ready == READY_EXTRACT
+        val reason = when {
+            signedIn -> ""
+            ready == READY_LOGIN -> "the app showed /login"
+            else -> "no ready marker; app at ${path().ifEmpty { "an unknown path" }}"
         }
-        val signedIn = waitWeb(READY_EXTRACT, LONG_WAIT) != null
-        record("signin", null, "signed_in", signedIn, "bool", if (signedIn) "pass" else "fail", if (ready == null) "no ready marker" else "")
-        assertTrue("signed in", signedIn)
+        record("signin", null, "signed_in", signedIn, "bool", passIf(signedIn), reason)
+        if (!signedIn) {
+            val tail = serverTail(40)
+            Log.e(LOG_TAG, "SIGN-IN FAILED: $reason; handoff: ${handoffError ?: "ok"}\n$tail")
+            fail("SIGN-IN FAILED: $reason; handoff: ${handoffError ?: "ok"}\nlast server requests:\n$tail")
+        }
     }
 
     @Test
@@ -102,7 +133,7 @@ class NavigationInstrumentedTest {
     @Test
     fun channelAudit() {
         launch(startPath = "/__spike/probe")
-        device.wait(Until.hasObject(By.text("par.probe")), LONG_WAIT)
+        waitJs("document.title === 'par.probe'", LONG_WAIT)
         SystemClock.sleep(3_000)
         val probe = status().optJSONObject("probe") ?: JSONObject()
         val main = probe.optInt("main_accepted", -1)
@@ -331,7 +362,7 @@ class NavigationInstrumentedTest {
             .put(JSONObject(fault.toString()).put("match", "/api/kitchen/recipes/$recipeId").put("scope", "api").put("times", 1))
         http("POST", "/__spike/faults", JSONObject().put("rules", rules).toString())
         web(LINK_RECIPE).click()
-        val errorShown = device.wait(Until.hasObject(nativeSelector(ERROR_VIEW)), LONG_WAIT) == true
+        val errorShown = waitShown(ERROR_VIEW, LONG_WAIT)
         http("DELETE", "/__spike/faults")
         var recovered = false
         if (errorShown) {
@@ -342,16 +373,18 @@ class NavigationInstrumentedTest {
         record(scenario, "retry_same_route", "case_ok", recovered, "bool", passIf(recovered), path())
     }
 
+    /** `clearTask = false` is the relaunch check: the only launch without par.fresh, so the app restores its saved tabs. */
     private fun launch(startPath: String? = null, clearTask: Boolean = true) {
         val context = instrumentation.targetContext
         val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: error("no launcher activity in $pkg")
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (clearTask) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         intent.putExtra(EXTRA_SERVER, server).putExtra(EXTRA_LOCALE, locale).putExtra(EXTRA_POOL, pool).putExtra(EXTRA_HARNESS, true)
+        intent.putExtra(EXTRA_FRESH, clearTask)
         if (startPath != null) intent.putExtra(EXTRA_START_PATH, startPath)
         context.startActivity(intent)
         device.wait(Until.hasObject(By.pkg(pkg).depth(0)), LONG_WAIT)
-        device.wait(Until.hasObject(nativeSelector(STATUS)), LONG_WAIT)
+        if (waitStatus(LONG_WAIT) { it.length() > 0 } == null) error("no readable $STATUS after launch")
     }
 
     private fun openTab(tab: String, ready: String) {
@@ -364,16 +397,124 @@ class NavigationInstrumentedTest {
     private fun native(id: String): UiObject2 =
         device.wait(Until.findObject(nativeSelector(id)), LONG_WAIT) ?: error("native view $id not found")
 
-    private fun isShown(id: String): Boolean = device.findObject(nativeSelector(id))?.visibleBounds?.isEmpty == false
+    // In-process reads. Everything that touches a view runs on the main thread.
 
-    /** Web elements carry their automation ID as the accessible name: aria-label, or the text of a ready marker. */
-    private fun findWeb(id: String): UiObject2? = device.findObject(By.desc(id)) ?: device.findObject(By.text(id))
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        instrumentation.runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
 
-    private fun waitWeb(id: String, timeout: Long): UiObject2? {
+    /** Main thread only. */
+    private fun currentActivity(): Activity? =
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull()
+
+    /** Main thread only. Every view in the current activity with this resource name. */
+    private fun viewsNamed(name: String): List<View> {
+        val id = instrumentation.targetContext.resources.getIdentifier(name, "id", pkg)
+        val root = currentActivity()?.window?.decorView ?: return emptyList()
+        if (id == 0) return emptyList()
+        val found = mutableListOf<View>()
+        fun walk(view: View) {
+            if (view.id == id) found += view
+            if (view is ViewGroup) for (index in 0 until view.childCount) walk(view.getChildAt(index))
+        }
+        walk(root)
+        return found
+    }
+
+    /** Main thread only. The shown WebView covering the most screen: the visible screen's. */
+    private fun visibleWebView(): WebView? {
+        val root = currentActivity()?.window?.decorView ?: return null
+        val rect = Rect()
+        var best: WebView? = null
+        var bestArea = 0
+        fun walk(view: View) {
+            if (view.visibility != View.VISIBLE) return
+            if (view is WebView) {
+                if (view.isShown && view.getGlobalVisibleRect(rect) && rect.width() * rect.height() > bestArea) {
+                    best = view
+                    bestArea = rect.width() * rect.height()
+                }
+                return
+            }
+            if (view is ViewGroup) for (index in 0 until view.childCount) walk(view.getChildAt(index))
+        }
+        walk(root)
+        return best
+    }
+
+    private fun isShown(id: String): Boolean = onMain { viewsNamed(id).any { it.isShown && it.getGlobalVisibleRect(Rect()) } }
+
+    private fun waitShown(id: String, timeout: Long): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeout
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (isShown(id)) return true
+            SystemClock.sleep(POLL_MS)
+        }
+        return false
+    }
+
+    /** Runs `script` in the visible WebView and returns its result as JSON text, or null without one. */
+    private fun js(script: String, geometry: ((WebView) -> Unit)? = null): String? {
+        val latch = CountDownLatch(1)
+        val result = AtomicReference<String?>()
+        val started = onMain {
+            val webView = visibleWebView() ?: return@onMain false
+            geometry?.invoke(webView)
+            webView.evaluateJavascript(script) {
+                result.set(it)
+                latch.countDown()
+            }
+            true
+        }
+        if (!started || !latch.await(JS_TIMEOUT, TimeUnit.MILLISECONDS)) return null
+        return result.get()?.takeUnless { it == "null" }
+    }
+
+    /** A script that returns JSON.stringify(...) comes back as a JSON string literal. */
+    private fun jsJson(script: String, geometry: ((WebView) -> Unit)? = null): JSONObject? =
+        js(script, geometry)?.let { raw -> runCatching { JSONObject(JSONArray("[$raw]").getString(0)) }.getOrNull() }
+
+    private fun waitJs(condition: String, timeout: Long): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeout
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (js("Boolean($condition)") == "true") return true
+            SystemClock.sleep(WEB_POLL_MS)
+        }
+        return false
+    }
+
+    /** A web element in the visible WebView, by `data-par-id` (ready markers) or accessible name; centre in screen pixels. */
+    private inner class WebHit(val id: String, val x: Int, val y: Int, val onScreen: Boolean) {
+        fun click() {
+            if (!onScreen) error("web element $id is off screen at ($x, $y) on ${path()}")
+            device.click(x, y)
+        }
+    }
+
+    private fun findWeb(id: String): WebHit? {
+        val location = IntArray(2)
+        val visible = Rect()
+        var width = 0
+        val rect = jsJson(FIND_SCRIPT.replace("%ID%", JSONObject.quote(id))) { webView ->
+            webView.getLocationOnScreen(location)
+            webView.getGlobalVisibleRect(visible)
+            width = webView.width
+        } ?: return null
+        val scale = width / rect.getDouble("vw")
+        val w = rect.getDouble("w")
+        val h = rect.getDouble("h")
+        val x = (location[0] + (rect.getDouble("x") + w / 2) * scale).toInt()
+        val y = (location[1] + (rect.getDouble("y") + h / 2) * scale).toInt()
+        return WebHit(id, x, y, w > 0 && h > 0 && visible.contains(x, y))
+    }
+
+    private fun waitWeb(id: String, timeout: Long): WebHit? {
         val deadline = SystemClock.uptimeMillis() + timeout
         while (SystemClock.uptimeMillis() < deadline) {
             findWeb(id)?.let { return it }
-            SystemClock.sleep(POLL_MS)
+            SystemClock.sleep(WEB_POLL_MS)
         }
         return null
     }
@@ -382,19 +523,19 @@ class NavigationInstrumentedTest {
         val deadline = SystemClock.uptimeMillis() + timeout
         while (SystemClock.uptimeMillis() < deadline) {
             ids.firstOrNull { findWeb(it) != null }?.let { return it }
-            SystemClock.sleep(POLL_MS)
+            SystemClock.sleep(WEB_POLL_MS)
         }
         return null
     }
 
-    private fun web(id: String): UiObject2 = waitWeb(id, LONG_WAIT) ?: error("web element $id not found on ${path()}")
+    private fun web(id: String): WebHit = waitWeb(id, LONG_WAIT) ?: error("web element $id not found on ${path()}")
 
     private fun requireWeb(id: String) {
         if (waitWeb(id, LONG_WAIT) == null) error("$id did not appear; at ${path()}")
     }
 
     private fun status(): JSONObject {
-        val text = device.findObject(nativeSelector(STATUS))?.text ?: return JSONObject()
+        val text = onMain { (viewsNamed(STATUS).firstOrNull() as? TextView)?.text?.toString() } ?: return JSONObject()
         return runCatching { JSONObject(text) }.getOrElse { JSONObject() }
     }
 
@@ -419,7 +560,17 @@ class NavigationInstrumentedTest {
     private fun waitSample(after: Long): JSONObject? =
         waitStatus(LONG_WAIT) { (it.optJSONObject("last_sample")?.optLong("seq", -1) ?: -1) > after }?.optJSONObject("last_sample")
 
-    private fun scrollTop(): Double? = status().optJSONObject("scroll")?.let { if (it.has("top")) it.getDouble("top") else null }
+    /** The visible page's scroll, read from the page once two reads 150 ms apart agree, so a fling has settled. */
+    private fun scrollTop(): Double? {
+        var previous: Double? = null
+        repeat(SCROLL_READS) {
+            val top = jsJson(SCROLL_SCRIPT)?.optDouble("top")?.takeUnless(Double::isNaN)
+            if (top != null && top == previous) return top
+            previous = top
+            SystemClock.sleep(150)
+        }
+        return previous
+    }
 
     private fun scrollWeb(swipes: Int) {
         val x = device.displayWidth / 2
@@ -463,24 +614,86 @@ class NavigationInstrumentedTest {
         return ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
     }
 
+    /** Returns the path the handoff landed on; throws with the reason when it did not sign in. */
+    private fun webSessionHandoff(): String {
+        val login = JSONObject().put("username", SPIKE_USER).put("password", SPIKE_PASSWORD)
+            .put("platform", "android").put("device_label", "p1-0 spike harness")
+        val (loginStatus, loginBody) = httpStatus("POST", "/api/mobile/auth/login", login.toString())
+        val token = runCatching { JSONObject(loginBody).getString("access_token") }.getOrNull()
+            ?: error("POST /api/mobile/auth/login answered $loginStatus: ${loginBody.take(200)}")
+        val (mintStatus, mintBody) = httpStatus("POST", "/api/mobile/web-session", "{}", bearer = token)
+        val code = runCatching { JSONObject(mintBody).getString("code") }.getOrNull()
+            ?: error("POST /api/mobile/web-session answered $mintStatus: ${mintBody.take(200)}")
+        val landed = loadOnce("$server/auth/app-session?code=${URLEncoder.encode(code, "UTF-8")}&next=%2F")
+            ?: error("/auth/app-session did not finish loading")
+        val cookie = onMain { CookieManager.getInstance().getCookie(server) }
+        if (landed != "/") error("/auth/app-session landed on $landed, not /")
+        if (cookie.isNullOrEmpty()) error("no cookie for $server after the handoff")
+        return landed
+    }
+
+    /** loadUrl in a throwaway WebView of this process; the path of the first page past /auth/app-session. */
+    private fun loadOnce(url: String): String? {
+        val finished = LinkedBlockingQueue<String>()
+        val webView = onMain {
+            WebView(instrumentation.targetContext).apply {
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        finished.add(url)
+                    }
+                }
+                loadUrl(url)
+            }
+        }
+        try {
+            val deadline = SystemClock.uptimeMillis() + LONG_WAIT
+            while (true) {
+                val next = finished.poll(deadline - SystemClock.uptimeMillis(), TimeUnit.MILLISECONDS) ?: return null
+                val path = runCatching { URL(next).path }.getOrDefault("")
+                if (path != "/auth/app-session") return path
+            }
+        } finally {
+            onMain {
+                CookieManager.getInstance().flush()
+                webView.destroy()
+            }
+        }
+    }
+
+    private fun serverTail(count: Int): String {
+        val body = http("GET", "/__spike/requests?last=$count") ?: return "(serve.py did not answer)"
+        val requests = runCatching { JSONObject(body).getJSONArray("requests") }.getOrNull() ?: return body.take(500)
+        return (0 until requests.length()).joinToString("\n") { index ->
+            requests.getJSONObject(index).let { "${it.optString("method")} ${it.optString("path")} ${it.optString("status")}" }
+        }
+    }
+
     private fun fixtureRecipeIds(): List<String> {
         val ids = JSONObject(http("GET", "/__spike/fixture") ?: error("fixture unavailable")).getJSONArray("recipeIds")
         return (0 until ids.length()).map { ids.getString(it) }
     }
 
-    private fun http(method: String, path: String, body: String? = null): String? = runCatching {
+    private fun http(method: String, path: String, body: String? = null): String? =
+        runCatching { httpStatus(method, path, body).second }.getOrNull()
+
+    private fun httpStatus(method: String, path: String, body: String? = null, bearer: String? = null): Pair<Int, String> {
         val connection = URL(server + path).openConnection() as HttpURLConnection
-        connection.requestMethod = method
-        connection.connectTimeout = 5_000
-        connection.readTimeout = 10_000
-        if (body != null) {
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(body.toByteArray()) }
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 10_000
+            bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val stream = if (connection.responseCode < 400) connection.inputStream else connection.errorStream
+            return connection.responseCode to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+        } finally {
+            connection.disconnect()
         }
-        val stream = if (connection.responseCode < 400) connection.inputStream else connection.errorStream
-        stream?.bufferedReader()?.use { it.readText() }.also { connection.disconnect() }
-    }.getOrNull()
+    }
 
     // Samples (mobile/spike/shared/metrics.schema.json)
 
@@ -522,6 +735,17 @@ class NavigationInstrumentedTest {
         const val LONG_WAIT = 20_000L
         const val SHORT_WAIT = 5_000L
         const val POLL_MS = 50L
+        const val WEB_POLL_MS = 100L
+        const val JS_TIMEOUT = 3_000L
+        const val SCROLL_READS = 20
+
+        const val FIND_SCRIPT = """(function (id) {
+  var el = document.querySelector('[data-par-id="' + id + '"]') || document.querySelector('[aria-label="' + id + '"]')
+  if (!el) return null
+  var r = el.getBoundingClientRect()
+  return JSON.stringify({ x: r.left, y: r.top, w: r.width, h: r.height, vw: window.innerWidth })
+})(%ID%)"""
+        const val SCROLL_SCRIPT = "JSON.stringify(window.__parSpike ? window.__parSpike.scroll() : null)"
 
         // Launch extras the app reads.
         const val EXTRA_SERVER = "par.server"
@@ -529,6 +753,7 @@ class NavigationInstrumentedTest {
         const val EXTRA_POOL = "par.pool"
         const val EXTRA_START_PATH = "par.start_path"
         const val EXTRA_HARNESS = "par.harness"
+        const val EXTRA_FRESH = "par.fresh"
 
         // Native resource IDs.
         const val TAB_BAR = "par_tab_bar"
@@ -556,9 +781,6 @@ class NavigationInstrumentedTest {
         const val OVERLAY_OPEN = "par.overlay.open"
         const val OVERLAY = "par.overlay"
         const val OVERLAY_CLOSE = "par.overlay.close"
-        const val LOGIN_USERNAME = "par.login.username"
-        const val LOGIN_PASSWORD = "par.login.password"
-        const val LOGIN_SUBMIT = "par.login.submit"
 
         val PREDICTIVE_CASES = listOf("overlay_commit", "overlay_cancel", "second_gesture_pops", "no_overlay_pop")
     }

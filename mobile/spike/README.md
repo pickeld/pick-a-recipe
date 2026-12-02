@@ -71,11 +71,16 @@ Spike endpoints, never routed into the SPA: `/__spike/fixture` (recipe IDs),
 or `api` path), `/__spike/samples`, `/__spike/requests`, `/__spike/ua/<nonce>`
 (logs the request, redirects to `/`) and `/__spike/probe`.
 
-Sign-in is the real form (`/login` → `/auth/local/login`) inside the WebView,
-with the cookie kept by the persistent WebView store. Never inject a cookie.
-The P0-9 handoff (`/api/mobile/web-session` → `/auth/app-session`) is not on
-this branch's server, so the spike does not use it; never load `/auth/*` in a
-WebView yourself.
+Sign-in is the real P0-9 handoff, done by the driver as a native shell would:
+`POST /api/mobile/auth/login` for a Bearer token, `POST /api/mobile/web-session`
+for a one-time code, then `loadUrl` of `/auth/app-session?code=…&next=/` in a
+main frame (`Sec-Fetch-Site: none`). `serve.py` sets a fresh `JWT_SECRET_KEY`
+per run so those endpoints answer. The load runs in a throwaway WebView of the
+app's own process, so the session cookie lands in the store every app WebView
+uses; the driver flushes it before launching the app. Never inject a cookie.
+The variants never load `/auth/*` themselves. When sign-in fails, `signin`
+fails with the server's last 40 requests, and `run-android.sh` raises a CI
+error and notes it in the summary.
 
 ## What every app must do
 
@@ -91,6 +96,7 @@ The driver starts the launcher activity with `FLAG_ACTIVITY_NEW_TASK` (and
 | `par.pool` | `off`, `standby`, `n/a` | B: no standby, or exactly one unattached standby WebView preloaded to a neutral same-origin page (`/__spike/fixture` is fine), never the measured recipe. A ignores it. |
 | `par.start_path` | e.g. `/__spike/probe` | Load this path in the initial tab instead of `/` (audits only). |
 | `par.harness` | `true` | Show the status view and the kill button. |
+| `par.fresh` | `true` | Start at the tab roots and forget saved stacks. Set on every launch except the relaunch check (`appRelaunchVerify`), which leaves it off so the app restores the selected tab and its top screen. |
 
 Without `par.start_path`, open the `extract` tab at `/`. The server redirects
 a signed-out `/` to `/login`, which is shown in place (`auth_fallback`).
@@ -135,7 +141,17 @@ the spike build (`ui/frontend/src/lib/native/spike-ui.tsx`):
 | `par.link.cook` | On a recipe: its cook mode |
 | `par.link.missing` | On a recipe: an unknown recipe, so the route fails |
 | `par.overlay.open`, `par.overlay`, `par.overlay.close` | The web overlay control, the overlay, its close button |
-| `par.login.username`, `par.login.password`, `par.login.submit` | The sign-in form |
+| `par.login.username`, `par.login.password`, `par.login.submit` | The sign-in form (the driver no longer types into it) |
+
+The driver finds web elements in the visible WebView with `evaluateJavascript`
+(`[data-par-id]` for ready markers, else `[aria-label]`), not through the
+accessibility tree: UiAutomator skips Chromium nodes that are not visible to
+the user, which includes the `sr-only` ready markers. It still taps with
+UiAutomator at the element's on-screen centre, so the app sees a real touch.
+The fixture bar is fixed to the bottom of the viewport so its links stay on
+screen after a scroll. It reads `par_harness_status` from the view itself
+(the driver runs in the app's process) and the scroll from
+`window.__parSpike.scroll()` once two reads 150 ms apart agree.
 
 ### Status JSON
 
@@ -179,15 +195,21 @@ unmeasured, never as passes.
 - `back`: `OnBackPressedCallback`/`OnBackAnimationCallback` counts. `back_sent`
   counts `app/back` messages sent to the web: only on a committed gesture
   while `overlay_open` is true, never on a cancel and never to pop a screen.
-- `wire`: `app` messages received from the visible WebView, by event.
+- `wire`: `app` messages received from the visible WebView, by event. The
+  counters are cumulative for the process and count a message only if its
+  WebView is visible when it arrives, whichever WebView that is.
 - `probe`: messages with ids starting `probe-` accepted or refused, on every
   channel the app exposes (`ParBridge`; A also `TurboSessionChannel`).
 
 ## Web contract
 
-The spike build speaks P0-11a's navigation events exactly
-(`feat/p0-11a-navigation-seam`; `contracts/bridge-contract.json` on this
-branch has its root events). Every message is `{id, component: "app", event, data}` with `data.metadata.{url, v}`.
+The spike build runs on main's navigation seam (P0-11a, merged; the contract
+is main's `contracts/bridge-contract.json`, unchanged). Main's seam posts
+`visitProposed` (AppLink and the click interceptor), runs inbound `navigate`,
+`back` and `refresh`, and its overlay stack posts `overlayState`. The spike
+posts `visitStarted`, `visitRendered` and `visitCompleted` itself, once the
+route's content is ready; in a spike build main's earlier `RenderedMarker` is
+muted so there is one of each. Every message is `{id, component: "app", event, data}` with `data.metadata.{url, v}`.
 
 | Direction | Event | data |
 |---|---|---|
