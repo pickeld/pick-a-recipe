@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router-dom'
 import {
   DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors,
   type DragEndEvent, type DragStartEvent,
@@ -15,7 +14,9 @@ import { toast } from 'sonner'
 import { useDirection } from '@/i18n'
 import { isUnavailable, kitchen, SLOTS, type PlanEntry, type PlanResponse, type Slot, type WeekPlanResult } from '@/lib/kitchen'
 import { addDays, monthGrid, parseISODate, sameMonth, toISODate, weekDays, weekStart } from '@/lib/kitchen-format'
+import { appNavigate } from '@/lib/native/navigation'
 import { cn } from '@/lib/utils'
+import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -61,9 +62,9 @@ function EntryCard({ entry, compact, onRemove, onLeftovers, onServings, overlay 
       {!compact && entry.recipe_id && <RecipeImage src={entry.image_url} alt="" className="size-9 shrink-0 rounded-md" />}
       <div className="min-w-0 flex-1">
         {entry.recipe_id ? (
-          <Link to={`/library/${entry.recipe_id}`} className="line-clamp-2 leading-tight hover:underline" dir="auto" onPointerDown={(e) => e.stopPropagation()}>
+          <AppLink to={`/library/${entry.recipe_id}`} className="line-clamp-2 leading-tight hover:underline" dir="auto" onPointerDown={(e) => e.stopPropagation()}>
             {entry.title}
-          </Link>
+          </AppLink>
         ) : (
           <span className="line-clamp-2 leading-tight" dir="auto">{entry.title}</span>
         )}
@@ -233,7 +234,6 @@ function PlanWeekDialog({ open, onOpenChange, start, end }: { open: boolean; onO
 export function PlannerPage() {
   const { t } = useTranslation()
   const dir = useDirection()
-  const navigate = useNavigate()
   const qc = useQueryClient()
   const fmt = useLocaleDate()
   const today = toISODate(new Date())
@@ -321,7 +321,7 @@ export function PlannerPage() {
       const res = await kitchen.generateShopping({ start: weekStartIso, end: weekEndIso })
       void qc.invalidateQueries({ queryKey: ['kitchen', 'shopping'] })
       toast.success(t('shopping.addedFromPlan', { count: res.added, recipes: res.recipes ?? 0 }), {
-        action: { label: t('nav.shopping'), onClick: () => navigate('/shopping') },
+        action: { label: t('nav.shopping'), onClick: () => appNavigate('/shopping') },
       })
     } catch (err) {
       toast.error(errorText(err))
