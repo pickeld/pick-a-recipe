@@ -6,7 +6,9 @@ import java.util.Locale
 
 private val HOSTNAME = Regex("^[A-Za-z0-9]([A-Za-z0-9.\\-]*[A-Za-z0-9])?$")
 private val IPV6 = Regex("^[0-9A-Fa-f:.]+$")
-private val WHITESPACE = Regex("(?U)\\s")
+// Dart's \s and trim() cover Unicode whitespace and U+FEFF. Android's ICU regex rejects
+// the (?U) flag at runtime (desktop Java accepts it), so test characters directly.
+private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '\uFEFF'
 private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
 
 /**
@@ -18,8 +20,8 @@ private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
  * so an encoded %2F survives.
  */
 fun normaliseServerUrl(input: String): String? {
-    val text = input.trim()
-    if (text.isEmpty() || WHITESPACE.containsMatchIn(text)) return null
+    val text = input.trim(::isSpace)
+    if (text.isEmpty() || text.any(::isSpace)) return null
     val withScheme = if ("://" in text) text else "https://$text"
 
     val scheme = withScheme.substringBefore("://").lowercase(Locale.ROOT)

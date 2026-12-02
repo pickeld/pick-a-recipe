@@ -58,6 +58,8 @@ class ServerUrlTest {
             // Whitespace: surrounding is trimmed, embedded is refused
             "\u00a0\u2003recipes.example.com\u3000\n" to "https://recipes.example.com",
             "recipes.\u00a0example.com" to null,
+            "\uFEFFrecipes.example.com" to "https://recipes.example.com",
+            "recipes.\uFEFFexample.com" to null,
             "recipes.example.com\t/x" to null,
             // IPv6
             "[::1]:5006" to "https://[::1]:5006",

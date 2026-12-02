@@ -426,3 +426,6 @@ when the iOS port resumes.
 | `https://-example.com` | rejected |
 | `https://rëcipes.com` | rejected |
 | `https://:443` | rejected |
+
+### Found on a real emulator (2026-12-02)
+- The app crashed on launch with `PatternSyntaxException`: Android's ICU regex rejects the `(?U)` flag that desktop Java (and so the JVM unit tests) accepts. `ServerUrl.kt` now tests characters with `Char.isWhitespace()` plus U+FEFF, matching Dart's `\s` and `trim()`. New vectors: U+FEFF leading (trimmed) and embedded (refused). Lesson: avoid regex flags in code that only JVM tests cover; P1-3 should add an instrumented smoke test.
