@@ -144,19 +144,27 @@ input:-webkit-autofill {
 /* Native app: controls behave like native ones, so a long press on them
    neither selects text nor opens the link menu. Everything else, recipe text
    included, stays selectable on every route, shell or bare. */
-html.native-app {
-  overscroll-behavior: none;
-  -webkit-tap-highlight-color: transparent;
-}
-html.native-app :is(button, a, label, nav, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='radio'], [role='switch'], [role='checkbox'], [role='slider']) {
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-html.native-app :is(input, textarea, [contenteditable]:not([contenteditable='false'])) {
-  -webkit-touch-callout: default;
-  -webkit-user-select: text;
-  user-select: text;
+@layer base {
+  /* Vertical bounce stays: on iOS, WebKit maps root overscroll-behavior onto
+     the WKWebView scroll view, and the native pull-to-refresh needs it.
+     Android's SwipeRefreshLayout does not, so the glow goes there. */
+  html.native-app {
+    overscroll-behavior-x: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html.native-app[data-platform='android'] {
+    overscroll-behavior-y: none;
+  }
+  html.native-app :is(button, a, label, nav, summary, select, [role='button'], [role='link'], [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option'], [role='radio'], [role='switch'], [role='checkbox'], [role='slider'], [role='combobox']) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  html.native-app :is(input, textarea, [contenteditable]:not([contenteditable='false'])) {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
+  }
 }
 /* Printed recipes: just the recipe, no app chrome. */
 @media print {

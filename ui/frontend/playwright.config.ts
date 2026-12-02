@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const BASE_URL = 'http://127.0.0.1:4173'
+// PW_PORT lets parallel checkouts run side by side without testing each other's build.
+const PORT = Number(process.env.PW_PORT ?? 4173)
+const BASE_URL = `http://127.0.0.1:${PORT}`
 const APP_UA_SUFFIX = ' PickARecipeApp/100 (android; bridge 1)'
 
 // Runs against the built dist (npm run build first), as the server ships it.
@@ -19,8 +21,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
+    command: `npm run preview -- --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
   },
 })

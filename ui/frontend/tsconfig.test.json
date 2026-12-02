@@ -12,6 +12,7 @@
     "noEmit": true
   },
   "include": [
+    "src/lib/reload-guard.test.ts",
     "src/lib/native/*.test.ts",
     "src/lib/route-titles.test.ts",
     "../../scripts/gen-bridge.d.mts",

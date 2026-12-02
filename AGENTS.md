@@ -61,7 +61,8 @@ its level with `since`. The test fails if a rule's `since` is above
 
 `SHIPPED_API_LEVEL` in `scripts/mobile_impact.py` tracks the highest level
 spoken by a released native build. Level 1 stays open until the first native
-release PR raises the marker.
+release PR raises the marker. A TestFlight or Play internal-testing build
+counts as a release.
 
 Releases go out on most merges to main, so count support in time, not
 releases. The server keeps serving an older level until the first app build

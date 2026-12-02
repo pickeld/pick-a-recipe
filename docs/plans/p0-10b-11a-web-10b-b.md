@@ -59,3 +59,14 @@ Applies to 10b-B only.
   existing lockfile carries.
 - Local validation installed Chromium without `--with-deps` (no root in the
   dev container); CI keeps `--with-deps`.
+
+### Review fixes (coordinator, 2026-12-02)
+- Rebased onto 10b-A (`feat/p0-10b-a-asset-404`); CI order is Build → Check dist assets → Playwright steps. This branch's PR stacks on 10b-A.
+- iOS pull-to-refresh: only `overscroll-behavior-x: none` everywhere; `overscroll-behavior-y: none` only on `[data-platform='android']` (WebKit maps root overscroll onto the WKWebView bounce that UIRefreshControl needs). Verify on device in P1-3/P1-7.
+- `auth.expired` flag re-arms on any successful response, so a later expiry in the same document is reported again.
+- The reload guard moved to `src/lib/reload-guard.ts` (injectable storage and clock) with node:test coverage.
+- Playwright: port from `PW_PORT` (default 4173), never reuses an existing server.
+- CSS block wrapped in `@layer base` (utilities can opt back in) and covers summary, select, link, menuitemcheckbox, menuitemradio, combobox.
+- AGENTS.md: "additions and changes amend it"; a TestFlight or Play internal-testing build counts as shipping.
+- The app-mode spec takes `v` from BRIDGE_API_LEVEL.
+- PR mobile note must add: theme, language and logout live only in the web sidebar, so app mode has none until the native shells provide them; the iOS overscroll risk above.

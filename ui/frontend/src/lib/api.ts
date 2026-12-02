@@ -20,15 +20,13 @@ export class ApiError extends Error {
   }
 }
 
-// Once per document. Set before posting, so the requests that fail together
-// when a session ends tell the app once, not once each.
+// Once per signed-in stretch: the requests that fail together when a session
+// ends tell the app once, not once each. Any successful response re-arms it,
+// so a later expiry in the same document is reported again.
 let authExpiredPosted: boolean | undefined
 
 function tellAppAuthExpired(): boolean {
-  if (authExpiredPosted === undefined) {
-    authExpiredPosted = false
-    authExpiredPosted = post('app', 'auth.expired', {})
-  }
+  authExpiredPosted ??= post('app', 'auth.expired', {})
   return authExpiredPosted
 }
 
@@ -57,6 +55,8 @@ export async function request<T>(
     if (!isNativeApp() || !tellAppAuthExpired()) window.location.href = '/login'
     throw new ApiError(401, 'Not authenticated')
   }
+
+  if (res.ok) authExpiredPosted = undefined
 
   const data = await res.json().catch(() => null)
 

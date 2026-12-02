@@ -6,20 +6,16 @@ import './i18n'
 import App from './App.tsx'
 import { isNativeApp } from './lib/native/app-mode.ts'
 import { installNativeBridge } from './lib/native/bridge.ts'
+import { claimReload as claimReloadIn } from './lib/reload-guard.ts'
 
-const RELOAD_KEY = 'par:reloaded-at'
-const RELOAD_WINDOW_MS = 60 * 1000
-
-/** Allows one automatic reload per tab per minute, so a reload that does not help cannot loop. */
 function claimReload(): boolean {
+  let store: Storage | undefined
   try {
-    const age = Date.now() - Number(sessionStorage.getItem(RELOAD_KEY))
-    if (age >= 0 && age < RELOAD_WINDOW_MS) return false
-    sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
-    return true
+    store = window.sessionStorage
   } catch {
-    return false
+    store = undefined
   }
+  return claimReloadIn(store, Date.now())
 }
 
 // A chunk from the previous deploy is gone. Reloading fetches the new index;
