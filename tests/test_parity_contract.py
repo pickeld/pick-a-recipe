@@ -8,34 +8,59 @@ in style fails here instead of slipping past the coverage check.
 import json
 import os
 import re
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "ui"))
 
-APP_TSX = os.path.join(ROOT, "ui", "frontend", "src", "App.tsx")
+from app_contract import (  # noqa: E402
+    APP_COMPAT_JSON,
+    BRIDGE_JSON,
+    PARITY_YAML,
+    assert_since_within_api_level,
+    load_bridge_json,
+    load_parity_yaml,
+    validate_bridge_contract,
+    validate_parity,
+)
+
+SRC_DIR = Path(ROOT, "ui", "frontend", "src")
+APP_TSX = os.path.join(SRC_DIR, "App.tsx")
 LOCALES = {
-    "en.ts": os.path.join(ROOT, "ui", "frontend", "src", "locales", "en.ts"),
-    "he.ts": os.path.join(ROOT, "ui", "frontend", "src", "locales", "he.ts"),
+    "en.ts": os.path.join(SRC_DIR, "locales", "en.ts"),
+    "he.ts": os.path.join(SRC_DIR, "locales", "he.ts"),
 }
-PARITY_YAML = os.path.join(ROOT, "contracts", "parity.yaml")
-BRIDGE_JSON = os.path.join(ROOT, "contracts", "bridge-contract.json")
-APP_COMPAT_JSON = os.path.join(ROOT, "contracts", "app-compat.json")
-
-PRESENTATIONS = {"native_auth", "external", "push", "replace_root", "fullscreen", "modal"}
-UNTITLED_PRESENTATIONS = {"native_auth", "external"}
-WEB_TABS = ("extract", "library", "planner", "shopping")
-NATIVE_ROOT_TABS = ("more",)
-REQUIRED_RULE_FIELDS = ("pattern", "presentation", "tab", "title_key", "pull_to_refresh", "since")
-OPTIONAL_RULE_FIELDS = ("read_only",)
-REQUIRED_COMPONENTS = ("clipboard",)
-REQUIRED_EVENTS = ("navigate", "overlayState", "visitProposed")
 
 QUOTES = "'\"`"
 ATTR_NAME = re.compile(r"[A-Za-z_][\w-]*")
 JS_IDENT = re.compile(r"[A-Za-z_$][\w$]*")
 PL_SPREAD = re.compile(r"\.\.\.pl\(")
+
+SOURCE_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+# Tests mount their own routers (MemoryRouter, Routes, Route) and never ship.
+TEST_FILE = re.compile(r"\.(?:test|spec)\.")
+ROUTE_TAG = re.compile(r"<Route(?![\w.])")
+ROUTER_PACKAGE = r"""(['"`])react-router(?:-dom)?(?:/[^'"`\n]*)?\1"""
+ROUTER_APIS = ("useRoutes", "createBrowserRouter", "createHashRouter", "createMemoryRouter",
+               "createRoutesFromElements", "RouterProvider")
+# Matched on code with comments and strings blanked.
+FORBIDDEN_CODE = (
+    (re.compile(r"(?<![\w$])(?:" + "|".join(ROUTER_APIS) + r")(?![\w$])"),
+     "declares routes the parity scanner cannot read; use <Route> in App.tsx"),
+    (re.compile(r"(?<![\w$])Route\s+as\s+[\w$]"),
+     "renames Route, which hides routes from the parity scanner"),
+)
+# Matched on code with comments blanked; the module name is a string.
+FORBIDDEN_IMPORTS = (
+    re.compile(r"(?<![\w$])(?:import|export)\s*\*\s*as\s+[\w$]+\s*from\s*" + ROUTER_PACKAGE),
+    re.compile(r"(?<![\w$])export\s*\*\s*from\s*" + ROUTER_PACKAGE),
+    re.compile(r"(?<![\w$])(?:import|require)\s*\(\s*" + ROUTER_PACKAGE + r"\s*\)"),
+)
 
 
 def _read(path):
@@ -70,22 +95,34 @@ def _skip_string(source, i):
     raise ValueError(f"Unterminated string at {_where(source, i)}")
 
 
-def _reject_text_route(source, start, end, expression):
+def _reject_text_route(source, start, end, expression, in_app):
     """Refuse a <Route> hidden in a comment that JSX would render as text.
 
     Inside JSX children only `{/* ... */}` is a comment. `// <Route .../>` and
     `/* <Route .../> */` are text nodes, so React Router still registers the
     route while a naive scanner would skip it.
     """
-    if not expression and re.search(r"<Route(?![\w.])", source[start:end]):
+    if expression or not ROUTE_TAG.search(source, start, end):
+        return
+    if in_app:
         raise ValueError(
             "A <Route> inside // or /* */ is still live in JSX; delete it or use "
             f"{{/* ... */}} at {_where(source, start)}"
         )
+    raise ValueError(
+        "A comment mentions <Route, which JSX may render as a live route; "
+        f"write Route without < at {_where(source, start)}"
+    )
 
 
-def _mask(source, strings=False):
-    """Blank out comments (and string contents if asked), keeping offsets and newlines."""
+def _mask(source, strings=False, tolerant=False, in_app=True):
+    """Blank out comments (and string contents if asked), keeping offsets and newlines.
+
+    tolerant treats an unterminated quote or /* as text, such as an apostrophe
+    in JSX text or a quote or /* in a regex literal. Regex literals are not
+    parsed otherwise: a /* in one followed later by */ in a real comment blanks
+    the code between them, so a router API there goes unseen.
+    """
     out = list(source)
 
     def blank(start, end):
@@ -97,25 +134,35 @@ def _mask(source, strings=False):
     while i < len(source):
         ch = source[i]
         if ch in QUOTES:
-            end = _skip_string(source, i)
+            try:
+                end = _skip_string(source, i)
+            except ValueError:
+                if not tolerant:
+                    raise
+                i += 1
+                continue
             if strings:
                 blank(i + 1, end - 1)
             i = end
         elif source.startswith("//", i):
             end = source.find("\n", i)
             end = len(source) if end == -1 else end
-            _reject_text_route(source, i, end, expression=False)
+            _reject_text_route(source, i, end, expression=False, in_app=in_app)
             blank(i, end)
             i = end
         elif source.startswith("/*", i):
             end = source.find("*/", i + 2)
             if end == -1:
-                raise ValueError(f"Unterminated comment at {_where(source, i)}")
+                if not tolerant:
+                    raise ValueError(f"Unterminated comment at {_where(source, i)}")
+                i += 1
+                continue
             before = source[:i].rstrip()
             after = source[end + 2:].lstrip()
             _reject_text_route(
                 source, i, end + 2,
                 expression=before.endswith("{") and after.startswith("}"),
+                in_app=in_app,
             )
             blank(i, end + 2)
             i = end + 2
@@ -205,14 +252,14 @@ def _parse_attrs(code, start, end):
     return attrs
 
 
-def extract_route_patterns(source):
-    """Absolute path patterns declared by <Route> elements, in source order."""
+def extract_route_patterns(source: str) -> list[tuple[str, int]]:
+    """(pattern, 1-based line) for each absolute path a <Route> declares, in source order."""
     code = _mask(source)
     search = _mask(source, strings=True)
     patterns = []
     seen = set()
     found_tag = False
-    for m in re.finditer(r"<Route(?![\w.])", search):
+    for m in ROUTE_TAG.finditer(search):
         found_tag = True
         start = m.end()
         _, body_end = _read_tag(code, start)
@@ -231,10 +278,50 @@ def extract_route_patterns(source):
         if path in seen:
             raise ValueError(f"Duplicate route path {path!r} at {_where(source, offset)}")
         seen.add(path)
-        patterns.append(path)
+        patterns.append((path, _line_no(source, m.start())))
     if not found_tag:
         raise ValueError("No <Route> elements found; update the scanner if routes moved")
     return patterns
+
+
+def _router_problems(source, is_app):
+    """Each (offset, message) for a routing form the App.tsx scanner would miss."""
+    code = _mask(source, tolerant=True, in_app=is_app)
+    search = _mask(source, strings=True, tolerant=True, in_app=is_app)
+    problems = []
+    if not is_app:
+        problems += [(m.start(), "<Route> outside App.tsx; declare routes in App.tsx")
+                     for m in ROUTE_TAG.finditer(search)]
+    for pattern, message in FORBIDDEN_CODE:
+        problems += [(m.start(), f"{m.group()!r} {message}") for m in pattern.finditer(search)]
+    for pattern in FORBIDDEN_IMPORTS:
+        problems += [(m.start(), "namespace or dynamic React Router imports hide routes "
+                      "from the parity scanner; import names instead")
+                     for m in pattern.finditer(code) if search[m.start()] != " "]
+    return sorted(problems)
+
+
+def assert_routes_only_in_app(src_dir: Path) -> None:
+    """Fail on routes declared anywhere the App.tsx scanner cannot see."""
+    app = src_dir / "App.tsx"
+    problems = []
+    for path in sorted(src_dir.rglob("*")):
+        if path.suffix not in SOURCE_SUFFIXES or TEST_FILE.search(path.name) or not path.is_file():
+            continue
+        name = f"{src_dir.name}/{path.relative_to(src_dir).as_posix()}"
+        try:
+            source = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            problems.append(f"{name}: not UTF-8 ({exc.reason} at byte {exc.start})")
+            continue
+        try:
+            found = _router_problems(source, path == app)
+        except ValueError as exc:
+            problems.append(f"{name}: {exc}")
+            continue
+        problems += [f"{name}:{_line_no(source, offset)}: {message}" for offset, message in found]
+    if problems:
+        raise AssertionError("Routes the parity check cannot see:\n- " + "\n- ".join(problems))
 
 
 def extract_locale_keys(source):
@@ -295,172 +382,20 @@ def extract_locale_keys(source):
             raise ValueError(f"Unsupported value for locale key {key!r} at {_where(source, i)}")
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    def construct_mapping(self, node, deep=False):
-        seen = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if key in seen:
-                raise yaml.constructor.ConstructorError(
-                    None, None, f"duplicate key {key!r}", key_node.start_mark
-                )
-            seen.add(key)
-        return super().construct_mapping(node, deep=deep)
-
-
-def load_parity_yaml(text):
-    return yaml.load(text, Loader=_UniqueKeyLoader)
-
-
-def _reject_duplicate_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate key {key!r}")
-        result[key] = value
-    return result
-
-
-def load_bridge_json(text):
-    return json.loads(text, object_pairs_hook=_reject_duplicate_pairs)
-
-
-def _is_bool(value):
-    return type(value) is bool
-
-
-def _is_int(value):
-    return type(value) is int
-
-
-def validate_parity(data):
-    errors = []
-    if not isinstance(data, dict):
-        raise ValueError("parity.yaml must be a mapping")
-    unknown = sorted(set(data) - {"tabs", "rules"})
-    if unknown:
-        errors.append(f"unknown top-level keys: {unknown}")
-
-    tabs = data.get("tabs")
-    if not isinstance(tabs, list) or not tabs or not all(isinstance(t, str) and t for t in tabs):
-        errors.append("tabs must be a non-empty list of strings")
-        tabs = []
-    elif len(set(tabs)) != len(tabs):
-        errors.append(f"tab ids must be unique: {tabs}")
-
-    rules = data.get("rules")
-    if not isinstance(rules, list) or not rules:
-        errors.append("rules must be a non-empty list")
-        rules = []
-
-    patterns = set()
-    roots = {}
-    for index, rule in enumerate(rules):
-        if not isinstance(rule, dict):
-            errors.append(f"rules[{index}] must be a mapping")
-            continue
-        label = f"rule {rule.get('pattern', index)!r}"
-        missing = [f for f in REQUIRED_RULE_FIELDS if f not in rule]
-        if missing:
-            errors.append(f"{label}: missing fields {missing}")
-        unknown = sorted(set(rule) - set(REQUIRED_RULE_FIELDS) - set(OPTIONAL_RULE_FIELDS))
-        if unknown:
-            errors.append(f"{label}: unknown fields {unknown}")
-
-        pattern = rule.get("pattern")
-        if not isinstance(pattern, str) or not pattern.startswith("/"):
-            errors.append(f"{label}: pattern must be a string starting with '/'")
-        elif pattern in patterns:
-            errors.append(f"{label}: duplicate pattern")
-        else:
-            patterns.add(pattern)
-
-        presentation = rule.get("presentation")
-        if presentation not in PRESENTATIONS:
-            errors.append(f"{label}: presentation must be one of {sorted(PRESENTATIONS)}")
-
-        tab = rule.get("tab")
-        if tab is not None and tab not in tabs:
-            errors.append(f"{label}: tab {tab!r} is not in tabs")
-
-        title_key = rule.get("title_key")
-        if title_key is None:
-            if presentation not in UNTITLED_PRESENTATIONS:
-                errors.append(f"{label}: title_key may be null only for {sorted(UNTITLED_PRESENTATIONS)}")
-        elif not isinstance(title_key, str) or not title_key:
-            errors.append(f"{label}: title_key must be a non-empty string or null")
-
-        if "pull_to_refresh" in rule and not _is_bool(rule["pull_to_refresh"]):
-            errors.append(f"{label}: pull_to_refresh must be true or false")
-        since = rule.get("since")
-        if "since" in rule and not (_is_int(since) and since >= 1):
-            errors.append(f"{label}: since must be a positive integer")
-        if "read_only" in rule and not _is_bool(rule["read_only"]):
-            errors.append(f"{label}: read_only must be true or false")
-
-        if presentation == "replace_root":
-            if tab is None:
-                errors.append(f"{label}: replace_root needs a tab")
-            elif tab in tabs:
-                roots.setdefault(tab, []).append(pattern)
-
-    for tab in WEB_TABS:
-        count = len(roots.get(tab, []))
-        if count != 1:
-            errors.append(f"tab {tab!r} needs exactly one replace_root rule, found {count}")
-    for tab in NATIVE_ROOT_TABS:
-        if roots.get(tab):
-            errors.append(f"tab {tab!r} has a native root, so it takes no replace_root rule")
-
-    if errors:
-        raise ValueError("Invalid parity.yaml:\n- " + "\n- ".join(errors))
-
-
-def validate_bridge_contract(data):
-    errors = []
-    if not isinstance(data, dict):
-        raise ValueError("bridge-contract.json must be an object")
-    level = data.get("api_level")
-    if not (_is_int(level) and level >= 1):
-        errors.append("api_level must be an integer of at least 1")
-    for section, required in (("components", REQUIRED_COMPONENTS), ("events", REQUIRED_EVENTS)):
-        entries = data.get(section)
-        if not isinstance(entries, dict):
-            errors.append(f"{section} must be an object")
-            continue
-        for name in required:
-            if name not in entries:
-                errors.append(f"{section} must include {name!r}")
-    if errors:
-        raise ValueError("Invalid bridge-contract.json:\n- " + "\n- ".join(errors))
-
-
 def assert_route_coverage(source, rules):
-    routes = set(extract_route_patterns(source))
+    routes = dict(extract_route_patterns(source))
     patterns = {rule["pattern"] for rule in rules}
     problems = []
-    missing = sorted(routes - patterns)
-    stale = sorted(patterns - routes)
+    missing = sorted(set(routes) - patterns)
+    stale = sorted(patterns - set(routes))
     if missing:
-        problems.append("Missing parity rules for App.tsx routes: " + ", ".join(missing))
+        problems.append("Missing parity rules for App.tsx routes: "
+                        + ", ".join(f"{p} (App.tsx:{routes[p]})" for p in missing)
+                        + "; edit contracts/parity.yaml")
     if stale:
         problems.append("Stale parity rules not in App.tsx: " + ", ".join(stale))
     if problems:
         raise AssertionError("\n".join(problems))
-
-
-def assert_since_within_api_level(rules, api_level):
-    """A rule gated above the current bridge level would never reach any app."""
-    too_new = [
-        f"{rule['pattern']!r} has since {rule['since']}"
-        for rule in rules
-        if _is_int(rule.get("since")) and rule["since"] > api_level
-    ]
-    if too_new:
-        raise AssertionError(
-            f"Rules above bridge api_level {api_level} (bump api_level in "
-            "contracts/bridge-contract.json with the capability): " + ", ".join(too_new)
-        )
 
 
 def assert_title_keys(rules, locale_keys):
@@ -479,16 +414,23 @@ def _live_locale_keys():
     return {name: extract_locale_keys(_read(path)) for name, path in LOCALES.items()}
 
 
+def _is_int(value):
+    return type(value) is int
+
+
 class LiveContractTests(unittest.TestCase):
     def setUp(self):
         self.app_source = _read(APP_TSX)
         self.parity = load_parity_yaml(_read(PARITY_YAML))
 
     def test_parity_yaml_is_valid(self):
-        validate_parity(self.parity)
+        self.assertEqual(validate_parity(self.parity), [])
 
     def test_every_route_has_a_rule_and_every_rule_a_route(self):
         assert_route_coverage(self.app_source, self.parity["rules"])
+
+    def test_routes_are_declared_only_in_app_tsx(self):
+        assert_routes_only_in_app(SRC_DIR)
 
     def test_title_keys_exist_in_english_and_hebrew(self):
         assert_title_keys(self.parity["rules"], _live_locale_keys())
@@ -520,7 +462,7 @@ class LiveContractTests(unittest.TestCase):
         self.assertIs(rules["/s/:token"].get("read_only"), True)
 
     def test_scanner_sees_the_routes_app_tsx_declares(self):
-        patterns = extract_route_patterns(self.app_source)
+        patterns = [path for path, _ in extract_route_patterns(self.app_source)]
         self.assertIn("/library/:recipeId/cook", patterns)
         self.assertNotIn("*", patterns)
         # A floor, not an exact count, so adding a route with its rule stays green.
@@ -540,7 +482,11 @@ class RouteCoverageTests(unittest.TestCase):
             + '\n<Route path="/foo" element={<X />} />'
             + self.app_source[opening.end():]
         )
-        with self.assertRaisesRegex(AssertionError, r"Missing parity rules for App\.tsx routes: /foo$"):
+        line = _line_no(source, opening.end()) + 1
+        with self.assertRaisesRegex(
+            AssertionError,
+            rf"Missing parity rules for App\.tsx routes: /foo \(App\.tsx:{line}\); edit contracts/parity\.yaml$",
+        ):
             assert_route_coverage(source, self.rules)
 
     def test_rule_without_a_route_fails(self):
@@ -549,13 +495,14 @@ class RouteCoverageTests(unittest.TestCase):
             assert_route_coverage(self.app_source, rules)
 
     def test_missing_and_stale_are_reported_separately_and_sorted(self):
-        source = '<Routes><Route path="/b" element={<B />} /><Route path="/a" element={<A />} /></Routes>'
+        source = '<Routes>\n<Route path="/b" element={<B />} />\n\n<Route path="/a" element={<A />} />\n</Routes>'
         rules = [{"pattern": "/z"}, {"pattern": "/y"}]
         with self.assertRaises(AssertionError) as ctx:
             assert_route_coverage(source, rules)
         self.assertEqual(
             str(ctx.exception),
-            "Missing parity rules for App.tsx routes: /a, /b\n"
+            "Missing parity rules for App.tsx routes: /a (App.tsx:4), /b (App.tsx:2); "
+            "edit contracts/parity.yaml\n"
             "Stale parity rules not in App.tsx: /y, /z",
         )
 
@@ -569,7 +516,7 @@ class RouteScannerTests(unittest.TestCase):
             <Route path="/live" element={<Away to="https://example.com/x" />} />
           </Routes>
         """
-        self.assertEqual(extract_route_patterns(source), ["/live"])
+        self.assertEqual(extract_route_patterns(source), [("/live", 5)])
 
     def test_text_comments_around_routes_raise(self):
         # In JSX children these are text, so the route below them is still live.
@@ -595,7 +542,7 @@ class RouteScannerTests(unittest.TestCase):
             />
           </Routes>
         """
-        self.assertEqual(extract_route_patterns(source), ["/nested/:id"])
+        self.assertEqual(extract_route_patterns(source), [("/nested/:id", 3)])
 
     def test_layout_and_catch_all_routes_are_skipped(self):
         source = """
@@ -604,7 +551,7 @@ class RouteScannerTests(unittest.TestCase):
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         """
-        self.assertEqual(extract_route_patterns(source), ["/inside"])
+        self.assertEqual(extract_route_patterns(source), [("/inside", 3)])
 
     def test_unsupported_declarations_raise_with_the_line(self):
         cases = {
@@ -657,22 +604,145 @@ class LocaleKeyTests(unittest.TestCase):
             assert_title_keys(rules, {"en.ts": en, "he.ts": he})
 
 
+APP_STUB = """import { BrowserRouter, Route, Routes } from 'react-router-dom'
+export default function App() {
+  return <BrowserRouter><Routes><Route path="/" element={<Home />} /></Routes></BrowserRouter>
+}
+"""
+
+
+class RouteGuardTests(unittest.TestCase):
+    def problems(self, files):
+        """Run the guard over an App.tsx stub plus files; return its message or ''."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "src")
+            for name, text in {"App.tsx": APP_STUB, **files}.items():
+                path = src / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+            try:
+                assert_routes_only_in_app(src)
+            except AssertionError as exc:
+                return str(exc)
+        return ""
+
+    def test_each_forbidden_form_is_reported_with_file_and_line(self):
+        cases = {
+            "route elsewhere": ('<Route path="/x" element={<X />} />', "<Route> outside App.tsx"),
+            "useRoutes": ("const el = useRoutes([{ path: '/x' }])", "'useRoutes' declares routes"),
+            "createBrowserRouter": ("const r = createBrowserRouter([])", "'createBrowserRouter'"),
+            "createHashRouter": ("const r = createHashRouter([])", "'createHashRouter'"),
+            "createMemoryRouter": ("const r = createMemoryRouter([])", "'createMemoryRouter'"),
+            "createRoutesFromElements": ("const r = createRoutesFromElements(<X />)", "'createRoutesFromElements'"),
+            "RouterProvider": ("const el = <RouterProvider router={r} />", "'RouterProvider'"),
+            "Route alias": ("import { Route as R } from 'react-router-dom'", "'Route as R' renames Route"),
+            "namespace dom": ("import * as RR from 'react-router-dom'", "namespace or dynamic"),
+            "namespace core": ('import * as RR from "react-router"', "namespace or dynamic"),
+            "namespace subpath": ("import * as RR from 'react-router/dom'", "namespace or dynamic"),
+            "re-export all": ("export * from 'react-router-dom'", "namespace or dynamic"),
+            "re-export namespace": ("export * as RR from 'react-router'", "namespace or dynamic"),
+            "dynamic import": ("const RR = await import('react-router-dom')", "namespace or dynamic"),
+            "require": ("const RR = require('react-router')", "namespace or dynamic"),
+            "dynamic import template": ("const RR = await import(`react-router-dom`)", "namespace or dynamic"),
+            "require template": ("const RR = require(`react-router`)", "namespace or dynamic"),
+            "after a regex with /*": ("const t = s.replace(/\\/*$/, ''), el = useRoutes([])", "'useRoutes' declares routes"),
+        }
+        for name, (line, message) in cases.items():
+            with self.subTest(name):
+                text = self.problems({"pages/x.tsx": "const a = 1\n" + line + "\n"})
+                self.assertIn(f"src/pages/x.tsx:2: {message}", text)
+
+    def test_router_apis_are_rejected_in_app_tsx_too(self):
+        for line in ("const el = useRoutes(routes)", "import * as RR from 'react-router-dom'",
+                     "import { Route as R } from 'react-router-dom'"):
+            with self.subTest(line):
+                with tempfile.TemporaryDirectory() as tmp:
+                    src = Path(tmp, "src")
+                    src.mkdir()
+                    (src / "App.tsx").write_text(APP_STUB + line + "\n", encoding="utf-8")
+                    with self.assertRaisesRegex(AssertionError, r"src/App\.tsx:5: "):
+                        assert_routes_only_in_app(src)
+
+    def test_comment_mentioning_route_elsewhere_is_reported(self):
+        for name, text in {
+            "jsx text": 'const a = <>\n  // <Route path="/x" element={<X />} />\n</>\n',
+            "jsdoc": "const a = 1\n/** Titles for each <Route> in App.tsx. */\nexport const titles = {}\n",
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(
+                    self.problems({"pages/x.tsx": text}),
+                    "Routes the parity check cannot see:\n- src/pages/x.tsx: A comment mentions <Route, "
+                    "which JSX may render as a live route; write Route without < at line 2: "
+                    + text.splitlines()[1].strip(),
+                )
+
+    def test_slash_star_in_a_regex_is_not_a_comment(self):
+        self.assertEqual(self.problems({"lib/trim.ts": "export const trim = (s: string) => s.replace(/\\/*$/, '')\n"}), "")
+
+    def test_test_files_are_not_scanned(self):
+        router_test = ("import { MemoryRouter, Route, Routes } from 'react-router-dom'\n"
+                       'const el = <MemoryRouter><Routes><Route path="/x" element={<X />} /></Routes></MemoryRouter>\n'
+                       "const r = createMemoryRouter([])\n")
+        self.assertEqual(self.problems({"pages/x.test.tsx": router_test, "lib/y.spec.ts": router_test}), "")
+        self.assertIn("src/pages/x.tsx:2: <Route> outside App.tsx", self.problems({"pages/x.tsx": router_test}))
+
+    def test_non_utf8_file_is_reported(self):
+        self.assertEqual(
+            self.problems({"pages/x.ts": b"const a = '\xff'\n"}),
+            "Routes the parity check cannot see:\n- src/pages/x.ts: not UTF-8 (invalid start byte at byte 11)",
+        )
+
+    def test_harmless_text_and_comments_pass(self):
+        harmless = """import * as React from 'react'
+import * as Extra from 'react-router-extra'
+import { Link, useNavigate } from 'react-router-dom'
+// createBrowserRouter and useRoutes( are only named here
+/* import * as RR from 'react-router-dom' */
+const s = 'useRoutes( <Route path="/x" /> import * as RR from "react-router-dom"'
+const t = `RouterProvider ${'Route as X'}`
+const myuseRoutes = 1, RoutesList = [], useRoutesX = 2
+const re = /it's/
+export function Card() {
+  return <><RouteCard />{/* <Route path="/old" /> */}<p>Don't worry, it's fine</p></>
+}
+"""
+        self.assertEqual(self.problems({"pages/card.tsx": harmless, "notes.md": '<Route path="/x" />'}), "")
+
+
 class ContractShapeTests(unittest.TestCase):
     def setUp(self):
         self.parity = load_parity_yaml(_read(PARITY_YAML))
 
-    def _mutated(self, pattern, **changes):
-        data = json.loads(json.dumps(self.parity))
+    def _copy(self):
+        return json.loads(json.dumps(self.parity))
+
+    def _mutated(self, target, drop=(), **changes):
+        data = self._copy()
         for rule in data["rules"]:
-            if rule["pattern"] == pattern:
+            if rule["pattern"] == target:
                 rule.update(changes)
+                for field in drop:
+                    rule.pop(field)
         return data
 
+    def _with_rule(self, pattern, extra=None):
+        data = self._copy()
+        data["rules"].append({"pattern": pattern, "presentation": "push", "tab": None,
+                              "title_key": "nav.tasks", "pull_to_refresh": False, "since": 1,
+                              **(extra or {})})
+        return data
+
+    def assertDiagnostic(self, data, message):
+        errors = validate_parity(data)
+        self.assertTrue(any(re.search(message, e) for e in errors), f"{message!r} not in {errors}")
+
+    def _with_top(self, **changes):
+        return {**self._copy(), **changes}
+
     def test_duplicate_pattern_is_rejected(self):
-        data = json.loads(json.dumps(self.parity))
+        data = self._copy()
         data["rules"].append(dict(data["rules"][0]))
-        with self.assertRaisesRegex(ValueError, r"duplicate pattern"):
-            validate_parity(data)
+        self.assertDiagnostic(data, r"duplicate pattern")
 
     def test_since_cannot_exceed_the_bridge_api_level(self):
         bridge = load_bridge_json(_read(BRIDGE_JSON))
@@ -685,33 +755,166 @@ class ContractShapeTests(unittest.TestCase):
     def test_invalid_rules_are_rejected(self):
         cases = {
             "presentation": (self._mutated("/tasks", presentation="sheet"), "presentation must be one of"),
+            "presentation list": (self._mutated("/tasks", presentation=["push"]), "presentation must be one of"),
+            "presentation map": (self._mutated("/tasks", presentation={"push": 1}), "presentation must be one of"),
             "tab": (self._mutated("/tasks", tab="kitchen"), "tab 'kitchen' is not in tabs"),
+            "tab list": (self._mutated("/tasks", tab=["more"]), "tab must be a tab id or null"),
+            "tab map": (self._mutated("/tasks", tab={"more": 1}), "tab must be a tab id or null"),
             "title_key": (self._mutated("/tasks", title_key=None), "title_key may be null only"),
+            "title list": (self._mutated("/tasks", title_key=["nav.tasks"]), "title_key must be a non-empty string"),
+            "title map": (self._mutated("/tasks", title_key={"a": 1}), "title_key must be a non-empty string"),
+            "empty title": (self._mutated("/tasks", title_key=""), "title_key must be a non-empty string"),
             "bool": (self._mutated("/tasks", pull_to_refresh="yes"), "pull_to_refresh must be true or false"),
             "since": (self._mutated("/tasks", since=0), "since must be a positive integer"),
             "since bool": (self._mutated("/tasks", since=True), "since must be a positive integer"),
             "read_only": (self._mutated("/s/:token", read_only=1), "read_only must be true or false"),
             "unknown field": (self._mutated("/tasks", readonly=True), r"unknown fields \['readonly'\]"),
+            "mixed unknown fields": (self._with_rule("/x", {"zz": 1, 1: 2}), r"unknown fields \['zz', 1\]"),
+            "missing fields": (self._mutated("/tasks", drop=("since", "tab")), r"missing fields \['tab', 'since'\]"),
+            "pattern without slash": (self._mutated("/tasks", pattern="tasks"), "pattern must be a string starting with '/'"),
+            "pattern list": (self._mutated("/tasks", pattern=["/tasks"]), "pattern must be a string starting with '/'"),
             "second root": (self._mutated("/library/:recipeId", presentation="replace_root"), "'library' needs exactly one replace_root rule, found 2"),
             "no root": (self._mutated("/planner", presentation="push"), "'planner' needs exactly one replace_root rule, found 0"),
             "more root": (self._mutated("/tasks", presentation="replace_root"), "'more' has a native root"),
+            "root without tab": (self._mutated("/planner", tab=None), "replace_root needs a tab"),
+            "parameterized root": (self._mutated("/planner", pattern="/planner/:week"), "replace_root pattern cannot contain :params"),
         }
         for name, (data, message) in cases.items():
             with self.subTest(name):
-                with self.assertRaisesRegex(ValueError, message):
-                    validate_parity(data)
+                self.assertDiagnostic(data, message)
 
-    def test_duplicate_tab_is_rejected(self):
-        data = json.loads(json.dumps(self.parity))
-        data["tabs"].append("more")
-        with self.assertRaisesRegex(ValueError, "tab ids must be unique"):
-            validate_parity(data)
+    def test_invalid_segments_are_rejected(self):
+        for pattern in ("/tasks/", "//tasks", "/tasks.json", "/jobs/x:jobId", "/jobs/:1d",
+                        "/jobs/:", "/jobs/*", "/jobs/:jobId?", "/caf\u00e9"):
+            with self.subTest(pattern):
+                self.assertDiagnostic(self._with_rule(pattern), r"segments \[.*\] must be letters")
+
+    def test_overlapping_patterns_are_reported_with_both(self):
+        cases = {
+            "case": ("/Tasks", r"patterns '/tasks' and '/Tasks' overlap"),
+            "parameter name": ("/jobs/:id", r"patterns '/jobs/:jobId' and '/jobs/:id' overlap"),
+            "literal vs param": ("/library/new", r"patterns '/library/:recipeId' and '/library/new' overlap"),
+            "param vs literal": ("/:page", r"patterns '/login' and '/:page' overlap"),
+        }
+        for name, (pattern, message) in cases.items():
+            with self.subTest(name):
+                self.assertDiagnostic(self._with_rule(pattern), message)
+
+    def test_disjoint_patterns_pass(self):
+        root = {"pattern": "/", "presentation": "replace_root", "tab": "home",
+                "title_key": "nav.extract", "pull_to_refresh": False, "since": 1}
+        rules = [root] + [dict(root, pattern=p, presentation="push")
+                          for p in ("/a", "/a/:x", "/b/:x", "/a/:x/y", "/a/b/c", "/a-b/c_d/E9")]
+        self.assertEqual(validate_parity({"tabs": ["home"], "native_root_tabs": [], "rules": rules}), [])
+
+    def test_document_shape(self):
+        for data in (None, [], "tabs", 1):
+            with self.subTest(data=data):
+                self.assertEqual(validate_parity(data), ["parity.yaml must be a mapping"])
+        cases = {
+            "unknown keys": ({"extra": 1, 2: 3}, r"unknown top-level keys: \['extra', 2\]"),
+            "tabs string": ({"tabs": "more"}, "tabs must be a non-empty list of strings"),
+            "tabs empty": ({"tabs": []}, "tabs must be a non-empty list of strings"),
+            "tabs numbers": ({"tabs": [1]}, "tabs must be a non-empty list of strings"),
+            "rules empty": ({"rules": []}, "rules must be a non-empty list"),
+            "rules map": ({"rules": {"/": {}}}, "rules must be a non-empty list"),
+            "rule not a mapping": ({"rules": self.parity["rules"] + ["/x"]}, r"rules\[\d+\] must be a mapping"),
+        }
+        for name, (changes, message) in cases.items():
+            with self.subTest(name):
+                self.assertDiagnostic({**self._copy(), **changes}, message)
+        missing = self._copy()
+        del missing["rules"]
+        self.assertDiagnostic(missing, "rules must be a non-empty list")
+
+    def test_duplicate_tab_is_reported_once(self):
+        data = self._copy()
+        data["tabs"] += ["more", "kitchen", "kitchen"]
+        self.assertEqual(validate_parity(data), [
+            f"tab ids in tabs must be unique: {data['tabs']}",
+            "tab 'kitchen' needs exactly one replace_root rule, found 0",
+        ])
+
+    def test_root_with_a_malformed_tab_is_reported_once(self):
+        for tab in (["planner"], {"planner": 1}):
+            with self.subTest(tab=tab):
+                self.assertEqual(validate_parity(self._mutated("/planner", tab=tab)), [
+                    "rule '/planner': tab must be a tab id or null",
+                    "tab 'planner' needs exactly one replace_root rule, found 0",
+                ])
+
+    def test_native_root_tabs(self):
+        missing = self._copy()
+        del missing["native_root_tabs"]
+        malformed = ["native_root_tabs must be a list of strings"]
+        no_screen = ("native_root_tabs ['planner'] have no native screen in the apps; "
+                     "add one and list it in NATIVE_ROOT_SCREENS in ui/app_contract.py")
+        planner_push = self._mutated("/planner", presentation="push")
+        planner_push["native_root_tabs"] = ["more", "planner"]
+        cases = {
+            "missing": (missing, malformed),
+            "string": (self._with_top(native_root_tabs="more"), malformed),
+            "number": (self._with_top(native_root_tabs=[1]), malformed),
+            "empty id": (self._with_top(native_root_tabs=[""]), malformed),
+            "duplicate": (self._with_top(native_root_tabs=["more", "more"]),
+                          ["tab ids in native_root_tabs must be unique: ['more', 'more']"]),
+            "unknown": (self._with_top(native_root_tabs=["more", "kitchen", "kitchen"]),
+                        ["tab ids in native_root_tabs must be unique: ['more', 'kitchen', 'kitchen']",
+                         "native_root_tabs ['kitchen'] are not in tabs"]),
+            "no native screen": (self._with_top(native_root_tabs=["more", "planner"]), [no_screen]),
+            "no native screen, root dropped": (planner_push, [no_screen]),
+            "empty needs a root": (self._with_top(native_root_tabs=[]),
+                                   ["tab 'more' needs exactly one replace_root rule, found 0"]),
+        }
+        for name, (data, errors) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(validate_parity(data), errors)
+        data = self._mutated("/tasks", presentation="replace_root")
+        data["native_root_tabs"] = []
+        self.assertEqual(validate_parity(data), [])
+
+    def test_huge_yaml_ints_are_reported_not_raised(self):
+        texts = ("0x" + "F" * 5000, "0b" + "1" * 20000, "1" + ":59" * 3000)
+        for text in texts:
+            with self.subTest(text[:4]):
+                value = load_parity_yaml(f"v: {text}\n")["v"]
+                with self.assertRaises(ValueError):
+                    repr(value)
+                shown = f"<int of {value.bit_length()} bits>"
+                rule = self._with_rule("/x", {value: 1})
+                rule["rules"][-1]["pattern"] = value
+                rule[value] = 1
+                self.assertEqual(validate_parity(rule), [
+                    f"unknown top-level keys: [{shown}]",
+                    f"rule {shown}: unknown fields [{shown}]",
+                    f"rule {shown}: pattern must be a string starting with '/'",
+                ])
+                with self.assertRaisesRegex(AssertionError, re.escape(f"'/tasks' has since {shown}")):
+                    assert_since_within_api_level([{"pattern": "/tasks", "since": value}], 1)
+                with self.assertRaisesRegex(yaml.constructor.ConstructorError, re.escape(f"duplicate key {shown}")):
+                    load_parity_yaml(f"? {text}\n: 1\n? {text}\n: 2\n")
 
     def test_duplicate_yaml_keys_are_rejected(self):
         with self.assertRaisesRegex(yaml.constructor.ConstructorError, "duplicate key 'since'"):
             load_parity_yaml("rules:\n  - {pattern: /a, since: 1, since: 2}\n")
         with self.assertRaisesRegex(yaml.constructor.ConstructorError, "duplicate key 'tabs'"):
             load_parity_yaml("tabs: [a]\ntabs: [b]\n")
+
+    def test_merge_keys_are_rejected(self):
+        for text in ("base: &b {since: 1}\nrules:\n  - {<<: *b, pattern: /a}\n",
+                     "rules:\n  - pattern: /a\n    !!merge <<: {since: 1}\n"):
+            with self.subTest(text):
+                with self.assertRaisesRegex(yaml.constructor.ConstructorError, r"merge keys \(<<\)") as ctx:
+                    load_parity_yaml(text)
+                self.assertIsNotNone(ctx.exception.problem_mark)
+        self.assertEqual(load_parity_yaml('{"<<": 1}'), {"<<": 1})
+
+    def test_unhashable_yaml_keys_are_rejected(self):
+        for text in ("? [a, b]\n: 1\n", "rules:\n  - {[a]: 1}\n", "{{a: 1}: 2}\n"):
+            with self.subTest(text):
+                with self.assertRaisesRegex(yaml.constructor.ConstructorError, "found unhashable key") as ctx:
+                    load_parity_yaml(text)
+                self.assertIsNotNone(ctx.exception.problem_mark)
 
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "duplicate key 'clipboard'"):
@@ -724,6 +927,8 @@ class ContractShapeTests(unittest.TestCase):
             "no clipboard": ({"api_level": 1, "components": {}, "events": {"overlayState": {}}}, "'clipboard'"),
             "no overlayState": ({"api_level": 1, "components": {"clipboard": {}}, "events": {}}, "'overlayState'"),
             "events list": ({"api_level": 1, "components": {"clipboard": {}}, "events": []}, "events must be an object"),
+            "components list": ({"api_level": 1, "components": [], "events": {"overlayState": {}}}, "components must be an object"),
+            "not an object": ([], "bridge-contract.json must be an object"),
         }
         for name, (data, message) in cases.items():
             with self.subTest(name):
@@ -733,3 +938,5 @@ class ContractShapeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+

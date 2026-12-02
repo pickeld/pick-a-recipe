@@ -9,7 +9,7 @@ Two independent rules, both read from Git objects, never the working tree:
 
   - An app-facing change must touch both NATIVE_DIRS or carry one of
     APPROVED_LABELS. App-facing means a TRIGGER_DIRS or TRIGGER_FILES path
-    (contracts/parity.yaml excepted), or a hunk in ui/app.py inside an
+    (EXEMPT paths excepted), or a hunk in ui/app.py inside an
     /api/mobile, /api/app or /auth/app-session route or an app-facing helper.
   - contracts/bridge-contract.json follows the api_level policy in AGENTS.md
     ("Compatibility"). A content change at a level that has shipped
@@ -44,9 +44,10 @@ APPROVED_LABELS = ("mobile-impact:none", "mobile-impact:server-only")
 
 APP_PY = "ui/app.py"
 CONTRACT = "contracts/bridge-contract.json"
-EXEMPT = frozenset({"contracts/parity.yaml"})
+EXEMPT = frozenset({"contracts/parity.yaml", "contracts/generated/path-config.json"})
 TRIGGER_DIRS = ("contracts", "ui/frontend/src/lib/native")
 TRIGGER_FILES = frozenset({
+    "ui/app_contract.py",
     "ui/frontend/src/lib/platform.ts",
     "ui/mobile_auth.py",
     "ui/push.py",
