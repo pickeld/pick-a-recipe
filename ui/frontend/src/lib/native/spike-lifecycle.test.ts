@@ -218,6 +218,24 @@ describe('restore', () => {
     assert.notEqual(second.restorationId, back.restorationId)
   })
 
+  it('follows the restored page replacing its own URL, as Library does on mount', async () => {
+    const t = await libraryThenRecipe()
+    const handle = t.lifecycle.start({ location: '/library', action: 'restore', restorationId: t.libraryRid, source: 'turbo' })
+    t.browser.flush()
+    t.browser.navigate('/library', true)
+    t.browser.flush()
+    await t.settle()
+    const outcome = await handle.outcome
+    assert.equal(outcome.kind, 'rendered')
+    assert.equal(outcome.kind === 'rendered' && outcome.key, t.browser.current.key)
+    assert.equal(t.view.scroll.top, 420)
+    assert.equal(t.lifecycle.restorationIdentifier(), t.libraryRid, 'the replaced entry keeps its ID')
+    const again = t.lifecycle.start({ location: '/library/1', action: 'restore', restorationId: t.recipeRid, source: 'turbo' })
+    await t.settle()
+    assert.equal((await again.outcome).kind, 'rendered')
+    assert.equal(t.view.scroll.top, 900)
+  })
+
   it('treats a missing or unknown ID as missing and replaces', async () => {
     const t = await libraryThenRecipe()
     for (const restorationId of [null, '', 'unknown']) {

@@ -180,7 +180,7 @@ export function RecipePage() {
   }, [recipeId])
 
   const key = ['kitchen', 'recipe', recipeId, servings, units] as const
-  const { data: recipe, isLoading, error } = useQuery({
+  const { data: recipe, isLoading, error, isPlaceholderData } = useQuery({
     queryKey: key,
     queryFn: () => kitchen.getRecipe(recipeId, { servings, units }),
     placeholderData: keepPreviousData,
@@ -275,7 +275,8 @@ export function RecipePage() {
 
   return (
     <div className="recipe-print mx-auto max-w-5xl">
-      <SpikeFixture route="recipe" recipeId={recipe.id} />
+      {/* keepPreviousData shows the last recipe while this one loads; that is not this route ready */}
+      {!isPlaceholderData && <SpikeFixture route="recipe" recipeId={recipe.id} />}
       <div className="no-print mb-3 flex items-center justify-between gap-2">
         <Button variant="ghost" size="sm" asChild>
           <AppLink to="/library"><ArrowLeft className="size-4 rtl:rotate-180" />{t('nav.library')}</AppLink>

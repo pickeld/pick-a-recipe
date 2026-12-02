@@ -154,7 +154,7 @@ export function LibraryPage() {
     limit,
   }), [q, sort, favorites, maxTime, collection, tagStates, excludeFoods, limit])
 
-  const { data, isLoading, isFetching, error } = useQuery({
+  const { data, isLoading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ['kitchen', 'recipes', listParams],
     queryFn: () => kitchen.listRecipes(listParams),
     placeholderData: keepPreviousData,
@@ -191,7 +191,7 @@ export function LibraryPage() {
         }
       />
 
-      {!isLoading && <SpikeFixture route="library" error={error} />}
+      {!isLoading && !isPlaceholderData && <SpikeFixture route="library" error={error} />}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1">

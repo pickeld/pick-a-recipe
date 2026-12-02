@@ -183,7 +183,7 @@ export class SpikeLifecycle {
   routeChanged(entry: RouterEntry, type: NavigationType): void {
     if (this.committed?.key === entry.key) return
     const previous = this.committed
-    const previousRid = previous ? this.entries.get(previous.key)?.rid : undefined
+    const previousEntry = previous ? this.entries.get(previous.key) : undefined
     this.prune(entry, type)
     const known = this.entries.get(entry.key)
     this.entries.set(entry.key, { ...known, idx: entry.idx, path: entry.path })
@@ -191,6 +191,25 @@ export class SpikeLifecycle {
     // The content that was ready is unmounted; coming back has to report again.
     if (this.committed) this.readiness.delete(this.committed.key)
     this.committed = entry
+
+    // P0-11a's rule: a page replacing its own URL (Library syncing its query on
+    // mount) is the same visit. The entry keeps its ID and scroll, and a visit
+    // that has landed follows it to the new key. A visit that has not landed
+    // yet made this commit itself (a refresh, a missing-ID restore) and binds below.
+    const inFlight = this.visit && !this.visit.done ? this.visit : null
+    const landed = inFlight === null || inFlight.boundKey !== undefined
+    if (!first && type === 'REPLACE' && previous.path === entry.path && landed) {
+      if (previousEntry?.rid) this.assignRid(entry.key, previousEntry.rid)
+      const moved = this.entries.get(entry.key)
+      if (moved && previousEntry?.scroll) moved.scroll = previousEntry.scroll
+      if (inFlight?.boundKey === previous.key) {
+        if (inFlight.expectedKey === previous.key) inFlight.expectedKey = entry.key
+        if (inFlight.restore?.expectedKey === previous.key) inFlight.restore.expectedKey = entry.key
+        inFlight.boundKey = entry.key
+        this.check(inFlight)
+      }
+      return
+    }
 
     const visit = this.visit
     if (visit && !visit.done) {
@@ -210,11 +229,6 @@ export class SpikeLifecycle {
       }
     }
     if (first) return
-    if (type === 'REPLACE' && previous.path === entry.path) {
-      // P0-11a's rule: a page replacing its own URL is the same visit, so the entry keeps its ID.
-      if (previousRid) this.assignRid(entry.key, previousRid)
-      return
-    }
     this.untracked(entry, type, known !== undefined)
   }
 
@@ -396,13 +410,15 @@ export class SpikeLifecycle {
     else if (visit.action !== 'load') this.view.scrollToAnchor(hashOf(visit.path))
     this.view.afterRepaint(() => {
       if (visit.done) return
-      if (this.committed?.key !== key) {
+      // boundKey, not key: a same-path replace may have moved the visit meanwhile.
+      const landed = visit.boundKey ?? key
+      if (this.committed?.key !== landed) {
         this.finish(visit, { kind: 'cancelled', reason: 'navigated-away' })
         return
       }
       if (saved && visit.restore) visit.restore.scroll = { expected: saved, actual: this.view.readScroll() }
       this.emitEvent('visitRendered', this.payload(visit))
-      this.finish(visit, { kind: 'rendered', key, restore: visit.restore })
+      this.finish(visit, { kind: 'rendered', key: landed, restore: visit.restore })
     })
   }
 

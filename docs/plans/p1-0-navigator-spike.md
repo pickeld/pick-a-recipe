@@ -102,7 +102,7 @@ So a spike push cannot build or push the image, deploy to srv2, tag a release or
 
 ### Upstream adapter facts the lanes rely on
 
-Read from the pinned sources: hotwire-native-ios 1.3.1 (`dbc4fc0`) and hotwire-native-android 1.4.1 (`56e02c8`).
+Read from the pinned sources: hotwire-native-android 1.4.1 (`56e02c8`) and hotwire-native-ios 1.3.1 (`dbc4fc0`). The Turbo shim is coded and tested against the Android adapter only. **Compatibility with the iOS 1.3.1 adapter was not checked**: the iOS points below come from reading its source before iOS was parked, and are kept for when it resumes.
 
 - iOS injects `turbo.js` as a `WKUserScript` at `.atDocumentEnd`, main frame only. Android injects it with `evaluateJavascript` from `onPageFinished`. Both call `setup()` at once if `window.Turbo` exists, otherwise wait for `turbo:load` (iOS gives up after 30 s, Android after 4 s, with `turboIsReady(false)` and `pageLoadFailed`).
 - iOS `ScriptMessageHandler` for the `turbo` channel forwards every message with no `frameInfo.isMainFrame` or `securityOrigin` check. Only the script injection is main-frame-only, so any frame that can reach `webkit.messageHandlers.turbo` can drive the session. That is the reported gap, and it fails the AGENTS.md rule.
@@ -112,4 +112,51 @@ Read from the pinned sources: hotwire-native-ios 1.3.1 (`dbc4fc0`) and hotwire-n
 
 ## Changes from the plan
 
-Filled in by lane 0 (web, fixtures, UI drivers, CI). See the end of this file.
+Recorded by lane 0 (web, fixtures, UI drivers, CI).
+
+### Scope: Android first, iOS parked (owner, 2026-12-02)
+
+- The spike decides the **Android** navigator only. Only `android-hotwire` and `android-navigator` are built next.
+- `spike-mobile.yml` has jobs `web`, `android` (API 35 and 36) and `summarize`; there is no `ios` job, and `harness/ios/NavigationUITests.swift` was not written. The XcodeGen 2.49.0 zip was downloaded before the change (SHA-256 `ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53`), for whenever an iOS job returns.
+- Liquid Glass, iOS swipe-back, iOS memory and the WebKit network-process cookie case are in `scenarios.json` with status `deferred-ios`. The metrics schema is Android-only (`platform: android`, outcome `deferred-ios` available).
+- The Turbo shim targets the Android 1.4.1 adapter. The iOS 1.3.1 adapter was not checked (see above). Swift 5 mode, the iOS fork question and simulator-only iOS evidence stay open with iOS.
+
+### Contract alignment with P0-11a (coordinator, 2026-12-02)
+
+P0-11a's navigation seam (`feat/p0-11a-navigation-seam` at `6880be5`, read with `git show`, not merged) defines the wire, and the stub matches it exactly, so P1-3 can drop the stub with no renames:
+
+- `contracts/bridge-contract.json` on the spike branch has P0-11a's root `events` section verbatim (typed `visitProposed {path, action}`, `visitStarted`/`visitRendered`/`visitCompleted {path}`, `overlayState {open}`, inbound `navigate {path, action?}`), with `bridge-types.ts` regenerated and P0-11a's one-line fix to `bridge.test.ts`. The components section stays as on `785a6ae`; P0-10b's `page/title` is not needed by the spike. The spike gates the wire on app mode, validates paths with P0-11a's `localPath` rules, honours `data-native-ignore`, treats a same-path replace as the same visit, and answers `refresh` with `refreshDone` after invalidating queries.
+- The stub's richer data (visit IDs, outcomes, restoration IDs, restore reports, timings) goes only to `window.__parSpike.events`, which the native lanes read with `evaluateJavascript`. Nothing extra goes on the wire.
+- **Conflicts with what the spike needs, for P1-3 to decide:**
+  1. *No failure event.* P0-11a has no way to say a visit failed. The spike sends `visitStarted` and nothing else for a failed or cancelled visit (P0-11a's marker likewise posts nothing for a superseded location), so B only learns of document-level failures. `missing_route` measures this gap. Turbo's channel does carry failures to A (`visitRequestFailedWithStatusCode`).
+  2. *Different readiness.* P0-11a posts `visitRendered` one frame after the location commits. The spike posts it once the target route reports its content ready, after two frames, as this plan requires. Same names and shapes, later and stricter timing; P1-3 has to choose which semantics ships.
+  3. *Stale content counted as ready.* The recipe page uses `placeholderData: keepPreviousData`, so moving from one recipe to another first shows the previous recipe. The spike's fixture ignores placeholder data; P0-11a's marker would report that frame as rendered.
+  4. *Turbo identifiers.* P0-11a has no visit or restoration IDs. The shim keeps them on the Turbo channel only, so there is no conflict on `par`. To avoid two proposals per tap in A, `visitProposed` is not sent once a Hotwire adapter has registered.
+- P0-10b: in app mode only `overscroll-x` is disabled, and Android also gets `overscroll-y: none` through `html[data-platform='android']`. That CSS is not on this branch, so the spike measures with the base CSS.
+- P0-9's handoff (`POST /api/mobile/web-session`, then native loads `/auth/app-session?code=&next=`) is not on this branch's server, so the harness signs in through the real form inside the WebView, as the plan says. `/auth/*` stays out of the WebViews.
+
+### Other departures
+
+- **Extra web files.** `ui/frontend/src/lib/native/spike-ui.tsx` holds the React side (router callbacks, fixture component, overlay, refresh), so `spike-lifecycle.ts` and `turbo-shim.ts` stay React-free and testable under `node --test`. `ui/frontend/src/lib/native/spike-fakes.ts` is the fake router history and view both test files share.
+- **Integration points.** Besides `main.tsx` and `App.tsx`, the fixture route components are the four tab roots (`home-page`, `library-page`, `planner-page`, `shopping-page`), `recipe-page`, `cook-mode-page` and `login-page` (stable `aria-label`s on the form, spike builds only). Normal builds contain none of the spike code: the strings `par.ready`, `__parSpike` and `turbo:load` are absent from the normal `dist`.
+- **Spike-only text** is English and Hebrew inline in `spike-ui.tsx`, not in the locale files, since none of it ships.
+- **`window.Turbo` timing.** It is defined before React renders but reads as `undefined` until the first visit settles, then `turbo:load` fires. Android injects `turbo.js` at `onPageFinished` and registers at once if Turbo exists, so exposing it earlier would send `pageLoaded` before the content is ready. If the first route fails, Turbo is still exposed (so later visits work), and the failure reaches native only through the diagnostics.
+- **Restore semantics.** A native restore moves through React Router history to the entry holding that restoration ID, waits for its key and content, then restores the scroll of the route's real scroll container (the app shell pane or the document). An unknown, empty or stale ID, or one whose entry shows another path, **replaces** the current entry and is reported `missing-id` or `path-mismatch`. It never pushes. Real Turbo pushes a new entry for a native restore; the shim deliberately does not. A same-path replace by the page itself (Library syncs its query on mount) keeps the entry's ID and scroll and does not cancel a visit in flight; the headless check below found this one.
+- **No Turbo snapshots.** `hasCachedSnapshot()` is always false; `cacheSnapshot` and `clearCache` are counted no-ops.
+- **Callback order.** Android's adapter delivers `visitStarted, visitRequestStarted, visitRequestCompleted, visitRequestFinished, visitRendered, visitCompleted`, as real Turbo does.
+- **Cached routes.** A visit to a route whose data React Query has cached renders from the cache. A failed background refetch then shows the error after the visit has rendered. That is a later page error, not a visit failure.
+- **Fault injection** lives only in `serve.py` (`/__spike/faults`: one-shot HTTP status or dropped connection, per document or API path). The variants carry only a harness hook, `par_harness_kill_renderer`, which loads `chrome://crash`.
+- **Offline seeding.** `serve.py` turns off the Open Food Facts lookup in its own process, so seeding makes no outside requests.
+- **Measurement split.** `push_to_paint` is timed in English, every block and pool state, with the pool order alternated between blocks. Hebrew covers `back_restore` and `predictive_back`. Each test method runs in its own `am instrument`, so every method is a cold process start; the first sample after launch is `cache: first`.
+- **Network-process cookies on Android.** The harness looks for a separately killable network process attributed to the app and records `network_process_kill` as `unmeasured` either way (killing one needs root). `force_stop_proxy` is measured.
+- **CI.** `profile` comes from `mobile/spike/shared/profile`. The android job builds each present variant before booting the emulator, skips the emulator when nothing was built, and marks variants `absent` or `build_failed`, never passed. `summarize` reports every expected scenario as passed, failed, partial, missing, absent or `deferred-ios`. The pool gate is applied per API level, and the Android decision is undecided if 35 and 36 disagree.
+- **Not compiled here.** `harness/android/NavigationInstrumentedTest.kt` could not be compiled without a variant (no Android SDK or variant Gradle project in this container); its first compile happens in a lane.
+
+### Verification by lane 0 (local, 2026-12-02)
+
+- `npm ci && npm run build && npm run lint && npm test` (flag off): pass, 141 tests; `npx tsc -p tsconfig.test.json --noEmit`: pass. `VITE_PAR_SPIKE=1` build: pass.
+- `python -m pytest tests/ -q` (the contract change touches `tests/test_parity_contract.py`): 819 passed.
+- Headless Chromium 159 (Playwright, outside the repo) against `serve.py` and the spike build: 15/15. It used the real hotwire-native-android 1.4.1 `turbo.js` injected after load, and a fake `ParBridge` with the app user agent. It checked registration and `pageLoaded`, proposal, the advance callback order around a real React Router push, restores back and forward without a push, a 600 px scroll kept across recipe → recipe → restore, an API 500 reaching `visitRequestFailedWithStatusCode(500)`, B's exact wire, inbound `navigate`, overlay and `back`, the failed-route gap, and no service worker.
+- `serve.py`: started, seeded through `/api/setup`; curl sign-in through `/auth/local/login`, then authenticated `/api/me`; document 500 and dropped API connection (curl exit 52) each fired once; no cookies or passwords in `requests.jsonl`.
+- `summarize.py`: init, set, variant, collect (rejects an invalid sample), finish, validate (with and without jsonschema), aggregate on synthetic samples, and `check-contract` with 0 problems.
+- `actionlint` 1.7.12 (with shellcheck) on `spike-mobile.yml`: clean; `shellcheck` on `run-android.sh`: clean. All shared JSON parses; `metrics.schema.json` is a valid 2020-12 schema.
