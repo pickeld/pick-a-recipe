@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 
 import requests
 from dotenv import load_dotenv
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
+from flask import Flask, abort, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
 from flask_socketio import SocketIO, emit, join_room, leave_room
 
 import mobile_auth
@@ -1326,6 +1326,9 @@ def settings():
     if request.method == 'GET' and os.path.exists(
             os.path.join(FRONTEND_DIST, 'index.html')):
         return send_from_directory(FRONTEND_DIST, 'index.html')
+
+    if not _current_user_is_admin():
+        abort(403)
 
     config = load_config()
 
