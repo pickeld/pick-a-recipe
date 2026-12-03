@@ -308,7 +308,7 @@ class NavigationInstrumentedTest {
         val recipe = path()
         val before = status()
         val started = SystemClock.uptimeMillis()
-        native(KILL_RENDERER).click()
+        tapNative(KILL_RENDERER)
         val gone = waitStatus(LONG_WAIT) { it.optInt("renderer_gone") > before.optInt("renderer_gone") } != null
         val back = gone && waitPath(recipe) && waitWeb(READY_RECIPE, LONG_WAIT) != null
         val after = status()
@@ -373,14 +373,16 @@ class NavigationInstrumentedTest {
         openTab(TAB_LIBRARY, READY_LIBRARY)
         val rules = JSONArray()
             .put(JSONObject(fault.toString()).put("match", "/library/$recipeId").put("scope", "document").put("times", 1))
-            .put(JSONObject(fault.toString()).put("match", "/api/kitchen/recipes/$recipeId").put("scope", "api").put("times", 1))
+            // The app's queries retry once, so a one-shot API fault would be masked; A's visit fetches only the API.
+            .put(JSONObject(fault.toString()).put("match", "/api/kitchen/recipes/$recipeId").put("scope", "api").put("times", 3))
         http("POST", "/__spike/faults", JSONObject().put("rules", rules).toString())
         web(LINK_RECIPE).click()
-        val errorShown = waitShown(ERROR_VIEW, LONG_WAIT)
+        // Shown and still shown 1.5 s later: an error view that flashes and goes is not one the user can act on.
+        val errorShown = waitShown(ERROR_VIEW, LONG_WAIT) && SystemClock.sleep(1_500).let { isShown(ERROR_VIEW) }
         http("DELETE", "/__spike/faults")
         var recovered = false
         if (errorShown) {
-            native(ERROR_RETRY).click()
+            tapNative(ERROR_RETRY)
             recovered = waitWeb(READY_RECIPE, LONG_WAIT) != null && path() == "/library/$recipeId"
         }
         record(scenario, "error_view", "case_ok", errorShown, "bool", passIf(errorShown), "")
@@ -411,6 +413,27 @@ class NavigationInstrumentedTest {
     private fun native(id: String): UiObject2 =
         device.wait(Until.findObject(nativeSelector(id)), LONG_WAIT) ?: error("native view $id not found")
 
+    /**
+     * Taps a native view by resource name: through UiAutomator, or, when it does
+     * not list the view, at the centre of the shown view found in-process. Still
+     * a real touch, so a covered view does not get it.
+     */
+    private fun tapNative(id: String) {
+        device.wait(Until.findObject(nativeSelector(id)), SHORT_WAIT)?.let {
+            it.click()
+            return
+        }
+        val center = onMain {
+            viewsNamed(id).firstOrNull { it.isShown }?.let { view ->
+                val location = IntArray(2)
+                view.getLocationOnScreen(location)
+                Point(location[0] + view.width / 2, location[1] + view.height / 2)
+            }
+        } ?: error("native view $id not found")
+        Log.w(LOG_TAG, "UiAutomator does not list $id; tapping its in-process centre $center")
+        device.click(center.x, center.y)
+    }
+
     // In-process reads. Everything that touches a view runs on the main thread.
 
     private fun <T> onMain(block: () -> T): T {
@@ -437,25 +460,29 @@ class NavigationInstrumentedTest {
         return found
     }
 
-    /** Main thread only. The shown WebView covering the most screen: the visible screen's. */
+    /**
+     * Main thread only. The visible screen's WebView: among the shown ones, those
+     * on the page the app reports, then the largest, then the last drawn. A
+     * retained screen below can stay shown at full size, for example after a
+     * cancelled predictive back in B.
+     */
     private fun visibleWebView(): WebView? {
         val root = currentActivity()?.window?.decorView ?: return null
         val rect = Rect()
-        var best: WebView? = null
-        var bestArea = 0
+        val shown = mutableListOf<Pair<WebView, Int>>()
         fun walk(view: View) {
-            if (view.visibility != View.VISIBLE) return
+            if (view.visibility != View.VISIBLE || view.alpha == 0f) return
             if (view is WebView) {
-                if (view.isShown && view.getGlobalVisibleRect(rect) && rect.width() * rect.height() > bestArea) {
-                    best = view
-                    bestArea = rect.width() * rect.height()
-                }
+                if (view.isShown && view.getGlobalVisibleRect(rect)) shown += view to rect.width() * rect.height()
                 return
             }
             if (view is ViewGroup) for (index in 0 until view.childCount) walk(view.getChildAt(index))
         }
         walk(root)
-        return best
+        val reported = (viewsNamed(STATUS).firstOrNull() as? TextView)?.text?.toString()
+            ?.let { runCatching { pathOf(JSONObject(it)) }.getOrNull() }
+        val onReported = shown.filter { (webView, _) -> reported != null && runCatching { URL(webView.url).path }.getOrNull() == reported }
+        return onReported.ifEmpty { shown }.fold(null as Pair<WebView, Int>?) { best, next -> if (best == null || next.second >= best.second) next else best }?.first
     }
 
     private fun isShown(id: String): Boolean = onMain { viewsNamed(id).any { it.isShown && it.getGlobalVisibleRect(Rect()) } }

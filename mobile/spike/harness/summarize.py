@@ -288,8 +288,14 @@ def pool_gate(samples: list[dict], profile: str) -> dict:
             blocks.append(entry)
 
         def memory(pool: str) -> float | None:
-            values = [v for v in map(numeric, (s for s in mine if s['metric'] == gate['memory_metric'] and s['pool'] == pool)) if v is not None]
-            return sum(values) / len(values) if values else None
+            # The standby's page lives in the shared renderer, so the delta sums every listed metric's mean.
+            means = []
+            for metric in gate['memory_metrics']:
+                values = [v for v in map(numeric, (s for s in mine if s['metric'] == metric and s['pool'] == pool)) if v is not None]
+                if not values:
+                    return None
+                means.append(sum(values) / len(values))
+            return sum(means)
 
         mem_off, mem_on = memory('off'), memory('standby')
         delta = None if mem_off is None or mem_on is None else mem_on - mem_off
@@ -394,7 +400,11 @@ def cmd_aggregate(args) -> int:
         if row['metric'] == 'push_to_paint_ms':
             lines.append(f'| {row["api_level"]} | {row["variant"]} | {row["pool"]} | {row["locale"]} | {row["cache"]} | {fmt(row["block"])} | {row["n"]} | {row["fail"] + row["error"]} | {fmt(row["p50"])} | {fmt(row["p90"])} |')
     gate = summary['pool_gate']
-    lines += ['', '## Pool gate', '', f'- Android: **{gate["android"]}**', f'- Hotwire: {gate["android-hotwire"]}']
+    lines += ['', '## Pool gate', '']
+    if profile == 'smoke':
+        lines.append('Smoke profile: one block of a few samples per condition. Not decision evidence; run the full profile.')
+        lines.append('')
+    lines += [f'- Android: **{gate["android"]}**', f'- Hotwire: {gate["android-hotwire"]}']
     for level, decision in gate['per_api_level'].items():
         lines.append(f'- API {level}: {decision["decision"]} (memory delta {fmt(decision["memory_delta_mib"])} MiB)')
     lines += ['', '## Coverage', '', '| Job | Variant | Scenario | State | Samples |', '|---|---|---|---|---|']

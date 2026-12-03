@@ -80,6 +80,8 @@ export type LifecycleOptions = {
   newId?: () => string
   timeoutMs?: number
   overlayRegistry?: OverlayRegistry
+  /** True when a Hotwire adapter is coming (A's TurboSessionChannel exists), so a link must wait for it. */
+  turboExpected?: () => boolean
 }
 
 export const VISIT_TIMEOUT_MS = 15_000
@@ -127,6 +129,8 @@ export class SpikeLifecycle {
   private readonly timeoutMs: number
   private readonly overlayRegistry: OverlayRegistry
   private releaseOverlay: (() => void) | null = null
+  private readonly turboExpected: () => boolean
+  private heldLink: URL | null = null
   private router: RouterPort | null = null
   private committed: RouterEntry | null = null
   private readonly entries = new Map<string, Entry>()
@@ -145,6 +149,7 @@ export class SpikeLifecycle {
     this.newId = options.newId ?? randomId
     this.timeoutMs = options.timeoutMs ?? VISIT_TIMEOUT_MS
     this.overlayRegistry = options.overlayRegistry ?? (() => () => {})
+    this.turboExpected = options.turboExpected ?? (() => false)
     // Posted before React renders: the web-to-native readiness signal, with no native emit needed.
     this.begin({ id: this.newId(), action: 'load', source: 'document', path: options.initialPath ?? '/', restorationId: this.newId() })
   }
@@ -284,15 +289,26 @@ export class SpikeLifecycle {
     })
   }
 
-  /** The Turbo shim takes link proposals once a Hotwire adapter registers. */
+  /** The Turbo shim takes link proposals once a Hotwire adapter registers; a link held until then goes after its setup. */
   setProposer(proposer: ((url: URL) => void) | null): void {
     this.proposer = proposer
+    const held = this.heldLink
+    this.heldLink = null
+    if (proposer && held) this.view.setTimer(() => this.proposer?.(held), 0)
   }
 
-  /** Hands an eligible link to Turbo once an adapter registered. False leaves it to main's seam (AppLink, click interceptor). */
+  /**
+   * Hands an eligible link to Turbo. Before the adapter registers, A would drop
+   * the tap (it ignores par proposals), so the latest one is held for it.
+   * False leaves the link to main's seam (AppLink, click interceptor).
+   */
   followLink(url: URL): boolean {
-    if (!this.proposer) return false
-    this.proposer(url)
+    if (this.proposer) {
+      this.proposer(url)
+      return true
+    }
+    if (!this.turboExpected()) return false
+    this.heldLink = url
     return true
   }
 
@@ -640,6 +656,7 @@ export function installSpikeLifecycle(win: Window = window): SpikeLifecycle {
   const lifecycle = new SpikeLifecycle(view, emit, {
     initialPath: pathname + search + hash,
     overlayRegistry: (close) => pushOverlay(close),
+    turboExpected: () => 'TurboSessionChannel' in win,
   })
   active = lifecycle
   win.__parSpike = { lifecycle, events, scroll: () => view.readScroll() }

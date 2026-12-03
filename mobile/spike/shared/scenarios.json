@@ -17,7 +17,7 @@
     "min_p90_gain_ratio": 0.2,
     "must_hold_in_every_block": true,
     "max_memory_delta_mib": 32,
-    "memory_metric": "app_pss_mib",
+    "memory_metrics": ["app_pss_mib", "renderer_pss_mib"],
     "no_correctness_regression": true,
     "decision_if_met": "pool size one",
     "decision_otherwise": "no pool"

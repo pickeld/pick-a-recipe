@@ -144,7 +144,10 @@ class WebPage(private val nav: NavigatorActivity) {
     private inner class Client : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (view !== webView) return
+            // onReceivedHttpError arrives with the response headers, before this commit; keep that failure.
+            val failedBeforeStart = errorUrl != null && errorUrl == url
             resetDocument()
+            failedThisLoad = failedBeforeStart
             committed(url)
         }
 

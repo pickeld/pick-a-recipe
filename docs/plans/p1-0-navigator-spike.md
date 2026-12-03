@@ -250,6 +250,65 @@ page's `fetch('/api/me')` must answer 200. `cookie_persistence` now checks
 would let the handoff pass, but it changes every request's network path and
 makes the page a secure context, which production plain-HTTP servers are not.
 
+### Smoke run 3 ([46984645881](https://github.com/pickeld/pick-a-recipe/actions/runs/46984645881), API 35 rerun once)
+
+The first attempt's API 35 job never booted: the emulator runner's system
+image download was corrupt ("Error reading Zip content"). Rerunning only the
+failed jobs on the same SHA gave API 35 data.
+
+Sign-in works on every job, through the form fallback; the handoff fails as
+expected. B passed 16/18 methods on both API levels and A 10/16 (API 35) and
+12/16 (API 36). B's relaunch restores planner with the recipe on top, and
+`/api/me` answers 200 after force-stop. B push-to-paint, smoke (3 repeat
+samples, one block, so not decision evidence):
+
+| API | Pool | first (ms) | repeat p50 (ms) | repeat p90 (ms) |
+|---|---|---|---|---|
+| 35 | off | 2920 | 1917 | 2114 |
+| 35 | standby | 2559 | 807 | 1314 |
+| 36 | off | 2041 | 1619 | 2122 |
+| 36 | standby | 2367 | 742 | 795 |
+
+The gate's memory delta counted only the app process (`app_pss_mib`), but a
+standby WebView's page lives in the shared renderer process. `summarize.py`
+now sums app and renderer PSS (`memory_metrics` in `scenarios.json`); the
+thresholds are unchanged. With that, the standby costs −0.9 MiB (API 35) and
++13.7 MiB (API 36; +2.4 app, +11.2 renderer), and the smoke gate reads "pool
+size one" on both levels. One block of three samples is not evidence, and
+`summary.md` now says so for a smoke run; the full profile's two blocks decide.
+The ADR should state that the 32 MiB limit was applied to app plus renderer.
+
+What still failed, and what changed after the run (not yet run in CI):
+
+- **A drops a tap that lands before Hotwire's adapter registers.** The ready
+  marker appears when the route renders; Turbo is exposed and `turbo.js`
+  registers a moment later. A tap in that window went to main's seam, which
+  posts `visitProposed` on `par`, and A ignores it. Every A method that taps a
+  recipe right after opening a tab failed this way (`pushToPaint`,
+  `predictiveBack`, `cookPresentation`, and on API 35 `rendererDeath` and
+  `appRelaunchPrepare`). A real user can hit the same window. The spike now
+  holds the latest such tap when `window.TurboSessionChannel` exists (A only)
+  and proposes it right after the adapter's setup, so the wait counts in
+  push-to-paint. Production A would need the same.
+- **A's error cases never failed the visit.** The app's queries retry once, so
+  the one-shot API fault was masked; A's visit fetches only the API. The API
+  fault is now armed three times.
+- **B's error view flashed and went.** WebView calls `onReceivedHttpError` with
+  the response headers, before `onPageStarted`, which reset the failure, so
+  `onPageFinished` removed the error view. B now keeps a failure for the URL
+  it is starting. The driver now requires the error view to still be shown
+  1.5 s later, and taps native buttons in-process when UiAutomator does not
+  list them.
+- **B's Hebrew `predictiveBack`** lost the overlay after a cancelled gesture
+  because the driver read the retained screen below, which stays shown at full
+  size. The driver now prefers the WebView on the page the app reports, then
+  the top-most. On API 35 English, one cancel gesture registered no back
+  events at all (an emulator gesture miss, recorded as a failed case).
+- **`missing_route`** fails for B as designed (P0-11a has no failure event). On
+  API 35 its `rendered_posted` delta was also non-zero; not investigated.
+- **Videos:** only the first 170 s segment was ever pulled, because `adb shell
+  rm` inside the pull loop read the rest of the file list from stdin. Fixed.
+
 ### Contract issues from the lanes
 
 | Issue | Disposition |

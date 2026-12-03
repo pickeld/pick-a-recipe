@@ -134,8 +134,9 @@ run_variant() {
   adb shell pkill -INT screenrecord >/dev/null 2>&1
   wait "$record_pid" 2>/dev/null
   rm -f "$out/.stop-recording"
+  # adb reads stdin, so keep it off the file list or it swallows every segment after the first.
   adb shell ls /sdcard/ | tr -d '\r' | grep "^par-$variant-.*\.mp4$" | while read -r video; do
-    adb pull "/sdcard/$video" "$out/$video" >/dev/null 2>&1 && adb shell rm "/sdcard/$video"
+    adb pull "/sdcard/$video" "$out/$video" </dev/null >/dev/null 2>&1 && adb shell rm "/sdcard/$video" </dev/null
   done
   adb exec-out screencap -p >"$out/final.png" 2>/dev/null
   adb shell dumpsys meminfo "$pkg" >"$out/meminfo-final.txt" 2>&1

@@ -398,6 +398,18 @@ describe('links', () => {
     assert.equal(eligibleLink(click(null), ORIGIN), null)
   })
 
+  it('holds a link tapped before an expected Turbo adapter registers, then proposes the latest one', async () => {
+    const t = setup('/library', { turboExpected: () => true })
+    await t.settle()
+    assert.equal(t.lifecycle.followLink(new URL('/library/1', ORIGIN)), true, 'taken, not left to the par seam')
+    assert.equal(t.lifecycle.followLink(new URL('/library/2', ORIGIN)), true)
+    const taken: string[] = []
+    t.lifecycle.setProposer((url) => taken.push(url.pathname))
+    assert.deepEqual(taken, [], 'after the adapter setup, not inside it')
+    t.view.fireTimers()
+    assert.deepEqual(taken, ['/library/2'])
+  })
+
   it('leaves links to main\'s seam until a Turbo adapter takes them, then hands it every link', async () => {
     const t = setup('/library')
     await t.settle()
