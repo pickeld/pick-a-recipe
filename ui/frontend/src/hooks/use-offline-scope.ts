@@ -5,6 +5,8 @@ import { ApiError } from '@/lib/api'
 /** Reads and writes under one user's scope; writes refuse once that user's data has been purged. */
 export interface ScopedStore {
   scope: string
+  /** The user this scope belongs to. */
+  user: string
   read: <T>(name: string) => Promise<T | undefined>
   /** Resolves false once the data was purged; rejects when storage fails. */
   write: (name: string, value: unknown) => Promise<boolean>

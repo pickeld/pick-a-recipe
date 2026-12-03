@@ -135,6 +135,7 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
 
   const store = useMemo(() => active && {
     scope: active.scope,
+    user: active.user,
     read: <T,>(name: string) => idbGet<T>(scopedKey(active.scope, name)),
     write: async (name: string, value: unknown) => {
       const written = await writeScoped(idbStore, active, scopedKey(active.scope, name), value)

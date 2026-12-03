@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import jsonify, request
 
 from kitchen import aisles, shopping
-from kitchen.web import KitchenError, body, notify, protected_blueprint
+from kitchen.web import KitchenError, body, current_user, notify, protected_blueprint
 
 bp = protected_blueprint("kitchen_shopping", __name__)
 
@@ -93,6 +93,14 @@ def delete_item(item_id: int):
 def sync():
     """Replay edits queued while offline, oldest first. Each is applied or skipped."""
     data = body()
+    # The queue's owner, as the client recorded it when the edits were made.
+    # A queue replayed under someone else's session (a sign-in switch between
+    # the client's own check and this request) is refused as a whole, before
+    # anything is applied; the client keeps it for its owner. Optional, so
+    # older clients still sync.
+    owner = data.get("owner")
+    if owner is not None and owner != current_user():
+        raise KitchenError("owner mismatch", 409)
     ops = data.get("ops")
     if not isinstance(ops, list) or len(ops) > 500:
         raise KitchenError("ops must be a list of at most 500 edits")

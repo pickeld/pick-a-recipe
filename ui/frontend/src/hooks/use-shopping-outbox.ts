@@ -17,8 +17,10 @@ function outboxFor(store: ScopedStore): Outbox {
         load: () => store.read<QueuedOp[]>(OUTBOX),
         save: (ops) => store.write(OUTBOX, ops),
         ownerSignedIn: store.ownerSignedIn,
-        sync: kitchen.syncShopping,
-        refused: (error) => error instanceof ApiError,
+        sync: (ops) => kitchen.syncShopping(ops, store.user),
+        // 409: the server saw another user's session. Keep the queue for its
+        // owner rather than dropping it as a refused batch.
+        refused: (error) => error instanceof ApiError && error.status !== 409,
       }),
     }
   }
