@@ -109,6 +109,10 @@ A browser sign-in in progress lives in `files/datastore/pending-sign-in.pb`,
 kept the same way under a key of its own, so that a callback can still be
 claimed after Android kills the app while the browser is in front.
 
+The auth endpoints use a client that sends no cookies or bearer, follows no
+redirects and never resends a request, so a password or one-time code goes
+out once. The server's session contract is in `mobile/README.md`.
+
 ## Network trust
 
 The server is chosen at runtime, so `network_security_config.xml` applies
