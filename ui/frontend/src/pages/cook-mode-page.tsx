@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams, useSearchParams } from 'react-router-dom'
@@ -74,6 +74,21 @@ function useWakeLock(): { supported: boolean; active: boolean; unavailable: bool
   return { supported, active, unavailable: !supported || (wanted && failed), toggle: () => setWanted((w) => !w) }
 }
 
+// The script twin of the cook-wide variant in index.css: ingredients beside the step, no sheet.
+const COOK_WIDE_QUERY = '(min-width: 52.5rem) and (min-height: 35rem)'
+
+/** Follows the window live, so unfolding a foldable or resizing a window switches layouts without a reload. */
+function useCookWide(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = window.matchMedia?.(COOK_WIDE_QUERY)
+      media?.addEventListener('change', onChange)
+      return () => media?.removeEventListener('change', onChange)
+    },
+    () => window.matchMedia?.(COOK_WIDE_QUERY).matches ?? false,
+  )
+}
+
 // One key per hint: dismissing the plain-HTTP hint must not hide the refused-lease one, or the reverse.
 const WAKE_HINT_KEYS = { http: 'cook-wake-hint-dismissed:http', refused: 'cook-wake-hint-dismissed:refused' } as const
 
@@ -121,6 +136,10 @@ export function CookModePage() {
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const wake = useWakeLock()
   const touch = useRef<number | null>(null)
+  const panel = useRef<HTMLElement>(null)
+  const wide = useCookWide()
+  // The panel beside the step shows the same list, so a sheet left open while the window widens closes.
+  if (wide && showAll) setShowAll(false)
 
   const { data: recipe, error } = useQuery({
     queryKey: ['kitchen', 'recipe', recipeId, servings, units],
@@ -152,6 +171,8 @@ export function CookModePage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isPageShortcut(e)) return
+      // Space toggles a focused ingredient's checkbox in the panel instead of turning the page.
+      if (e.key === ' ' && e.target instanceof Element && e.target.closest('[data-cook-ingredients]')) return
       const forward = dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight'
       const back = dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft'
       if (e.key === forward || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1) }
@@ -161,6 +182,11 @@ export function CookModePage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [dir, go, exit])
+
+  // Bring the step's first ingredient into view in the panel beside it. Instant, so reduced motion holds too.
+  useEffect(() => {
+    if (wide) panel.current?.querySelector('[data-highlight]')?.scrollIntoView({ block: 'nearest' })
+  }, [wide, index, recipe])
 
   // Full screen like the steps below, so clear of the notch and the system bars too.
   if (error && !recipe) return <div className="safe-insets"><p className="p-6 text-destructive">{errorText(error)}</p></div>
@@ -172,6 +198,7 @@ export function CookModePage() {
   const used = step ? recipe.ingredients.filter((i) => step.ingredient_refs.includes(i.position)) : []
   const Prev = dir === 'rtl' ? ChevronRight : ChevronLeft
   const Next = dir === 'rtl' ? ChevronLeft : ChevronRight
+  const toggle = (p: number) => setChecked((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n })
 
   const markCooked = async () => {
     try {
@@ -211,41 +238,55 @@ export function CookModePage() {
             {wake.active ? <Sun /> : <SunDim className="opacity-50" />}
           </Button>
         )}
-        <Button variant="outline" size="sm" onClick={() => setShowAll(true)}><List className="size-4" />{t('recipe.ingredients')}</Button>
+        <Button variant="outline" size="sm" className="cook-wide:hidden" onClick={() => setShowAll(true)}><List className="size-4" />{t('recipe.ingredients')}</Button>
       </header>
       <Progress value={total ? (Math.min(index, total) / total) * 100 : 0} className="h-1 rounded-none" aria-label={t('cook.progress')} />
       {wake.unavailable && <WakeLockHint />}
 
-      <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
-        {finished ? (
-          <div className="flex flex-col items-center gap-4 text-center">
-            <CheckCircle2 className="size-14 text-primary" />
-            <p className="text-2xl font-semibold">{t('cook.enjoy')}</p>
-            <div className="flex gap-2">
-              <Button onClick={() => void markCooked()}>{t('recipe.cooked')}</Button>
-              <Button variant="outline" asChild><AppLink to={`/library/${recipe.id}`} onClick={exitOnClick}>{t('cook.back')}</AppLink></Button>
-            </div>
-          </div>
-        ) : step ? (
-          <div className="grid w-full max-w-3xl gap-6">
-            {step.section && <p className="text-sm font-semibold tracking-wide text-muted-foreground uppercase" dir={contentDir ?? 'auto'}>{step.section}</p>}
-            <p className="selectable text-2xl leading-relaxed md:text-3xl" dir={contentDir ?? 'auto'}>{step.text}</p>
-            {step.timers.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {step.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipe.name} className="px-3 py-1.5 text-base" />)}
-              </div>
-            )}
-            {used.length > 0 && (
-              <div className="rounded-xl border bg-muted/30 p-4">
-                <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('cook.forThisStep')}</p>
-                <IngredientList ingredients={used} dir={contentDir} />
-              </div>
-            )}
-          </div>
-        ) : (
-          <p className="text-muted-foreground">{t('recipe.noSteps')}</p>
+      {/* Wide and tall enough: the whole list beside the step, at the start side (the right in Hebrew). */}
+      <div className="flex min-h-0 flex-1 flex-col cook-wide:flex-row">
+        {step && (
+          <aside
+            ref={panel}
+            data-cook-ingredients
+            aria-label={t('recipe.ingredients')}
+            className="hidden w-80 shrink-0 overflow-y-auto border-e px-4 py-6 cook-wide:block xl:w-96"
+          >
+            <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('recipe.ingredients')}</p>
+            <IngredientList ingredients={recipe.ingredients} dir={contentDir} checked={checked} highlight={step.ingredient_refs} onToggle={toggle} />
+          </aside>
         )}
-      </main>
+        <main className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
+          {finished ? (
+            <div className="flex flex-col items-center gap-4 text-center">
+              <CheckCircle2 className="size-14 text-primary" />
+              <p className="text-2xl font-semibold">{t('cook.enjoy')}</p>
+              <div className="flex gap-2">
+                <Button onClick={() => void markCooked()}>{t('recipe.cooked')}</Button>
+                <Button variant="outline" asChild><AppLink to={`/library/${recipe.id}`} onClick={exitOnClick}>{t('cook.back')}</AppLink></Button>
+              </div>
+            </div>
+          ) : step ? (
+            <div className="grid w-full max-w-3xl gap-6">
+              {step.section && <p className="text-sm font-semibold tracking-wide text-muted-foreground uppercase" dir={contentDir ?? 'auto'}>{step.section}</p>}
+              <p className="selectable text-2xl leading-relaxed md:text-3xl" dir={contentDir ?? 'auto'}>{step.text}</p>
+              {step.timers.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {step.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipe.name} className="px-3 py-1.5 text-base" />)}
+                </div>
+              )}
+              {used.length > 0 && (
+                <div className="rounded-xl border bg-muted/30 p-4 cook-wide:hidden">
+                  <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('cook.forThisStep')}</p>
+                  <IngredientList ingredients={used} dir={contentDir} />
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-muted-foreground">{t('recipe.noSteps')}</p>
+          )}
+        </main>
+      </div>
 
       <footer className="flex items-center justify-between gap-3 border-t px-4 py-3">
         <Button variant="outline" size="lg" onClick={() => go(-1)} disabled={index === 0}>
@@ -277,7 +318,7 @@ export function CookModePage() {
               dir={contentDir}
               checked={checked}
               highlight={step?.ingredient_refs}
-              onToggle={(p) => setChecked((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n })}
+              onToggle={toggle}
             />
           </div>
         </SheetContent>

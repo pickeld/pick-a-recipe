@@ -295,7 +295,7 @@ export function RecipePage() {
   }
 
   return (
-    <div className="recipe-print mx-auto max-w-5xl">
+    <div className="recipe-print @container mx-auto max-w-5xl">
       <div className="no-print mb-3 flex items-center justify-between gap-2">
         <Button variant="ghost" size="sm" asChild>
           <AppLink to="/library"><ArrowLeft className="size-4 rtl:rotate-180" />{t('nav.library')}</AppLink>
@@ -394,7 +394,7 @@ export function RecipePage() {
         }}
       />
 
-      <div className="grid gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid gap-6 @2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="grid content-start gap-2">
           <RecipeImage src={image} alt={recipe.name} seed={recipe.name} className="aspect-[4/3] w-full rounded-2xl shadow-md ring-1 ring-black/5 dark:ring-white/10" />
           {recipe.images.length > 1 && (
@@ -470,8 +470,13 @@ export function RecipePage() {
         </div>
       </div>
 
-      <div className="mt-6 grid gap-6 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Card className="h-fit">
+      <div className="mt-6 grid gap-6 @2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        {/* Two columns once the content area, not the window, is wide enough: the browser's sidebar takes its
+            share. Beside the steps the list stays in view while they scroll, unless the window is too short (a landscape
+            phone) for a box that scrolls on its own. */}
+        <Card
+          className="h-fit @2xl:tall:sticky @2xl:tall:top-4 @2xl:tall:max-h-[calc(100svh-6rem)] @2xl:tall:overflow-y-auto print:static print:max-h-none print:overflow-visible"
+        >
           <CardHeader className="gap-3">
             <CardTitle>{t('recipe.ingredients')}</CardTitle>
             <div className="no-print flex flex-wrap items-center gap-2">

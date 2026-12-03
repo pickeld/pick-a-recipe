@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -879,6 +880,13 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             timersChanged(KitchenTimers.state(this)) // P2-7: timers that ended while away
         }
         visibilityChanged()
+    }
+
+    // The manifest keeps the activity, and its WebViews, through rotation, fold and resize;
+    // a fold or unfold can change whether the screen counts as large for CookChrome's orientation.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (foreground && ::tabs.isInitialized) CookChrome.apply(this, visibleScreen()?.fullscreen == true)
     }
 
     /** P2-7: a tap on a timer notification opens its cook page, unless it is already on screen. */
