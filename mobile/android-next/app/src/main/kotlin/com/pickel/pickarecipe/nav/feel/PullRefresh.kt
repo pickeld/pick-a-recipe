@@ -6,7 +6,10 @@ interface RefreshHost {
     fun pullToRefresh(path: String): Boolean
 }
 
-/** What the pull decision needs to know about the page at the moment of the touch. */
+/**
+ * What the pull decision needs to know about the page, at the touch and again
+ * right before the `refresh` emit.
+ */
 data class PullState(
     /** The route's `pull_to_refresh_enabled`. */
     val routeAllows: Boolean,
@@ -16,12 +19,14 @@ data class PullState(
     val overlayOpen: Boolean,
     /** The document's vertical scroll; the SPA scrolls the document in app mode (app-shell.tsx). */
     val scrollY: Int,
+    /** The page's view is still in this screen's frame, and the screen is shown. */
+    val ownsPage: Boolean,
 )
 
 object RefreshGate {
     /** True when a downward drag on this page starts a refresh instead of scrolling the page. */
     fun canPull(state: PullState): Boolean =
-        state.routeAllows && state.canEmit && !state.overlayOpen && state.scrollY <= 0
+        state.routeAllows && state.canEmit && !state.overlayOpen && state.scrollY <= 0 && state.ownsPage
 }
 
 /** Cancels a scheduled callback. */
@@ -44,8 +49,18 @@ class RefreshSession(private val scheduler: Scheduler, private val onStop: () ->
         private set
     private var timeout: Cancel? = null
 
-    /** Returns false, and stops at once, when the page could not take the event. */
-    fun start(send: () -> Boolean): Boolean {
+    /**
+     * Returns false, and stops at once, when the page could not take the event.
+     * [allowed] is the gate read right before the emit: SwipeRefreshLayout calls
+     * its listener after the settle animation, when the page may have scrolled,
+     * opened an overlay, left the screen or lost its rule. Then nothing is sent.
+     */
+    fun start(allowed: () -> Boolean = { true }, send: () -> Boolean): Boolean {
+        if (!allowed()) {
+            cancel()
+            onStop()
+            return false
+        }
         if (active) return true
         if (!send()) {
             onStop()

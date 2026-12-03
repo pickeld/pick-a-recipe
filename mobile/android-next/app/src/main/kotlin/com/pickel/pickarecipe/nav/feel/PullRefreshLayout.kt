@@ -50,16 +50,18 @@ class PullRefreshLayout(context: Context) : SwipeRefreshLayout(context) {
         )
         // The layout's own canChildScrollUp only sees [frame]; a pull starts only where the rule allows it.
         setOnChildScrollUpCallback { _, _ -> !canPull() }
+        // The listener runs after the settle animation, so refresh() checks the gate again.
         setOnRefreshListener { refresh() }
         // TalkBack users cannot pull; they get the same refresh as an action.
         ViewCompat.addAccessibilityAction(this, context.getString(R.string.pull_refresh_action)) { _, _ ->
-            canPull() && refresh().also { if (it) isRefreshing = true }
+            refresh().also { if (it) isRefreshing = true }
         }
     }
 
     fun canPull(): Boolean {
         val page = page ?: return false
-        return RefreshGate.canPull(PullState(routeAllows(page.path), page.canEmit, page.overlayOpen, page.scrollY))
+        val owns = page.view.parent === frame && isShown
+        return RefreshGate.canPull(PullState(routeAllows(page.path), page.canEmit, page.overlayOpen, page.scrollY, owns))
     }
 
     /** The page's `refreshDone`. */
@@ -71,10 +73,8 @@ class PullRefreshLayout(context: Context) : SwipeRefreshLayout(context) {
         page = null
     }
 
-    private fun refresh(): Boolean {
-        val page = page ?: return false.also { isRefreshing = false }
-        return session.start { page.emit("refresh") }
-    }
+    /** Emits `refresh` only if the gate still holds now; otherwise stops the spinner and sends nothing. */
+    private fun refresh(): Boolean = session.start(allowed = ::canPull) { page?.emit("refresh") == true }
 
     private fun stop() {
         session.cancel()

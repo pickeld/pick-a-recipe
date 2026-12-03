@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PullRefreshTest {
-    private val ready = PullState(routeAllows = true, canEmit = true, overlayOpen = false, scrollY = 0)
+    private val ready = PullState(routeAllows = true, canEmit = true, overlayOpen = false, scrollY = 0, ownsPage = true)
 
     @Test
     fun pullsOnlyAtTheTopOfAnAllowedReadyPageWithNoOverlay() {
@@ -15,6 +15,7 @@ class PullRefreshTest {
         assertFalse(RefreshGate.canPull(ready.copy(canEmit = false)))
         assertFalse(RefreshGate.canPull(ready.copy(overlayOpen = true)))
         assertFalse(RefreshGate.canPull(ready.copy(scrollY = 1)))
+        assertFalse(RefreshGate.canPull(ready.copy(ownsPage = false)))
         // Overscroll can report a negative offset for a frame; that is still the top.
         assertTrue(RefreshGate.canPull(ready.copy(scrollY = -3)))
     }
@@ -93,5 +94,52 @@ class PullRefreshTest {
         assertFalse(session.active)
         session.done()
         assertEquals(0, stops)
+    }
+
+    // SwipeRefreshLayout calls its listener after the settle animation; the gate is read again then.
+
+    @Test
+    fun aGateThatFailsAfterTheGestureStopsTheSpinnerAndSendsNothing() {
+        val changes = listOf<(PullState) -> PullState>(
+            { it.copy(routeAllows = false) },
+            { it.copy(scrollY = 40) },
+            { it.copy(overlayOpen = true) },
+            { it.copy(ownsPage = false) },
+            { it.copy(canEmit = false) },
+        )
+        changes.forEachIndexed { i, change ->
+            var state = ready
+            assertTrue("pull starts", RefreshGate.canPull(state))
+            state = change(state) // during the settle animation
+            var sent = 0
+            assertFalse(session.start(allowed = { RefreshGate.canPull(state) }) { sent++; true })
+            assertEquals(0, sent)
+            assertEquals(i + 1, stops)
+            assertFalse(session.active)
+            assertTrue(scheduler.pending.isEmpty())
+        }
+    }
+
+    @Test
+    fun theGateIsReadAtEmitTimeNotBefore() {
+        var allowed = false
+        var sent = 0
+        val gate = { allowed }
+        allowed = true
+        assertTrue(session.start(allowed = gate) { sent++; true })
+        assertEquals(1, sent)
+        assertTrue(session.active)
+        assertEquals(0, stops)
+    }
+
+    @Test
+    fun aGateThatFailsWhileRefreshingEndsThatRefresh() {
+        session.start { true }
+        assertFalse(session.start(allowed = { false }) { error("must not emit") })
+        assertEquals(1, stops)
+        assertFalse(session.active)
+        assertTrue(scheduler.pending.isEmpty())
+        session.done()
+        assertEquals(1, stops)
     }
 }
