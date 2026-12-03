@@ -276,8 +276,10 @@ gh workflow enable deploy-relay.yml
 Subscriptions that the `.debug` build registered during the canary stop
 working once the override is gone: the relay answers their pushes
 `403 app_not_allowed`, and the app server keeps such subscriptions (it deletes
-only on 404 or 410). Sign that build out before the removal, so the app
-unsubscribes and the server drops the row.
+only on 404 or 410). Before the removal, while that build is still signed in,
+turn its notifications off, so it unsubscribes and the server drops the row.
+Signing out alone is not enough on builds without the P2-9 sign-out
+unsubscribe.
 
 ## Change a stack env value
 
