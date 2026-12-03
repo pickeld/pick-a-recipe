@@ -22,6 +22,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
 ID_VERSION = '1'
 _MAX_ID_CHARS = 2048
+# Longest record /register can seal: a 512-character FCM token and a 128-character app ID make 683 bytes.
+_SEALED_PLAINTEXT = 700
 _MAX_EXP_AHEAD_S = 24 * 60 * 60
 _SKEW_S = 60
 _KID = re.compile(r'[A-Za-z0-9]{1,16}')
@@ -98,7 +100,8 @@ class KeyRing:
 
     def seal(self, reg: Registration, origin: str) -> str:
         record = [reg.platform, reg.token, reg.app_id, reg.env, b64url_encode(reg.vapid_fp)]
-        plaintext = json.dumps(record, separators=(',', ':')).encode()
+        # Padded to one size so the ID length does not reveal the token length.
+        plaintext = json.dumps(record, separators=(',', ':')).encode().ljust(_SEALED_PLAINTEXT, b' ')
         sealed = self._keys[self.primary].encrypt(plaintext, _aad(self.primary, origin))
         return f'{ID_VERSION}{self.primary}.{b64url_encode(sealed)}'
 

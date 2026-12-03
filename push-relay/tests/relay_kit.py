@@ -83,7 +83,7 @@ class FakeSender:
 
 
 class Relay:
-    def __init__(self, keys=None, platforms=('fcm', 'apns'), **overrides):
+    def __init__(self, keys=None, platforms=('fcm', 'apns'), senders=None, **overrides):
         settings = dict(
             origin=ORIGIN,
             seal_keys=KeyRing(keys or seal_keys('k1')),
@@ -96,7 +96,7 @@ class Relay:
             vapid_rate=ROOMY,
         )
         settings.update(overrides)
-        self.senders = {p: FakeSender() for p in platforms}
+        self.senders = {p: FakeSender() for p in platforms} if senders is None else senders
         self.app = create_app(RelayConfig(**settings), self.senders)
         self.client = self.app.test_client()
 
