@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useLocation, useParams } from 'react-router-dom'
+// oxlint-disable-next-line no-restricted-imports -- browser-only: Edit opens its dialog over the page with state, after proposeVisit declines
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLinkIcon, Flame, FolderPlus, Heart, ImagePlus,
   Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
@@ -11,7 +12,7 @@ import { toast } from 'sonner'
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import { over } from '@/lib/modal-route'
-import { appNavigate } from '@/lib/native/navigation'
+import { appNavigate, proposeVisit } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
 import { PlatformError, absoluteUrl, platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
@@ -21,11 +22,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
-  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { useNativeConfirm } from '@/components/ui/native-confirm'
+import { NativeMenu } from '@/components/ui/native-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
@@ -153,6 +151,7 @@ function StatTile({ icon, label, value, tone }: { icon: ReactNode; label: string
 export function RecipePage() {
   const { recipeId = '' } = useParams()
   const location = useLocation()
+  const navigate = useNavigate()
   const { t } = useTranslation()
   const qc = useQueryClient()
   const minutesLabel = useMinutesLabel()
@@ -259,6 +258,7 @@ export function RecipePage() {
     }
   }
 
+  const editPath = `/library/${recipe.id}/edit`
   const exportJson = () => platform.download({ url: kitchen.exportUrl(recipe.id) }).catch(() => toast.error(t('platform.downloadFailed')))
   const confirmDelete = async () => {
     const confirmed = await confirm({
@@ -287,74 +287,72 @@ export function RecipePage() {
             <AppLink to={`/library/${recipe.id}/plan?servings=${target}`} state={over(location)}><CalendarPlus className="size-4" />{t('recipe.plan')}</AppLink>
           </Button>
           <Button size="sm" variant="outline" onClick={() => setCookedOpen(true)}><CheckCircle2 className="size-4" />{t('recipe.cooked')}</Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-sm" variant="outline" aria-label={t('common.more')}><MoreHorizontal /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem asChild>
-                <AppLink to={`/library/${recipe.id}/edit`} state={over(location)}><Pencil />{t('common.edit')}</AppLink>
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => fileRef.current?.click()}><ImagePlus />{t('recipe.addPhoto')}</DropdownMenuItem>
-              {collections && collections.collections.length > 0 && (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger><FolderPlus />{t('collections.addTo')}</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {collections.collections.map((c) => {
-                      const member = recipe.collections.some((rc) => rc.id === c.id)
-                      return (
-                        <DropdownMenuCheckboxItem
-                          key={c.id}
-                          checked={member}
-                          onSelect={(e) => e.preventDefault()}
-                          onCheckedChange={async (v) => {
-                            await kitchen.setMembership(c.id, recipe.id, v)
-                            invalidate()
-                            void qc.invalidateQueries({ queryKey: ['kitchen', 'collections'] })
-                          }}
-                        >
-                          {c.name}
-                        </DropdownMenuCheckboxItem>
-                      )
-                    })}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void share()}><Link2 />{t('share.create')}</DropdownMenuItem>
-              {!!recipe.share_links && (
-                <DropdownMenuItem onSelect={async () => { await kitchen.unshare(recipe.id); invalidate(); toast.success(t('share.revoked')) }}>
-                  <Link2Off />{t('share.revoke', { count: recipe.share_links })}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => void exportJson()}><Download />{t('recipe.exportJson')}</DropdownMenuItem>
-              {!isNativeApp() && <DropdownMenuItem onSelect={() => window.print()}><Printer />{t('recipe.print')}</DropdownMenuItem>}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setReviewOpen(true)}><Wand2 />{t('review.menu')}</DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!!aiBusy}
-                onSelect={() => void runAi('tags', async () => {
+          <NativeMenu
+            align="end"
+            className="w-56"
+            items={[
+              {
+                label: t('common.edit'),
+                icon: <Pencil />,
+                // AppLink's two paths: the app proposes the visit, the browser opens the
+                // dialog over this page.
+                onSelect: () => { if (!proposeVisit(editPath)) navigate(editPath, { state: over(location) }) },
+              },
+              { label: t('recipe.addPhoto'), icon: <ImagePlus />, onSelect: () => fileRef.current?.click() },
+              !!collections?.collections.length && {
+                label: t('collections.addTo'),
+                icon: <FolderPlus />,
+                items: collections.collections.map((c) => {
+                  const member = recipe.collections.some((rc) => rc.id === c.id)
+                  return {
+                    label: c.name,
+                    checked: member,
+                    keepOpen: true,
+                    onSelect: async () => {
+                      await kitchen.setMembership(c.id, recipe.id, !member)
+                      invalidate()
+                      void qc.invalidateQueries({ queryKey: ['kitchen', 'collections'] })
+                    },
+                  }
+                }),
+              },
+              'separator',
+              { label: t('share.create'), icon: <Link2 />, onSelect: () => void share() },
+              !!recipe.share_links && {
+                label: t('share.revoke', { count: recipe.share_links }),
+                icon: <Link2Off />,
+                onSelect: async () => { await kitchen.unshare(recipe.id); invalidate(); toast.success(t('share.revoked')) },
+              },
+              { label: t('recipe.exportJson'), icon: <Download />, onSelect: () => void exportJson() },
+              !isNativeApp() && { label: t('recipe.print'), icon: <Printer />, onSelect: () => window.print() },
+              'separator',
+              { label: t('review.menu'), icon: <Wand2 />, onSelect: () => setReviewOpen(true) },
+              {
+                label: t('aiTags.menu'),
+                icon: <Tags />,
+                disabled: !!aiBusy,
+                onSelect: () => void runAi('tags', async () => {
                   const res = await kitchen.suggestTags(recipe.id, true)
                   invalidate()
                   toast.success(res.tags.length ? t('aiTags.added', { tags: res.tags.join(', ') }) : t('aiTags.none'))
-                })}
-              >
-                <Tags />{t('aiTags.menu')}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!!aiBusy}
-                onSelect={() => void runAi('link', async () => {
+                }),
+              },
+              {
+                label: t('linkSteps.menu'),
+                icon: <Sparkles />,
+                disabled: !!aiBusy,
+                onSelect: () => void runAi('link', async () => {
                   await kitchen.linkSteps(recipe.id)
                   invalidate()
                   toast.success(t('linkSteps.done'))
-                })}
-              >
-                <Sparkles />{t('linkSteps.menu')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => void confirmDelete()}><Trash2 />{t('common.delete')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                }),
+              },
+              'separator',
+              { label: t('common.delete'), icon: <Trash2 />, destructive: true, onSelect: () => void confirmDelete() },
+            ]}
+          >
+            <Button size="icon-sm" variant="outline" aria-label={t('common.more')}><MoreHorizontal /></Button>
+          </NativeMenu>
         </div>
       </div>
       <input

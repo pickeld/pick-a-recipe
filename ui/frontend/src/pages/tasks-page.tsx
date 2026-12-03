@@ -44,17 +44,8 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-} from '@/components/ui/dropdown-menu'
 import { useNativeConfirm } from '@/components/ui/native-confirm'
+import { NativeMenu } from '@/components/ui/native-menu'
 import { ExternalLink } from '@/components/external-link'
 import { RecipeView } from '@/components/recipe-view'
 import { RecipeEditForm } from '@/components/recipe-edit-form'
@@ -400,24 +391,18 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
                 </Button>
               )}
               {canReupload && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" disabled={reuploadPending}>
-                      <UploadCloudIcon />
-                      Re-upload
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => handleReupload('tandoor')}>
-                      <UtensilsIcon />
-                      Tandoor
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleReupload('mealie')}>
-                      <BookIcon />
-                      Mealie
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <NativeMenu
+                  align="end"
+                  items={[
+                    { label: 'Tandoor', icon: <UtensilsIcon />, onSelect: () => handleReupload('tandoor') },
+                    { label: 'Mealie', icon: <BookIcon />, onSelect: () => handleReupload('mealie') },
+                  ]}
+                >
+                  <Button size="sm" disabled={reuploadPending}>
+                    <UploadCloudIcon />
+                    Re-upload
+                  </Button>
+                </NativeMenu>
               )}
             </>
           )}
@@ -691,89 +676,46 @@ function TaskRowItem({
           </Button>
         )}
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={cn(!canManage && !isSuccess && 'invisible')}
-            >
-              <MoreVerticalIcon />
-              <span className="sr-only">More actions</span>
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {isSuccess && (
-              <DropdownMenuItem onClick={() => onViewRecipe(row.historyId!)}>
-                <EyeIcon />
-                View recipe
-              </DropdownMenuItem>
-            )}
-            {isSuccess && canManage && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  <UploadCloudIcon />
-                  Re-upload
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuItem onClick={() => onReupload(row.historyId!, 'tandoor')}>
-                    <UtensilsIcon />
-                    Tandoor
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onReupload(row.historyId!, 'mealie')}>
-                    <BookIcon />
-                    Mealie
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
-            {isApproval && row.pendingUploadId && (
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => onReject(row.pendingUploadId!)}
-              >
-                <XIcon />
-                Reject
-              </DropdownMenuItem>
-            )}
-            {isQueued && row.jobId && (
-              <>
-                <DropdownMenuItem onClick={() => onPriorityShift(row.jobId!, +1)}>
-                  <ArrowUpIcon />
-                  Move earlier
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onPriorityShift(row.jobId!, -1)}>
-                  <ArrowDownIcon />
-                  Move later
-                </DropdownMenuItem>
-              </>
-            )}
-            {!isTerminal && !isApproval && row.jobId && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => onCancelJob(row.jobId!)}
-                >
-                  <BanIcon />
-                  Cancel job
-                </DropdownMenuItem>
-              </>
-            )}
-            {isTerminal && canManage && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => onDeleteRow(row)}
-                >
-                  <Trash2Icon />
-                  Delete
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <NativeMenu
+          align="end"
+          items={[
+            isSuccess && { label: 'View recipe', icon: <EyeIcon />, onSelect: () => onViewRecipe(row.historyId!) },
+            isSuccess && canManage && {
+              label: 'Re-upload',
+              icon: <UploadCloudIcon />,
+              items: [
+                { label: 'Tandoor', icon: <UtensilsIcon />, onSelect: () => onReupload(row.historyId!, 'tandoor') },
+                { label: 'Mealie', icon: <BookIcon />, onSelect: () => onReupload(row.historyId!, 'mealie') },
+              ],
+            },
+            isApproval && !!row.pendingUploadId && {
+              label: 'Reject',
+              icon: <XIcon />,
+              destructive: true,
+              onSelect: () => onReject(row.pendingUploadId!),
+            },
+            isQueued && !!row.jobId && { label: 'Move earlier', icon: <ArrowUpIcon />, onSelect: () => onPriorityShift(row.jobId!, +1) },
+            isQueued && !!row.jobId && { label: 'Move later', icon: <ArrowDownIcon />, onSelect: () => onPriorityShift(row.jobId!, -1) },
+            !isTerminal && !isApproval && !!row.jobId && 'separator',
+            !isTerminal && !isApproval && !!row.jobId && {
+              label: 'Cancel job',
+              icon: <BanIcon />,
+              destructive: true,
+              onSelect: () => onCancelJob(row.jobId!),
+            },
+            isTerminal && canManage && 'separator',
+            isTerminal && canManage && { label: 'Delete', icon: <Trash2Icon />, destructive: true, onSelect: () => onDeleteRow(row) },
+          ]}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={cn(!canManage && !isSuccess && 'invisible')}
+          >
+            <MoreVerticalIcon />
+            <span className="sr-only">More actions</span>
+          </Button>
+        </NativeMenu>
       </div>
     </div>
   )

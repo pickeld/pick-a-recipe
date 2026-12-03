@@ -17,11 +17,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
-  DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { NativeMenu } from '@/components/ui/native-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Checkbox, EmptyState, PageHeader, errorText } from '@/components/kitchen/bits'
 
@@ -132,26 +129,20 @@ function ItemRow({ item, aisles, onUpdate, onRemove }: {
           </p>
         )}
       </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="icon-xs" variant="ghost" className="opacity-50 group-hover:opacity-100" aria-label={t('common.more')}><MoreHorizontal /></Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t('shopping.moveAisle')}</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="max-h-80 overflow-y-auto">
-              <DropdownMenuRadioGroup value={item.aisle} onValueChange={(aisle) => onUpdate({ aisle })}>
-                {aisles.map((a) => <DropdownMenuRadioItem key={a} value={a}>{t(`aisles.${a}`)}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem onSelect={() => onUpdate({ excluded: !item.excluded })}>
-            {item.excluded ? t('shopping.needAnyway') : t('shopping.haveIt')}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={onRemove}><Trash2 />{t('common.delete')}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <NativeMenu
+        align="end"
+        items={[
+          {
+            label: t('shopping.moveAisle'),
+            items: aisles.map((a) => ({ label: t(`aisles.${a}`), checked: a === item.aisle, radio: true, onSelect: () => onUpdate({ aisle: a }) })),
+          },
+          { label: item.excluded ? t('shopping.needAnyway') : t('shopping.haveIt'), onSelect: () => onUpdate({ excluded: !item.excluded }) },
+          'separator',
+          { label: t('common.delete'), icon: <Trash2 />, destructive: true, onSelect: onRemove },
+        ]}
+      >
+        <Button size="icon-xs" variant="ghost" className="opacity-50 group-hover:opacity-100" aria-label={t('common.more')}><MoreHorizontal /></Button>
+      </NativeMenu>
     </li>
   )
 }
@@ -231,25 +222,32 @@ export function ShoppingPage() {
                 </SelectContent>
               </Select>
             )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button variant="outline" size="icon-sm" aria-label={t('common.more')}><MoreHorizontal /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>{t('shopping.lists')}</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => setRenaming({ id: null, name: '' })}><Plus />{t('shopping.newList')}</DropdownMenuItem>
-                {activeId && <DropdownMenuItem onSelect={() => setRenaming({ id: activeId, name: lists?.lists.find((l) => l.id === activeId)?.name ?? '' })}><Pencil />{t('shopping.renameList')}</DropdownMenuItem>}
-                {activeId && (lists?.lists.length ?? 0) > 1 && (
-                  <DropdownMenuItem variant="destructive" onSelect={async () => { await kitchen.deleteShoppingList(activeId); setListId(null); refresh() }}>
-                    <Trash2 />{t('shopping.deleteList')}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                {activeId && (
-                  <DropdownMenuItem onSelect={async () => { await kitchen.clearShopping(activeId, true); refresh() }}>
-                    <Trash2 />{t('shopping.clearAll')}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <NativeMenu
+              align="end"
+              title={t('shopping.lists')}
+              items={[
+                { label: t('shopping.newList'), icon: <Plus />, onSelect: () => setRenaming({ id: null, name: '' }) },
+                !!activeId && {
+                  label: t('shopping.renameList'),
+                  icon: <Pencil />,
+                  onSelect: () => setRenaming({ id: activeId, name: lists?.lists.find((l) => l.id === activeId)?.name ?? '' }),
+                },
+                !!activeId && (lists?.lists.length ?? 0) > 1 && {
+                  label: t('shopping.deleteList'),
+                  icon: <Trash2 />,
+                  destructive: true,
+                  onSelect: async () => { await kitchen.deleteShoppingList(activeId); setListId(null); refresh() },
+                },
+                'separator',
+                !!activeId && {
+                  label: t('shopping.clearAll'),
+                  icon: <Trash2 />,
+                  onSelect: async () => { await kitchen.clearShopping(activeId, true); refresh() },
+                },
+              ]}
+            >
+              <Button variant="outline" size="icon-sm" aria-label={t('common.more')}><MoreHorizontal /></Button>
+            </NativeMenu>
           </>
         }
       />
