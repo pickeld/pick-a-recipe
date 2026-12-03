@@ -421,6 +421,8 @@ false without a transport, and native is ready before the page can post.
 
 ### Modal routes: closing a sheet (2026-12-03)
 
+**Status: accepted (coordinator, 2026-12-03).**
+
 A `modal` rule (`contracts/parity.yaml`; today `/library/:recipeId/edit` and
 `/library/:recipeId/plan`) opens as a sheet over the visible screen, on the
 current tab, whatever its rule's `tab`. Its page closes it with
@@ -446,6 +448,14 @@ without the last segment, `modalParent` in `@/lib/modal-route`):
   with `pop` pops it back onto the screen that opened it. Closing with
   `replace` would instead show the parent in its place and leave two copies
   of the recipe on the stack, which is why level 2 uses `pop`.
+
+**One server process.** A modal route that loads server-side state must
+reach the process that holds it. Staged imports (`/import/<token>/options`,
+PAR-062) live only in that process's memory, as the import commit already
+does, and so do the job-intake keys and the sign-in throttle. The server runs
+as a single process (`socketio.run` in `ui/app.py`, `async_mode='threading'`).
+Running more than one worker needs those stores moved to the database or
+sticky routing first.
 
 The web picks the action from the UA's `bridge <N>` (`leaveModalRoute` in
 `ui/frontend/src/lib/native/navigation.ts`). In the browser a modal route
@@ -533,7 +543,7 @@ activity" for P1-3 is superseded by this ADR.
    Below level 2 it keeps proposing an advance.
    Closing a modal route uses the same `pop` from level 2 (section 5,
    "Modal routes"), so cook mode, edit and plan share one exit. Proposed
-   2026-12-03 in PAR-063, for the owner to confirm.
+   2026-12-03 in PAR-063. **Accepted (coordinator, 2026-12-03).**
 2. **Escape on cook mode's ingredients sheet** also exits cook mode, because
    the sheet and the page both handle the key. An existing bug the spike
    surfaced. **Owner, 2026-12-03: fix it** so Escape closes only the sheet
