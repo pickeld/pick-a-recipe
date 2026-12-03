@@ -1,0 +1,14 @@
+# A fresh install opens on the server picker, and a relaunch without a saved
+# server opens on it again.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 00 launch
+tags: [smoke]
+---
+- runFlow: common/launch-clean.yaml
+- assertVisible: ${output.s.addressLabel}
+- assertVisible: ${output.s.connect}
+- assertNotVisible: ${output.s.unreachable}
+- launchApp # stops and restarts, keeps app data
+- extendedWaitUntil:
+    visible: ${output.s.pickerTitle}
+    timeout: 15000

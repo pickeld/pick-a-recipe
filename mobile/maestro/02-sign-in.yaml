@@ -1,0 +1,40 @@
+# A wrong password is refused, the right one lands on Extract, and the
+# session survives a relaunch.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 02 sign in
+tags: [smoke]
+---
+- runFlow: common/launch-clean.yaml
+- runFlow: common/pick-server.yaml
+- tapOn:
+    id: signin_username # VERIFY after P1-3: sign-in testTags (P1-2 5/6)
+- inputText: ${output.cfg.username}
+- tapOn:
+    id: signin_password
+- inputText: wrong-${output.cfg.password}
+- hideKeyboard
+- tapOn:
+    id: signin_submit
+# VERIFY after P1-3: the sign-in error testTag signin_error (P1-2 5/6).
+- extendedWaitUntil:
+    visible:
+      id: signin_error
+    timeout: 15000
+- assertNotVisible:
+    id: tab_extract
+# sign-in.yaml types into the fields again, so clear them first.
+- tapOn:
+    id: signin_username
+- eraseText
+- tapOn:
+    id: signin_password
+- eraseText
+- runFlow: common/sign-in.yaml
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: tab_extract
+      selected: true
+    timeout: 30000
+- assertNotVisible:
+    id: signin_username

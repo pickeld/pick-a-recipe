@@ -1,0 +1,21 @@
+# The picker rejects a malformed address, then accepts SERVER_URL, passes the
+# handshake and remembers the server across a relaunch.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 01 pick server
+tags: [smoke]
+---
+- runFlow: common/launch-clean.yaml
+# A space makes any address invalid (normaliseServerUrl).
+- tapOn: ${output.s.addressLabel}
+- inputText: not a server
+- hideKeyboard
+- tapOn: ${output.s.connect}
+- assertVisible: ${output.s.addressInvalid}
+- runFlow: common/pick-server.yaml
+# Only an address that passed is saved: a relaunch skips the picker.
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: signin_username # VERIFY after P1-3: sign-in testTag (P1-2 5/6)
+    timeout: 20000
+- assertNotVisible: ${output.s.pickerTitle}
