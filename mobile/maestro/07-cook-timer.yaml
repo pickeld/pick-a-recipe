@@ -1,0 +1,34 @@
+# Cook mode opens full screen over the tab bar, a step timer starts and is
+# dismissed, and exit returns to the recipe with the tab bar back.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 07 cook timer
+tags: [smoke]
+---
+- runFlow: common/signed-in.yaml
+- runFlow: common/open-recipe.yaml
+- tapOn: ${output.s.cookMode}
+# /library/:recipeId/cook is par_presentation fullscreen.
+- extendedWaitUntil:
+    visible: ${output.s.cookExit} # aria-label on the exit button
+    timeout: 20000
+- assertNotVisible:
+    id: tab_library # VERIFY after P1-3: fullscreen hides the tab bar
+# The seeded first step says "3 minutes"; TimerChip shows the short label.
+- tapOn: ${output.s.timerChip}
+# VERIFY after P1-3: with the native timers component, the web TimerTray still
+# shows the running timer (Pause / Dismiss); if the app shows a native timer
+# instead, switch these to its testTags.
+- extendedWaitUntil:
+    visible: ${output.s.timerPause}
+    timeout: 10000
+- tapOn: ${output.s.timerDismiss}
+- extendedWaitUntil:
+    notVisible: ${output.s.timerPause}
+    timeout: 10000
+- tapOn: ${output.s.cookExit}
+- extendedWaitUntil:
+    visible: ${output.s.ingredients}
+    timeout: 10000
+- assertVisible:
+    id: tab_library
+    selected: true

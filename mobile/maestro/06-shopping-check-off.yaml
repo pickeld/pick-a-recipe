@@ -1,0 +1,39 @@
+# The seeded shopping item can be checked off and back on. The flow leaves it
+# unchecked, so it can run again against the same server.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 06 shopping check-off
+tags: [smoke]
+---
+- runFlow: common/signed-in.yaml
+- tapOn:
+    id: tab_shopping # VERIFY after P1-3: tab testTag
+- extendedWaitUntil:
+    visible: ${output.cfg.item}
+    timeout: 20000
+# The item checkbox carries aria-label = item.food (shopping-page.tsx ItemRow).
+# VERIFY after P1-3: the WebView exposes that label and the checked state
+# to Maestro, so text + checked picks the checkbox, not the row's text.
+- extendedWaitUntil:
+    visible:
+      text: ${output.cfg.item}
+      checked: false
+    timeout: 20000
+- tapOn:
+    text: ${output.cfg.item}
+    checked: false
+- extendedWaitUntil:
+    visible:
+      text: ${output.cfg.item}
+      checked: true
+    timeout: 10000
+- assertVisible: ${output.s.inCartOne}
+# Restore the seed.
+- tapOn:
+    text: ${output.cfg.item}
+    checked: true
+- extendedWaitUntil:
+    visible:
+      text: ${output.cfg.item}
+      checked: false
+    timeout: 10000
+- assertNotVisible: ${output.s.inCartOne}
