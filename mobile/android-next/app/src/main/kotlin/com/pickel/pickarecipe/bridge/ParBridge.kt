@@ -2,6 +2,7 @@ package com.pickel.pickarecipe.bridge
 
 import android.util.Log
 import android.webkit.WebView
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
@@ -29,12 +30,9 @@ object ParBridge {
         val allowed = setOf(origin)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(webView, NAME, allowed) { _, message, sourceOrigin, isMainFrame, _ ->
-                val envelope = BridgeCodec.decode(message.data)
-                if (envelope == null || !isMainFrame || !Origins.same(origin, sourceOrigin.toString())) {
-                    Log.w(TAG, "refused a message: main=$isMainFrame origin=$sourceOrigin valid=${envelope != null}")
-                    return@addWebMessageListener
-                }
-                onMessage(envelope)
+                // getData() throws for an ArrayBuffer, so nothing is read before every check passes.
+                if (!accepts(isMainFrame, origin, sourceOrigin.toString(), message.type)) return@addWebMessageListener
+                BridgeCodec.decode(message.data)?.let(onMessage)
             }
         } else {
             Log.e(TAG, "WebView lacks WEB_MESSAGE_LISTENER; the page has no bridge")
@@ -45,6 +43,10 @@ object ParBridge {
             Log.e(TAG, "WebView lacks DOCUMENT_START_SCRIPT; data-bridge-components is unset")
         }
     }
+
+    /** A string from the main frame of exactly [origin]; anything else is dropped unread. */
+    fun accepts(isMainFrame: Boolean, origin: String, sourceOrigin: String, type: Int): Boolean =
+        isMainFrame && Origins.same(origin, sourceOrigin) && type == WebMessageCompat.TYPE_STRING
 
     private fun componentsScript() = """
         (function () {

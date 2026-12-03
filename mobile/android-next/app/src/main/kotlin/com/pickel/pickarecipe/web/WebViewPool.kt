@@ -2,8 +2,9 @@ package com.pickel.pickarecipe.web
 
 /**
  * One standby WebView with the SPA shell loaded, never on screen. A push
- * takes it only once its document can receive `navigate`; otherwise the push
- * is a pool miss and loads cold.
+ * takes it only once its document has rendered (see [DocumentGate]), and
+ * then still loads cold if the `navigate` it sends is never confirmed;
+ * otherwise the push is a pool miss and loads cold.
  */
 class WebViewPool(private val create: () -> WebPage, private val shellUrl: () -> String) {
     /** Off until the first screen's visitRendered, so the standby never competes with startup. */
