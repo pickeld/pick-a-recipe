@@ -190,7 +190,9 @@ jobs:
         run: |
           # Inline rather than scripts/registry-retry.sh: a rollback builds an
           # older commit, which may not have that script.
-          docker buildx create --name builder --driver docker-container --use
+          # moby/buildkit from mirror.gcr.io, not Docker Hub: one pull less per build.
+          docker buildx create --name builder --driver docker-container --use \
+            --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           for try in 1 2 3; do
             docker buildx inspect --bootstrap builder && exit 0
             echo "::warning::starting the builder failed (try $try of 3)"

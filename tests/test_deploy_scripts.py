@@ -121,5 +121,37 @@ class RegistryRetryTests(unittest.TestCase):
         self.assertEqual((result.returncode, tries), (3, 1))
 
 
+class NoDockerHubPullsTests(unittest.TestCase):
+    """Docker Hub's pull limit failed the deploys (2026-12-03): pull only from mirror.gcr.io.
+
+    There is no fallback on purpose: a tag the mirror lacks fails the build
+    with a clear "not found" rather than quietly pulling from Docker Hub.
+    """
+
+    def test_every_base_image_comes_from_the_mirror(self):
+        import glob
+        import re
+        dockerfiles = glob.glob(os.path.join(ROOT, '**', 'Dockerfile*'), recursive=True)
+        dockerfiles = [path for path in dockerfiles if 'node_modules' not in path]
+        self.assertTrue(dockerfiles)
+        for path in dockerfiles:
+            with open(path, encoding='utf-8') as handle:
+                for line in handle:
+                    match = re.match(r'\s*FROM\s+(?:--\S+\s+)*(\S+)', line, re.IGNORECASE)
+                    if match and match.group(1).lower() != 'scratch':
+                        with self.subTest(path=os.path.relpath(path, ROOT), image=match.group(1)):
+                            self.assertTrue(match.group(1).startswith('mirror.gcr.io/'))
+
+    def test_every_buildx_builder_uses_the_mirrored_buildkit(self):
+        image = 'image=mirror.gcr.io/moby/buildkit:buildx-stable-1'
+        for name in ('ci.yml', 'deploy.yml', 'deploy-relay.yml'):
+            with self.subTest(workflow=name):
+                with open(os.path.join(ROOT, '.github', 'workflows', name), encoding='utf-8') as handle:
+                    body = handle.read()
+                builders = body.count('setup-buildx-action') + body.count('docker buildx create')
+                self.assertGreater(builders, 0)
+                self.assertEqual(body.count(image), builders)
+
+
 if __name__ == '__main__':
     unittest.main()
