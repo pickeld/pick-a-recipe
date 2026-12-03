@@ -30,4 +30,9 @@
     <!-- The full-screen ring over the lock screen. -->
     <string name="timers_ring_stop">עצירה</string>
     <string name="timers_ring_open">פתיחת מצב בישול</string>
+
+    <!-- More, from API 34 while full-screen intents are off for the app: opens the system toggle. -->
+    <string name="timers_lock_screen_row">הצגת טיימרים במסך הנעילה</string>
+    <string name="timers_lock_screen_hint">מאפשר לטיימר שהסתיים להדליק את המסך</string>
+    <string name="timers_lock_screen_unavailable">לא ניתן לפתוח את ההגדרה הזו במכשיר הזה.</string>
 </resources>

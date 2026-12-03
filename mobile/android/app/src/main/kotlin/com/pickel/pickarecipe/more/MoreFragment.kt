@@ -55,6 +55,7 @@ import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.locale.LanguageChoice
 import com.pickel.pickarecipe.nav.MoreScreenFactory
 import com.pickel.pickarecipe.nav.ShellHost
+import com.pickel.pickarecipe.timers.TimerNotices
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,13 +73,15 @@ class MoreFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            val rows = moreRows(shell?.server.orEmpty(), Build.VERSION.SDK_INT, AppLocales.current(requireContext()).code)
+            val server = shell?.server.orEmpty()
+            val language = AppLocales.current(requireContext()).code
             val store = AppearanceStore(requireContext())
             setContent {
                 var appearance by remember { mutableStateOf(store.read()) }
                 PickARecipeTheme(darkTheme = appearance.isDark(isSystemInDarkTheme())) {
+                    val blocked = fullScreenBlocked
                     MoreList(
-                        rows = rows,
+                        rows = remember(blocked) { moreRows(server, Build.VERSION.SDK_INT, language, blocked) },
                         appearance = appearance,
                         // P1-9: read once; a change recreates the activity and this fragment with it.
                         languages = remember { LanguageFlow(AppLocales.choice(), AppLocales::choose, ::openLanguageSettings) },
@@ -92,6 +95,14 @@ class MoreFragment : Fragment() {
             }
         }
 
+    /** Read again on each return, so the row goes once the user allows it in the system page. */
+    private var fullScreenBlocked by mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        fullScreenBlocked = lockScreenTimersBlocked(Build.VERSION.SDK_INT, TimerNotices.canFullScreen(requireContext()))
+    }
+
     private fun perform(action: MoreAction) {
         when (action) {
             is MoreAction.OpenPath -> shell?.openPath(action.path)
@@ -99,6 +110,7 @@ class MoreFragment : Fragment() {
             MoreAction.SignOut -> shell?.signOut()
             is MoreAction.OpenPrivacy -> openInBrowser(action.url)
             MoreAction.ShareDiagnostics -> shareDiagnostics()
+            MoreAction.LockScreenTimers -> openFullScreenIntentSettings()
             is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
         }
@@ -129,6 +141,18 @@ class MoreFragment : Fragment() {
                 report to DiagnosticsShare.writeReport(context, report)
             }
             DiagnosticsShare.share(activity ?: return@launch, report, file)
+        }
+    }
+
+    /** API 34+: the system page for this app's full-screen intents. */
+    private fun openFullScreenIntentSettings() {
+        val context = requireContext()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", context.packageName, null))
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.timers_lock_screen_unavailable, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -239,6 +263,7 @@ private fun MoreRowItem(row: MoreRow, appearance: Appearance, language: Language
         row.server != null -> BidiFormatter.getInstance().unicodeWrap(row.server, TextDirectionHeuristicsCompat.LTR)
         row.action == MoreAction.ChooseAppearance -> stringResource(appearance.label)
         row.action is MoreAction.ChooseLanguage -> stringResource(language.label)
+        row.hint != null -> stringResource(row.hint)
         else -> null
     }
     ListItem(
