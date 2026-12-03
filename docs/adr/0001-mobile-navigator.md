@@ -2,7 +2,11 @@
 
 ## 1. Status
 
-**Proposed — awaiting owner sign-off.**
+**Accepted** by the owner on 2026-12-03: Option B with a pool of one, confirmed
+only after P1-4 measures pool misses with the pool on and real-device
+validation (G-2) passes. The owner also accepted the targets in question 5
+and the cap of 8 retained WebViews plus the standby, and answered questions
+1 and 2 (section 7).
 
 - Date: 2026-12-03
 - Deciders: pickeld (owner). Evidence prepared by the P1-0 spike (card P1-0).
@@ -425,9 +429,12 @@ activity" for P1-3 is superseded by this ADR.
 1. **Cook-mode exit and the redirect after delete** propose an advance today,
    so B shows the recipe as a new screen instead of returning to the one
    below. Should they pop the native stack instead?
+   **Owner, 2026-12-03: yes, pop.** Both go back a screen, so Back never
+   lands on a stale page. A follow-up card carries the web change.
 2. **Escape on cook mode's ingredients sheet** also exits cook mode, because
    the sheet and the page both handle the key. An existing bug the spike
-   surfaced: who fixes it, and when?
+   surfaced. **Owner, 2026-12-03: fix it** so Escape closes only the sheet
+   (same follow-up card).
 3. **Hebrew predictive back.** The Hebrew cancel lacks data for A and for B
    on API 36, and the last two cases lack Hebrew data everywhere; every
    Hebrew run lost the close button after the cancel swipe (section 3).
@@ -440,6 +447,7 @@ activity" for P1-3 is superseded by this ADR.
    pool of at most 1,000 ms, or a tolerance you set. Reopen this decision if,
    on that device, B with the pool misses either, its memory delta exceeds
    32 MiB, or more than 10 % of pushes are pool misses (P1-4's measurement).
+   **Owner, 2026-12-03: accepted as proposed.**
 6. Is "not measured" acceptable for network-process cookies, white flash and
    the hidden-API audit, or should P1-3 add checks?
 
