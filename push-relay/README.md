@@ -7,8 +7,8 @@ aes128gcm Web Push to that endpoint; the relay checks the VAPID signature and
 hands the ciphertext, unread, to FCM. It keeps no database and holds no
 decryption key. Design and decisions: `docs/plans/p2-8-push-relay-core.md`.
 
-Status: not deployed. Hosting and domain are open owner questions
-(`<RELAY_HOST>`, `https://<relay-domain>` below). APNs is deferred with iOS
+Production: `https://push.pickel.me`, a Portainer stack on srv2. Setup,
+proxy, DNS and key rotation: [DEPLOY.md](DEPLOY.md). APNs is deferred with iOS
 (owner decision 2026-12-02), so the `apns` platform is always off and
 registering an APNs token answers `503 platform_unavailable`.
 
