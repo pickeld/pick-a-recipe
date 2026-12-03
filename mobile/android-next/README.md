@@ -91,10 +91,12 @@ Next, sign-in. The handshake's `mobile_auth` must be `true`, and `local_auth`
 or `oidc` too (only a JSON `true` counts), or startup stops before any auth
 call. A stored pair for another server is ended on that server, never sent to
 this one. A stored pair is checked with `/api/mobile/me`; if that can't be
-answered, the pair stays and the sign-in screen offers Try again. Only a
-confirmed pair opens `MainActivity`. The password form comes next in this
-stack and the browser sign-in (OIDC) with P1-2 PR 4; until then a server that
-offers only OIDC stays blocked. Main's **Sign out** and **Change server** start
+answered, the pair stays and the sign-in screen offers Try again. Without a
+pair the password form shows, with Autofill hints, and only a valid 200
+commits the Autofill context. A new pair that `/me` won't vouch for is revoked
+and dropped. Only then does `MainActivity` open. The browser sign-in (OIDC)
+arrives with P1-2 PR 4; until then a server that offers only OIDC stays
+blocked. Main's **Sign out** and **Change server** start
 `LaunchActivity.signOutIntent` / `changeServerIntent`, which clear the task;
 those entries work only from intents built in the app's own process.
 

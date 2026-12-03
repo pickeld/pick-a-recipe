@@ -1,11 +1,15 @@
 package com.pickel.pickarecipe.launch
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pickel.pickarecipe.auth.AuthResult
+import com.pickel.pickarecipe.auth.AuthTicket
 import com.pickel.pickarecipe.auth.AuthTransport
+import com.pickel.pickarecipe.auth.InstallResult
 import com.pickel.pickarecipe.auth.SessionManager
+import com.pickel.pickarecipe.auth.TokenPair
 import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeClient
@@ -15,10 +19,18 @@ import com.pickel.pickarecipe.server.hasServerSubPath
 import com.pickel.pickarecipe.server.normaliseServerUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Authenticator
 import okhttp3.OkHttpClient
 
 sealed interface LaunchState {
@@ -48,18 +60,25 @@ sealed interface LaunchState {
     /** [to] passed its checks; switching signs out of [from] first. */
     data class ConfirmServerChange(val from: String, val to: String) : LaunchState
 
-    /** The sign-in screen; [canRetry] offers Try again. */
+    /**
+     * The password form. [busy] while a submit and its `/me` run; [locked]
+     * after a 429 until its Retry-After passes; [serverText] is that 429's
+     * text, shown as it is; [canRetry] offers Try again.
+     */
     data class SignIn(
         val baseUrl: String,
         val options: AuthOptions,
         val problem: SignInProblem? = null,
+        val serverText: String? = null,
         val canRetry: Boolean = false,
+        val busy: Boolean = false,
+        val locked: Boolean = false,
     ) : LaunchState
 
     data class Ready(val baseUrl: String) : LaunchState
 }
 
-enum class SignInProblem { RestoreFailed }
+enum class SignInProblem { RestoreFailed, InvalidCredentials, SsoOnly, SetupRequired, SetupOpenFailed, RateLimited, Unavailable, Failed }
 
 /** Why LaunchActivity started: a cold start, or Main's Sign out or Change server. */
 enum class LaunchEntry { Start, SignOut, ChangeServer }
@@ -83,6 +102,7 @@ class LaunchViewModel(
     private val debug: Boolean,
     private val subPathsSupported: Boolean = false,
     entry: LaunchEntry = LaunchEntry.Start,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -92,6 +112,14 @@ class LaunchViewModel(
     private var candidate = ""
     private var retryAction: () -> Unit = {}
     private var confirming: Handshake? = null
+    private var unlock: Job? = null
+
+    /** Per server, the [clock] time a 429's Retry-After passes; it outlives the form. */
+    private val lockedUntil = mutableMapOf<String, Long>()
+    private val autofillEvents = Channel<Boolean>(Channel.BUFFERED)
+
+    /** One-shot: true commits the Autofill context after a valid password 200, false cancels it. */
+    val autofill: Flow<Boolean> = autofillEvents.receiveAsFlow()
 
     private val savedUrl get() = saved?.let(::normaliseServerUrl)
 
@@ -120,12 +148,16 @@ class LaunchViewModel(
 
     /** Ignored while work runs, so a double tap sends one request. */
     fun retry() {
-        if (job?.isActive != true) retryAction()
+        if (job?.isActive != true) {
+            leaveForm()
+            retryAction()
+        }
     }
 
     /** Back to the picker with the last address tried; the saved one and its session stay until another passes. */
     fun changeServer() {
         job?.cancel()
+        leaveForm()
         mutableState.value = LaunchState.Picker(candidate, canCancel = cancelTarget != null)
     }
 
@@ -140,6 +172,18 @@ class LaunchViewModel(
         if (job?.isActive != true) start { switchTo(confirm.to, handshake) }
     }
 
+    /** The password is never trimmed, stored or logged. */
+    fun submitPassword(username: String, password: String) {
+        val form = mutableState.value as? LaunchState.SignIn ?: return
+        if (form.busy || form.locked || lockMillis(form.baseUrl) > 0 || !form.options.localAuth) return
+        mutableState.value = form.copy(problem = null, serverText = null, canRetry = false, busy = true)
+        start { signIn(form, username, password) }
+    }
+
+    fun setupOpenFailed() {
+        mutableState.update { (it as? LaunchState.SignIn)?.copy(problem = SignInProblem.SetupOpenFailed) ?: it }
+    }
+
     fun playStoreUnavailable() {
         (mutableState.value as? LaunchState.Blocked)?.let { mutableState.value = it.copy(playFailed = true) }
     }
@@ -152,8 +196,14 @@ class LaunchViewModel(
     }
 
     private fun block(reason: BlockReason, retry: () -> Unit) {
+        leaveForm()
         retryAction = retry
         mutableState.value = LaunchState.Blocked(reason)
+    }
+
+    /** Before the form goes away: Autofill saves only on the commit after a valid 200, so anything else cancels it. */
+    private fun leaveForm() {
+        if (mutableState.value is LaunchState.SignIn) autofillEvents.trySend(false)
     }
 
     /** Runs [work]; on failure blocks on [BlockReason.AuthStorage], whose Try again runs [retry]. */
@@ -267,6 +317,57 @@ class LaunchViewModel(
         }
     }
 
+    private suspend fun signIn(form: LaunchState.SignIn, username: String, password: String) {
+        val url = form.baseUrl
+        val options = form.options
+        val ticket = storage({ showSignIn(url, options) }) { sessions.beginSignIn(url) } ?: return
+        val result = auth.login(url, username, password)
+        if (result is AuthResult.Ok) {
+            autofillEvents.trySend(true)
+            return acceptPair(ticket, result.value, options)
+        }
+        autofillEvents.trySend(false)
+        val rejected = result as? AuthResult.Rejected
+        when (rejected?.status) {
+            401 -> showSignIn(url, options, SignInProblem.InvalidCredentials)
+            // Password sign-in is off: Try again rechecks the server's flags.
+            400 -> showSignIn(url, options, SignInProblem.SsoOnly) { start { check(url) } }
+            409 -> showSignIn(url, options, if (rejected.setupRequired) SignInProblem.SetupRequired else SignInProblem.Failed)
+            429 -> showSignIn(url, options, SignInProblem.RateLimited, rejected.serverText, rejected.retryAfterSeconds)
+            503 -> showSignIn(url, options, SignInProblem.Unavailable)
+            else -> showSignIn(url, options, SignInProblem.Failed)
+        }
+    }
+
+    /**
+     * Checks a newly issued pair with `/me` under its own bearer, then installs
+     * it: the one path for every sign-in mode. A retained pair is untouched
+     * until the new one is vouched for; a pair that isn't, or whose check is
+     * cancelled, is revoked on its own.
+     */
+    private suspend fun acceptPair(ticket: AuthTicket, pair: TokenPair, options: AuthOptions) {
+        val url = ticket.server
+        val checked = try {
+            auth.me(url, pairClient(authorized, pair))
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { auth.logout(url, pair.refreshToken) }
+            throw e
+        }
+        if (checked !is AuthResult.Ok) {
+            auth.logout(url, pair.refreshToken)
+            return showSignIn(url, options, SignInProblem.Failed)
+        }
+        when (val installed = storage({ restore(url, options) }) { sessions.install(ticket, pair) } ?: return) {
+            InstallResult.Superseded -> showSignIn(url, options, SignInProblem.Failed)
+            is InstallResult.Installed ->
+                if (sessions.state.value.generation == installed.snapshot.generation) {
+                    mutableState.value = LaunchState.Ready(url)
+                } else {
+                    showSignIn(url, options, SignInProblem.Failed)
+                }
+        }
+    }
+
     /** Main's Sign out: ends the session on its server, clears the device even offline, then starts over. */
     private suspend fun signOut() {
         mutableState.value = LaunchState.Working(signingOut = true)
@@ -281,13 +382,26 @@ class LaunchViewModel(
         url: String,
         options: AuthOptions,
         problem: SignInProblem? = null,
+        serverText: String? = null,
+        lockSeconds: Long? = null,
         retry: (() -> Unit)? = null,
     ) {
-        // TODO(P1-2 PR 3b, PR 4): the password form, then the browser sign-in for an OIDC-only server.
+        // TODO(P1-2 PR 4): an OIDC-only server gets the browser sign-in instead of this block.
         if (!options.localAuth) return block(BlockReason.NoAuthMethods) { start { check(url) } }
         retryAction = retry ?: {}
-        mutableState.value = LaunchState.SignIn(url, options, problem, retry != null)
+        if (lockSeconds != null) lockedUntil[url] = clock() + lockSeconds * 1000
+        val lock = lockMillis(url)
+        unlock?.cancel()
+        mutableState.value = LaunchState.SignIn(url, options, problem, serverText, retry != null, locked = lock > 0)
+        if (lock > 0) {
+            unlock = viewModelScope.launch {
+                delay(lock)
+                mutableState.update { (it as? LaunchState.SignIn)?.takeIf { form -> form.baseUrl == url }?.copy(locked = false) ?: it }
+            }
+        }
     }
+
+    private fun lockMillis(url: String) = (lockedUntil[url] ?: 0) - clock()
 
     private suspend fun <T> attempt(action: suspend () -> T): Result<T> = try {
         Result.success(action())
@@ -301,3 +415,15 @@ class LaunchViewModel(
         const val TAG = "LaunchViewModel"
     }
 }
+
+/** [base] without the shared session's bearer, guard or refresh: every request carries [pair]'s bearer, and nothing refreshes it. */
+private fun pairClient(base: OkHttpClient, pair: TokenPair): OkHttpClient = base.newBuilder()
+    .apply {
+        interceptors().clear()
+        networkInterceptors().clear()
+    }
+    .authenticator(Authenticator.NONE)
+    .addInterceptor { chain ->
+        chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer ${pair.accessToken}").build())
+    }
+    .build()

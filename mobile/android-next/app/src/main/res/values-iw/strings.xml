@@ -63,7 +63,6 @@
     <string name="share_shared_with_you">מתכון ששיתפו איתך</string>
     <string name="toast_dismiss">סגירה</string>
     <string name="auth_signed_out">התנתקת. יש להתחבר כדי להמשיך.</string>
-    <string name="auth_sign_in">התחברות</string>
     <string name="web_external_blocked">אי אפשר לפתוח את הדף הזה באפליקציה.</string>
     <string name="nav_more">עוד</string>
     <string name="nav_back">חזרה</string>
@@ -71,7 +70,6 @@
     <!-- Browser sign-in (P1-2 PR 4) -->
     <string name="auth_browser_cancelled">הכניסה בדפדפן בוטלה.</string>
     <string name="auth_browser_unavailable">אין דפדפן תואם להשלמת הכניסה.</string>
-    <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
     <string name="auth_sign_in_incomplete">הכניסה לא הושלמה. יש להתחיל מחדש.</string>
     <string name="auth_not_authorized">לחשבון שלך אין הרשאה להשתמש ב־Pick-a-Recipe. יש לפנות למנהל המערכת.</string>
     <string name="auth_provider_unreachable">לא ניתן להתחבר לספק הזהות. אפשר לנסות שוב.</string>
@@ -103,4 +101,16 @@
     <string name="download_saved">נשמר בהורדות: %1$s</string>
     <string name="download_open">פתיחה</string>
     <string name="download_failed">ההורדה נכשלה</string>
+    <string name="auth_username">שם משתמש</string>
+    <string name="auth_password">סיסמה</string>
+    <string name="auth_sign_in">כניסה</string>
+    <string name="auth_sso_generic">כניסה באמצעות הזדהות אחודה</string>
+    <string name="auth_signing_in">מתבצעת כניסה…</string>
+    <string name="auth_invalid_credentials">שם המשתמש או הסיסמה שגויים.</string>
+    <string name="auth_sso_only">השרת משתמש בהזדהות אחודה. יש לבדוק את אפשרויות הכניסה לשרת ולנסות שוב.</string>
+    <string name="auth_setup_required">עדיין אין חשבון בשרת הזה. יש להשלים תחילה את ההגדרה בדפדפן.</string>
+    <string name="auth_open_setup">פתיחת ההגדרה בדפדפן</string>
+    <string name="auth_setup_open_failed">לא ניתן לפתוח את הגדרת השרת בדפדפן.</string>
+    <string name="auth_rate_limited">יותר מדי ניסיונות. אפשר לנסות שוב מאוחר יותר.</string>
+    <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
 </resources>
