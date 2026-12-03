@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.Color
 
 // Same values as res/values*/colors.xml, which the splash and window use.
 private val Brand = Color(0xFF6366F1)
-private val BackgroundLight = Color(0xFFF8FAFC)
-private val BackgroundDark = Color(0xFF0F172A)
+private val BackgroundLight = Color(0xFFFFFFFF)
+private val BackgroundDark = Color(0xFF0A0A0A)
 
 private val LightColors = lightColorScheme(
     primary = Brand,

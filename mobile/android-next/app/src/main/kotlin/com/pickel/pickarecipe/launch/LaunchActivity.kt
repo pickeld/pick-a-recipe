@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +26,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.main.MainActivity
+import com.pickel.pickarecipe.nav.feel.SplashHold
+import com.pickel.pickarecipe.nav.feel.WebFeel
+import com.pickel.pickarecipe.nav.feel.keepSplash
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.appUserAgent
@@ -55,7 +59,13 @@ class LaunchActivity : ComponentActivity() {
     private var handedOff = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        // P1-4 splash: held while startup has nothing to show, 4 s at most.
+        // A recreated activity keeps its launch's budget; a new launch starts its own.
+        val now = SystemClock.elapsedRealtime()
+        if (savedInstanceState == null) SplashHold.launch.restart(now) else SplashHold.launch.start(now)
+        installSplashScreen().setKeepOnScreenCondition {
+            keepSplash(viewModel.state.value, SplashHold.launch, SystemClock.elapsedRealtime())
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CHANGE_SERVER, false)) viewModel.changeServer()
@@ -102,9 +112,12 @@ class LaunchActivity : ComponentActivity() {
             // A compatible server is not a session: success waits for P1-2's native sign-in.
             setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_SERVER, baseUrl))
         } else {
-            startActivity(MainActivity.intent(this, baseUrl))
+            // P1-4: one deadline for system splash and cover, so 4 s is never spent twice.
+            val deadline = SplashHold.launch.handOffDeadline(SystemClock.elapsedRealtime())
+            startActivity(MainActivity.intent(this, baseUrl, splashDeadline = deadline))
         }
         finish()
+        WebFeel.noTransition(this) // P1-4: MainActivity's splash cover takes over in place.
     }
 
     companion object {

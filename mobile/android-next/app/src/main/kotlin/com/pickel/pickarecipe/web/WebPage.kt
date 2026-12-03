@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.ParBridge
+import com.pickel.pickarecipe.nav.feel.WebFeel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -50,7 +51,7 @@ interface PageHost {
  * the WebView without the screen noticing.
  */
 class WebPage(private val context: Context, private val host: PageHost) {
-    val view = FrameLayout(context)
+    val view = FrameLayout(context).also(WebFeel::container) // P1-4
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
 
@@ -225,6 +226,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
         settings.allowContentAccess = false
         settings.setSupportMultipleWindows(false)
         settings.userAgentString = host.userAgent
+        WebFeel.install(this) // P1-4: background, text zoom, long-press
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
