@@ -402,8 +402,8 @@ was lost, the app silently repeats the session handoff.
    split screen.
 
 Expected: same route and scroll position, no reload to the tab root, no
-layout cut off. Android 16 ignores orientation restrictions on displays at
-least 600 dp wide for apps targeting it
+layout cut off. Android 16 ignores orientation restrictions on displays
+whose smallest width is at least 600 dp (sw600dp) for apps targeting it
 (https://developer.android.com/about/versions/16/behavior-changes-16), so the
 tablet must handle landscape.
 
