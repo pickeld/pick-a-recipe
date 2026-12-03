@@ -203,7 +203,7 @@ export function CookModePage() {
         ) : step ? (
           <div className="grid w-full max-w-3xl gap-6">
             {step.section && <p className="text-sm font-semibold tracking-wide text-muted-foreground uppercase" dir={contentDir ?? 'auto'}>{step.section}</p>}
-            <p className="text-2xl leading-relaxed md:text-3xl" dir={contentDir ?? 'auto'}>{step.text}</p>
+            <p className="selectable text-2xl leading-relaxed md:text-3xl" dir={contentDir ?? 'auto'}>{step.text}</p>
             {step.timers.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {step.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipe.name} className="px-3 py-1.5 text-base" />)}

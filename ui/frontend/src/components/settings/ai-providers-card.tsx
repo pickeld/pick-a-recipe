@@ -135,6 +135,7 @@ export function ModelField({
               <SearchIcon className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="search"
+                enterKeyHint="search"
                 placeholder="Search models"
                 className="h-8 ps-7 text-sm"
                 value={search}
@@ -413,7 +414,10 @@ export function AiProvidersCard({
                     type="url"
                     placeholder="https://api.groq.com/openai/v1"
                     autoComplete="off"
+                    inputMode="url"
+                    enterKeyHint="done"
                     autoCapitalize="none"
+                    autoCorrect="off"
                     spellCheck={false}
                     value={provider.base_url}
                     onChange={e => update(index, { base_url: e.target.value })}

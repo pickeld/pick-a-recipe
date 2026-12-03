@@ -252,6 +252,9 @@ export function HomePage() {
         <div className="flex gap-2">
           <Input
             type="url"
+            inputMode="url"
+            enterKeyHint="go"
+            autoCorrect="off"
             placeholder="Paste URL here (TikTok, YouTube, Instagram, or any recipe website…)"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}

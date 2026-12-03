@@ -74,7 +74,7 @@ export function IngredientList({
   const { t } = useTranslation()
   let section = ''
   return (
-    <ul className="grid gap-1" dir={dir}>
+    <ul className="selectable grid gap-1" dir={dir}>
       {ingredients.map((i) => {
         const header = i.section && i.section !== section ? i.section : null
         section = i.section
@@ -110,7 +110,7 @@ export function IngredientList({
 export function StepList({ steps, recipeName, dir }: { steps: Step[]; recipeName: string; dir?: 'rtl' | 'ltr' }) {
   let section = ''
   return (
-    <ol className="grid gap-4" dir={dir}>
+    <ol className="selectable grid gap-4" dir={dir}>
       {steps.map((s, idx) => {
         const header = s.section && s.section !== section ? s.section : null
         section = s.section
