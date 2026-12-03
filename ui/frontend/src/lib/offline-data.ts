@@ -1,7 +1,7 @@
 import { ApiError, request } from '@/lib/api'
 import { idbAdopt, idbDel, idbGet, idbPurge, idbSetIf } from '@/lib/idb'
 import {
-  adoptLegacyShopping, cacheBuster, imageScopeKey, purgeOffline, readLastUser, rememberUser, writeScoped, type ActiveScope,
+  adoptLegacyShopping, cacheBuster, imageScopeKey, keepOthersQueues, purgeOffline, readLastUser, rememberUser, writeScoped, type ActiveScope,
   type KeyValueStore,
 } from '@/lib/offline-cache'
 import type { SessionUser } from '@/types'
@@ -65,10 +65,13 @@ export async function purgeOfflineData(options: { user?: string; keep?: (key: st
   }
 }
 
-/** Sign-out waits at most `timeoutMs` for the purge, so a stuck IndexedDB cannot keep the user signed in. */
-export function purgeBeforeSignOut(timeoutMs = 500): Promise<void> {
+/**
+ * Purges everything but other users' shopping queues: `user`'s own queue goes, since sign-out counted it
+ * and asked first. Waits at most `timeoutMs`, so a stuck IndexedDB cannot keep the user signed in.
+ */
+export function purgeBeforeSignOut(user: string | undefined, timeoutMs = 500): Promise<void> {
   return Promise.race([
-    purgeOfflineData().catch(() => undefined),
+    purgeOfflineData({ keep: keepOthersQueues(ORIGIN, user) }).catch(() => undefined),
     new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
   ])
 }

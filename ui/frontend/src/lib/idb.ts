@@ -99,10 +99,10 @@ export async function idbAdopt(from: string, to: string, guard: string, expected
 
 export type PurgeSet = { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }
 
-/** Deletes `keys` and every key under `prefixes` that `keep` does not claim, and sets `marker` to `token` if given, in one transaction. */
+/** Deletes every key in `keys` or under `prefixes` that `keep` does not claim, and sets `marker` to `token` if given, in one transaction. */
 export function idbPurge({ keys, prefixes, keep }: PurgeSet, marker?: string, token?: string): Promise<void> {
   return write((store) => {
-    keys.forEach((key) => store.delete(key))
+    keys.filter((key) => !keep?.(key)).forEach((key) => store.delete(key))
     for (const prefix of prefixes) {
       const cursor = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`))
       cursor.onsuccess = () => {

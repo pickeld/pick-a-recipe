@@ -123,12 +123,21 @@ export function scopedStorage(kv: KeyValueStore, active: ActiveScope, onPurged: 
   }
 }
 
+// From before keys were scoped to a user.
+const LEGACY_QUEUE = 'shopping:queue'
+
 /** The shopping page's queue of offline edits, under each user's scope. */
 export const OUTBOX = 'shopping:queue'
 export const isOutboxKey = (key: string) => key.endsWith(`|${OUTBOX}`)
-
-// From before keys were scoped to a user.
-const LEGACY_QUEUE = 'shopping:queue'
+/**
+ * What a sign-out keeps: every user's queue but the one signing out, whose edits it counted and the user
+ * agreed to discard. With no confirmed user it counted nothing, so it keeps every queue, the unscoped one
+ * from before keys were scoped to a user included.
+ */
+export const keepOthersQueues = (origin: string, user: string | undefined) => (key: string) =>
+  user === undefined
+    ? isOutboxKey(key) || key === LEGACY_QUEUE
+    : isOutboxKey(key) && !key.startsWith(`${userScope(origin, user)}|`)
 const LEGACY_PAYLOADS = 'shopping:payload:'
 const LEGACY_LIST = 'shopping:list'
 
