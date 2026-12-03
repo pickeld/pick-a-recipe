@@ -22,13 +22,12 @@ final class SignInFlowTests: XCTestCase {
         let kept = await h.session
         XCTAssertNil(kept, "nothing loaded yet")
 
-        // No browser sign-in yet, so an OIDC-only server shows no dead SSO button.
-        await h.api.enqueueMe(.failure(.transport))
+        // OIDC alone shows only the browser button; both show both.
         h.flow.start(connection(local: false, oidc: true))
-        await until {
-            let calls = await h.api.meCalls
-            return calls == 1 && h.flow.state == .blocked(.noMethods)
-        }
+        let ssoOnly = SignInForm(password: false, sso: true, problem: .restoreFailed, canRetry: true)
+        await until { h.flow.state == .form(ssoOnly) }
+        h.flow.start(connection(oidc: true))
+        await until { h.flow.state == form(problem: .restoreFailed, canRetry: true, sso: true) }
         h.flow.start(connection())
         await until { h.flow.state == form(problem: .restoreFailed, canRetry: true) }
     }

@@ -79,6 +79,16 @@ password as typed. A 429 shows the server's own text and locks the form for its
 Retry-After; a 409 `setup_required` offers `/setup` in Safari. Signed in, a placeholder
 offers **Sign out** and **Change server** until the tabs arrive (P1-7).
 
+Browser sign-in (OIDC) asks `login-url` with a PKCE S256 challenge, stores the attempt
+in the Keychain, then opens `ASWebAuthenticationSession` on the `par` scheme, not
+ephemeral, so the identity provider's sign-in cookie is reused. The callback comes back
+only to that session: the app's open-URL handler drops every `par://auth/*` link. A
+callback is claimed once, by state, for the selected server, and its code goes with the
+stored verifier to the server that started it; a sign-out or server change while the
+browser is open ends the attempt, so a late callback exchanges nothing. Closing the
+sheet ends the attempt too, since no callback can follow it. The button shows
+`sso_provider_name` from `GET /api/auth/status` when there is one.
+
 ## Server handshake
 
 The app checks `GET <server>/api/app/handshake` (P0-6) before anything else.
