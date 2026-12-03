@@ -1122,6 +1122,14 @@ class ContractShapeTests(unittest.TestCase):
                     load_parity_yaml(text)
                 self.assertIsNotNone(ctx.exception.problem_mark)
 
+    def test_bridge_contract_since_may_be_absent_or_a_level(self):
+        events = {name: {} for name in ("navigate", "overlayState", "visitProposed")}
+        validate_bridge_contract({
+            "api_level": 2,
+            "components": {"clipboard": {}, "menu": {"since": 2}, "toast": {"since": 1}},
+            "events": {**events, "lang": {"since": 2}},
+        })
+
     def test_duplicate_json_keys_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "duplicate key 'clipboard'"):
             load_bridge_json('{"api_level": 1, "components": {"clipboard": {}, "clipboard": {}}, "events": {}}')
@@ -1136,6 +1144,16 @@ class ContractShapeTests(unittest.TestCase):
             "components list": ({"api_level": 1, "components": [], "events": {"overlayState": {}}}, "components must be an object"),
             "not an object": ([], "bridge-contract.json must be an object"),
         }
+        ok = {"clipboard": {}}
+        for since in (None, 0, 3, 1.5, "2", True):
+            cases[f"component since {since!r}"] = (
+                {"api_level": 2, "components": {**ok, "menu": {"since": since}}, "events": {"overlayState": {}}},
+                r"components\.menu\.since must be an integer from 1 to api_level",
+            )
+            cases[f"root event since {since!r}"] = (
+                {"api_level": 2, "components": ok, "events": {"overlayState": {}, "lang": {"since": since}}},
+                r"events\.lang\.since must be an integer from 1 to api_level",
+            )
         for name, (data, message) in cases.items():
             with self.subTest(name):
                 with self.assertRaisesRegex(ValueError, message):

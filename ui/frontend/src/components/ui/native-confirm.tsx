@@ -27,11 +27,13 @@ export type ConfirmOptions = {
   action?: () => Promise<unknown>
 }
 
-type Shown = ConfirmRequest & { action?: () => Promise<unknown> }
+type Shown = ConfirmRequest & { action?: () => Promise<unknown>; resolve: (confirmed: boolean) => void }
 
 /**
  * `confirm()` resolves true once the user confirms (and `action` succeeded, in the web dialog). An app at
- * bridge 2 shows its own dialog; otherwise the AlertDialog in `dialog` does, so render it.
+ * bridge 2 shows its own dialog; otherwise the AlertDialog in `dialog` does, so render it. A newer call
+ * answers an open web dialog with false. A call whose component unmounted resolves false, even when a
+ * native reply confirms it later, and does not run its action.
  */
 export function useNativeConfirm(): [(options: ConfirmOptions) => Promise<boolean>, ReactNode] {
   const { t } = useTranslation()
@@ -39,51 +41,69 @@ export function useNativeConfirm(): [(options: ConfirmOptions) => Promise<boolea
   const [shown, setShown] = useState<Shown | null>(null)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const resolver = useRef<((confirmed: boolean) => void) | null>(null)
+  // The open web dialog. Each call settles only its own promise, so an action still running for an
+  // earlier dialog can never answer a later one.
+  const current = useRef<Shown | null>(null)
+  const mounted = useRef(true)
 
-  const finish = useCallback((confirmed: boolean) => {
-    resolver.current?.(confirmed)
-    resolver.current = null
+  const settle = useCallback((entry: Shown, confirmed: boolean) => {
+    entry.resolve(confirmed)
+    if (current.current !== entry) return
+    current.current = null
     setOpen(false)
   }, [])
 
-  useEffect(() => () => resolver.current?.(false), [])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      current.current?.resolve(false)
+      current.current = null
+    }
+  }, [])
 
   const confirm = useCallback(
     async ({ action, ...options }: ConfirmOptions) => {
       const request: ConfirmRequest = { ...options, cancelLabel: options.cancelLabel ?? t('common.cancel'), destructive: options.destructive ?? false }
       const native = await nativeConfirm(request)
       if (native !== undefined) {
+        // A late reply for a screen that is gone: what the user confirmed there no longer applies.
+        if (!mounted.current) return false
         if (native && request.destructive) void platform.haptic.play('heavy')
         if (native) await action?.().catch(() => undefined)
         return native
       }
+      if (!mounted.current) return false
       return new Promise<boolean>((resolve) => {
-        resolver.current?.(false)
-        resolver.current = resolve
-        setShown({ ...request, action })
+        if (current.current) settle(current.current, false)
+        const entry: Shown = { ...request, action, resolve }
+        current.current = entry
+        setShown(entry)
+        setBusy(false)
         setOpen(true)
       })
     },
-    [t],
+    [settle, t],
   )
 
   const accept = async () => {
-    if (shown?.destructive) void platform.haptic.play('heavy')
-    if (!shown?.action) return finish(true)
+    const entry = current.current
+    if (!entry) return
+    if (entry.destructive) void platform.haptic.play('heavy')
+    if (!entry.action) return settle(entry, true)
     setBusy(true)
     try {
-      await shown.action()
-      finish(true)
+      await entry.action()
+      settle(entry, true)
     } catch {
       // Stays open: the action reports its own error, and the user may retry.
     } finally {
-      setBusy(false)
+      if (current.current === entry || current.current === null) setBusy(false)
     }
   }
 
   const dialog = (
-    <AlertDialog open={open} onOpenChange={(next) => !next && !busy && finish(false)}>
+    <AlertDialog open={open} onOpenChange={(next) => !next && !busy && current.current && settle(current.current, false)}>
       <AlertDialogContent {...(shown?.message ? {} : { 'aria-describedby': undefined })}>
         <AlertDialogHeader>
           <AlertDialogTitle>{shown?.title}</AlertDialogTitle>
