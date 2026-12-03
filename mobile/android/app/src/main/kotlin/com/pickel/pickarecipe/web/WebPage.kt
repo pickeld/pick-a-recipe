@@ -7,7 +7,6 @@ import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -25,6 +24,7 @@ import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
 import com.pickel.pickarecipe.bridge.ParBridge
 import com.pickel.pickarecipe.cook.WakeLock
+import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.nav.feel.ErrorOverlay
 import com.pickel.pickarecipe.nav.feel.FailureKind
@@ -398,9 +398,9 @@ class WebPage(
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            Log.w(TAG, "renderer gone, crashed=${detail.didCrash()}")
+            AppLog.w(TAG, "renderer gone, crashed=${detail.didCrash()}")
             // P1-4d: never rethrow from here; returning true is what keeps the app alive.
-            if (view === webView) runCatching { host.onRendererGone(this@WebPage) }.onFailure { Log.e(TAG, "recovery failed", it) }
+            if (view === webView) runCatching { host.onRendererGone(this@WebPage) }.onFailure { AppLog.e(TAG, "recovery failed", it) }
             return true
         }
 

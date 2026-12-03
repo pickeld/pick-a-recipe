@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -20,6 +19,7 @@ import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
+import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.session.profileCookies
 import com.pickel.pickarecipe.web.PageHost
 import java.io.IOException
@@ -90,7 +90,7 @@ class DownloadSaver(private val app: Context) {
                         if (response.isRedirect) {
                             val next = response.header("Location")?.let { response.request.url.resolve(it)?.toString() }
                             if (next == null || !DownloadRules.redirectAllowed(server, cookies, next)) {
-                                Log.w(TAG, "refused a download redirect (cookies=$cookies)")
+                                AppLog.w(TAG, "refused a download redirect (cookies=$cookies)")
                                 return@withContext SaveOutcome.Failed
                             }
                             url = next
@@ -107,10 +107,10 @@ class DownloadSaver(private val app: Context) {
                         }
                     }
                 } catch (e: IOException) {
-                    Log.w(TAG, "download failed", e)
+                    AppLog.w(TAG, "download failed", e)
                     return@withContext SaveOutcome.Failed
                 } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, "bad download URL", e)
+                    AppLog.w(TAG, "bad download URL", e)
                     return@withContext SaveOutcome.Failed
                 }
             }
@@ -130,26 +130,26 @@ class DownloadSaver(private val app: Context) {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }
-            .onFailure { Log.w(TAG, "insert failed", it) }.getOrNull()
+            .onFailure { AppLog.w(TAG, "insert failed", it) }.getOrNull()
             ?: return@withContext SaveOutcome.Failed
         var done = false
         try {
             (resolver.openOutputStream(uri) ?: throw IOException("no output stream")).use(body)
             val published = resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             if (published != 1) {
-                Log.w(TAG, "clearing IS_PENDING updated $published rows")
+                AppLog.w(TAG, "clearing IS_PENDING updated $published rows")
                 return@withContext SaveOutcome.Failed
             }
             done = true
             SaveOutcome.Saved(uri, name, mime)
         } catch (e: IOException) {
-            Log.w(TAG, "write failed", e)
+            AppLog.w(TAG, "write failed", e)
             SaveOutcome.Failed
         } catch (e: SecurityException) {
-            Log.w(TAG, "write refused", e)
+            AppLog.w(TAG, "write refused", e)
             SaveOutcome.Failed
         } catch (e: IllegalStateException) {
-            Log.w(TAG, "write failed", e)
+            AppLog.w(TAG, "write failed", e)
             SaveOutcome.Failed
         } finally {
             if (!done) runCatching { resolver.delete(uri, null, null) }

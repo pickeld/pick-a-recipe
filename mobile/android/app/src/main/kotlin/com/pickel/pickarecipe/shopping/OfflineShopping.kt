@@ -1,7 +1,7 @@
 package com.pickel.pickarecipe.shopping
 
-import android.util.Log
 import com.pickel.pickarecipe.auth.SignedOut
+import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.launch.SignOutGuard
 import java.io.IOException
 import java.time.Instant
@@ -169,7 +169,7 @@ class OfflineShopping(
             when (val sent = remote.setChecked(server, toggle)) {
                 is Remote.Ok -> done += toggle
                 is Remote.Rejected -> if (sent.status in 400..499 && sent.status !in KEPT_STATUSES) {
-                    Log.w(TAG, "Dropped a queued check-off of item ${toggle.id}: HTTP ${sent.status}")
+                    AppLog.w(TAG, "Dropped a queued check-off of item ${toggle.id}: HTTP ${sent.status}")
                     done += toggle
                 }
                 Remote.Failed -> break
@@ -185,7 +185,7 @@ class OfflineShopping(
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
-        Log.w(TAG, "Offline shopping $what failed: ${e.javaClass.simpleName}")
+        AppLog.w(TAG, "Offline shopping $what failed: ${e.javaClass.simpleName}")
         false
     }
 
