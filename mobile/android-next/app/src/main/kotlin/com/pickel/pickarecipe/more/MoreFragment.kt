@@ -73,8 +73,7 @@ class MoreFragment : Fragment() {
                         rows = rows,
                         appearance = appearance,
                         // P1-9: read once; a change recreates the activity and this fragment with it.
-                        language = remember { AppLocales.choice() },
-                        onLanguage = AppLocales::choose,
+                        languages = remember { LanguageFlow(AppLocales.choice(), AppLocales::choose, ::openLanguageSettings) },
                         onAppearance = {
                             appearance = it
                             store.write(it)
@@ -90,15 +89,15 @@ class MoreFragment : Fragment() {
             is MoreAction.OpenPath -> shell?.openPath(action.path)
             MoreAction.ChangeServer -> shell?.changeServer()
             MoreAction.SignOut -> shell?.signOut()
-            is MoreAction.ChooseLanguage -> openLanguageSettings(action.perApp)
+            is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
         }
     }
 
     /** API 33+: the system's per-app language page; the in-app picker covers older releases. */
-    private fun openLanguageSettings(perApp: Boolean) {
+    private fun openLanguageSettings() {
         val context = requireContext()
-        if (!perApp || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
         try {
             startActivity(intent)
@@ -112,8 +111,7 @@ class MoreFragment : Fragment() {
 private fun MoreList(
     rows: List<MoreRow>,
     appearance: Appearance,
-    language: LanguageChoice,
-    onLanguage: (LanguageChoice) -> Unit,
+    languages: LanguageFlow,
     onAppearance: (Appearance) -> Unit,
     onAction: (MoreAction) -> Unit,
 ) {
@@ -123,11 +121,13 @@ private fun MoreList(
     Surface(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
             items(rows, key = { it.title }) { row ->
-                MoreRowItem(row, appearance, language) {
+                MoreRowItem(row, appearance, languages.current) {
                     when (row.action) {
                         MoreAction.ChooseAppearance -> choosingAppearance = true
                         // P1-9: below API 33 the app keeps its own language; from 33 the system's page does.
+                        // Either way the change reloads every page, so it waits for a confirm (LanguageFlow).
                         MoreAction.ChooseLanguage(perApp = false) -> choosingLanguage = true
+                        MoreAction.ChooseLanguage(perApp = true) -> languages.systemPage()
                         MoreAction.SignOut -> confirmingSignOut = true
                         else -> onAction(row.action)
                     }
@@ -142,10 +142,19 @@ private fun MoreList(
         }
     }
     if (choosingLanguage) {
-        ChoiceDialog(R.string.more_language, LanguageChoice.entries, language, { it.label }, onDismiss = { choosingLanguage = false }) {
+        ChoiceDialog(R.string.more_language, LanguageChoice.entries, languages.current, { it.label }, onDismiss = { choosingLanguage = false }) {
             choosingLanguage = false
-            if (it != language) onLanguage(it)
+            languages.picked(it)
         }
+    }
+    if (languages.pending != null) {
+        AlertDialog(
+            onDismissRequest = languages::cancel,
+            title = { Text(stringResource(R.string.more_language)) },
+            text = { Text(stringResource(R.string.more_language_reload_body)) },
+            confirmButton = { TextButton(onClick = languages::confirm) { Text(stringResource(R.string.more_language_change)) } },
+            dismissButton = { TextButton(onClick = languages::cancel) { Text(stringResource(R.string.more_cancel)) } },
+        )
     }
     if (confirmingSignOut) {
         AlertDialog(
