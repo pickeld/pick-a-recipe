@@ -59,6 +59,31 @@ Video link for the form:
 
 **Owner:** paste the link; no recording needed.
 
+## Full-screen intent declaration
+
+From the release that includes #282, the timer ring carries a full-screen
+intent (`USE_FULL_SCREEN_INTENT`) to `TimerRingActivity`, which turns the
+screen on over the lock screen. Play asks every app that declares this
+permission to say whether its core function is an alarm clock or calling,
+the only two uses for which Android 14+ grants it by default
+([policy](https://support.google.com/googleplay/android-developer/answer/13392821)).
+
+Where: Play Console > the app > **Monitor and improve > App content >
+Full-screen intent**.
+
+**Answer:** the app's core functionality is **neither** an alarm clock nor
+calling (pick the option that says so; Google rewords these labels now and
+then). If the form asks for a description:
+
+> Pick-a-Recipe is a recipe app. Its kitchen timers use a full-screen intent
+> only to show the "time's up" screen over the lock screen when a cooking
+> timer the user started ends. On Android 14 and later the app uses it only
+> if the user has allowed it in system settings; otherwise the ring is a
+> heads-up notification.
+
+Answering "neither" means Android 14+ does not grant the permission on
+install; the app already checks `canUseFullScreenIntent()` and falls back.
+
 ## בעברית (להבנה בלבד, הטופס באנגלית)
 
 **שימוש:** טיימר בישול לספירה לאחור.
@@ -74,3 +99,9 @@ alarms), שירות בחזית מציג את הספירה לאחור בהתרא�
 
 **סרטון:** הקלטה של טיימר שמופעל במצב בישול, ההתראה הקבועה, נעילת המסך,
 והצלצול בזמן על מסך הנעילה. הקישור יגיע ממני, ואתה רק מדביק אותו.
+
+**Full-screen intent (טופס נפרד):** עונים שהפונקציה המרכזית של האפליקציה
+**איננה** שעון מעורר ואיננה שיחות. אם הטופס מבקש תיאור: טיימרי הבישול
+משתמשים במסך מלא רק כדי להציג "הזמן נגמר" מעל מסך הנעילה כשטיימר שהמשתמש
+הפעיל מסתיים. באנדרואיד 14 ומעלה זה קורה רק אם המשתמש אישר זאת בהגדרות;
+אחרת הצלצול מופיע כהתראה רגילה.
