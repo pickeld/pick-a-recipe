@@ -67,6 +67,9 @@ object TimerTap {
     class HeldOpen(path: String) {
         private var path: String? = path
 
+        /** PAR-070: the path still waiting, for the shell to keep across a recreation. */
+        val pending: String? get() = path
+
         /** The path to open now, once; null until a main-frame load finished [ok] on content. */
         fun take(server: String, finishedUrl: String, ok: Boolean): String? {
             val held = path ?: return null
