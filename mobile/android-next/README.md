@@ -118,8 +118,8 @@ out once. The server's session contract is in `mobile/README.md`.
 share activity planned for P2-5, uses that graph; never move a component into
 another process. `authorizedClient()` attaches the bearer only to the selected
 server's scheme, host, port and base path, refreshes once on a 401 (concurrent
-401s share one refresh), and persists the rotated pair before replaying. A
-refused refresh, or a replay refused again, signs out locally; a timeout or
+401s share one refresh), and persists the rotated pair before replaying. Only
+a refused refresh signs out locally. A replay refused again, a timeout or a
 server error keeps the pair so the same refresh token can be tried again.
 Derive any other client from it with `newBuilder()` so it shares that refresh.
 

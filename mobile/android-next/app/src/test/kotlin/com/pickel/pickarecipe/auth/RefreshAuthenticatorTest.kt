@@ -1,10 +1,12 @@
 package com.pickel.pickarecipe.auth
 
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -262,11 +265,15 @@ class RefreshAuthenticatorTest {
         assertEquals(0, h.calls(LOGOUT_PATH))
     }
 
-    /** Stops [held] at the flight lock, after it read the snapshot, until [go] opens. */
+    /**
+     * Stops [held] at the flight lock, after it read the snapshot, until [go]
+     * opens. [waiting] opens when a joiner starts waiting for a flight.
+     */
     private class GateLock : ReentrantLock() {
         @Volatile var held: Thread? = null
         val arrived = CountDownLatch(1)
         val go = CountDownLatch(1)
+        val waiting = CountDownLatch(1)
 
         override fun lock() {
             if (Thread.currentThread() === held) {
@@ -275,18 +282,30 @@ class RefreshAuthenticatorTest {
             }
             super.lock()
         }
+
+        override fun newCondition(): Condition {
+            val condition = super.newCondition()
+            return object : Condition by condition {
+                override fun awaitNanos(nanosTimeout: Long): Long {
+                    waiting.countDown()
+                    return condition.awaitNanos(nanosTimeout)
+                }
+            }
+        }
     }
+
+    private fun gatedClient(h: Harness, gate: GateLock) = OkHttpClient.Builder()
+        .addInterceptor(BearerInterceptor { h.manager.state.value })
+        .addNetworkInterceptor(SessionReplayGuard { h.manager.state.value })
+        .authenticator(RefreshAuthenticator(h.manager, h.api, h.revokes, gate))
+        .build()
 
     @Test
     fun aCallerThatSawThePairBeforeARotationReplaysWithoutASecondRefresh() {
         val h = harness().apply { seed(); on(REFRESH_PATH, pair(NEW)); on(LOGOUT_PATH, status(204)) }
         h.on(ME_PATH, { MockResponse(if (it.headers["Authorization"] == "Bearer ${OLD.accessToken}") 401 else 200) })
         val gate = GateLock()
-        val client = OkHttpClient.Builder()
-            .addInterceptor(BearerInterceptor { h.manager.state.value })
-            .addNetworkInterceptor(SessionReplayGuard { h.manager.state.value })
-            .authenticator(RefreshAuthenticator(h.manager, h.api, h.revokes, gate))
-            .build()
+        val client = gatedClient(h, gate)
         val write = Hold().also { h.sessions.holdNextWrite = it }
         val results = CopyOnWriteArrayList<Any>()
         val a = thread { results += h.call(via = client) }
@@ -378,7 +397,7 @@ class RefreshAuthenticatorTest {
     }
 
     @Test
-    fun aRefusedReplayWithAPairRotatedMeanwhileEndsTheSessionWithoutARefresh() {
+    fun aRefusedReplayWithAPairRotatedMeanwhileKeepsItWithoutARefresh() {
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(1)
         val h = harness().apply { seed(); on(ME_PATH, held(arrived, release, status(401)), status(401)) }
@@ -388,11 +407,11 @@ class RefreshAuthenticatorTest {
         runBlocking { h.manager.replace(h.manager.state.value, NEW) }
         release.countDown()
         request.join()
-        assertEquals(401, result)
+        assertTrue(result is RefreshFailedException)
         assertEquals(listOf("Bearer ${OLD.accessToken}", "Bearer ${NEW.accessToken}"), h.bearers())
         assertEquals(0, h.calls(REFRESH_PATH))
-        assertNull(h.sessions.value)
-        assertEquals(listOf(SignedOut.Reason.Expired), h.events.map { it.reason })
+        assertEquals(NEW, h.sessions.value?.pair)
+        assertEquals(emptyList<SignedOut>(), h.events)
     }
 
     @Test
@@ -409,7 +428,7 @@ class RefreshAuthenticatorTest {
         h.seed()
         h.on(ME_PATH, status(401))
         h.on(REFRESH_PATH, pair(NEW))
-        assertEquals(401, h.call())
+        assertTrue(h.call() is RefreshFailedException)
         assertEquals(newer, h.sessions.value?.pair)
         assertEquals(emptyList<SignedOut>(), h.events)
     }
@@ -434,13 +453,92 @@ class RefreshAuthenticatorTest {
     }
 
     @Test
-    fun a401IsReplayedAtMostOnceAndThenEndsTheSession() {
-        val h = harness().apply { seed(); on(ME_PATH, status(401)); on(REFRESH_PATH, pair(NEW)) }
-        assertEquals(401, h.call())
+    fun a401IsReplayedAtMostOnceAndOnlyARefusedRefreshEndsTheSession() {
+        val h = harness().apply { seed(); on(ME_PATH, status(401)); on(REFRESH_PATH, pair(NEW), status(401)) }
+        assertTrue(h.call() is RefreshFailedException)
         assertEquals(2, h.calls(ME_PATH))
         assertEquals(1, h.calls(REFRESH_PATH))
+        assertEquals(NEW, h.sessions.value?.pair)
+        assertEquals(emptyList<SignedOut>(), h.events)
+
+        assertEquals(401, h.call())
+        assertEquals(listOf(OLD, NEW).map { """{"refresh_token":"${it.refreshToken}"}""" }, h.refreshBodies())
         assertNull(h.sessions.value)
         assertEquals(listOf(SignedOut.Reason.Expired), h.events.map { it.reason })
+    }
+
+    /** Seeds [h] and holds a first caller's refresh at the server until the returned latch opens. */
+    private fun holdAFlight(h: Harness, via: OkHttpClient = h.client): Pair<CountDownLatch, () -> Any?> {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        h.seed()
+        h.on(ME_PATH, { MockResponse(if (it.headers["Authorization"] == "Bearer ${OLD.accessToken}") 401 else 200) })
+        h.on(REFRESH_PATH, held(arrived, release, pair(NEW)))
+        var owner: Any? = null
+        val first = thread { owner = h.call(via = via) }
+        assertTrue(arrived.await(10, TimeUnit.SECONDS))
+        return release to { first.join(); owner }
+    }
+
+    @Test
+    fun aWaitingJoinerReplaysAsSoonAsTheFlightLands() {
+        val h = harness()
+        val gate = GateLock()
+        val client = gatedClient(h, gate)
+        val (release, owner) = holdAFlight(h, client)
+        var joined: Any? = null
+        val second = thread { joined = h.call(via = client) }
+        assertTrue(gate.waiting.await(10, TimeUnit.SECONDS))
+        release.countDown()
+        second.join(10_000)
+        assertFalse(second.isAlive)
+        assertEquals(200, joined)
+        assertEquals(200, owner())
+        assertEquals(1, h.calls(REFRESH_PATH))
+    }
+
+    @Test
+    fun aJoinerGivesUpAtItsOwnCallDeadlineWithoutStoppingTheFlight() {
+        val h = harness()
+        val (release, owner) = holdAFlight(h)
+        var joined: Any? = null
+        val second = thread { joined = h.call(via = h.client.newBuilder().callTimeout(500, TimeUnit.MILLISECONDS).build()) }
+        second.join(10_000)
+        assertFalse(second.isAlive)
+        assertTrue(joined is InterruptedIOException)
+        release.countDown()
+        assertEquals(200, owner())
+        assertEquals(1, h.calls(REFRESH_PATH))
+        assertEquals(NEW, h.sessions.value?.pair)
+    }
+
+    @Test
+    fun aCancelledJoinerStopsWaitingWithoutStoppingTheFlight() {
+        val h = harness()
+        val gate = GateLock()
+        val client = gatedClient(h, gate)
+        val (release, owner) = holdAFlight(h, client)
+        val call = client.newCall(Request.Builder().url("${h.base}$ME_PATH").build())
+        var joined: Any? = null
+        val second = thread(start = false) {
+            joined = try {
+                call.execute().use { it.code }
+            } catch (e: IOException) {
+                e
+            }
+        }
+        gate.held = second
+        second.start()
+        assertTrue(gate.arrived.await(10, TimeUnit.SECONDS))
+        call.cancel()
+        gate.go.countDown()
+        second.join(10_000)
+        assertFalse(second.isAlive)
+        assertEquals("Canceled", (joined as IOException).message)
+        release.countDown()
+        assertEquals(200, owner())
+        assertEquals(1, h.calls(REFRESH_PATH))
+        assertEquals(NEW, h.sessions.value?.pair)
     }
 
     @Test

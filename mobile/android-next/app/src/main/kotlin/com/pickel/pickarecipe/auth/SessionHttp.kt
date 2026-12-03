@@ -1,7 +1,6 @@
 package com.pickel.pickarecipe.auth
 
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -10,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -21,9 +22,10 @@ import okhttp3.Route
 /**
  * The generation a request's bearer was attached under. [replayed] marks the
  * authenticator's own replay; OkHttp's retries of a 408 or 503 keep the tag
- * of the request they repeat.
+ * of the request they repeat. [call] is the call it was attached in, whose
+ * cancellation or timeout ends a wait for another caller's refresh.
  */
-class SessionTag(val generation: Long, val replayed: Boolean = false)
+class SessionTag(val generation: Long, val replayed: Boolean = false, internal val call: Call? = null)
 
 /** The sign-in a request was made under ended or was replaced. Not a 401: nothing may be cleared for it. */
 class SessionChangedException : IOException("the session this request was made under has ended")
@@ -33,7 +35,10 @@ class RefreshFailedException(cause: Throwable? = null) : IOException("the sessio
 
 private val CREDENTIAL_PATHS = setOf(LOGIN_PATH, LOGIN_URL_PATH, TOKEN_PATH, REFRESH_PATH, LOGOUT_PATH)
 
-/** How long a caller waits for a refresh another caller started: the authorized client's call timeout. */
+/**
+ * The longest a caller waits for a refresh another caller started, for a call
+ * without a timeout of its own; a call's own timeout or cancellation ends it sooner.
+ */
 private const val JOIN_TIMEOUT_SECONDS = 30L
 
 /**
@@ -50,9 +55,9 @@ internal fun SessionSnapshot.bearerFor(url: HttpUrl): Session? {
     return session.takeIf { covered && path.removePrefix(base.encodedPath.dropLast(1)) !in CREDENTIAL_PATHS }
 }
 
-private fun Request.withBearer(session: Session, generation: Long, replayed: Boolean = false) = newBuilder()
+private fun Request.withBearer(session: Session, generation: Long, call: Call?, replayed: Boolean = false) = newBuilder()
     .header("Authorization", "Bearer ${session.pair.accessToken}")
-    .tag(SessionTag::class.java, SessionTag(generation, replayed))
+    .tag(SessionTag::class.java, SessionTag(generation, replayed, call))
     .build()
 
 /** Attaches the bearer and its [SessionTag]; anything else goes out untouched. */
@@ -61,7 +66,7 @@ class BearerInterceptor(private val snapshot: () -> SessionSnapshot) : Intercept
         val request = chain.request()
         val current = snapshot()
         val session = current.bearerFor(request.url) ?: return chain.proceed(request)
-        return chain.proceed(request.withBearer(session, current.generation))
+        return chain.proceed(request.withBearer(session, current.generation, chain.call()))
     }
 }
 
@@ -84,7 +89,8 @@ class SessionReplayGuard(private val snapshot: () -> SessionSnapshot) : Intercep
 
 /**
  * On a 401 to a tagged request: replay once with the current bearer, sharing
- * one refresh between concurrent callers. The flight lock is never held across
+ * one refresh between concurrent callers. A refused replay keeps the pair and
+ * fails with [RefreshFailedException]. The flight lock is never held across
  * HTTP or disk I/O, so a sign-out can fence a refresh that is still waiting
  * for its answer; [SessionManager] rechecks the snapshot when it writes.
  * One instance per manager: clients derived with `newBuilder()` share it.
@@ -105,8 +111,9 @@ internal class RefreshAuthenticator(
         data object Superseded : Outcome
     }
 
+    /** Under [lock]: [done] is set once, then [landed] is signalled. */
     private class Flight(val expected: SessionSnapshot) {
-        val done = CountDownLatch(1)
+        var done = false
 
         @Volatile
         var outcome: Outcome = Outcome.Failed
@@ -117,22 +124,24 @@ internal class RefreshAuthenticator(
 
     private var flight: Flight? = null
 
+    /** Signalled when a flight lands and when a joiner's call is cancelled or times out. */
+    private val landed = lock.newCondition()
+
     override fun authenticate(route: Route?, response: Response): Request? {
         val request = response.request
         val tag = request.tag(SessionTag::class.java) ?: return null
         val current = manager.state.value
         val session = current.bearerFor(request.url)?.takeIf { current.generation == tag.generation }
             ?: throw SessionChangedException()
-        val sentCurrent = request.header("Authorization") == "Bearer ${session.pair.accessToken}"
-        if (tag.replayed) {
-            // The replay was refused as well. Its bearer was issued during this call, so the
-            // server refused a fresh pair: a refresh could not rescue this session.
-            if (sentCurrent) clearOrFail(current)
-            return null
+        // A refused replay doesn't prove the family is dead: during a rollout a replica without
+        // mobile auth answers 401 to a live pair. Only a refused refresh ends the session.
+        if (tag.replayed) throw RefreshFailedException()
+        if (request.header("Authorization") != "Bearer ${session.pair.accessToken}") {
+            return request.withBearer(session, tag.generation, tag.call, replayed = true)
         }
-        if (!sentCurrent) return request.withBearer(session, tag.generation, replayed = true)
-        return when (val outcome = refresh(current)) {
-            is Outcome.Renewed -> outcome.snapshot.bearerFor(request.url)?.let { request.withBearer(it, tag.generation, replayed = true) }
+        return when (val outcome = refresh(current, tag.call)) {
+            is Outcome.Renewed -> outcome.snapshot.bearerFor(request.url)
+                ?.let { request.withBearer(it, tag.generation, tag.call, replayed = true) }
                 ?: throw SessionChangedException()
             Outcome.Expired -> null
             Outcome.Failed -> throw RefreshFailedException()
@@ -140,8 +149,12 @@ internal class RefreshAuthenticator(
         }
     }
 
-    /** Joins the flight for [expected], or starts it, unless [expected] was rotated or ended meanwhile. */
-    private fun refresh(expected: SessionSnapshot): Outcome {
+    /**
+     * Joins the flight for [expected], or starts it, unless [expected] was rotated
+     * or ended meanwhile. A joiner stops waiting when [call] is cancelled or times
+     * out; the flight carries on for its owner.
+     */
+    private fun refresh(expected: SessionSnapshot, call: Call?): Outcome {
         val (current, owner) = lock.withLock {
             // A flight publishes its pair before it leaves: a caller that read the old snapshot replays with the new one.
             val now = manager.state.value
@@ -154,14 +167,33 @@ internal class RefreshAuthenticator(
             } catch (e: IOException) {
                 current.failure = e
             } finally {
-                lock.withLock { if (flight === current) flight = null }
-                current.done.countDown()
+                lock.withLock {
+                    if (flight === current) flight = null
+                    current.done = true
+                    landed.signalAll()
+                }
             }
-        } else if (!current.done.await(JOIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            throw RefreshFailedException()
+        } else {
+            join(current, call)
         }
         current.failure?.let { throw it }
         return current.outcome
+    }
+
+    private fun join(current: Flight, call: Call?) {
+        call?.addEventListener(
+            object : EventListener() {
+                override fun canceled(call: Call) = lock.withLock { landed.signalAll() }
+            },
+        )
+        var remaining = TimeUnit.SECONDS.toNanos(JOIN_TIMEOUT_SECONDS)
+        lock.withLock {
+            while (!current.done) {
+                if (call?.isCanceled() == true) throw IOException("Canceled")
+                if (remaining <= 0) throw RefreshFailedException()
+                remaining = landed.awaitNanos(remaining)
+            }
+        }
     }
 
     private fun perform(expected: SessionSnapshot): Outcome {
