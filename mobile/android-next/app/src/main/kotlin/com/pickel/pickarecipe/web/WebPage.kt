@@ -29,6 +29,7 @@ import com.pickel.pickarecipe.nav.feel.FailureKind
 import com.pickel.pickarecipe.nav.feel.LoadErrorPolicy
 import com.pickel.pickarecipe.nav.feel.LoadFailure
 import com.pickel.pickarecipe.nav.feel.NetworkState
+import com.pickel.pickarecipe.nav.feel.PageFiles
 import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.WebFeel
 import kotlinx.serialization.json.JsonObject
@@ -83,6 +84,7 @@ class WebPage(
     private val main = Handler(Looper.getMainLooper())
     private val gate = DocumentGate()
     private val mainFrame = MainFrameLoad()
+    private var generation = 0L // P1-4e: one per document, so a file picker result never reaches a later one
     private var shown = false
     private var restore: ScrollRestore? = null
     private val restoreStep = Runnable { restoreScroll() }
@@ -220,6 +222,7 @@ class WebPage(
     }
 
     private fun resetDocument() {
+        generation++
         gate.reset()
         overlay.reset()
         clearVisit()
@@ -299,6 +302,7 @@ class WebPage(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
+        PageFiles.attach(this, context) { generation } // P1-4e: file chooser
         // The user took over: a saved offset no longer applies.
         setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) dropRestore()

@@ -45,12 +45,14 @@ import com.pickel.pickarecipe.nav.TabFragment
 import com.pickel.pickarecipe.nav.ToastDeduper
 import com.pickel.pickarecipe.nav.WebScreenFragment
 import com.pickel.pickarecipe.nav.WebSheetFragment
+import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.InsetController
 import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.OfflineBanner
+import com.pickel.pickarecipe.nav.feel.PageFiles
 import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.RendererBudgets
 import com.pickel.pickarecipe.server.appUserAgent
@@ -70,7 +72,7 @@ import kotlinx.serialization.json.put
  * per web screen and one standby. The path configuration decides what each
  * proposed visit becomes (ADR 0001, Option B).
  */
-class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, RefreshHost {
+class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner {
     override lateinit var server: String
     override lateinit var userAgent: String
     private lateinit var mount: ServerMount
@@ -82,6 +84,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private lateinit var overlayBack: OnBackPressedCallback
     private lateinit var homeBack: OnBackPressedCallback
 
+    override val files = PageFiles(this) // P1-4e: restores its picker launches in onCreate
     private val pages = HashMap<String, WebPage>()
     private val screens = HashMap<String, WebScreenFragment>()
     private val retention = Retention<String>(MAX_SCREENS)
