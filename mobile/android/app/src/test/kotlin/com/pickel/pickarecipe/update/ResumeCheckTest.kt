@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.update
 
 import com.pickel.pickarecipe.launch.BlockReason
+import com.pickel.pickarecipe.server.APP_BRIDGE_LEVEL
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeResponse
 import com.pickel.pickarecipe.server.ParsedHandshake
@@ -76,7 +77,7 @@ class ResumeCheckTest {
             body("schema" to JsonPrimitive(2)) to BlockReason.UpdateApp,
             body("min_app_build" to minBuild(6)) to BlockReason.UpdateApp,
             body("bridge_api" to range(0, 0)) to BlockReason.UpdateServer,
-            body("bridge_api" to range(3, 4)) to BlockReason.UpdateApp,
+            body("bridge_api" to range(APP_BRIDGE_LEVEL + 1, APP_BRIDGE_LEVEL + 2)) to BlockReason.UpdateApp,
         )
         rows.forEach { (response, reason) -> assertEquals(ResumeOutcome.Block(reason), check.apply(server, response)) }
     }

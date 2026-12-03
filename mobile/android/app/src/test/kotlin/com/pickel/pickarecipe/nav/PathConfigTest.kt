@@ -105,7 +105,7 @@ class PathConfigTest {
         assertEquals("v2", runBlocking { loader.refresh(base) }?.version)
         val first = server.takeRequest()
         assertEquals("/recipes/api/app/path-config", first.url.encodedPath)
-        assertEquals("2", first.url.queryParameter("bridge"))
+        assertEquals("3", first.url.queryParameter("bridge"))
         assertNull(first.headers["If-None-Match"])
         assertEquals("v2", loader.current(base).version)
         assertEquals(config.version, loader.current("http://other.example").version)

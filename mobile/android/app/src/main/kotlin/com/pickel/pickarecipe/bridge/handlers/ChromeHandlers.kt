@@ -25,6 +25,10 @@ object ChromeHandlers {
         BridgeHandlers.key("timers", "add") to TimerHandlers.add,
         BridgeHandlers.key("timers", "remove") to TimerHandlers.remove,
         BridgeHandlers.key("timers", "list") to TimerHandlers.list,
+        BridgeHandlers.key("push", "status") to PushHandlers.status, // P2-9, level 3
+        BridgeHandlers.key("push", "enable") to PushHandlers.enable,
+        BridgeHandlers.key("push", "disable") to PushHandlers.disable,
+        BridgeHandlers.key("push", "language") to PushHandlers.language,
         BridgeHandlers.key(BridgeCodec.APP, "localeChanged") to LocaleHandler(), // P1-9
     )
 
