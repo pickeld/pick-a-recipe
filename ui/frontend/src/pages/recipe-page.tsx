@@ -475,7 +475,7 @@ export function RecipePage() {
             share. Beside the steps the list stays in view while they scroll, unless the window is too short (a landscape
             phone) for a box that scrolls on its own. */}
         <Card
-          className="h-fit @2xl:tall:sticky @2xl:tall:top-4 @2xl:tall:max-h-[calc(100svh-6rem)] @2xl:tall:overflow-y-auto print:static print:max-h-none print:overflow-visible"
+          className="h-fit @2xl:tall:sticky @2xl:tall:top-4 @2xl:tall:max-h-[calc(100svh-6rem)] @2xl:tall:overflow-y-auto"
         >
           <CardHeader className="gap-3">
             <CardTitle>{t('recipe.ingredients')}</CardTitle>
