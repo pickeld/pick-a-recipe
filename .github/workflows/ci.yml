@@ -480,7 +480,11 @@ jobs:
     # move all three deliberately when GitHub drops one.
     needs: ios-changes
     if: needs.ios-changes.outputs.required == 'true'
-    runs-on: macos-26
+    # The x64 image of macOS 26 carries the same Xcode 26.6 and iOS 26.5
+    # simulator as the arm64 one (`macos-26`), whose hosted capacity left jobs
+    # unacquired for 15 min at a time on 2026-12-03. Move back to `macos-26`
+    # once arm64 queues are normal again.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     defaults:
       run:
