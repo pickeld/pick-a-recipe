@@ -178,7 +178,10 @@ _LOCAL = r"""
     old_id = database.get_user('temp')['id']
     Z = login('temp')
     database.create_local_user('later', hashed, is_admin=False)
-    database.delete_user('temp')
+    # Removed behind the app's back: delete_user would delete the family's rows.
+    with database.get_db() as conn:
+        conn.execute("DELETE FROM users WHERE username = 'temp'")
+        conn.commit()
     database.create_local_user('temp', hashed, is_admin=False)
     with database.get_db() as conn:
         conn.execute('UPDATE mobile_refresh_tokens SET revoked_at = NULL '

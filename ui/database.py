@@ -684,8 +684,37 @@ def set_user_admin(username: str, is_admin: bool) -> bool:
         return cursor.rowcount > 0
 
 
-def delete_user(username: str) -> bool:
-    """Remove an account and the work it owns. False if there is no such account.
+class LastAdminError(Exception):
+    """delete_user refused: the account is the instance's only admin."""
+
+
+# Rows keyed by the account's username, deleted with it. Some tables are created
+# by other modules (app_login_codes, kitchen/db.py) only once those run, so a
+# table that does not exist yet is skipped rather than failing the deletion.
+_OWNED_ROWS = (
+    # Sign-in material: none of it may outlive the account.
+    ('mobile_refresh_tokens', 'username'),
+    ('mobile_web_session_codes', 'username'),
+    ('mobile_app_login_codes', 'username'),
+    ('push_subscriptions', 'username'),
+    # Kitchen (kitchen/db.py, same database file): private per-user rows.
+    ('user_recipe_meta', 'username'),   # favorites, ratings, private notes
+    ('cook_log', 'username'),
+    ('ics_tokens', 'username'),         # calendar feed token
+    ('share_links', 'created_by'),      # public links the account made
+)
+
+# Shared rows that only record who made them. They stay, credited to nobody,
+# so a later account with the same name is not shown as their author.
+_AUTHORED_ROWS = (
+    ('recipes', 'created_by'),
+    ('collections', 'created_by'),
+    ('meal_plan_entries', 'created_by'),
+)
+
+
+def delete_user(username: str, *, refuse_last_admin: bool = False) -> bool:
+    """Remove an account and everything it owns. False if there is no such account.
 
     Ownership is recorded as the username string, not the row id, so leaving the
     rows behind would hand them to the next account created with the same name.
@@ -693,36 +722,59 @@ def delete_user(username: str) -> bool:
     with it. Its history is deleted rather than set to NULL: an ownerless entry
     is readable by every account, so that would publish private history.
     Entries that were already ownerless, and recipes saved to the Library, stay.
-    Its app sign-ins are revoked, so a later account with the same name cannot
-    inherit them.
 
-    One transaction, so a failure part-way cannot leave an account deleted with
-    its jobs still addressable, or vice versa.
+    Its app sign-ins (refresh-token rows, one-time codes) are deleted, not just
+    revoked: a refresh token presented later matches no row, and a later account
+    with the same name cannot inherit one. Its kitchen rows (favorites, ratings,
+    notes, cook log, calendar token, share links) go too. Library recipes,
+    collections and meal-plan entries it created stay, with no author.
+
+    With `refuse_last_admin`, raises LastAdminError instead when the account is
+    the only admin. The check holds the same write lock as the delete, so two
+    admins deleting themselves at once cannot both succeed.
+
+    Kitchen tables live in the same SQLite file, so this is one transaction: a
+    failure part-way rolls everything back and leaves the account as it was.
     """
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('BEGIN IMMEDIATE')
-        cursor.execute('SELECT 1 FROM users WHERE username = ?', (username,))
-        if cursor.fetchone() is None:
-            conn.rollback()
-            return False
+        try:
+            row = cursor.execute('SELECT is_admin FROM users WHERE username = ?',
+                                 (username,)).fetchone()
+            if row is None:
+                conn.rollback()
+                return False
+            if refuse_last_admin and row['is_admin'] and cursor.execute(
+                    'SELECT COUNT(*) FROM users WHERE is_admin = 1').fetchone()[0] <= 1:
+                raise LastAdminError(username)
 
-        # Also by job, not just by user_id: an upload created before ownership
-        # was recorded carries a NULL user_id, and leaving it would point at a
-        # job that is about to disappear.
-        cursor.execute(
-            '''DELETE FROM pending_uploads
-               WHERE user_id = ?
-                  OR job_id IN (SELECT id FROM recipe_jobs WHERE user_id = ?)''',
-            (username, username),
-        )
-        cursor.execute('DELETE FROM recipe_history WHERE user_id = ?', (username,))
-        cursor.execute('DELETE FROM recipe_jobs WHERE user_id = ?', (username,))
-        cursor.execute('DELETE FROM push_subscriptions WHERE username = ?', (username,))
-        revoke_user_families(username, conn=conn)
-        cursor.execute('DELETE FROM users WHERE username = ?', (username,))
-        conn.commit()
-        return True
+            # Also by job, not just by user_id: an upload created before
+            # ownership was recorded carries a NULL user_id, and leaving it
+            # would point at a job that is about to disappear.
+            cursor.execute(
+                '''DELETE FROM pending_uploads
+                   WHERE user_id = ?
+                      OR job_id IN (SELECT id FROM recipe_jobs WHERE user_id = ?)''',
+                (username, username),
+            )
+            cursor.execute('DELETE FROM recipe_history WHERE user_id = ?', (username,))
+            cursor.execute('DELETE FROM recipe_jobs WHERE user_id = ?', (username,))
+            tables = {name for (name,) in cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            for table, column in _OWNED_ROWS:
+                if table in tables:
+                    cursor.execute(f'DELETE FROM {table} WHERE {column} = ?', (username,))
+            for table, column in _AUTHORED_ROWS:
+                if table in tables:
+                    cursor.execute(f'UPDATE {table} SET {column} = NULL WHERE {column} = ?',
+                                   (username,))
+            cursor.execute('DELETE FROM users WHERE username = ?', (username,))
+            conn.commit()
+            return True
+        except BaseException:
+            conn.rollback()
+            raise
 
 
 # ===== Config Functions =====
@@ -1540,26 +1592,36 @@ def create_pending_upload(upload_id: str, job_id: str, recipe_data: Dict,
                           image_path: Optional[str], image_candidates: List[str],
                           output_target: str, best_image_index: int = 0,
                           timeout_minutes: int | None = None,
-                          user_id: Optional[str] = None) -> bool:
+                          user_id: Optional[str] = None, *,
+                          require_job: bool = False) -> bool:
     """Create a pending upload waiting for confirmation.
 
     There is no approval deadline. ``timeout_minutes`` is accepted so existing
     callers keep working, and it is not stored.
+
+    With ``require_job``, the row is written only while the job still exists
+    with ``user_id`` as its owner, and False comes back otherwise. A job whose
+    account was deleted mid-extraction then leaves nothing behind; an upload
+    with no owner would be readable by every account.
     """
     del timeout_minutes
     with get_db() as conn:
         cursor = conn.cursor()
         recipe_json = json.dumps(recipe_data)
         candidates_json = json.dumps(image_candidates) if image_candidates else None
+        params = (upload_id, job_id, recipe_json, image_path, candidates_json,
+                  output_target, best_image_index, best_image_index, user_id)
+        guard = ''
+        if require_job:
+            guard = ' WHERE EXISTS (SELECT 1 FROM recipe_jobs WHERE id = ? AND user_id IS ?)'
+            params += (job_id, user_id)
         cursor.execute('''
             INSERT INTO pending_uploads
             (id, job_id, recipe_data, image_path, image_candidates, output_target,
              selected_image_index, best_image_index, status, expires_at, user_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)
-        ''', (upload_id, job_id, recipe_json, image_path, candidates_json,
-              output_target, best_image_index, best_image_index, user_id))
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?''' + guard, params)
         conn.commit()
-        return True
+        return cursor.rowcount > 0
 
 
 def get_pending_upload(upload_id: str, *, user_id: Optional[str] = None,

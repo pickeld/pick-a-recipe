@@ -466,9 +466,8 @@ class TestRevocation(unittest.TestCase):
                 baker_gone=baker_gone, baker_back=baker_back,
                 baker_new_id=baker_new_id != baker_id,
                 baker_unrevoked=baker_unrevoked, baker_fresh=baker_fresh,
-                cook_rows_revoked=count(
-                    "SELECT COUNT(*) FROM mobile_refresh_tokens "
-                    "WHERE username = 'cook' AND jti = ? AND revoked_at IS NOT NULL",
+                cook_rows_left=count(
+                    "SELECT COUNT(*) FROM mobile_refresh_tokens WHERE jti = ?",
                     claims(cook['refresh_token'])['jti']),
                 changed=changed.status_code, after_change=after_change,
                 after_browser_change=after_browser_change,
@@ -493,7 +492,8 @@ class TestRevocation(unittest.TestCase):
 
     def test_a_recreated_account_does_not_inherit_sign_ins(self):
         self.assertEqual(self.res['recreated'], [401, 401])
-        self.assertEqual(self.res['cook_rows_revoked'], 1)
+        # delete_user deletes the rows rather than revoking them.
+        self.assertEqual(self.res['cook_rows_left'], 0)
         self.assertIsNone(self.res['stale_start'])
         self.assertEqual(self.res['stale_login'],
                          [401, {'error': 'Invalid username or password.'}])
