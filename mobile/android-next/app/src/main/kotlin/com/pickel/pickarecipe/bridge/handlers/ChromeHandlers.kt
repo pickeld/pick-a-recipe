@@ -1,12 +1,14 @@
 package com.pickel.pickarecipe.bridge.handlers
 
+import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.BridgeHandler
 import com.pickel.pickarecipe.bridge.BridgeHandlers
 
 /**
  * P2-2: every handler registered with [BridgeHandlers]; each lives in its own file.
  * `download.save` is not here: `WebPage` answers it through `PageFiles` (P1-4e), with the
- * sending frame's own reply proxy, before a message reaches the registry.
+ * sending frame's own reply proxy, before a message reaches the registry. Root `app` events
+ * reach it too; the shell answers the ones without a handler itself.
  */
 object ChromeHandlers {
     val ALL: Map<String, BridgeHandler> = mapOf(
@@ -23,6 +25,7 @@ object ChromeHandlers {
         BridgeHandlers.key("timers", "add") to TimerHandlers.add,
         BridgeHandlers.key("timers", "remove") to TimerHandlers.remove,
         BridgeHandlers.key("timers", "list") to TimerHandlers.list,
+        BridgeHandlers.key(BridgeCodec.APP, "localeChanged") to LocaleHandler(), // P1-9
     )
 
     fun registry() = BridgeHandlers(ALL)
