@@ -3,8 +3,11 @@ package com.pickel.pickarecipe.nav.feel
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.webkit.MimeTypeMap
@@ -36,8 +39,8 @@ import java.util.UUID
  * reaches only the request that launched it; a recreated owner registers the old ids again only to
  * drop their results. The open request's callback completes exactly once: by its result, which is
  * null if its document changed meanwhile, by a launch failure, or by the owner's teardown. Only
- * URIs the result itself granted ([FileRules.acceptedPicks]) or the camera file this request
- * minted reach the page.
+ * URIs a system picker returned that this app may read ([FileRules.acceptedPicks]), or the camera
+ * file this request minted, reach the page.
  */
 class FileChooser(private val activity: ComponentActivity) {
     private val slot = PickerSlot<String, Uri>()
@@ -85,7 +88,9 @@ class FileChooser(private val activity: ComponentActivity) {
         activity.activityResultRegistry.register(KEY_PREFIX + id, StartActivityForResult()) { result(id, it) }
 
     private fun tryLaunch(launch: Launch, route: ChooserRoute): Boolean = try {
-        launch.launcher.launch(intentFor(launch, route))
+        val intent = intentFor(launch, route)
+        // The camera writes only to the URI this request minted, so any camera app may take it.
+        launch.launcher.launch(if (launch.cameraUri != null) intent else pinnedToSystem(intent))
         true
     } catch (e: ActivityNotFoundException) {
         launchFailed(launch, route, e)
@@ -128,6 +133,23 @@ class FileChooser(private val activity: ComponentActivity) {
         }
     }
 
+    /**
+     * The Photo Picker, its Play services fallback or the system document picker, never an app the
+     * user installed: whoever answers decides which URIs come back, and the read check cannot tell
+     * a grant from a provider open to every app. With no system handler the launch fails.
+     */
+    private fun pinnedToSystem(intent: Intent): Intent {
+        val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY
+        val handlers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            activity.packageManager.queryIntentActivities(intent, flags)
+        }
+        val system = handlers.firstOrNull()?.activityInfo ?: throw ActivityNotFoundException("no system picker for ${intent.action}")
+        return intent.setClassName(system.packageName, system.name)
+    }
+
     private fun result(id: String, result: ActivityResult) {
         val launch = launches.remove(id) ?: return
         launch.launcher.unregister()
@@ -148,7 +170,13 @@ class FileChooser(private val activity: ComponentActivity) {
         val clip = data.clipData
         val uris = (listOfNotNull(data.data) + (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }).distinct()
         val byText = uris.associateBy { it.toString() }
-        val kept = FileRules.acceptedPicks(ok, data.flags, uris.map { PickedUri(it.toString(), it.scheme, it.authority) }, activity.packageName)
+        val readable = { picked: PickedUri ->
+            byText[picked.uri]?.let {
+                activity.checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                    PackageManager.PERMISSION_GRANTED
+            } == true
+        }
+        val kept = FileRules.acceptedPicks(ok, uris.map { PickedUri(it.toString(), it.scheme, it.authority) }, activity.packageName, readable)
         if (ok && kept.size != uris.size) Log.w(TAG, "refused ${uris.size - kept.size} picked URI(s)")
         return kept.mapNotNull(byText::get)
     }

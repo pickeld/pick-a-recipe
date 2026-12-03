@@ -57,20 +57,24 @@ object FileRules {
     }
 
     /**
-     * The URIs a picker's result may hand the page: only from a successful result whose Intent
-     * grants read access ([Intent.FLAG_GRANT_READ_URI_PERMISSION]), and only [pickedUriAllowed]
-     * ones. That this app could open a URI anyway, through an earlier grant or a provider without
-     * permissions, is never consent.
+     * The URIs a picker's result may hand the page: only from a successful result, only
+     * [pickedUriAllowed] ones, and each only if [readable] says Android lets this process read it
+     * now (`checkUriPermission` with the read flag). The result Intent's
+     * [Intent.FLAG_GRANT_READ_URI_PERMISSION] proves nothing: whoever answers sets it, granted or
+     * not. `checkUriPermission` also passes a provider that needs no grant, so which app may
+     * answer at all is settled by pinning the picker to a system app ([FileChooser]).
      */
-    fun acceptedPicks(ok: Boolean, flags: Int, picked: List<PickedUri>, packageName: String): List<String> {
-        if (!ok || flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return emptyList()
-        return picked.filter { pickedUriAllowed(it.scheme, it.authority, packageName) }.map { it.uri }.distinct()
+    fun acceptedPicks(ok: Boolean, picked: List<PickedUri>, packageName: String, readable: (PickedUri) -> Boolean): List<String> {
+        if (!ok) return emptyList()
+        return picked.filter { pickedUriAllowed(it.scheme, it.authority, packageName) && readable(it) }.map { it.uri }.distinct()
     }
 
     /**
      * A `content:` URI whose authority is not this app's ([packageName] or any `packageName.`
      * provider, the FileProvider included; a `user@` prefix is ignored). `file:` and every other
-     * scheme are refused. The camera URI a request minted is accepted apart from this.
+     * scheme are refused. This app can always read its own providers, so a picker could hand back
+     * another document's capture: the only own FileProvider URI that reaches a page is the camera
+     * URI its own request minted, accepted apart from this.
      */
     fun pickedUriAllowed(scheme: String?, authority: String?, packageName: String): Boolean {
         if (!scheme.equals("content", ignoreCase = true)) return false

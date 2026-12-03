@@ -71,18 +71,21 @@ class FileRulesTest {
     }
 
     @Test
-    fun onlyAResultThatGrantsReadHandsUrisOver() {
-        val read = 1 // Intent.FLAG_GRANT_READ_URI_PERMISSION
-        val persistable = 0x40 // Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+    fun onlyUrisAndroidLetsThisAppReadAreHandedOver() {
         val photo = "content://media/picker/0/com.android.providers.media.photopicker/media/1"
         val doc = "content://com.android.providers.downloads.documents/document/5"
         val uris = listOf(picked(photo), picked(doc), picked(photo))
-        assertEquals(listOf(photo, doc), FileRules.acceptedPicks(ok = true, flags = read or persistable, picked = uris, packageName = pkg))
-        // Readable through an earlier grant, or a provider without permissions: still not this result's consent.
-        assertEquals(emptyList<String>(), FileRules.acceptedPicks(ok = true, flags = persistable, picked = uris, packageName = pkg))
-        assertEquals(emptyList<String>(), FileRules.acceptedPicks(ok = false, flags = read, picked = uris, packageName = pkg))
+        assertEquals(listOf(photo, doc), FileRules.acceptedPicks(ok = true, picked = uris, packageName = pkg) { true })
+        // The result may carry FLAG_GRANT_READ_URI_PERMISSION; a URI with no grant behind it still stays out.
+        assertEquals(listOf(photo), FileRules.acceptedPicks(ok = true, picked = uris, packageName = pkg) { it.uri == photo })
+        assertEquals(emptyList<String>(), FileRules.acceptedPicks(ok = false, picked = uris, packageName = pkg) { true })
+    }
+
+    @Test
+    fun ownUrisStayOutEvenThoughThisAppCanReadThem() {
+        val doc = "content://com.android.providers.downloads.documents/document/5"
         val own = listOf(picked("content://$pkg.files/camera/photo1.jpg"), picked("file:///sdcard/a.jpg"), picked(doc))
-        assertEquals(listOf(doc), FileRules.acceptedPicks(ok = true, flags = read, picked = own, packageName = pkg))
+        assertEquals(listOf(doc), FileRules.acceptedPicks(ok = true, picked = own, packageName = pkg) { true })
     }
 
     @Test
