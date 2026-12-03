@@ -148,13 +148,16 @@ class LaunchViewModel(
 
     /** Ignored while work runs, so a double tap sends one request. */
     fun retry() {
-        if (job?.isActive != true) retryAction()
+        if (job?.isActive != true) {
+            leaveForm()
+            retryAction()
+        }
     }
 
     /** Back to the picker with the last address tried; the saved one and its session stay until another passes. */
     fun changeServer() {
         job?.cancel()
-        if (mutableState.value is LaunchState.SignIn) autofillEvents.trySend(false)
+        leaveForm()
         mutableState.value = LaunchState.Picker(candidate, canCancel = cancelTarget != null)
     }
 
@@ -193,8 +196,14 @@ class LaunchViewModel(
     }
 
     private fun block(reason: BlockReason, retry: () -> Unit) {
+        leaveForm()
         retryAction = retry
         mutableState.value = LaunchState.Blocked(reason)
+    }
+
+    /** Before the form goes away: Autofill saves only on the commit after a valid 200, so anything else cancels it. */
+    private fun leaveForm() {
+        if (mutableState.value is LaunchState.SignIn) autofillEvents.trySend(false)
     }
 
     /** Runs [work]; on failure blocks on [BlockReason.AuthStorage], whose Try again runs [retry]. */

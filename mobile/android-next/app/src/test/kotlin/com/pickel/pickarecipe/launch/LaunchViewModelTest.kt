@@ -558,6 +558,32 @@ class LaunchViewModelTest {
     }
 
     @Test
+    fun aStorageErrorBeforeTheLoginCancelsAutofill() {
+        val a = base("a")
+        val vm = viewModel(savedStore(a))
+        vm.awaitForm(a)
+        pending.failClears = true
+
+        onMain { vm.submitPassword("cook", "pass") }
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        assertEquals(false, runBlocking { withTimeout(5_000) { vm.autofill.first() } })
+        assertTrue(sent("a", LOGIN_PATH).isEmpty())
+    }
+
+    @Test
+    fun tryAgainOnTheFormCancelsAutofill() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(503), reply(200, ME))
+        val vm = viewModel(savedStore(a))
+        assertEquals(SignInProblem.RestoreFailed, vm.awaitForm(a).problem)
+
+        onMain { vm.retry() }
+        vm.await { it is LaunchState.Ready }
+        assertEquals(false, runBlocking { withTimeout(5_000) { vm.autofill.first() } })
+    }
+
+    @Test
     fun aThrottleShowsTheServerTextAndLocksSubmit() {
         val a = base("a")
         on("a", LOGIN_PATH, reply(429, """{"error":"Slow down: 30 s"}""", "Retry-After" to "30"))
