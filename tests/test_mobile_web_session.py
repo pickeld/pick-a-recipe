@@ -59,11 +59,15 @@ _PRELUDE = """
     def code_for(access):
         return mint(access).get_json()['code']
 
-    APP_LOAD = {'Sec-Fetch-Site': 'none'}  # what a native loadUrl / load(URLRequest) sends
+    # What a native loadUrl(url, headers) / load(URLRequest) sends over HTTPS.
+    # Over plain HTTP, Chromium leaves out Sec-Fetch-Site.
+    APP_LOAD = {'Sec-Fetch-Site': 'none', 'X-PAR-Handoff': '1'}
 
-    def redeem(code, nxt=None, client=None, method='get', site='none'):
+    def redeem(code, nxt=None, client=None, method='get', site='none', handoff='1'):
         query = {'code': code} if nxt is None else {'code': code, 'next': nxt}
         headers = {} if site is None else {'Sec-Fetch-Site': site}
+        if handoff is not None:
+            headers['X-PAR-Handoff'] = handoff
         return getattr(client or app.test_client(), method)('/auth/app-session',
                                                             query_string=query, headers=headers)
 
@@ -268,13 +272,25 @@ class TestRedeem(unittest.TestCase):
             junk_locks = len(locks)
             mobile_auth._locked = real_locked
 
-            # Only a load the app starts, or a same-origin redirect, signs in;
-            # a refused cross-site attempt leaves the code unspent.
+            # Only a load the app starts (its own header, and not cross-site when
+            # the browser says) signs in; a refused attempt leaves the code unspent.
             planted = code_for(acc)
             sites = {str(site): redeem(planted, site=site).headers['Location']
-                     for site in ('cross-site', 'same-site', None)}
+                     for site in ('cross-site', 'same-site')}
+            # What a cross-site page can send: no app header, over HTTPS or HTTP.
+            forged = {f'{site}/{handoff}': redeem(planted, site=site, handoff=handoff).headers['Location']
+                      for site in ('none', 'cross-site', None)
+                      for handoff in (None, '0', 'true', '')}
             planted_after = redeem(planted).headers['Location']
             same_origin = redeem(code_for(acc), site='same-origin').headers['Location']
+            # Plain-HTTP LAN server: Chromium sends no Sec-Fetch-Site at all.
+            over_http = redeem(code_for(acc), site=None).headers['Location']
+            # No CORS: a cross-origin fetch with the header fails its preflight.
+            preflight = app.test_client().options('/auth/app-session', headers={
+                'Origin': 'http://evil.example', 'Access-Control-Request-Method': 'GET',
+                'Access-Control-Request-Headers': 'x-par-handoff'})
+            preflight_acl = sorted(h for h in preflight.headers.keys()
+                                   if h.lower().startswith('access-control-'))
 
             # The stored account id is checked, not only the username.
             moved = code_for(acc)
@@ -325,7 +341,8 @@ class TestRedeem(unittest.TestCase):
                 head=head.status_code, after_head=after_head,
                 junk=junk, no_code=no_code,
                 junk_misses=junk_misses, junk_locks=junk_locks,
-                sites=sites, planted_after=planted_after, same_origin=same_origin,
+                sites=sites, forged=forged, planted_after=planted_after, same_origin=same_origin,
+                over_http=over_http, preflight_acl=preflight_acl,
                 moved_to=moved_to, access_line=access_line,
                 landed=landed, wire=wire.headers['Location'], allowed=allowed,
                 prefix=prefix, default=default,
@@ -383,10 +400,18 @@ class TestRedeem(unittest.TestCase):
         self.assertEqual(self.res['junk_locks'], 0)
 
     def test_only_an_app_started_load_signs_in(self):
-        self.assertEqual(self.res['sites'], {'cross-site': '/login', 'same-site': '/login',
-                                             'None': '/login'})
+        self.assertEqual(self.res['sites'], {'cross-site': '/login', 'same-site': '/login'})
+        self.assertEqual(set(self.res['forged'].values()), {'/login'})
+        self.assertEqual(len(self.res['forged']), 12)
         self.assertEqual(self.res['planted_after'], '/')
         self.assertEqual(self.res['same_origin'], '/')
+
+    def test_a_plain_http_server_still_signs_the_app_in(self):
+        # Chromium sends Sec-Fetch-* only to HTTPS and localhost (P1 spike, API 35/36).
+        self.assertEqual(self.res['over_http'], '/')
+
+    def test_no_cors_grant_for_the_app_header(self):
+        self.assertEqual(self.res['preflight_acl'], [])
 
     def test_the_stored_account_id_must_match(self):
         self.assertEqual(self.res['moved_to'], '/login')
