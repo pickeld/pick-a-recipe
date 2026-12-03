@@ -5,9 +5,11 @@ import {
   NATIVE_REPLIES,
   expect,
   lastOverlayState,
+  offlineStore,
   open,
   openIcsFeed,
   persistedQueries,
+  seedOfflineStore,
   stubShopping,
   recipe,
   sent,
@@ -223,6 +225,33 @@ test.describe('the shopping outbox', () => {
     account = 'cook'
     await page.reload()
     await expect.poll(() => synced).toEqual([[expect.objectContaining({ op: 'update', id: 1, patch: { checked: true } })]])
+  })
+
+  const LEGACY = { 'shopping:queue': [{ op: 'delete', id: 1, client_ts: '2026-12-01T10:00:00Z' }], 'shopping:payload:1': {} }
+
+  test('replays the queue kept before it was per user, once, as the user signed in', async ({ page, context }) => {
+    const synced = await stubShopping(context)
+    await page.goto('/favicon.svg')
+    await seedOfflineStore(page, LEGACY)
+    await page.goto('/shopping')
+    await expect.poll(() => synced).toEqual([[expect.objectContaining({ op: 'delete', id: 1 })]])
+    await expect.poll(async () => Object.keys(await offlineStore(page)).filter((key) => key.startsWith('shopping:'))).toEqual([])
+    await page.reload()
+    await expect(page.getByLabel('Oat milk')).toBeVisible()
+    expect(synced).toHaveLength(1)
+  })
+
+  test.describe('signed out', () => {
+    test.use({ signedIn: false })
+
+    test('drops the queue kept before it was per user', async ({ page, context }) => {
+      const synced = await stubShopping(context)
+      await page.goto('/favicon.svg')
+      await seedOfflineStore(page, LEGACY)
+      await page.goto('/shopping')
+      await expect.poll(async () => Object.keys(await offlineStore(page)).filter((key) => key.startsWith('shopping:'))).toEqual([])
+      expect(synced).toEqual([])
+    })
   })
 })
 

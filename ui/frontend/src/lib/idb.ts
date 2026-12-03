@@ -71,10 +71,36 @@ export async function idbSetIf(key: string, value: unknown, guard: string, expec
   return written
 }
 
+/**
+ * Appends the array at `from` to the array at `to` and deletes `from`, while
+ * `guard` holds `expected`; resolves to whether it moved anything. One
+ * transaction, so two tabs cannot both move it.
+ */
+export async function idbAdopt(from: string, to: string, guard: string, expected: unknown): Promise<boolean> {
+  let moved = false
+  await write((store) => {
+    const check = store.get(guard)
+    check.onsuccess = () => {
+      if (check.result !== expected) return
+      const source = store.get(from)
+      source.onsuccess = () => {
+        if (!Array.isArray(source.result)) return
+        const target = store.get(to)
+        target.onsuccess = () => {
+          store.put([...(Array.isArray(target.result) ? target.result : []), ...source.result], to)
+          store.delete(from)
+          moved = true
+        }
+      }
+    }
+  })
+  return moved
+}
+
 export type PurgeSet = { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }
 
-/** Deletes `keys` and every key under `prefixes` that `keep` does not claim, and sets `marker` to `token`, in one transaction. */
-export function idbPurge({ keys, prefixes, keep }: PurgeSet, marker: string, token: string): Promise<void> {
+/** Deletes `keys` and every key under `prefixes` that `keep` does not claim, and sets `marker` to `token` if given, in one transaction. */
+export function idbPurge({ keys, prefixes, keep }: PurgeSet, marker?: string, token?: string): Promise<void> {
   return write((store) => {
     keys.forEach((key) => store.delete(key))
     for (const prefix of prefixes) {
@@ -86,6 +112,6 @@ export function idbPurge({ keys, prefixes, keep }: PurgeSet, marker: string, tok
         at.continue()
       }
     }
-    store.put(token, marker)
+    if (marker !== undefined) store.put(token, marker)
   })
 }

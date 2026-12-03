@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import {
-  ICS_URL, expect, offlineStore, openIcsFeed, persistedQueries, recipe, setVisibility, startVisibility, test,
+  ICS_URL, expect, offlineStore, openIcsFeed, persistedQueries, recipe, setVisibility, startVisibility, stubShopping, test,
 } from './fixtures.ts'
 
 declare global {
@@ -171,4 +171,48 @@ test('signing out wipes the saved data on this device before leaving', async ({ 
   const left = await page.evaluate(() => caches.keys())
   expect(left).toContain('unrelated')
   expect(left).not.toContain('par-img-v1')
+})
+
+test.describe('signing out with shopping edits not on the server', () => {
+  const queued = async (page: Page) => Object.keys(await offlineStore(page)).filter((key) => key.endsWith('|shopping:queue'))
+
+  test.beforeEach(async ({ context }) => {
+    await context.route(/\/logout$/, (route) => route.fulfill({ contentType: 'text/html', body: '<p>Signed out</p>' }))
+  })
+
+  test('asks before discarding them, and keeps them when the user stays', async ({ page, context }) => {
+    const synced = await stubShopping(context, () => 'unreachable')
+    await page.goto('/shopping')
+    await page.getByLabel('Oat milk').click()
+    await expect(page.getByLabel('Oat milk')).toBeChecked()
+    await expect(page.getByText('1 pending')).toBeVisible()
+
+    await page.locator('a[href="/logout"]').click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText('1 shopping list change has not reached the server yet')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByText('1 pending')).toBeVisible()
+    expect(await queued(page)).toHaveLength(1)
+
+    await page.locator('a[href="/logout"]').click()
+    await page.getByRole('button', { name: 'Discard and log out' }).click()
+    await expect(page.getByText('Signed out')).toBeVisible()
+    expect(Object.keys(await offlineStore(page)).filter((key) => !key.startsWith('par:purge:'))).toEqual([])
+    expect(synced).toEqual([])
+  })
+
+  test('sends them first when the server can be reached, and then just signs out', async ({ page, context }) => {
+    let server: 'ok' | 'unreachable' = 'unreachable'
+    const synced = await stubShopping(context, () => server)
+    await page.goto('/shopping')
+    await page.getByLabel('Oat milk').click()
+    await expect(page.getByLabel('Oat milk')).toBeChecked()
+    await expect(page.getByText('1 pending')).toBeVisible()
+
+    server = 'ok'
+    await page.locator('a[href="/logout"]').click()
+    await expect(page.getByText('Signed out')).toBeVisible()
+    expect(synced).toEqual([[expect.objectContaining({ op: 'update', id: 1, patch: { checked: true } })]])
+  })
 })

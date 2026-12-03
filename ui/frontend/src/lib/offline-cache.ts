@@ -88,8 +88,10 @@ export type KeyValueStore = {
   del(key: string): Promise<void>
   /** Writes only while `guard` holds `expected`; resolves to whether it wrote. Rejects when storage fails. */
   setIf(key: string, value: unknown, guard: string, expected: unknown): Promise<boolean>
-  /** Deletes the keys and prefixes `keep` does not claim, and sets `marker` to `token`, atomically. */
-  purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker: string, token: string): Promise<void>
+  /** Deletes the keys and prefixes `keep` does not claim, and sets `marker` to `token` if given, atomically. */
+  purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker?: string, token?: string): Promise<void>
+  /** Appends the array at `from` to the one at `to` and deletes `from` while `guard` holds `expected`, atomically. */
+  adopt(from: string, to: string, guard: string, expected: unknown): Promise<boolean>
 }
 
 /** One user's offline data, as of the last purge this page had seen when it took the user on. */
@@ -123,6 +125,24 @@ export function scopedStorage(kv: KeyValueStore, active: ActiveScope, onPurged: 
 export const OUTBOX = 'shopping:queue'
 export const isOutboxKey = (key: string) => key.endsWith(`|${OUTBOX}`)
 
+// From before keys were scoped to a user.
+const LEGACY_QUEUE = 'shopping:queue'
+const LEGACY_PAYLOADS = 'shopping:payload:'
+const LEGACY_LIST = 'shopping:list'
+
+export const hasLegacyShopping = async (kv: KeyValueStore) => (await kv.get(LEGACY_QUEUE)) !== undefined
+
+/** Moves the unscoped shopping queue to `active`, to be replayed once as that user, and drops the unscoped list copies. */
+export async function adoptLegacyShopping(kv: KeyValueStore, storage: KeyStorage | undefined, active: ActiveScope): Promise<void> {
+  await kv.adopt(LEGACY_QUEUE, scopedKey(active.scope, OUTBOX), purgeMarkerKey(active.origin), active.token)
+  await kv.purge({ keys: [], prefixes: [LEGACY_PAYLOADS] })
+  try {
+    storage?.removeItem(LEGACY_LIST)
+  } catch {
+    // Storage unavailable: nothing was kept there either.
+  }
+}
+
 export type PurgeTarget = {
   kv: KeyValueStore
   storage: KeyStorage | undefined
@@ -140,14 +160,14 @@ export async function purgeOffline({ kv, storage, caches, origin, token, user, k
   const prefix = user === undefined ? `${origin}|` : `${userScope(origin, user)}|`
   try {
     if (storage) {
-      removeKeys(storage, (key) => key.startsWith(prefix))
+      removeKeys(storage, (key) => key.startsWith(prefix) || (user === undefined && key === LEGACY_LIST))
       if (user === undefined || readLastUser(storage, origin) === user) storage.removeItem(lastUserKey(origin))
     }
   } catch {
     // Storage unavailable: nothing was kept there either.
   }
   const what = user === undefined
-    ? { keys: [], prefixes: [persistKey(prefix), prefix], keep }
+    ? { keys: [LEGACY_QUEUE], prefixes: [persistKey(prefix), prefix, LEGACY_PAYLOADS], keep }
     : { keys: [persistKey(userScope(origin, user))], prefixes: [prefix], keep }
   await Promise.all([kv.purge(what, purgeMarkerKey(origin), token), dropCaches(caches)])
 }

@@ -1,13 +1,15 @@
 import { ApiError, request } from '@/lib/api'
-import { idbDel, idbGet, idbPurge, idbSetIf } from '@/lib/idb'
-import { cacheBuster, purgeOffline, readLastUser, rememberUser, type KeyValueStore } from '@/lib/offline-cache'
+import { idbAdopt, idbDel, idbGet, idbPurge, idbSetIf } from '@/lib/idb'
+import {
+  adoptLegacyShopping, cacheBuster, purgeOffline, readLastUser, rememberUser, type ActiveScope, type KeyValueStore,
+} from '@/lib/offline-cache'
 import type { SessionUser } from '@/types'
 
 export const ORIGIN = new URL(document.baseURI).origin
 // This module sits in the entry chunk, whose hashed name changes with every build.
 export const BUSTER = cacheBuster(import.meta.url)
 
-export const idbStore: KeyValueStore = { get: (key) => idbGet(key), del: idbDel, setIf: idbSetIf, purge: idbPurge }
+export const idbStore: KeyValueStore = { get: (key) => idbGet(key), del: idbDel, setIf: idbSetIf, purge: idbPurge, adopt: idbAdopt }
 
 function localStore(): Storage | undefined {
   try {
@@ -19,6 +21,7 @@ function localStore(): Storage | undefined {
 
 export const lastUser = () => readLastUser(localStore(), ORIGIN)
 export const rememberLastUser = (user: string) => rememberUser(localStore(), ORIGIN, user)
+export const adoptLegacy = (active: ActiveScope) => adoptLegacyShopping(idbStore, localStore(), active)
 
 export type Identity = { user: string } | 'signed-out' | 'unreachable'
 

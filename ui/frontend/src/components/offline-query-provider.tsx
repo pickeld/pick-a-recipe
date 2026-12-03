@@ -8,11 +8,11 @@ import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persi
 import { OfflineScopeContext } from '@/hooks/use-offline-scope'
 import { idbGet } from '@/lib/idb'
 import {
-  PERSIST_MAX_AGE_MS, activateScope, isOutboxKey, lastGoodData, scopedKey, scopedStorage, shouldPersistKey,
+  PERSIST_MAX_AGE_MS, activateScope, hasLegacyShopping, isOutboxKey, lastGoodData, scopedKey, scopedStorage, shouldPersistKey,
   writeScoped, type ActiveScope,
 } from '@/lib/offline-cache'
 import {
-  BUSTER, ORIGIN, idbStore, lastUser, onPurgedElsewhere, purgeOfflineData, rememberLastUser, whoIsSignedIn,
+  BUSTER, ORIGIN, adoptLegacy, idbStore, lastUser, onPurgedElsewhere, purgeOfflineData, rememberLastUser, whoIsSignedIn,
   type Identity,
 } from '@/lib/offline-data'
 
@@ -74,10 +74,11 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     }
     if (identity === 'signed-out') {
       if (current) drop()
-      if (remembered) await purgeOfflineData({ keep: isOutboxKey })
+      if (remembered || (await hasLegacyShopping(idbStore))) await purgeOfflineData({ keep: isOutboxKey })
       return
     }
     if (current?.user === identity.user) {
+      await adoptLegacy(current)
       setVerified(true)
       return
     }
@@ -85,6 +86,7 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     if (remembered && remembered !== identity.user) await purgeOfflineData({ user: remembered, keep: isOutboxKey })
     rememberLastUser(identity.user)
     const next = await activateScope(idbStore, ORIGIN, identity.user)
+    await adoptLegacy(next)
     activeRef.current = next
     setActive(next)
     setVerified(true)
