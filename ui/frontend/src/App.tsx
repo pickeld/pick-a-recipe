@@ -20,6 +20,7 @@ import { SettingsPage } from '@/pages/settings-page'
 const LibraryPage = lazy(() => import('@/pages/library-page').then((m) => ({ default: m.LibraryPage })))
 const RecipePage = lazy(() => import('@/pages/recipe-page').then((m) => ({ default: m.RecipePage })))
 const RecipeEditPage = lazy(() => import('@/pages/recipe-edit-page').then((m) => ({ default: m.RecipeEditPage })))
+const AddToPlanPage = lazy(() => import('@/pages/add-to-plan-page').then((m) => ({ default: m.AddToPlanPage })))
 const CookModePage = lazy(() => import('@/pages/cook-mode-page').then((m) => ({ default: m.CookModePage })))
 const PlannerPage = lazy(() => import('@/pages/planner-page').then((m) => ({ default: m.PlannerPage })))
 const ShoppingPage = lazy(() => import('@/pages/shopping-page').then((m) => ({ default: m.ShoppingPage })))
@@ -72,6 +73,7 @@ function AppRoutes() {
             <Route path="/library/:recipeId" element={<RecipePage />} />
             {/* Modal routes: a native sheet in the app, a page when loaded directly */}
             <Route path="/library/:recipeId/edit" element={<RecipeEditPage />} />
+            <Route path="/library/:recipeId/plan" element={<AddToPlanPage />} />
             <Route path="/planner" element={<PlannerPage />} />
             <Route path="/shopping" element={<ShoppingPage />} />
             <Route path="/import" element={<ImportPage />} />
@@ -87,6 +89,7 @@ function AppRoutes() {
           <Suspense fallback={null}>
             <Routes>
               <Route path="/library/:recipeId/edit" element={<RecipeEditPage />} />
+              <Route path="/library/:recipeId/plan" element={<AddToPlanPage />} />
             </Routes>
           </Suspense>
         </ModalRoutes>

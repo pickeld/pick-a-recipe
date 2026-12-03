@@ -47,6 +47,7 @@ export const test = base.extend<{ calls: Calls }>({
       calls.push(request)
       if (key === `GET /api/kitchen/recipes/${RECIPE_ID}`) return route.fulfill({ json: RECIPE })
       if (key === `PATCH /api/kitchen/recipes/${RECIPE_ID}`) return route.fulfill({ json: RECIPE })
+      if (key === 'POST /api/kitchen/plan') return route.fulfill({ json: { id: 8 } })
       if (key === `POST /api/kitchen/recipes/${RECIPE_ID}/cooked`) return route.fulfill({ json: { id: 1 } })
       if (key === `DELETE /api/kitchen/recipes/${RECIPE_ID}`) return route.fulfill({ json: { status: 'deleted' } })
       if (key === 'GET /api/kitchen/collections') return route.fulfill({ json: { collections: [] } })

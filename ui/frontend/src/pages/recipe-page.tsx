@@ -32,7 +32,6 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
-import { AddToPlanDialog } from '@/components/kitchen/plan-dialog'
 import { IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 const UNITS_KEY = 'kitchen-units'
@@ -164,7 +163,6 @@ export function RecipePage() {
   const [servings, setServings] = useState<number | null>(null)
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [imageIndex, setImageIndex] = useState(0)
-  const [planOpen, setPlanOpen] = useState(false)
   const [cookedOpen, setCookedOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -276,7 +274,9 @@ export function RecipePage() {
           <Button size="sm" asChild>
             <AppLink to={`/library/${recipe.id}/cook?servings=${target}`}><ChefHat className="size-4" />{t('recipe.cook')}</AppLink>
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setPlanOpen(true)}><CalendarPlus className="size-4" />{t('recipe.plan')}</Button>
+          <Button size="sm" variant="outline" asChild>
+            <AppLink to={`/library/${recipe.id}/plan?servings=${target}`} state={over(location)}><CalendarPlus className="size-4" />{t('recipe.plan')}</AppLink>
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setCookedOpen(true)}><CheckCircle2 className="size-4" />{t('recipe.cooked')}</Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -499,7 +499,6 @@ export function RecipePage() {
         </div>
       </div>
 
-      <AddToPlanDialog open={planOpen} onOpenChange={setPlanOpen} recipeId={recipe.id} recipeName={recipe.name} defaultServings={target} />
       <CookedDialog recipe={recipe} servings={target} open={cookedOpen} onClose={() => setCookedOpen(false)} />
       <ReviewDialog recipeId={recipe.id} open={reviewOpen} onClose={() => setReviewOpen(false)} />
       <SubstituteDialog ingredient={substitute} recipeId={recipe.id} onClose={() => setSubstitute(null)} />

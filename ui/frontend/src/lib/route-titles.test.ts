@@ -34,6 +34,7 @@ describe('route titles', () => {
       ['/library/1', 'nav.library'],
       ['/library/1/cook', 'cook.title'],
       ['/library/1/edit', 'editor.editTitle'],
+      ['/library/1/plan', 'plan.addTitle'],
       ['/jobs/x', 'nav.jobProgress'],
       ['/s/abc', 'share.sharedWithYou'],
       ['/cook-log', 'nav.cookLog'],
