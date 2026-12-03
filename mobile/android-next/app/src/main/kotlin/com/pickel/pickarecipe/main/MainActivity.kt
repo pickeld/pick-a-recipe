@@ -33,6 +33,7 @@ import com.pickel.pickarecipe.bridge.BridgeContext
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
 import com.pickel.pickarecipe.bridge.webViewUserAgent
+import com.pickel.pickarecipe.cook.CookChrome
 import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.nav.BackOwner
 import com.pickel.pickarecipe.nav.NavIntercept
@@ -267,6 +268,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         visible?.let { retention.shown(it.screenId) }
         // P1-4 insets: the controller derives the tab bar from fullscreen and the keyboard.
         insets?.fullscreen = visible?.fullscreen == true && sheet() == null
+        if (foreground) CookChrome.apply(this, visible?.fullscreen == true) // P2-6: immersive, landscape
         insets?.export(force = true) // P1-4 insets
         updateBack()
     }

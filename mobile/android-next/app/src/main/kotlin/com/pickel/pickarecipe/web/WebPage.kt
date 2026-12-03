@@ -24,6 +24,7 @@ import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
 import com.pickel.pickarecipe.bridge.ParBridge
+import com.pickel.pickarecipe.cook.WakeLock
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.nav.feel.ErrorOverlay
 import com.pickel.pickarecipe.nav.feel.FailureKind
@@ -201,6 +202,7 @@ class WebPage(
 
     fun destroy() {
         dropRestore()
+        WakeLock.documentGone(context, view) // P2-6
         webView?.let(::discard)
         webView = null
     }
@@ -225,6 +227,7 @@ class WebPage(
 
     private fun resetDocument() {
         generation++
+        WakeLock.documentGone(context, view) // P2-6: a new document holds no lease
         gate.reset()
         overlay.reset()
         clearVisit()
@@ -393,6 +396,7 @@ class WebPage(
         private fun committed(raw: String?) {
             if (raw == null || mount.routeOf(raw) == null) return
             url = raw
+            WakeLock.visited(context, view, raw) // P2-6
             host.onUrlChanged(this@WebPage)
         }
     }

@@ -66,7 +66,7 @@ class BridgeHandlersTest {
 
     @Test
     fun theBridgeDeclaresTheRegisteredDialogs() {
-        assertTrue(ParBridge.COMPONENTS.containsAll(listOf("page", "toast", "download", "alert", "menu", "select", "share", "clipboard", "haptic", "theme")))
+        assertTrue(ParBridge.COMPONENTS.containsAll(listOf("page", "toast", "download", "alert", "menu", "select", "share", "clipboard", "haptic", "theme", "wakeLock")))
         assertEquals(ParBridge.COMPONENTS.distinct(), ParBridge.COMPONENTS)
     }
 }

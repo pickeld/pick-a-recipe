@@ -17,6 +17,7 @@ object ChromeHandlers {
         BridgeHandlers.key("clipboard", "write") to ClipboardHandler,
         BridgeHandlers.key("haptic", "play") to HapticHandler,
         BridgeHandlers.key("theme", "set") to ThemeHandler,
+        BridgeHandlers.key("wakeLock", "set") to WakeLockHandler,
     )
 
     fun registry() = BridgeHandlers(ALL)
