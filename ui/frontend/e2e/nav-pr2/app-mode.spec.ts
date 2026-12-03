@@ -24,7 +24,8 @@ test.describe('recipe', () => {
     await expectProposal(page, '/shopping', () => openToastAction(page, 'Added 2 items', 'Shopping list', 1))
   })
 
-  test('Edit is proposed to the shell, which presents it as a sheet', async ({ page }) => {
+  test('Add to plan and Edit are proposed to the shell, which presents them as sheets', async ({ page }) => {
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Add to plan' }), `${DETAIL}/plan?servings=4`)
     await page.getByRole('button', { name: 'More actions' }).click()
     await expectLinkProposal(page, page.getByRole('menuitem', { name: 'Edit' }), `${DETAIL}/edit`)
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -78,6 +79,15 @@ test.describe('a modal route in its sheet', () => {
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect.poll(() => visits(page)).toEqual([{ path: DETAIL, action: 'replace' }])
     expect(callsTo(calls, 'PATCH', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(0)
+  })
+
+  test('add to plan takes the serving count from the URL and closes the sheet once added', async ({ page, calls }) => {
+    await page.goto(`${DETAIL}/plan?servings=2`)
+    await expect(page.getByLabel('Servings')).toHaveValue('2')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect.poll(() => visits(page)).toEqual([{ path: DETAIL, action: 'replace' }])
+    expect(callsTo(calls, 'POST', '/api/kitchen/plan').map((r) => r.postDataJSON())).toEqual([expect.objectContaining({ servings: 2 })])
   })
 })
 

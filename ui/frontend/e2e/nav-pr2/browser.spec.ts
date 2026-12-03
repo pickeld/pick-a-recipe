@@ -99,6 +99,20 @@ test('Escape during a pending save goes back once, and the save finishing stays 
   await expect(page.getByRole('heading', { name: RECIPE.name })).toBeVisible()
 })
 
+test('add to plan is a dialog over the recipe that keeps the serving count and saves', async ({ page, calls }) => {
+  await page.getByRole('link', { name: 'Add to plan' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add to meal plan' })
+  await expect(dialog).toBeVisible()
+  await expect(page).toHaveURL(`${DETAIL}/plan?servings=4`)
+  await expect(page.locator('h2', { hasText: RECIPE.name })).toBeVisible()
+  await expect(dialog.getByLabel('Servings')).toHaveValue('4')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(DETAIL)
+  const [entry] = callsTo(calls, 'POST', '/api/kitchen/plan')
+  expect(entry.postDataJSON()).toMatchObject({ recipe_id: RECIPE_ID, slot: 'dinner', servings: 4 })
+})
+
 test('a modal route loaded directly is a page that leaves for the recipe', async ({ page }) => {
   await page.goto(`${DETAIL}/edit`)
   await expect(page.getByRole('heading', { name: 'Edit recipe', level: 2 })).toBeVisible()
