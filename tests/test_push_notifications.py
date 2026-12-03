@@ -472,6 +472,41 @@ class TestPushEndpoints(unittest.TestCase):
         self.assertEqual(out['status'], 200)
         self.assertEqual(out['owners'], ['https://fcm.googleapis.com/fcm/send/alice'])
 
+    def test_ending_an_app_sign_in_deletes_its_subscriptions(self):
+        # Review of P2-9: an app that signed out offline never sent its unsubscribe, so the
+        # row kept receiving and blocked the next account with push_endpoint_taken.
+        out = _run_app("""
+            client = app.test_client()
+            user = database.upsert_oidc_user(sub='sub-alice', username='alice', is_admin=False)
+            pair = mobile_auth.start_family('alice', user_id=user['id'])
+            app_sub = {'endpoint': 'https://fcm.googleapis.com/fcm/send/app', 'keys': {'p256dh': 'p', 'auth': 'a'}}
+            client.post('/api/push/subscribe', json={'subscription': app_sub},
+                        headers={'Authorization': 'Bearer ' + pair['access_token']})
+            # A browser's row has no family and outlives the app's sign-in.
+            database.save_push_subscription('alice', 'https://fcm.googleapis.com/fcm/send/web', 'p', 'a')
+            client.post('/api/mobile/auth/logout', json={'refresh_token': pair['refresh_token']})
+            left = sorted(s['endpoint'] for s in database.get_push_subscriptions('alice'))
+            resp = client.post('/api/push/subscribe',
+                               json={'subscription': {**app_sub, 'keys': {'p256dh': 'p2', 'auth': 'a2'}}},
+                               headers=bearer('bob'))
+            emit(left=left, bob=resp.status_code)
+        """)
+        self.assertEqual(out['left'], ['https://fcm.googleapis.com/fcm/send/web'])
+        self.assertEqual(out['bob'], 200)
+
+    def test_revoking_a_device_deletes_only_its_subscriptions(self):
+        out = _run_app("""
+            user = database.upsert_oidc_user(sub='sub-alice', username='alice', is_admin=False)
+            one = mobile_auth.start_family('alice', user_id=user['id'])
+            two = mobile_auth.start_family('alice', user_id=user['id'])
+            fam = [mobile_auth.decode_token(p['refresh_token'], expected_type='refresh')['fam'] for p in (one, two)]
+            database.save_push_subscription('alice', 'https://p/one', 'p', 'a', family_id=fam[0])
+            database.save_push_subscription('alice', 'https://p/two', 'p', 'a', family_id=fam[1])
+            database.families_revoked([fam[0]])
+            emit(left=[s['endpoint'] for s in database.get_push_subscriptions('alice')])
+        """)
+        self.assertEqual(out['left'], ['https://p/two'])
+
     def test_unsubscribe_cannot_silence_another_users_device(self):
         out = _run_app("""
             client = app.test_client()
@@ -586,7 +621,7 @@ class TestPushEndpoints(unittest.TestCase):
                 SUB, endpoint='https://attacker.example/collect')})
             blocked_stored = len(database.get_push_subscriptions('alice'))
 
-            sys.modules['app'].save_push_subscription = lambda *a: False
+            sys.modules['app'].save_push_subscription = lambda *a, **k: False
             store_failed = post(json={'subscription': SUB})
             emit(missing_keys=missing_keys, not_json=not_json, a_list=a_list,
                  blocked=blocked, blocked_stored=blocked_stored,

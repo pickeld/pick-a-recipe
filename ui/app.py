@@ -3414,7 +3414,11 @@ def push_subscribe():
     # accepts a Bearer token, and the Android app has no session cookie to read.
     lang = data.get('lang') if isinstance(data, dict) else None
     lang = lang if lang in push.PUSH_LANGUAGES else None
-    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth, lang)
+    # An app sign-in (Bearer, or a WebView session handed off from one) ties the row to its
+    # family, so the server drops it when that sign-in ends, even if the app was offline.
+    identity = _current_identity() or {}
+    saved = save_push_subscription(identity.get('username'), endpoint, p256dh, auth, lang,
+                                   family_id=identity.get('family_id'))
     if saved is None:
         # Another user's row, and the caller could not show the same keys.
         return jsonify({'error': 'push_endpoint_taken'}), 409
