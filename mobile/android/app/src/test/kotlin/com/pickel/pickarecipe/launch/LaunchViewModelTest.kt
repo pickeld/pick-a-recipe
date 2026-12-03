@@ -15,6 +15,7 @@ import com.pickel.pickarecipe.auth.LOGIN_URL_PATH
 import com.pickel.pickarecipe.auth.LOGOUT_PATH
 import com.pickel.pickarecipe.auth.ME_PATH
 import com.pickel.pickarecipe.auth.MemoryPending
+import com.pickel.pickarecipe.auth.MemorySignOutNote
 import com.pickel.pickarecipe.auth.MemorySessions
 import com.pickel.pickarecipe.auth.PendingSignIn
 import com.pickel.pickarecipe.auth.REFRESH_PATH
@@ -981,10 +982,10 @@ class LaunchViewModelTest {
     private fun LaunchViewModel.nextEffect(): BrowserEffect = runBlocking { withTimeout(10_000) { browserEffects.first() } }
 
     /** The SSO button on [a]'s form, through to the browser being open. */
-    private fun waitingForBrowser(a: String): LaunchViewModel {
+    private fun waitingForBrowser(a: String, sessionManager: SessionManager = manager): LaunchViewModel {
         oidcHandshake()
         on("a", LOGIN_URL_PATH, reply(200, LOGIN_URL))
-        val vm = viewModel(savedStore(a))
+        val vm = viewModel(savedStore(a), sessionManager = sessionManager)
         vm.awaitForm(a)
         onMain { vm.startSso() }
         assertEquals(LaunchState.Browser(a, AuthOptions(true, true, true), waiting = true), vm.await { it is LaunchState.Browser && it.waiting })
@@ -1045,6 +1046,25 @@ class LaunchViewModelTest {
         onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
         assertEquals(BrowserEffect.Handled(false), vm.nextEffect())
         assertTrue(sent("a", TOKEN_PATH).isEmpty())
+    }
+
+    @Test
+    fun cancelStoresItsFenceBeforeTheQueuedClearSoAProcessDeathStillRefusesTheCallback() {
+        val a = base("a")
+        val note = MemorySignOutNote()
+        val vm = waitingForBrowser(a, SessionManager(sessions, pending, api, note))
+        vm.nextEffect()
+        val clear = Hold().also { pending.holdNextClear = it }
+
+        onMain { vm.cancelSso() }
+        runBlocking { withTimeout(10_000) { clear.entered.await() } }
+        // The clear hasn't run, yet the fence is on disk: a process that dies now still refuses the
+        // callback (SessionManagerTest.anAbandonIsFencedOnDiskBeforeItsClearRuns covers that restart).
+        assertTrue(note.fenced)
+        assertTrue(pending.value != null)
+        clear.release.complete(Unit)
+        until("the clear drops the fence") { !note.fenced }
+        assertNull(pending.value)
     }
 
     @Test
