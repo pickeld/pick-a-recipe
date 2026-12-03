@@ -5,13 +5,14 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLinkIcon, Flame, FolderPlus, Heart, ImagePlus,
-  Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
+  Languages, Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import type { KosherUserValue } from '@/lib/kosher'
+import { TRANSLATION_LANGUAGES, applyTranslation, type TranslationLanguage } from '@/lib/translation'
 import { over } from '@/lib/modal-route'
 import { appGoBack, appNavigate, isOutside, proposeVisit } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
@@ -179,12 +180,14 @@ export function RecipePage() {
   const [confirm, confirmDialog] = useNativeConfirm()
   const [substitute, setSubstitute] = useState<Ingredient | null>(null)
   const [aiBusy, setAiBusy] = useState<string | null>(null)
+  const [shownLang, setShownLang] = useState<TranslationLanguage | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setServings(null)
     setChecked(new Set())
     setImageIndex(0)
+    setShownLang(null)
   }, [recipeId])
 
   const key = ['kitchen', 'recipe', recipeId, servings, units] as const
@@ -194,6 +197,13 @@ export function RecipePage() {
     placeholderData: keepPreviousData,
   })
   const { data: collections } = useQuery({ queryKey: ['kitchen', 'collections'], queryFn: kitchen.collections })
+  // The route may name the recipe by slug; translations are stored by id.
+  const recipeKey = recipe?.id ?? ''
+  const { data: translation } = useQuery({
+    queryKey: ['kitchen', 'translation', recipeKey, shownLang],
+    queryFn: () => kitchen.getTranslation(recipeKey, shownLang as TranslationLanguage),
+    enabled: !!shownLang && !!recipeKey,
+  })
   const [note, setNote] = useState<string | null>(null)
 
   const invalidate = () => {
@@ -230,7 +240,11 @@ export function RecipePage() {
     return <p className="text-destructive">{showError ? errorText(error) : t('recipe.notFound')}</p>
   }
 
-  const contentDir = recipeDirection(recipe)
+  // A translation changes only the words on screen; actions keep using `recipe`.
+  const active = shownLang && translation?.lang === shownLang ? translation : null
+  const shown = active ? applyTranslation(recipe, active) : recipe
+  const contentDir = active ? active.dir : recipeDirection(recipe)
+  const translations = recipe.translations ?? []
   const missing = recipe.ingredients.filter((i) => !checked.has(i.position))
   const image = recipe.images[imageIndex]?.url ?? recipe.image_url
 
@@ -259,6 +273,14 @@ export function RecipePage() {
       setAiBusy(null)
     }
   }
+
+  const translateTo = (lang: TranslationLanguage) => runAi('translate', async () => {
+    const result = await kitchen.translate(recipe.id, lang)
+    qc.setQueryData(['kitchen', 'translation', recipe.id, lang], result)
+    setShownLang(lang)
+    invalidate()
+    toast.success(t('translate.done', { language: t(`translate.languages.${lang}`) }))
+  })
 
   const copied = (url: string) => toast.success(t('share.copied'), { description: url, duration: 10000 })
   const failed = (key: 'share.failed' | 'share.copyFailed', url: string) =>
@@ -366,6 +388,12 @@ export function RecipePage() {
                   toast.success(res.tags.length ? t('aiTags.added', { tags: res.tags.join(', ') }) : t('aiTags.none'))
                 }),
               },
+              ...TRANSLATION_LANGUAGES.filter((lang) => lang !== recipe.language).map((lang) => ({
+                label: t('translate.menu', { language: t(`translate.languages.${lang}`) }),
+                icon: <Languages />,
+                disabled: !!aiBusy,
+                onSelect: () => void translateTo(lang),
+              })),
               {
                 label: t('linkSteps.menu'),
                 icon: <Sparkles />,
@@ -430,7 +458,7 @@ export function RecipePage() {
 
         <div className="grid content-start gap-3">
           <div className="flex items-start justify-between gap-3">
-            <h2 className="flex-1 text-2xl font-bold tracking-tight sm:text-3xl" dir={contentDir ?? 'auto'}>{recipe.name}</h2>
+            <h2 className="flex-1 text-2xl font-bold tracking-tight sm:text-3xl" dir={contentDir ?? 'auto'} lang={active?.lang}>{shown.name}</h2>
             <Button
               variant="ghost"
               size="icon"
@@ -442,7 +470,42 @@ export function RecipePage() {
               <Heart className={cn('size-5', recipe.user.favorite && 'fill-rose-500 text-rose-500')} />
             </Button>
           </div>
-          {recipe.description && <p className="text-muted-foreground" dir={contentDir ?? 'auto'}>{recipe.description}</p>}
+          {translations.length > 0 && (
+            <div className="no-print flex flex-wrap items-center gap-2 text-sm">
+              <div className="inline-flex rounded-lg border p-0.5" role="group" aria-label={t('translate.label')}>
+                <Button size="xs" variant={active ? 'ghost' : 'secondary'} aria-pressed={!active} onClick={() => setShownLang(null)}>{t('translate.original')}</Button>
+                {translations.map((tr) => (
+                  <Button key={tr.lang} size="xs" variant={shownLang === tr.lang ? 'secondary' : 'ghost'} aria-pressed={shownLang === tr.lang} onClick={() => setShownLang(tr.lang)}>
+                    {t(`translate.languages.${tr.lang}`)}
+                  </Button>
+                ))}
+              </div>
+              {active?.stale && (
+                <span className="text-xs text-amber-700 dark:text-amber-400">
+                  {t('translate.stale')}{' '}
+                  <button type="button" className="text-primary hover:underline" disabled={!!aiBusy} onClick={() => void translateTo(active.lang)}>{t('translate.redo')}</button>
+                </span>
+              )}
+              {active && (
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:underline"
+                  onClick={async () => {
+                    try {
+                      await kitchen.deleteTranslation(recipe.id, active.lang)
+                      setShownLang(null)
+                      invalidate()
+                    } catch (err) {
+                      toast.error(errorText(err))
+                    }
+                  }}
+                >
+                  {t('translate.remove')}
+                </button>
+              )}
+            </div>
+          )}
+          {shown.description && <p className="text-muted-foreground" dir={contentDir ?? 'auto'} lang={active?.lang}>{shown.description}</p>}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {recipe.total_minutes ? <StatTile icon={<Clock />} tone="sky" label={t('recipe.totalTime')} value={minutesLabel(recipe.total_minutes)} /> : null}
             {isoToMinutes(recipe.prep_time) ? <StatTile icon={<Timer />} tone="violet" label={t('recipe.prep')} value={minutesLabel(isoToMinutes(recipe.prep_time))} /> : null}
@@ -503,7 +566,7 @@ export function RecipePage() {
           </CardHeader>
           <CardContent className="grid gap-3">
             <IngredientList
-              ingredients={recipe.ingredients}
+              ingredients={shown.ingredients}
               dir={contentDir}
               checked={checked}
               onToggle={(p) => setChecked((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n })}
@@ -525,7 +588,7 @@ export function RecipePage() {
           <Card>
             <CardHeader><CardTitle>{t('recipe.steps')}</CardTitle></CardHeader>
             <CardContent>
-              {recipe.steps.length ? <StepList steps={recipe.steps} recipeName={recipe.name} dir={contentDir} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
+              {recipe.steps.length ? <StepList steps={shown.steps} recipeName={shown.name} dir={contentDir} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
             </CardContent>
           </Card>
           <Card>
