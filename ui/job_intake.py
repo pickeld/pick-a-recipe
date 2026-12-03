@@ -7,8 +7,14 @@ this: when the job was queued but the response was lost, its retry would
 otherwise import the recipe twice. A request that arrives while the first is
 still being handled waits for it rather than racing it.
 
+Keys are scoped to the account's immutable id (users.account_uid), not its
+username, so a username freed by a deletion and taken again cannot read the
+old account's answers.
+
 Rate: each user may queue at most _RATE_LIMIT jobs per _RATE_WINDOW through
-this endpoint. Replays of an idempotent request don't count.
+this endpoint. Only queued jobs count (record_start), not refused or failed
+requests, and not replays. The state is one entry per account that queued a
+job in the last minute, so it is bounded by the number of accounts.
 
 Held in memory, like login_throttle: this app runs as a single process, and a
 restart forgetting keys or counters is acceptable.
@@ -54,6 +60,8 @@ def claim(user: str, key: str, wait: float = 30.0) -> tuple[str, object]:
     """('new', None): handle it, then call finish() or release().
     ('replay', response): the earlier answer for this key.
     ('busy', None): the first request for this key is still running after `wait`.
+    ('full', None): too many live keys to remember another; refuse the request
+    rather than serve it without the replay guarantee.
     """
     slot = (user, key)
     with _lock:
@@ -62,9 +70,7 @@ def claim(user: str, key: str, wait: float = 30.0) -> tuple[str, object]:
         entry = _keys.get(slot)
         if entry is None:
             if len(_keys) >= _MAX_KEYS:
-                # Full of live keys: serve the request without remembering it
-                # rather than refusing it.
-                return 'new', None
+                return 'full', None
             _keys[slot] = [now + _KEY_TTL, None, threading.Event()]
             return 'new', None
         if entry[1] is not None:
@@ -100,15 +106,20 @@ def release(user: str, key: str) -> None:
 
 
 def rate_retry_after(user: str) -> float:
-    """0.0 and counts one job when the user is under the limit; else seconds to wait."""
+    """0.0 when the user is under the limit; else seconds to wait. Counts nothing."""
     with _lock:
         now = time.monotonic()
         _prune(now)
-        starts = _starts.setdefault(user, deque())
-        if len(starts) >= _RATE_LIMIT:
+        starts = _starts.get(user)
+        if starts and len(starts) >= _RATE_LIMIT:
             return max(1.0, _RATE_WINDOW - (now - starts[0]))
-        starts.append(now)
         return 0.0
+
+
+def record_start(user: str) -> None:
+    """Count one queued job against the user's limit."""
+    with _lock:
+        _starts.setdefault(user, deque()).append(time.monotonic())
 
 
 def reset() -> None:

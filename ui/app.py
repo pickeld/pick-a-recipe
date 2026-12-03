@@ -19,6 +19,7 @@ import json
 import unicodedata
 from datetime import datetime, timedelta
 from functools import wraps
+from typing import Callable
 
 from urllib.parse import unquote, urlencode, urlsplit
 
@@ -701,7 +702,11 @@ logging.getLogger('werkzeug').addFilter(_RedactHandoffCode())
 
 
 def _start_job_for_url(url: str, *, retry_from_history_id: int | None = None,
-                       priority: int = 0, user_id: str | None = None) -> dict:
+                       priority: int = 0, user_id: str | None = None,
+                       on_created: Callable[[str], None] | None = None) -> dict:
+    """Create and queue a job. `on_created(job_id)` runs once the job exists,
+    before it is queued, so a caller can tell an error before creation from
+    one after it."""
     jm = get_job_manager()
     if user_id is None:
         user_id = _current_username()
@@ -709,6 +714,8 @@ def _start_job_for_url(url: str, *, retry_from_history_id: int | None = None,
         url, retry_from_history_id=retry_from_history_id,
         priority=priority, user_id=user_id,
     )
+    if on_created:
+        on_created(job_id)
     jm.start_job(job_id, process_video_job)
     job = get_job(job_id)
     return {
@@ -1816,31 +1823,49 @@ def create_job():
     key = request.headers.get('Idempotency-Key', '').strip()
     if key and not job_intake.valid_key(key):
         return jsonify({'error': 'Idempotency-Key must be 8-128 letters, digits, - or _'}), 400
+    # Keys belong to the account, not the username: a username can be freed
+    # by a deletion and taken by someone else.
+    owner = ''
     if key:
-        state, earlier = job_intake.claim(user, key)
+        identity = _current_identity()
+        owner = mobile_auth.account_id(identity['user_id'])
+        state, earlier = job_intake.claim(owner, key)
         if state == 'replay':
             response = jsonify(earlier)
             response.headers['Idempotent-Replayed'] = 'true'
             return response
-        if state == 'busy':
-            response = jsonify({'error': 'A request with this Idempotency-Key is still running'})
-            response.headers['Retry-After'] = '5'
-            return response, 409
+        if state in ('busy', 'full'):
+            message = ('A request with this Idempotency-Key is still running' if state == 'busy'
+                       else 'The server is busy; try again shortly')
+            response = jsonify({'error': message})
+            response.headers['Retry-After'] = '5' if state == 'busy' else '60'
+            return response, 409 if state == 'busy' else 503
     wait = job_intake.rate_retry_after(user)
     if wait:
         if key:
-            job_intake.release(user, key)
+            job_intake.release(owner, key)
         response = jsonify({'error': 'Too many imports at once; try again shortly'})
         response.headers['Retry-After'] = str(int(wait + 0.999))
         return response, 429
+    created: list[str] = []
+
+    def on_created(job_id: str) -> None:
+        created.append(job_id)
+        job_intake.record_start(user)
+
     try:
-        result = _start_job_for_url(url)
+        result = _start_job_for_url(url, on_created=on_created)
     except BaseException:
-        if key:
-            job_intake.release(user, key)
+        if key and created:
+            # The job exists and may already be queued: a retry must get it
+            # back, not queue it again.
+            job_intake.finish(owner, key, {'job_id': created[0], 'status': 'queued', 'url': url,
+                                           'message': 'Job queued for processing'})
+        elif key:
+            job_intake.release(owner, key)
         raise
     if key:
-        job_intake.finish(user, key, result)
+        job_intake.finish(owner, key, result)
     return jsonify(result)
 
 

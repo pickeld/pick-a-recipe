@@ -74,6 +74,30 @@ _SCRIPT = """
     # The refused key was released, so it is not stuck as in flight.
     job_intake._starts.clear()
     out['released_key_works'] = post(admin, 'share-0009-abcdef')['status']
+
+    # A failure before the job exists frees the key and counts nothing.
+    app.config['PROPAGATE_EXCEPTIONS'] = False  # answer 500, as in production
+    job_intake.reset()
+    real_create = app_module.get_job_manager().create_new_job
+    def failing_create(*a, **k):
+        raise RuntimeError('db down')
+    app_module.get_job_manager().create_new_job = failing_create
+    out['create_fail'] = post(admin, 'share-0010-abcdef')['status']
+    out['create_fail_counted'] = len(job_intake._starts.get('admin', ()))
+    app_module.get_job_manager().create_new_job = real_create
+    out['after_create_fail'] = post(admin, 'share-0010-abcdef')['status']
+
+    # A failure after the job exists keeps the key: the retry gets that job back.
+    def failing_start(job_id, *a, **k):
+        starts.append(job_id)
+        raise RuntimeError('broadcast failed')
+    app_module.get_job_manager().start_job = failing_start
+    before = len(starts)
+    out['start_fail'] = post(admin, 'share-0011-abcdef')['status']
+    app_module.get_job_manager().start_job = lambda job_id, *a, **k: starts.append(job_id)
+    retry = post(admin, 'share-0011-abcdef')
+    out['start_fail_retry'] = retry['status'], retry['replayed']
+    out['start_fail_starts'] = len(starts) - before
     emit(**out)
 """
 
@@ -115,6 +139,23 @@ class JobIntakeHttpTests(unittest.TestCase):
         self.assertEqual(self.res['released_key_works'], 200)
 
 
+class JobIntakeFailureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.res = JobIntakeHttpTests.res if hasattr(JobIntakeHttpTests, 'res') else \
+            _result(_run(textwrap.dedent(_SCRIPT), **_ENV))
+
+    def test_a_failure_before_the_job_exists_frees_the_key_and_counts_nothing(self):
+        self.assertEqual(self.res['create_fail'], 500)
+        self.assertEqual(self.res['create_fail_counted'], 0)
+        self.assertEqual(self.res['after_create_fail'], 200)
+
+    def test_a_failure_after_the_job_exists_replays_that_job(self):
+        self.assertEqual(self.res['start_fail'], 500)
+        self.assertEqual(tuple(self.res['start_fail_retry']), (200, 'true'))
+        self.assertEqual(self.res['start_fail_starts'], 1)
+
+
 class JobIntakeUnitTests(unittest.TestCase):
     def setUp(self):
         job_intake.reset()
@@ -138,6 +179,18 @@ class JobIntakeUnitTests(unittest.TestCase):
         job_intake.release('u', 'key-00000002')
         worker.join(2)
         self.assertEqual(seen, [('new', None)])
+
+    def test_a_full_store_refuses_rather_than_forgets(self):
+        job_intake._keys.update({('x', f'k{i:08d}'): [time.monotonic() + 600, {}, threading.Event()]
+                                 for i in range(job_intake._MAX_KEYS)})
+        self.assertEqual(job_intake.claim('u', 'key-00000004'), ('full', None))
+
+    def test_the_rate_check_counts_nothing_by_itself(self):
+        for _ in range(job_intake._RATE_LIMIT + 5):
+            self.assertEqual(job_intake.rate_retry_after('u'), 0.0)
+        for _ in range(job_intake._RATE_LIMIT):
+            job_intake.record_start('u')
+        self.assertGreater(job_intake.rate_retry_after('u'), 0.0)
 
     def test_a_still_running_first_request_reports_busy(self):
         job_intake.claim('u', 'key-00000003')
