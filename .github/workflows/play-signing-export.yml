@@ -83,8 +83,8 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           mkdir -p out
           java -jar "$RUNNER_TEMP/pepk.jar" \
             --keystore="$RUNNER_TEMP/release.jks" \
