@@ -58,7 +58,6 @@
     <string name="nav_tasks">משימות</string>
     <string name="nav_settings">הגדרות</string>
     <string name="nav_job_progress">התקדמות המשימה</string>
-    <string name="nav_logout">התנתקות</string>
     <string name="cook_title">מצב בישול</string>
     <string name="share_shared_with_you">מתכון ששיתפו איתך</string>
     <string name="toast_dismiss">סגירה</string>

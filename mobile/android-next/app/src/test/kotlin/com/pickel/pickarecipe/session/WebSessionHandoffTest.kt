@@ -1,11 +1,13 @@
 package com.pickel.pickarecipe.session
 
+import com.pickel.pickarecipe.nav.AuthExpiredResult
 import com.pickel.pickarecipe.nav.FirstLoad
 import com.pickel.pickarecipe.nav.NavIntercept
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -121,6 +123,20 @@ class WebSessionHandoffTest {
     }
 
     @Test
+    fun aRejectedBearerDuringExpiryReportsSignedOutToEveryCaller() {
+        server.enqueue(MockResponse.Builder().code(401).build())
+        val (owner, waiter) = runBlocking {
+            val a = async { handoff.onAuthExpired(base, "/planner") }
+            val b = async { handoff.onAuthExpired(base, "/shopping") }
+            a.await() to b.await()
+        }
+        assertEquals(AuthExpiredResult.SignedOut, owner)
+        assertEquals(AuthExpiredResult.SignedOut, waiter)
+        assertEquals(1, server.requestCount)
+        assertEquals(1, session.signOuts)
+    }
+
+    @Test
     fun anythingElseLoadsNextWithoutAHandoff() {
         listOf(
             MockResponse.Builder().code(500).build(),
@@ -139,7 +155,9 @@ class WebSessionHandoffTest {
         assertEquals(0, server.requestCount)
     }
 
-    private fun expired(path: String) = runBlocking { handoff.onAuthExpired(base, path) }
+    private fun AuthExpiredResult.load() = (this as? AuthExpiredResult.Load)?.load
+
+    private fun expired(path: String) = runBlocking { handoff.onAuthExpired(base, path) }.load()
 
     private fun plain(path: String) = FirstLoad(base + path, emptyMap())
 
@@ -161,7 +179,7 @@ class WebSessionHandoffTest {
         val (first, second) = runBlocking {
             val a = async { handoff.onAuthExpired(base, "/planner") }
             val b = async { handoff.onAuthExpired(base, "/shopping") }
-            a.await() to b.await()
+            a.await().load() to b.await().load()
         }
         assertEquals("/planner", first!!.url.toHttpUrl().queryParameter("next"))
         assertEquals(plain("/shopping"), second)
@@ -180,7 +198,7 @@ class WebSessionHandoffTest {
             while (server.requestCount == 0) yield()
             assertEquals(NavIntercept.Proceed, waiting.classify(base, "$base/login"))
             gate.complete(Unit)
-            assertTrue(owner.await()!!.headers.isNotEmpty())
+            assertTrue(owner.await().load()!!.headers.isNotEmpty())
         }
         assertEquals(2, server.requestCount)
         assertEquals(0, session.signOuts)
@@ -193,7 +211,7 @@ class WebSessionHandoffTest {
             val owner = async { handoff.onAuthExpired(base, "/planner") }
             val waiter = async { handoff.onAuthExpired(base, "/shopping") }
             owner.await()
-            waiter.await()
+            waiter.await().load()
         }
         assertEquals(plain("/shopping"), waiter)
         now += 1
@@ -211,8 +229,8 @@ class WebSessionHandoffTest {
             val b = async { handoff.onAuthExpired(base, "/shopping") }
             a.await() to b.await()
         }
-        assertNull(owner)
-        assertNull(waiter)
+        assertEquals(AuthExpiredResult.NeedsSignIn, owner)
+        assertEquals(AuthExpiredResult.NeedsSignIn, waiter)
         now += 1
         assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login"))
         assertNull(expired("/planner"))
@@ -232,7 +250,7 @@ class WebSessionHandoffTest {
             val waiter = async { waiting.onAuthExpired(base, "/shopping") }
             yield()
             owner.cancel()
-            assertNull(waiter.await())
+            assertEquals(AuthExpiredResult.NeedsSignIn, waiter.await())
         }
         assertEquals(NavIntercept.Rehandoff("/shopping"), waiting.classify(base, "$base/login"))
         assertEquals(0, session.signOuts)
@@ -254,8 +272,11 @@ class WebSessionHandoffTest {
         assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/library/1?x=2"))
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login?next=/x"))
         server.enqueue(minted())
-        assertTrue(firstLoad("/library/1?x=2")!!.headers.isNotEmpty())
+        val load = runBlocking { handoff.rehandoff(base, "/library/1?x=2") }!!
+        assertEquals("/library/1?x=2", load.url.toHttpUrl().queryParameter("next"))
+        assertTrue(load.headers.isNotEmpty())
         now += 1
+        assertNull(runBlocking { handoff.rehandoff(base, "/library/1?x=2") })
         assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login/"))
@@ -299,10 +320,19 @@ class WebSessionHandoffTest {
 
     @Test
     fun withoutANativeSessionTheWebSignsInItself() {
-        val anonymous = WebSessionHandoff(NoSession)
+        val anonymous = WebSessionHandoff(
+            object : SessionAccess {
+                override val server: String? = null
+                override fun authorizedClient() = OkHttpClient()
+                override val signedOut = emptyFlow<Unit>()
+                override suspend fun signOut() = Unit
+            },
+        )
         assertEquals(NavIntercept.Proceed, anonymous.classify(base, "$base/login"))
         assertEquals(NavIntercept.Proceed, anonymous.classify(base, "$base/logout"))
-        assertNull(runBlocking { anonymous.onAuthExpired(base, "/") })
+        assertEquals(AuthExpiredResult.NeedsSignIn, runBlocking { anonymous.onAuthExpired(base, "/") })
+        assertNull(runBlocking { anonymous.rehandoff(base, "/") })
+        assertEquals(0, server.requestCount)
     }
 
     @Test

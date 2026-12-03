@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.nav
 
+import com.pickel.pickarecipe.server.APP_BRIDGE_LEVEL
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -103,5 +104,36 @@ class PathConfigTest {
         server.enqueue(MockResponse.Builder().code(200).body("<html>").build())
         assertNull(runBlocking { loader.refresh(base) })
         assertEquals("v2", loader.current(base).version)
+    }
+
+    private fun atBridge(level: String) = bundled.replace(Regex(""""bridge":\s*[0-9.]+"""), """"bridge": $level""")
+
+    @Test
+    fun theBundledCopyIsCompiledAtThePinnedLevel() {
+        val pin = File("../.bridge-level").readText().trim().toInt()
+        assertEquals(APP_BRIDGE_LEVEL, pin)
+        assertEquals(pin.toDouble(), config.bridge)
+    }
+
+    @Test
+    fun ignoresABundledCopyForANewerBridge() {
+        assertEquals(2.0, PathConfig.parse(atBridge("2")).bridge)
+        val loader = PathConfigLoader(temp.root, "ua", { atBridge("2") }, bridgeLevel = 1)
+        val fallback = loader.current("https://h")
+        assertNull(fallback.version)
+        assertEquals(config.tabs, fallback.tabs)
+        assertEquals(Presentation.PUSH, fallback.route("/login").presentation)
+        assertEquals(Presentation.PUSH, fallback.route("/library").presentation)
+        assertEquals(config.version, PathConfigLoader(temp.root, "ua", { atBridge("1.0") }, bridgeLevel = 1).current("https://h").version)
+    }
+
+    @Test
+    fun neverCachesAServedCopyForANewerBridge() {
+        server.start()
+        val base = server.url("/").toString().trimEnd('/')
+        val loader = PathConfigLoader(temp.root, "ua", { atBridge("1") }, bridgeLevel = 1)
+        server.enqueue(MockResponse.Builder().code(200).body(atBridge("2").replace(config.version!!, "v2")).build())
+        assertNull(runBlocking { loader.refresh(base) })
+        assertEquals(config.version, loader.current(base).version)
     }
 }

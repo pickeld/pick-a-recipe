@@ -51,22 +51,17 @@ import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 
 /** The native More tab. */
 class MoreFragment : Fragment() {
-    private var shellHost: ShellHost? = null
+    /** Looked up each time, so a fragment the system recreated finds the new host. */
+    private val shell get() = (parentFragment as? ShellHost) ?: (activity as? ShellHost)
 
-    /** After the system recreates the fragment, the host is its parent or activity. */
-    private val shell get() = shellHost ?: (parentFragment as? ShellHost) ?: (activity as? ShellHost)
-
-    class Factory(private val server: String) : MoreScreenFactory {
-        override fun create(host: ShellHost): Fragment = MoreFragment().apply {
-            arguments = Bundle().apply { putString(ARG_SERVER, server) }
-            shellHost = host
-        }
+    object Factory : MoreScreenFactory {
+        override fun create(): Fragment = MoreFragment()
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            val rows = moreRows(requireArguments().getString(ARG_SERVER).orEmpty(), Build.VERSION.SDK_INT)
+            val rows = moreRows(shell?.server.orEmpty(), Build.VERSION.SDK_INT)
             val store = AppearanceStore(requireContext())
             setContent {
                 var appearance by remember { mutableStateOf(store.read()) }
@@ -106,10 +101,6 @@ class MoreFragment : Fragment() {
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(context, R.string.more_language_unavailable, Toast.LENGTH_LONG).show()
         }
-    }
-
-    private companion object {
-        const val ARG_SERVER = "server"
     }
 }
 
