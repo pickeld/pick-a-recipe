@@ -75,6 +75,11 @@
     <string name="web_external_blocked">This page can\'t open in the app.</string>
     <!-- Native only. -->
     <string name="nav_more">More</string>
+    <!-- Bottom tab labels: one short word each, so they fit five tabs on a phone. -->
+    <string name="tab_extraction">Extract</string>
+    <string name="tab_library">Library</string>
+    <string name="tab_planner">Planner</string>
+    <string name="tab_shopping">Shopping</string>
     <string name="nav_back">Back</string>
 
     <!-- Browser sign-in (P1-2 PR 4) -->
