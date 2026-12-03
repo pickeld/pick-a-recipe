@@ -58,8 +58,23 @@ final class AuthCoreTests: XCTestCase {
 
     func testTokenPairReadsTheFixtureAndRoundTrips() throws {
         let pair = try JSONDecoder().decode(TokenPair.self, from: fixture("token-pair.v1"))
-        XCTAssertEqual(pair, TokenPair(accessToken: "SYNTHETIC-access", refreshToken: "SYNTHETIC-refresh", expiresIn: 900))
+        XCTAssertEqual(pair, TokenPair(accessToken: "SYNTHETIC-access", refreshToken: "SYNTHETIC-refresh", expiresIn: 900,
+                                       accountID: "SYNTHETIC-account"))
         XCTAssertEqual(try JSONDecoder().decode(TokenPair.self, from: JSONEncoder().encode(pair)), pair)
+        let session = Session(server: "https://example.com", pair: pair)
+        XCTAssertEqual(try JSONDecoder().decode(Session.self, from: JSONEncoder().encode(session)).accountID, "SYNTHETIC-account")
+    }
+
+    /// A server older than #204 sends no account_id; a stored session from an older build has none either.
+    func testMissingOrEmptyAccountIDIsUnknown() throws {
+        let missing = fixtureObject("token-pair.v1") { $0["account_id"] = nil }
+        let empty = fixtureObject("token-pair.v1") { $0["account_id"] = "" }
+        for data in [missing, empty] {
+            let pair = try JSONDecoder().decode(TokenPair.self, from: data)
+            XCTAssertNil(pair.accountID)
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(pair), as: UTF8.self).contains("account_id"))
+        }
+        XCTAssertThrowsError(try JSONDecoder().decode(TokenPair.self, from: fixtureObject("token-pair.v1") { $0["account_id"] = 7 }))
     }
 
     func testCredentialsNeverPrint() {
