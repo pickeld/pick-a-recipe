@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import WebKit
+import os
 
 /// What the shell needs of a page. `AppWebPage` is the only real one; tests use fakes, so
 /// the shell's logic runs without WebKit.
@@ -58,16 +59,41 @@ extension SheetPresenting {
     func closeSheet() {}
 }
 
+/// `toast.show`. Slice 5 (ToastQueue in ToastWindow) implements it.
+@MainActor
+protocol ToastSink: AnyObject {
+    func show(_ toast: Toast)
+}
+
+extension ToastSink {
+    func show(_ toast: Toast) {}
+}
+
 /// The WebView session (AGENTS.md, "WebView session"). Slice 7 implements it with
 /// WebSessionGate and AuthRecovery; `next` is always the screen's last content path.
 @MainActor
 protocol ShellSessionDelegate: AnyObject {
+    /// A main-frame navigation inside the mount (`WebSessionGate.classify`).
+    func shell(_ host: ShellHost, classify url: URL) async -> WebNavigationDecision
     /// A `native_auth` route was proposed.
     func shell(_ host: ShellHost, nativeAuthFor screen: UUID, next: String)
+    func shell(_ host: ShellHost, authExpiredOn screen: UUID, next: String)
+    /// A navigation to `/login` was cancelled.
+    func shell(_ host: ShellHost, rehandoff screen: UUID, next: String)
+    /// A navigation to `/logout` was cancelled.
+    func shellSignOut(_ host: ShellHost)
+    func shell(_ host: ShellHost, screen: UUID, responded url: URL?, ok: Bool)
+    func shell(_ host: ShellHost, screen: UUID, finished url: URL?)
 }
 
 extension ShellSessionDelegate {
+    func shell(_ host: ShellHost, classify url: URL) async -> WebNavigationDecision { .allow }
     func shell(_ host: ShellHost, nativeAuthFor screen: UUID, next: String) {}
+    func shell(_ host: ShellHost, authExpiredOn screen: UUID, next: String) {}
+    func shell(_ host: ShellHost, rehandoff screen: UUID, next: String) {}
+    func shellSignOut(_ host: ShellHost) {}
+    func shell(_ host: ShellHost, screen: UUID, responded url: URL?, ok: Bool) {}
+    func shell(_ host: ShellHost, screen: UUID, finished url: URL?) {}
 }
 
 /// A tab root's first request. Slice 7 builds it from `WebSessionGate.firstLoad`; nil
@@ -79,15 +105,18 @@ typealias ShellFirstLoad = @MainActor (_ route: String) async -> URLRequest?
 /// bridge message gets its reply first, synchronously, before any side effect (#157).
 @MainActor
 final class ShellHost {
+    private static let log = Logger(subsystem: "com.pickel.pickarecipe", category: "shell")
     /// The app events this build handles, as `component/event`.
     static let handled: Set<String> = [
-        "app/visitProposed",
+        "app/visitProposed", "app/visitStarted", "app/visitRendered", "app/visitCompleted", "app/overlayState",
+        "app/refreshDone", "app/auth.expired", "page/title", "toast/show",
     ]
 
     let config: PathConfig
     let mount: ServerMount
     weak var screens: (any ShellScreens)?
     weak var sheets: (any SheetPresenting)?
+    weak var toasts: (any ToastSink)?
     weak var session: (any ShellSessionDelegate)?
     private(set) var selectedTab: String
     private(set) var registry: PageRegistry<any ShellPage>
@@ -121,6 +150,10 @@ final class ShellHost {
         self.makePage = makePage
     }
 
+    convenience init(factory: WebViewFactory, config: PathConfig, firstLoad: ShellFirstLoad? = nil) {
+        self.init(config: config, mount: factory.mount, firstLoad: firstLoad) { AppWebPage(factory: factory, host: $0) }
+    }
+
     /// The selected tab's top screen; nil on a native root.
     var visibleScreen: UUID? { stacks[selectedTab]?.last }
 
@@ -148,6 +181,58 @@ final class ShellHost {
         popToRoot(tab)
     }
 
+    /// The screen is appearing: its page, reloaded cold from its route if it was trimmed.
+    /// Showing it may trim the least recently shown others.
+    func show(_ id: UUID) -> (any ShellPage)? {
+        guard let screen = registry.screen(id) else { return nil }
+        if registry.page(id) == nil {
+            let page = newPage(screen)
+            if let url = mount.url(route: screen.route) { page.load(URLRequest(url: url)) }
+            registry.attach(page, to: id)
+        }
+        let trimmed = registry.shown(id, protected: Set([visibleScreen].compactMap { $0 }))
+        if !trimmed.isEmpty { Self.log.info("shell: trimmed \(trimmed.count) screen(s)") }
+        return registry.page(id)
+    }
+
+    /// The screen left its stack (a pop, a swipe, the back menu). Releasing twice is harmless.
+    func screenRemoved(_ id: UUID) {
+        guard !roots.values.contains(id) else { return }
+        for (tab, stack) in stacks where stack.contains(id) { stacks[tab] = stack.filter { $0 != id } }
+        release(id)
+    }
+
+    /// The tab's stack now holds exactly `ids`; any other screen of the tab was removed.
+    func stackChanged(tab: String, to ids: [UUID]) {
+        let kept = Set(ids)
+        stacks[tab]?.filter { !kept.contains($0) && $0 != roots[tab] }.forEach(screenRemoved)
+    }
+
+    func trimForMemoryWarning() {
+        _ = registry.trimAll(protected: Set([visibleScreen].compactMap { $0 }))
+    }
+
+    func overlayOpen(_ id: UUID) -> Bool { registry.page(id)?.overlayOpen ?? false }
+
+    /// A back while the page's overlay is open is the page's (`BackPolicy`): it gets
+    /// `app/back` and nothing pops. True when sent.
+    func back(_ id: UUID) -> Bool {
+        guard let page = registry.page(id), page.overlayOpen else { return false }
+        page.emitWhenReady("back", [:])
+        return true
+    }
+
+    /// Pull-to-refresh; the page answers `refreshDone`.
+    func refresh(_ id: UUID) {
+        registry.page(id)?.emitWhenReady("refresh", [:])
+    }
+
+    /// Back in the foreground: every loaded page hears it once its document is ready.
+    /// Slice 7 calls it from `sceneWillEnterForeground`.
+    func appResumed() {
+        registry.loadedPages.forEach { $0.emitWhenReady("appResumed", [:]) }
+    }
+
     /// A route the More tab opens, decided as the visible screen's own proposal.
     func openPath(_ route: String) {
         let proposal = VisitProposal(path: mount.bridgePath(route: route), action: .advance)
@@ -168,6 +253,27 @@ final class ShellHost {
             guard let proposal = VisitProposal(data: envelope.data) else { return }
             let place = context(proposerIsVisible: id == visibleScreen)
             run(NavRouter.decide(proposal, in: place, config: config, mount: mount), from: id)
+        case "app/visitStarted":
+            guard let path = envelope.string("path"), let route = mount.route(bridgePath: path) else { return }
+            let rule = config.rule(for: route)
+            registry.update(id) {
+                $0.titleKey = rule.titleKey
+                $0.pullToRefresh = rule.pullToRefresh
+            }
+            page.pullToRefresh = rule.pullToRefresh
+            screens?.screen(id, changed: .rule)
+        case "app/visitRendered":
+            if let route = page.committedRoute { registry.update(id) { $0.route = route } }
+        case "page/title":
+            screens?.screen(id, changed: .title)
+        case "app/overlayState":
+            screens?.screen(id, changed: .overlay)
+        case "app/refreshDone":
+            screens?.screen(id, changed: .refreshDone)
+        case "toast/show":
+            if let toast = Toast(data: envelope.data) { toasts?.show(toast) }
+        case "app/auth.expired":
+            session?.shell(self, authExpiredOn: id, next: contentPath(id))
         default:
             break
         }
@@ -309,5 +415,51 @@ final class ShellHost {
     /// Where a new code lands the screen (AGENTS.md: the last content path).
     private func contentPath(_ id: UUID) -> String {
         registry.page(id)?.committedRoute ?? registry.screen(id)?.route ?? "/"
+    }
+
+    fileprivate func id(of page: any ShellPage) -> UUID? { registry.id { $0 === page } }
+}
+
+extension ShellHost: AppWebPageHost {
+    func page(_ page: AppWebPage, received envelope: Envelope) {
+        handle(envelope, from: page)
+    }
+
+    /// An `external` rule opens outside the app; anything else is the session's to judge.
+    func page(_ page: AppWebPage, decide url: URL) async -> WebNavigationDecision {
+        if let route = mount.route(of: url), config.rule(for: route).presentation == .external {
+            openExternal(url)
+            return .cancel
+        }
+        guard let session else { return .allow }
+        return await session.shell(self, classify: url)
+    }
+
+    func page(_ page: AppWebPage, cancelledFor decision: WebNavigationDecision) {
+        switch decision {
+        case let .rehandoff(next):
+            if let id = id(of: page) { session?.shell(self, rehandoff: id, next: next) }
+        case .signOut:
+            session?.shellSignOut(self)
+        case .allow, .cancel:
+            break
+        }
+    }
+
+    func page(_ page: AppWebPage, openExternally url: URL) {
+        openExternal(url)
+    }
+
+    func page(_ page: AppWebPage, responded url: URL?, ok: Bool) {
+        if let id = id(of: page) { session?.shell(self, screen: id, responded: url, ok: ok) }
+    }
+
+    func page(_ page: AppWebPage, finished url: URL?) {
+        if let id = id(of: page) { session?.shell(self, screen: id, finished: url) }
+    }
+
+    /// The native error view is P1-8's; until then the screen stays as it is.
+    func pageNeedsErrorView(_ page: AppWebPage) {
+        Self.log.error("shell: a page has nothing to reload")
     }
 }

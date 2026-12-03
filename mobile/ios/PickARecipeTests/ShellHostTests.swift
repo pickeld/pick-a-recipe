@@ -143,6 +143,40 @@ final class ShellHostTests: XCTestCase {
         withExtendedLifetime(screens) {}
     }
 
+    @MainActor
+    func testRetentionTrimsTheLeastRecentlyShownScreenNeverARoot() throws {
+        let (host, screens, log) = try makeShell(cap: 2)
+        let (rootID, rootPage) = try root(host, "extract")
+        _ = host.show(rootID)
+        try propose("/jobs/1", from: rootPage, in: host)
+        let first = try XCTUnwrap(host.visibleScreen)
+        _ = host.show(first)
+        try propose("/jobs/2", from: try XCTUnwrap(host.page(first) as? FakePage), in: host)
+        let second = try XCTUnwrap(host.visibleScreen)
+        _ = host.show(second)
+
+        XCTAssertNil(host.page(first), "the oldest pushed screen goes")
+        XCTAssertNotNil(host.page(rootID), "a root never goes")
+        XCTAssertNotNil(host.page(second), "the visible screen never goes")
+        XCTAssertEqual(host.screen(first)?.route, "/jobs/1", "a trimmed screen keeps its route")
+
+        let reloaded = try XCTUnwrap(host.show(first) as? FakePage)
+        XCTAssertEqual(reloaded.loads, [shellServer + "/jobs/1"], "and reloads it cold")
+        withExtendedLifetime(screens) {}
+    }
+
+    @MainActor
+    func testAppResumedReachesEveryLoadedPage() throws {
+        let (host, screens, log) = try makeShell()
+        let (_, extract) = try root(host, "extract")
+        _ = try root(host, "shopping")
+        try propose("/jobs/1", from: extract, in: host)
+        host.appResumed()
+        XCTAssertEqual(log.pages.count, 3)
+        XCTAssertEqual(log.pages.map(\.emitted), [["appResumed"], ["appResumed"], ["appResumed"]])
+        withExtendedLifetime(screens) {}
+    }
+
     /// #157: the reply goes out before anything the proposal causes.
     @MainActor
     func testVisitProposedRepliesBeforeTheCommandRuns() throws {
@@ -164,6 +198,34 @@ final class ShellHostTests: XCTestCase {
         try propose("/jobs/1", from: shopping, in: host)
         XCTAssertEqual(log.entries, ["reply visitProposed"])
         withExtendedLifetime(screens) {}
+    }
+
+    @MainActor
+    func testUnknownEventsGetUnsupported() throws {
+        let (host, screens, log) = try makeShell()
+        let (_, page) = try root(host, "extract")
+        log.entries = []
+        host.handle(try shellEnvelope("teleport"), from: page)
+        XCTAssertEqual(page.lastReplyError, "unsupported")
+        host.handle(try shellEnvelope("write", ["text": "x"], component: "clipboard"), from: page)
+        XCTAssertEqual(page.lastReplyError, "unsupported")
+        XCTAssertEqual(page.replies.last?["component"] as? String, "clipboard")
+        host.handle(try shellEnvelope("title", ["title": "Soup"], component: "page"), from: page)
+        XCTAssertNil(page.lastReplyError)
+        XCTAssertEqual(log.entries, ["reply teleport", "reply write", "reply title"])
+        XCTAssertEqual(screens.changes.map { $0.1 }, [.title])
+    }
+
+    @MainActor
+    func testAVisitReadsItsRuleAgainAndARenderKeepsTheRoute() throws {
+        let (host, screens, log) = try makeShell()
+        let (id, page) = try root(host, "extract")
+        host.handle(try shellEnvelope("visitStarted", ["path": "/jobs/9"]), from: page)
+        XCTAssertEqual(host.screen(id)?.titleKey, "nav.jobProgress")
+        XCTAssertEqual(screens.changes.map { $0.1 }, [.rule])
+        page.committedRoute = "/jobs/9"
+        host.handle(try shellEnvelope("visitRendered", ["path": "/jobs/9"]), from: page)
+        XCTAssertEqual(host.screen(id)?.route, "/jobs/9")
     }
 
     @MainActor
