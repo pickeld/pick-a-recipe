@@ -111,6 +111,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private var backgrounded = false
     private var splash: SplashCover? = null // P1-4
     private var insets: InsetController? = null // P1-4 insets
+    private var heldOpen: TimerTap.HeldOpen? = null // P2-7: opens once the first page lands signed in
 
     // P2-7: every timer change reaches every loaded page; one that is still loading lists on connect.
     private val timersChanged: (TimerState) -> Unit = { state ->
@@ -128,7 +129,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         NetworkState.seed(this)
         super.onCreate(savedInstanceState)
         server = intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/') ?: run {
-            startActivity(Intent(this, LaunchActivity::class.java))
+            // P2-7: a timer tap on a cold start rides along to startup's checks.
+            startActivity(LaunchActivity.startIntent(this, TimerTap.held(intent)))
             finish()
             return
         }
@@ -161,6 +163,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         setUpInsets()
         setUpBack()
         selectTab(savedInstanceState?.getString(KEY_TAB)?.takeIf { it in tabs } ?: homeTab)
+        // P2-7: the cook page a cold-start timer tap held through startup, checked again here.
+        if (savedInstanceState == null) heldOpen = TimerTap.cookPath(intent.getStringExtra(EXTRA_OPEN_PATH))?.let(TimerTap::HeldOpen)
     }
 
     private fun setUpTabs() {
@@ -478,7 +482,9 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
-        idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) }
+        idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) } ?: return
+        // P2-7: a held cold-start timer tap opens after the first handoff landed, so it loads with the cookie.
+        if (!supportFragmentManager.isStateSaved) heldOpen?.take(server, url, ok)?.let { heldOpen = null; openPath(it) }
     }
 
     override fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {
@@ -659,6 +665,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     companion object {
         private const val EXTRA_BASE_URL = "com.pickel.pickarecipe.extra.BASE_URL"
         private const val EXTRA_SPLASH_DEADLINE = "com.pickel.pickarecipe.extra.SPLASH_DEADLINE"
+        private const val EXTRA_OPEN_PATH = "com.pickel.pickarecipe.extra.OPEN_PATH"
         private const val KEY_TAB = "selected_tab"
         private const val BUNDLED_PATH_CONFIG = "json/path-configuration.json"
         private const val KEY_SIGNED_OUT = "native:signedOut"
@@ -697,10 +704,14 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             "share.sharedWithYou" to R.string.share_shared_with_you,
         )
 
-        /** [splashDeadline]: `elapsedRealtime` at which the launch splash ends; 0, or passed, shows no cover. */
-        fun intent(context: Context, baseUrl: String, splashDeadline: Long = 0L): Intent =
+        /**
+         * [splashDeadline]: `elapsedRealtime` at which the launch splash ends; 0, or passed, shows no cover.
+         * [openPath]: a cook page to open over the home tab (P2-7, a cold-start timer tap).
+         */
+        fun intent(context: Context, baseUrl: String, splashDeadline: Long = 0L, openPath: String? = null): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_BASE_URL, baseUrl)
                 .putExtra(EXTRA_SPLASH_DEADLINE, splashDeadline)
+                .putExtra(EXTRA_OPEN_PATH, openPath)
     }
 }

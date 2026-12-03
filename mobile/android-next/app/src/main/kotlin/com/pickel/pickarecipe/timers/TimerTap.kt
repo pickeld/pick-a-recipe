@@ -5,18 +5,26 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
+import com.pickel.pickarecipe.launch.LaunchState
 import com.pickel.pickarecipe.main.MainActivity
+import com.pickel.pickarecipe.session.contentPathOf
+import com.pickel.pickarecipe.session.isUnder
+import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.pathUnder
 
 /**
  * P2-7: a tap on a timer's notification brings the open shell forward and opens cook mode for
- * its recipe there, through the usual route and `navigate`. A shell that is not running starts
- * through LaunchActivity's checks and opens its home screen instead.
+ * its recipe there, through the usual route and `navigate`. A shell that is not running hands
+ * the tap to LaunchActivity as a [Held] target, which opens it once startup's server, session
+ * and handshake checks pass. Only a cook path on the timer's own server ever opens.
  */
 object TimerTap {
     private const val EXTRA_PATH = "com.pickel.pickarecipe.timers.OPEN_PATH"
     private const val EXTRA_SERVER = "com.pickel.pickarecipe.timers.SERVER"
     private val RECIPE = Regex("/library/([^/]+)(?:/cook)?/?")
+
+    /** The cook route's shape, `/library/:recipeId/cook` in contracts/parity.yaml, with a plain id. */
+    private val COOK = Regex("/library/[A-Za-z0-9_-]+/cook")
 
     /** Cook mode for a timer started on a recipe or its cook page; otherwise the page it started on. */
     fun openPath(server: String, pageUrl: String): String {
@@ -24,12 +32,45 @@ object TimerTap {
         return RECIPE.matchEntire(path)?.let { "/library/${it.groupValues[1]}/cook" } ?: path
     }
 
-    /** The path a tap opens in [server]'s shell, or null: not a timer tap, or another server's timer. */
-    fun tapPath(path: String?, timerServer: String?, server: String): String? =
-        path?.takeIf { timerServer == server && it.startsWith("/") && !it.startsWith("//") }
+    /** [path] when it is an internal, same-origin cook path a handoff could also land on; otherwise null. */
+    fun cookPath(path: String?): String? = path?.takeIf { COOK.matches(it) && safeNext(it) == it }
 
-    fun path(intent: Intent?, server: String): String? =
-        tapPath(intent?.getStringExtra(EXTRA_PATH), intent?.getStringExtra(EXTRA_SERVER), server)
+    /** The path a tap opens in [server]'s shell, or null: not a timer tap, another server's timer, or not a cook path. */
+    fun tapPath(path: String?, timerServer: String?, server: String): String? =
+        cookPath(path)?.takeIf { timerServer == server }
+
+    fun path(intent: Intent?, server: String): String? = held(intent)?.at(server)
+
+    /** A tap's raw extras, unchecked until [Held.at] knows the server startup lands on. */
+    data class Held(val path: String?, val server: String?) {
+        fun at(server: String): String? = tapPath(path, this.server, server)
+
+        /** Held until the gate opens: nothing before startup is [LaunchState.Ready], then the cook path on its server. */
+        fun release(state: LaunchState): String? = (state as? LaunchState.Ready)?.let { at(it.baseUrl) }
+
+        fun into(intent: Intent): Intent = intent.putExtra(EXTRA_PATH, path).putExtra(EXTRA_SERVER, server)
+    }
+
+    /**
+     * In the shell, the held cook path waits for the first screen's load to land on a content page
+     * of [server]: past the `/auth/app-session` handoff, so the cookie is set, and not on `/login`.
+     */
+    class HeldOpen(path: String) {
+        private var path: String? = path
+
+        /** The path to open now, once; null until a main-frame load finished [ok] on content. */
+        fun take(server: String, finishedUrl: String, ok: Boolean): String? {
+            val held = path ?: return null
+            val landed = contentPathOf(server, finishedUrl)?.takeIf { ok } ?: return null
+            if (landed.isUnder("/auth") || landed.isUnder("/login")) return null
+            path = null
+            return held
+        }
+    }
+
+    /** The timer tap [intent] carries, if any. */
+    fun held(intent: Intent?): Held? =
+        intent?.getStringExtra(EXTRA_PATH)?.let { Held(it, intent.getStringExtra(EXTRA_SERVER)) }
 
     fun pending(context: Context, timer: KitchenTimer): PendingIntent = PendingIntent.getActivity(
         context,
