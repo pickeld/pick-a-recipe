@@ -20,4 +20,10 @@
     <string name="shopping_aisle_snacks">Snacks</string>
     <string name="shopping_aisle_household">Household</string>
     <string name="shopping_aisle_other">Other</string>
+    <string name="shopping_offline_not_saved">This check-off couldn\'t be saved on this device.</string>
+    <string name="shopping_unsynced_sign_out_title">Sign out?</string>
+    <plurals name="shopping_unsynced_body">
+        <item quantity="one">%1$d offline check-off hasn\'t synced yet and will be lost.</item>
+        <item quantity="other">%1$d offline check-offs haven\'t synced yet and will be lost.</item>
+    </plurals>
 </resources>

@@ -233,7 +233,7 @@ class OfflineShoppingTest {
         now += 1000
         shopping.toggle(SERVER, 12, false)
         now += 1000
-        val last = shopping.toggle(SERVER, 11, false)!!
+        val last = (shopping.toggle(SERVER, 11, false) as Toggled.Saved).stored
         assertEquals(
             listOf(QueuedToggle(12, false, "1970-01-01T00:16:41Z"), QueuedToggle(11, false, "1970-01-01T00:16:42Z")),
             last.toggles,
@@ -244,10 +244,10 @@ class OfflineShoppingTest {
 
     @Test
     fun noCheckOffWithoutAShownCopy() = runTest {
-        assertNull(shopping().toggle(SERVER, 11, true))
+        assertEquals(Toggled.Gone, shopping().toggle(SERVER, 11, true))
         store.edit { stored(verified = false) }
-        assertNull(shopping().toggle(SERVER, 11, true))
-        assertNull(shopping().toggle("https://other.example", 11, true))
+        assertEquals(Toggled.Gone, shopping().toggle(SERVER, 11, true))
+        assertEquals(Toggled.Gone, shopping().toggle("https://other.example", 11, true))
         assertEquals(stored(verified = false), store.read())
     }
 
@@ -336,5 +336,40 @@ class OfflineShoppingTest {
         assertEquals("3", amountText(3.0, ""))
         assertEquals("0.333 cup", amountText(1.0 / 3, "cup"))
         assertNull(amountText(null, "kg"))
+    }
+
+    @Test
+    fun aCheckOffTheDeviceCouldNotWriteChangesNothing() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(12))) }
+        val before = store.read()
+        file.failWrites = true
+        assertEquals(Toggled.NotSaved, shopping().toggle(SERVER, 11, true))
+        assertEquals(before, store.read())
+    }
+
+    @Test
+    fun nothingUnsentMeansNoFlushAndNoQuestion() = runTest {
+        store.edit { stored() }
+        assertEquals(0, shopping().unsent())
+        assertTrue(remote.patched.isEmpty())
+        assertEquals(0, remote.fetches)
+    }
+
+    @Test
+    fun unsentFlushesFirstAndCountsWhatIsLeft() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1), toggle(2))) }
+        remote.patchReplies[2] = Remote.Rejected(503)
+        assertEquals(1, shopping().unsent())
+        assertEquals(listOf(1L, 2L), remote.patched.map { it.id })
+        assertEquals(listOf(toggle(2)), store.read()?.toggles)
+        remote.patchReplies.clear()
+        assertEquals(0, shopping().unsent())
+    }
+
+    @Test
+    fun discardWipesTheQueueToo() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1))) }
+        shopping().discard()
+        assertNull(store.read())
     }
 }

@@ -84,10 +84,16 @@ class OfflineShoppingStore(
     /** The copy to show for [server]: only a verified one of that server. */
     suspend fun forServer(server: String): StoredShopping? = read()?.takeIf { it.server == server && it.verified }
 
-    /** Replaces the record with what [change] returns for it, null deleting it; false if [since] is no longer the epoch. */
+    /**
+     * Replaces the record with what [change] returns for it, null deleting it; false if [since] is
+     * no longer the epoch. Returning the record unchanged writes nothing. Throws IOException when
+     * the write fails, leaving the file as it was.
+     */
     suspend fun edit(since: Long = epoch, change: (StoredShopping?) -> StoredShopping?): Boolean = lock.withLock {
         if (since != epoch) return@withLock false
-        store(change(load()))
+        val current = load()
+        val next = change(current)
+        if (next != current) store(next)
         true
     }
 

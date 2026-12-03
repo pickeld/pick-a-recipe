@@ -5,6 +5,7 @@ import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,8 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -62,6 +65,7 @@ fun OfflineShoppingGate(shopping: OfflineShopping, state: LaunchState, onRetry: 
     var stored by remember(state) { mutableStateOf<StoredShopping?>(null) }
     var loaded by remember(state) { mutableStateOf(server == null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     if (server != null) {
         DisposableEffect(state) {
             val job = scope.launch {
@@ -76,7 +80,14 @@ fun OfflineShoppingGate(shopping: OfflineShopping, state: LaunchState, onRetry: 
         server != null && current != null -> {
             NetworkReturn(onRetry)
             OfflineShoppingScreen(current, onRetry) { id, checked ->
-                scope.launch { shopping.toggle(server, id, checked)?.let { stored = it } }
+                scope.launch {
+                    when (val toggled = shopping.toggle(server, id, checked)) {
+                        is Toggled.Saved -> stored = toggled.stored
+                        // The box stays as it was: only a check-off on disk is shown.
+                        Toggled.NotSaved -> Toast.makeText(context, R.string.shopping_offline_not_saved, Toast.LENGTH_LONG).show()
+                        Toggled.Gone -> Unit
+                    }
+                }
             }
         }
         // Nothing until the copy is read, so the error doesn't flash first.
@@ -247,3 +258,14 @@ private fun aisleName(aisle: String): String = stringResource(
         else -> R.string.shopping_aisle_other
     },
 )
+
+/** P2-12: shown before a sign-out or server switch that would discard [count] offline check-offs. */
+@Composable
+fun UnsyncedWarning(count: Int) {
+    Text(
+        pluralStringResource(R.plurals.shopping_unsynced_body, count, count),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.error,
+        textAlign = TextAlign.Center,
+    )
+}

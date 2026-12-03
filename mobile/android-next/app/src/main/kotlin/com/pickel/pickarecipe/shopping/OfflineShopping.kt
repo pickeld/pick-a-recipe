@@ -2,6 +2,7 @@ package com.pickel.pickarecipe.shopping
 
 import android.util.Log
 import com.pickel.pickarecipe.auth.SignedOut
+import com.pickel.pickarecipe.launch.SignOutGuard
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -10,6 +11,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** How a [OfflineShopping.toggle] ended. */
+sealed interface Toggled {
+    /** On disk: [stored] is what the screen shows now. */
+    data class Saved(val stored: StoredShopping) : Toggled
+
+    /** The write failed: nothing changed, and the screen keeps what it showed. */
+    data object NotSaved : Toggled
+
+    /** No copy to queue it with any more: wiped or hidden meanwhile. */
+    data object Gone : Toggled
+}
 
 /** How a [OfflineShopping.sync] ended. */
 enum class SyncOutcome { Saved, Failed, Fenced }
@@ -20,7 +33,8 @@ enum class SyncOutcome { Saved, Failed, Fenced }
  * sign-in or restore, and when the app comes to the foreground online, at
  * most once per [REFRESH_MILLIS]. A user sign-out wipes it; an expiry hides
  * it until a fetch shows the same account is back. Check-offs made on the
- * offline screen are queued with it and sent before the next fetch.
+ * offline screen are queued with it and sent before the next fetch; a sign-out
+ * or server switch sends them first and asks before discarding what is left.
  */
 class OfflineShopping(
     private val store: OfflineShoppingStore,
@@ -30,7 +44,7 @@ class OfflineShopping(
     private val signedInServer: () -> String?,
     private val online: () -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
-) {
+) : SignOutGuard {
     private val syncing = Mutex()
 
     @Volatile
@@ -63,20 +77,42 @@ class OfflineShopping(
     }
 
     /**
-     * A check-off on the offline screen, queued until the next sync; null if
-     * the copy changed meanwhile or couldn't be written. Last write wins per item.
+     * A check-off on the offline screen, queued until the next sync. Last write wins per item.
+     * [Toggled.Saved] only once it is on disk: the screen shows nothing the device could lose.
      */
-    suspend fun toggle(server: String, id: Long, checked: Boolean): StoredShopping? {
+    suspend fun toggle(server: String, id: Long, checked: Boolean): Toggled {
         val toggle = QueuedToggle(id, checked, Instant.ofEpochMilli(clock()).toString())
-        var updated: StoredShopping? = null
-        guarded("check-off") {
+        var next: StoredShopping? = null
+        val written = guarded("check-off") {
             store.edit { stored ->
                 stored?.takeIf { it.server == server && it.verified }
                     ?.let { it.copy(toggles = it.toggles.with(toggle)) }
-                    .also { updated = it } ?: stored
+                    ?.also { next = it } ?: stored
             }
         }
-        return updated
+        val saved = next
+        return when {
+            !written -> Toggled.NotSaved
+            saved == null -> Toggled.Gone
+            else -> Toggled.Saved(saved)
+        }
+    }
+
+    /** Sends the queue to its server, bounded by [FLUSH_WAIT_MILLIS]; how many check-offs are left. */
+    override suspend fun unsent(): Int {
+        val stored = readOrNull()?.takeIf { it.toggles.isNotEmpty() } ?: return 0
+        withTimeoutOrNull(FLUSH_WAIT_MILLIS) { sync(stored.server) }
+        return readOrNull()?.toggles?.size ?: 0
+    }
+
+    override suspend fun discard() {
+        guarded("sign-out") { store.wipe() }
+    }
+
+    private suspend fun readOrNull(): StoredShopping? = try {
+        store.read()
+    } catch (e: IOException) {
+        null
     }
 
     /** An activity started. */

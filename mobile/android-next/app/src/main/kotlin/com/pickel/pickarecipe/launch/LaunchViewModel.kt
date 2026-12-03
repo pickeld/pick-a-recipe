@@ -73,8 +73,11 @@ sealed interface LaunchState {
     /** Checking a stored session, exchanging a claimed browser callback's code, or signing out. */
     data class Working(val signingOut: Boolean = false) : LaunchState
 
-    /** [to] passed its checks; switching signs out of [from] first. */
-    data class ConfirmServerChange(val from: String, val to: String) : LaunchState
+    /** [to] passed its checks; switching signs out of [from] first, discarding [unsynced] offline check-offs. */
+    data class ConfirmServerChange(val from: String, val to: String, val unsynced: Int = 0) : LaunchState
+
+    /** P2-12: a sign-out would discard [unsynced] offline check-offs that could not be sent. */
+    data class ConfirmSignOut(val unsynced: Int) : LaunchState
 
     /**
      * The sign-in form: password when [AuthOptions.localAuth], the browser
@@ -140,6 +143,7 @@ class LaunchViewModel(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     /** P2-12: the session for this server was just restored or signed in; may send queued check-offs first. */
     private val onReady: suspend (String) -> Unit = {},
+    private val signOutGuard: SignOutGuard = SignOutGuard.None,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -208,7 +212,7 @@ class LaunchViewModel(
     init {
         when (entry) {
             LaunchEntry.Start -> start { readSaved() }
-            LaunchEntry.SignOut -> start { signOut() }
+            LaunchEntry.SignOut -> start { signOutChecked() }
             // Main may have restored a session while an older browser attempt was live: end it before the picker.
             LaunchEntry.ChangeServer -> {
                 abandon()
@@ -251,6 +255,16 @@ class LaunchViewModel(
     /** Picker or confirmation Cancel: recheck the saved server, revoking nothing; a refused one leaves only the picker. */
     fun cancelServerChange() {
         cancelTarget?.let { url -> start { check(url) } } ?: changeServer()
+    }
+
+    /** P2-12: sign out after all, discarding the offline check-offs. */
+    fun confirmSignOut() {
+        if (mutableState.value is LaunchState.ConfirmSignOut && ops.isEmpty()) start { signOut() }
+    }
+
+    /** P2-12: keep the session and its offline check-offs; startup goes on as on a cold start. */
+    fun cancelSignOut() {
+        if (mutableState.value is LaunchState.ConfirmSignOut && ops.isEmpty()) start { readSaved() }
     }
 
     fun confirmServerChange() {
@@ -456,7 +470,7 @@ class LaunchViewModel(
         // An equivalent address is the same server: nothing to confirm or revoke.
         if (current != null && current != url) {
             confirming = handshake
-            mutableState.value = LaunchState.ConfirmServerChange(current, url)
+            mutableState.value = LaunchState.ConfirmServerChange(current, url, signOutGuard.unsent())
         } else {
             save(url, handshake)
         }
@@ -472,6 +486,7 @@ class LaunchViewModel(
             sessions.load()
             sessions.signOut()
         } ?: return
+        signOutGuard.discard()
         save(url, handshake)
     }
 
@@ -718,6 +733,13 @@ class LaunchViewModel(
         mutableState.value = LaunchState.Ready(url)
     }
 
+    /** Main's Sign out, after sending offline check-offs; asks first when some are left. */
+    private suspend fun signOutChecked() {
+        mutableState.value = LaunchState.Working(signingOut = true)
+        val unsynced = signOutGuard.unsent()
+        if (unsynced > 0) mutableState.value = LaunchState.ConfirmSignOut(unsynced) else signOut()
+    }
+
     /** Main's Sign out: ends the session on its server, clears the device even offline, then starts over. */
     private suspend fun signOut() {
         mutableState.value = LaunchState.Working(signingOut = true)
@@ -725,6 +747,7 @@ class LaunchViewModel(
             sessions.load()
             sessions.signOut()
         } ?: return
+        signOutGuard.discard()
         readSaved()
     }
 

@@ -199,8 +199,24 @@ class LaunchViewModelTest {
             entry = entry,
             clock = now::get,
             onReady = { readied += it },
+            signOutGuard = guard,
         )
     }
+
+    /** P2-12: [left] offline check-offs stay unsent however often [unsent] tries. */
+    private class FakeGuard : SignOutGuard {
+        @Volatile var left = 0
+        val asked = AtomicInteger()
+        val discards = AtomicInteger()
+
+        override suspend fun unsent(): Int = left.also { asked.incrementAndGet() }
+
+        override suspend fun discard() {
+            discards.incrementAndGet()
+        }
+    }
+
+    private val guard = FakeGuard()
 
     /** P2-12: the servers startup handed off for, in order. */
     private val readied = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -767,6 +783,67 @@ class LaunchViewModelTest {
         val logouts = sent("a", LOGOUT_PATH)
         assertEquals(List(2) { """{"refresh_token":"${OLD.refreshToken}"}""" }, logouts.map { it.body!!.utf8() })
         assertTrue(logouts.none { it.headers["Authorization"] != null })
+    }
+
+    @Test
+    fun aSignOutWithNothingUnsentDoesNotAsk() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", LOGOUT_PATH, reply(200))
+        val vm = viewModel(savedStore(a), LaunchEntry.SignOut, SessionManager(sessions, pending, api))
+        vm.awaitForm(a)
+        assertNull(sessions.value)
+        assertEquals(1, guard.asked.get())
+        assertEquals(1, guard.discards.get())
+    }
+
+    @Test
+    fun unsentCheckOffsAreConfirmedBeforeTheSignOut() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", LOGOUT_PATH, reply(200))
+        guard.left = 2
+        val vm = viewModel(savedStore(a), LaunchEntry.SignOut, SessionManager(sessions, pending, api))
+        assertEquals(LaunchState.ConfirmSignOut(2), vm.await { it is LaunchState.ConfirmSignOut })
+        // Asking changes nothing yet.
+        assertEquals(Session(a, OLD), sessions.value)
+        assertEquals(0, guard.discards.get())
+        assertTrue(sent("a", LOGOUT_PATH).isEmpty())
+        onMain { vm.confirmSignOut() }
+        vm.awaitForm(a)
+        assertNull(sessions.value)
+        assertEquals(1, guard.discards.get())
+        assertEquals(1, sent("a", LOGOUT_PATH).size)
+    }
+
+    @Test
+    fun cancellingTheSignOutKeepsTheSessionAndTheCheckOffs() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(200, ME))
+        guard.left = 1
+        val vm = viewModel(savedStore(a), LaunchEntry.SignOut, SessionManager(sessions, pending, api))
+        vm.await { it is LaunchState.ConfirmSignOut }
+        onMain { vm.cancelSignOut() }
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(Session(a, OLD), sessions.value)
+        assertEquals(0, guard.discards.get())
+        assertTrue(sent("a", LOGOUT_PATH).isEmpty())
+    }
+
+    @Test
+    fun aServerSwitchNamesTheUnsentCheckOffs() {
+        val a = base("a")
+        val b = base("b")
+        sessions.value = Session(a, OLD)
+        guard.left = 3
+        val vm = viewModel(savedStore(a), LaunchEntry.ChangeServer)
+        vm.await { it is LaunchState.Picker }
+        onMain { vm.submit(b) }
+        assertEquals(LaunchState.ConfirmServerChange(a, b, 3), vm.await { it is LaunchState.ConfirmServerChange })
+        onMain { vm.cancelServerChange() }
+        vm.await { it !is LaunchState.ConfirmServerChange }
+        assertEquals(0, guard.discards.get())
     }
 
     @Test

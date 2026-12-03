@@ -32,7 +32,6 @@ import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.auth.BrowserSignInLauncher
-import com.pickel.pickarecipe.auth.SignedOut
 import com.pickel.pickarecipe.main.MainActivity
 import com.pickel.pickarecipe.nav.feel.SplashHold
 import com.pickel.pickarecipe.nav.feel.WebFeel
@@ -41,6 +40,7 @@ import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.serverDataStore
 import com.pickel.pickarecipe.shopping.OfflineShoppingGate
+import com.pickel.pickarecipe.shopping.UnsyncedWarning
 import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.BlockingScreen
 import com.pickel.pickarecipe.ui.ServerPickerScreen
@@ -69,6 +69,7 @@ class LaunchActivity : AppCompatActivity() {
                     debug = BuildConfig.DEBUG,
                     entry = entryOf(intent),
                     onReady = graph.offlineShopping::ready,
+                    signOutGuard = graph.offlineShopping,
                 )
             }
         }
@@ -98,10 +99,6 @@ class LaunchActivity : AppCompatActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // P2-12: a sign-out tap wipes the offline list even when no session was left to end.
-        if (savedInstanceState == null && entryOf(intent) == LaunchEntry.SignOut) {
-            appGraph.offlineShopping.signedOut(SignedOut.Reason.User)
-        }
         // After super.onCreate, before the activity starts: it registers the Auth Tab result launcher.
         browser = BrowserSignInLauncher(this, viewModel::browserReturned)
         browser.callbackFrom(intent)?.let(viewModel::callbackArrived)
@@ -155,8 +152,15 @@ class LaunchActivity : AppCompatActivity() {
             )
             is LaunchState.ConfirmServerChange ->
                 BlockingScreen(R.string.auth_confirm_server_title, R.string.auth_confirm_server_body, address = state.to) {
+                    if (state.unsynced > 0) UnsyncedWarning(state.unsynced)
                     Button(viewModel::confirmServerChange) { Text(stringResource(R.string.startup_change_server)) }
                     OutlinedButton(viewModel::cancelServerChange) { Text(stringResource(R.string.auth_cancel)) }
+                }
+            is LaunchState.ConfirmSignOut ->
+                BlockingScreen(R.string.shopping_unsynced_sign_out_title, R.string.more_sign_out_confirm_body) {
+                    UnsyncedWarning(state.unsynced)
+                    Button(viewModel::confirmSignOut) { Text(stringResource(R.string.more_sign_out)) }
+                    OutlinedButton(viewModel::cancelSignOut) { Text(stringResource(R.string.auth_cancel)) }
                 }
             is LaunchState.SignIn -> SignInScreen(
                 state,
