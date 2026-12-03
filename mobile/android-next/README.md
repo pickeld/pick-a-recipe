@@ -52,14 +52,16 @@ identity, `com.pickel.pickarecipe`, and replace it.
 
 ## Release builds
 
-They need `-PversionCode` and `-PversionName` from the release tag, plus
-`key.properties` with all four fields of `key.properties.example` and the
-Flutter app's upload keystore:
+They need `-PversionCode` and `-PversionName` from the release tag,
+`-Ppar.signingKey` naming the key set, and that set in `key.properties`
+(see `key.properties.example`): `apk` for the GitHub APK, signed with the app
+signing key; `upload` for the Play AAB, signed with the Play upload key.
 
 ```bash
 tag=v26.12.03-2
-./gradlew :app:assembleRelease \
-  -PversionCode="$(python3 ../../scripts/version_code.py -- "$tag")" -PversionName="${tag#v}"
+code="$(python3 ../../scripts/version_code.py -- "$tag")"
+./gradlew :app:assembleRelease -Ppar.signingKey=apk -PversionCode="$code" -PversionName="${tag#v}"
+./gradlew :app:bundleRelease -Ppar.signingKey=upload -PversionCode="$code" -PversionName="${tag#v}"
 ```
 
 `verifyReleaseInputs` fails the build and lists what is missing. There is no
