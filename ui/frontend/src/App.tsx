@@ -106,7 +106,14 @@ export default function App() {
         <BrowserRouter>
           <NativeNavigationHost />
           <AppRoutes />
-          <Toaster position="bottom-center" richColors closeButton />
+          {/* Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults */}
+          <Toaster
+            position="bottom-center"
+            richColors
+            closeButton
+            offset={{ bottom: 'calc(24px + var(--inset-bottom))' }}
+            mobileOffset={{ bottom: 'calc(16px + var(--inset-bottom))' }}
+          />
           <TimerAlerts />
         </BrowserRouter>
       </ThemeProvider>

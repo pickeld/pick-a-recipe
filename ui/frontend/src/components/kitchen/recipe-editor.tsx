@@ -217,7 +217,7 @@ export function RecipeEditorForm({ initial, submitLabel, onSubmit, onCancel }: {
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="ed-url">{t('editor.source')}</Label>
-        <Input id="ed-url" dir="ltr" type="url" value={values.source_url} onChange={(e) => set('source_url', e.target.value)} placeholder="https://" />
+        <Input id="ed-url" dir="ltr" type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={values.source_url} onChange={(e) => set('source_url', e.target.value)} placeholder="https://" />
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <FormFooter>

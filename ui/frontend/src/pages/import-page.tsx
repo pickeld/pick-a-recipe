@@ -280,7 +280,7 @@ export function ImportPage() {
             <Card><CardContent className="grid gap-3 pt-6">
               <p className="text-sm text-muted-foreground">{t('import.urlHint')}</p>
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (url.trim()) stage.mutate(() => kitchen.importUrl(url.trim())) }}>
-                <Input type="url" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+                <Input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
                 <Button type="submit" disabled={busy || !url.trim()}>{busy && <Loader2 className="size-4 animate-spin" />}{t('import.fetch')}</Button>
               </form>
             </CardContent></Card>

@@ -380,6 +380,11 @@ export function SettingsPage() {
                     type="url"
                     placeholder="http://localhost:9925"
                     autoComplete="off"
+                    inputMode="url"
+                    enterKeyHint="done"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={get('mealie_host')}
                     onChange={e => set('mealie_host', e.target.value)}
                   />
@@ -419,6 +424,11 @@ export function SettingsPage() {
                     type="url"
                     placeholder="https://tandoor.example.com"
                     autoComplete="off"
+                    inputMode="url"
+                    enterKeyHint="done"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={get('tandoor_host')}
                     onChange={e => set('tandoor_host', e.target.value)}
                   />

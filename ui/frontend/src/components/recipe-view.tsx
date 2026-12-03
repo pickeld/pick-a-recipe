@@ -44,7 +44,7 @@ function StepNumber({ n }: { n: number }) {
 function StepList({ instructions, dir }: StepListProps) {
   const rows = stepsFrom(instructions).filter((row) => row.text.trim())
   return (
-    <ol className="space-y-2" dir={dir}>
+    <ol className="selectable space-y-2" dir={dir}>
       {groupIngredients(rows).map((group) =>
         group.section ? (
           <li key={group.start}>
@@ -167,7 +167,7 @@ export function RecipeView({ recipe }: RecipeViewProps) {
         <Separator />
 
         {(hasStructured || flatIngredients.length > 0) && (
-          <div>
+          <div className="selectable">
             <h3 className="mb-2 text-sm font-semibold">Ingredients</h3>
             {hasStructured ? (
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2" dir={contentDir}>

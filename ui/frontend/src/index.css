@@ -141,16 +141,29 @@ input:-webkit-autofill {
     }
 }
 
-/* Native app: controls behave like native ones, so a long press on them
-   neither selects text nor opens the link menu. Everything else, recipe text
-   included, stays selectable on every route, shell or bare. */
+/* Native app: chrome behaves like native UI, so a long press neither selects
+   text nor opens the link menu. Only recipe text (.selectable: ingredients,
+   steps) and editable fields stay selectable, on every route, shell or bare.
+   Text uses the platform's system font. */
 @layer base {
   /* Vertical bounce stays: on iOS, WebKit maps root overscroll-behavior onto
      the WKWebView scroll view, and the native pull-to-refresh needs it.
      Android's SwipeRefreshLayout does not, so the glow goes there. */
   html.native-app {
+    --font-sans: -apple-system, system-ui, Roboto, 'Segoe UI', sans-serif;
+    font-family: var(--font-sans);
     overscroll-behavior-x: none;
     -webkit-tap-highlight-color: transparent;
+  }
+  html.native-app body {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  html.native-app .selectable {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
   }
   html.native-app[data-platform='android'] {
     overscroll-behavior-y: none;
@@ -165,6 +178,12 @@ input:-webkit-autofill {
     -webkit-user-select: text;
     user-select: text;
   }
+}
+
+/* Native app: fields at 16px or more, so focusing one never zooms the page.
+   Unlayered, so it wins over text-sm utilities such as md:text-sm. */
+html.native-app :is(input, textarea, select) {
+  font-size: max(16px, 1rem);
 }
 
 /* Safe-area insets. Only the app sets viewport-fit=cover (index.html), so they

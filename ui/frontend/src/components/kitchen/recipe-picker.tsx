@@ -48,7 +48,7 @@ export function RecipePicker({
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <div className="relative">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('library.search')} className="ps-8" type="search" />
+          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('library.search')} className="ps-8" type="search" enterKeyHint="search" />
         </div>
         <ul className="-mx-1 max-h-72 overflow-y-auto">
           {data?.items.map((r) => (
