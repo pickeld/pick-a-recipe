@@ -81,9 +81,10 @@ Once the base level has shipped, any bridge contract change requires exactly
 `+1`. The level never decreases or advances by more than one per PR. Anything
 that needs a new capability (a `parity.yaml` rule, a web feature) is gated on
 its level with `since`. The test fails if a rule's `since` is above
-`api_level`. A bridge component added after level 1 carries `since` in
-`contracts/bridge-contract.json`; the web uses it only when the app's UA
-`bridge <N>` reaches that level, and keeps its own UI otherwise. An app's
+`api_level`. A bridge component or root event added after level 1 carries
+`since` in `contracts/bridge-contract.json` (a root event's sits next to its
+payload schema); the web uses it only when the app's UA `bridge <N>` reaches
+that level, and keeps its own UI otherwise. An app's
 `.bridge-level` pin is raised in the same PR that ships its handlers for the
 newer level (for Android, the P2-2 handlers).
 

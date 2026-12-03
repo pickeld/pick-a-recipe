@@ -49,12 +49,30 @@ export const COMPONENT_SINCE = {
   'wakeLock': 1,
 } as const satisfies Record<ComponentName, number>
 
+// The lowest bridge level whose apps can handle each root event.
+export const APP_EVENT_SINCE = {
+  'appResumed': 1,
+  'auth.expired': 1,
+  'back': 1,
+  'language': 2,
+  'localeChanged': 2,
+  'navigate': 1,
+  'overlayState': 1,
+  'refresh': 1,
+  'refreshDone': 1,
+  'timersChanged': 1,
+  'visitCompleted': 1,
+  'visitProposed': 1,
+  'visitRendered': 1,
+  'visitStarted': 1,
+} as const satisfies Record<(typeof COMPONENT_EVENTS)['app'][number], number>
+
 export type AlertConfirmPayload = { 'cancelLabel': string; 'confirmLabel': string; 'destructive': boolean; 'message'?: string; 'title': string }
 export type AppResumedPayload = Record<string, unknown>
 export type AuthExpiredPayload = Record<string, unknown>
 export type BackPayload = Record<string, unknown>
-export type LanguagePayload = Record<string, unknown>
-export type LocaleChangedPayload = Record<string, unknown>
+export type LanguagePayload = { 'lang': 'en' | 'he' }
+export type LocaleChangedPayload = { 'dir': 'ltr' | 'rtl'; 'lang': 'en' | 'he' }
 export type NavigatePayload = { 'action'?: 'advance' | 'replace'; 'path': string }
 export type OverlayStatePayload = { 'open': boolean }
 export type RefreshPayload = Record<string, unknown>

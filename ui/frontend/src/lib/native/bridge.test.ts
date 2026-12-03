@@ -230,7 +230,7 @@ describe('replies', () => {
     assert.deepEqual(await Promise.all([first, second]), [{ done: 1 }, { open: true }])
 
     stubAndroid((json) => receive(reply(JSON.parse(json), { immediate: true })))
-    assert.deepEqual(await send('app', 'language', {}), { immediate: true })
+    assert.deepEqual(await send('app', 'refreshDone', {}), { immediate: true })
   })
 
   it('times out after 5 s and ignores late and duplicate replies', async () => {

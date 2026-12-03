@@ -128,8 +128,13 @@
     "appResumed": { "type": "object" },
     "auth.expired": {},
     "back": {},
-    "language": {},
-    "localeChanged": {},
+    "language": { "since": 2, "type": "object", "properties": { "lang": { "type": "string", "enum": ["en", "he"] } }, "required": ["lang"] },
+    "localeChanged": {
+      "since": 2,
+      "type": "object",
+      "properties": { "lang": { "type": "string", "enum": ["en", "he"] }, "dir": { "type": "string", "enum": ["ltr", "rtl"] } },
+      "required": ["lang", "dir"]
+    },
     "navigate": { "type": "object", "properties": { "path": { "type": "string" }, "action": { "type": "string", "enum": ["advance", "replace"] } }, "required": ["path"] },
     "overlayState": { "type": "object", "properties": { "open": { "type": "boolean" } }, "required": ["open"] },
     "refresh": {},

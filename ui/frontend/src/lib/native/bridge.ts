@@ -1,5 +1,5 @@
 import { nativeAppInfo } from './app-mode.ts'
-import { BRIDGE_API_LEVEL, COMPONENTS, COMPONENT_EVENTS, COMPONENT_SINCE } from './bridge-types.ts'
+import { APP_EVENT_SINCE, BRIDGE_API_LEVEL, COMPONENTS, COMPONENT_EVENTS, COMPONENT_SINCE } from './bridge-types.ts'
 import type { BridgePayloadMap, ComponentName, EventName } from './bridge-types.ts'
 
 type Payload = Record<string, unknown>
@@ -155,6 +155,13 @@ export function supportsComponent(component: string): boolean {
   if (!Number.isSafeInteger(bridge) || bridge < COMPONENT_SINCE[component]) return false
   const declared = adapter?.supportedComponents ?? defaultAdapter.supportedComponents
   return declared ? declared.includes(component) : true
+}
+
+/** The app's UA bridge level must reach the root event's `since`. */
+export function supportsAppEvent(event: AppEventName): boolean {
+  if (!hasNativeTransport()) return false
+  const bridge = nativeAppInfo()?.bridge ?? 0
+  return Number.isSafeInteger(bridge) && bridge >= APP_EVENT_SINCE[event]
 }
 
 /**

@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { QueryClient, useQueryClient } from '@tanstack/react-query'
 import { backgroundLocation } from '@/lib/modal-route'
 import { installSocketLifecycle } from '@/lib/socket'
+import i18n from '@/i18n'
+import { startLocaleBridge } from '@/lib/native/locale'
 import { PERSIST_MAX_AGE_MS, PERSISTED_PREFIXES } from '@/lib/offline-cache'
 import { OfflineQueryProvider } from '@/components/offline-query-provider'
 import { ThemeProvider } from '@/components/theme-provider'
@@ -46,6 +48,12 @@ function SocketLifecycle() {
   const client = useQueryClient()
   // A refetch already in flight may predate the reconnect, so it starts over.
   useEffect(() => installSocketLifecycle((queryKey) => void client.invalidateQueries({ queryKey }, { cancelRefetch: true })), [client])
+  return null
+}
+
+// After the first render, so the app hears the page's locale once it has a screen to show.
+function LocaleBridge() {
+  useEffect(() => startLocaleBridge(i18n), [])
   return null
 }
 
@@ -107,6 +115,7 @@ export default function App() {
   return (
     <OfflineQueryProvider client={queryClient}>
       <SocketLifecycle />
+      <LocaleBridge />
       <ThemeProvider>
         <BrowserRouter>
           <NativeNavigationHost />

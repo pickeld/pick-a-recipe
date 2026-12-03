@@ -97,15 +97,25 @@ export function normalize(contract) {
   if (!Number.isSafeInteger(apiLevel) || apiLevel < 1) fail('/api_level', 'must be a positive integer')
   const componentEntries = sortedEntries(contract.components, '/components', true)
   if (componentEntries.some(([name]) => name === APP)) fail(at('/components', APP), '"app" is reserved for root events')
+  const sinceAt = (value, path) => {
+    const since = value ?? 1
+    if (!Number.isSafeInteger(since) || since < 1 || since > apiLevel) fail(path, `must be an integer from 1 to api_level ${apiLevel}`)
+    return since
+  }
   const eventsAt = (record, path) =>
     sortedEntries(record, path, true).map(([name, schema]) => ({ name, schema: normalizeSchema(schema, at(path, name), true) }))
-  const events = eventsAt(contract.events, '/events')
+  // A root event may carry `since` next to its payload schema; component events share their component's.
+  const events = sortedEntries(contract.events, '/events', true).map(([name, node]) => {
+    const path = at('/events', name)
+    if (!isRecord(node)) fail(path, 'schema must be an object')
+    const { since, ...schema } = node
+    return { name, since: sinceAt(since, at(path, 'since')), schema: normalizeSchema(schema, path, true) }
+  })
   const components = componentEntries.map(([name, schema]) => {
     const path = at('/components', name)
     if (!isRecord(schema)) fail(path, 'component must be an object')
     checkKeys(schema, ['since', 'events'], path)
-    const since = schema.since ?? 1
-    if (!Number.isSafeInteger(since) || since < 1 || since > apiLevel) fail(at(path, 'since'), `must be an integer from 1 to api_level ${apiLevel}`)
+    const since = sinceAt(schema.since, at(path, 'since'))
     return { name, since, events: schema.events === undefined ? [] : eventsAt(schema.events, at(path, 'events')) }
   })
   components.push({ name: APP, since: 1, events })
@@ -161,6 +171,11 @@ export function emitTypeScript(ir) {
     'export const COMPONENT_SINCE = {',
     ...components.map((c) => `  ${quote(c.name)}: ${c.since},`),
     '} as const satisfies Record<ComponentName, number>',
+    '',
+    '// The lowest bridge level whose apps can handle each root event.',
+    'export const APP_EVENT_SINCE = {',
+    ...[...ir.events].sort(byName).map((e) => `  ${quote(e.name)}: ${e.since},`),
+    "} as const satisfies Record<(typeof COMPONENT_EVENTS)['app'][number], number>",
     '',
     ...components.flatMap((c) => c.events.map((e) => `export type ${payloadName(c.name, e.name)} = ${renderType(e.schema)}`)),
     '',
