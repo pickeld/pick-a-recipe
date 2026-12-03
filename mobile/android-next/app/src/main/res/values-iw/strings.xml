@@ -113,4 +113,18 @@
     <string name="auth_setup_open_failed">לא ניתן לפתוח את הגדרת השרת בדפדפן.</string>
     <string name="auth_rate_limited">יותר מדי ניסיונות. אפשר לנסות שוב מאוחר יותר.</string>
     <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
+    <string name="share_working">הייבוא מתחיל…</string>
+    <string name="share_started_title">המתכון מחולץ…</string>
+    <string name="share_started_body">השרת שלך מחלץ את המתכון. אפשר לפתוח את Pick-a-Recipe כדי לעקוב.</string>
+    <string name="share_open">פתיחה</string>
+    <string name="share_done">סיום</string>
+    <string name="share_no_link_title">אין קישור לייבוא</string>
+    <string name="share_no_link_body">יש לשתף קישור לדף מתכון או לסרטון בישול.</string>
+    <string name="share_signed_out_title">יש להתחבר כדי לייבא</string>
+    <string name="share_signed_out_body">יש לפתוח את Pick-a-Recipe ולהתחבר, ואז לשתף שוב את הקישור.</string>
+    <string name="share_open_to_sign_in">פתיחת האפליקציה להתחברות</string>
+    <string name="share_unreachable_title">אין חיבור לשרת</string>
+    <string name="share_unreachable_body">יש לבדוק את החיבור ולנסות שוב.</string>
+    <string name="share_refused_title">לא ניתן לייבא את הקישור</string>
+    <string name="share_refused_body">השרת לא קיבל את הקישור.</string>
 </resources>

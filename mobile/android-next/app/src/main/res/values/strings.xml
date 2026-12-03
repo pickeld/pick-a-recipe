@@ -120,4 +120,19 @@
     <string name="auth_setup_open_failed">Could not open server setup in a browser.</string>
     <string name="auth_rate_limited">Too many attempts. Try again later.</string>
     <string name="auth_sign_in_failed">Sign-in failed. Please try again.</string>
+    <!-- P2-5: share to import. -->
+    <string name="share_working">Starting the import…</string>
+    <string name="share_started_title">Extracting…</string>
+    <string name="share_started_body">Your server is extracting this recipe. Open Pick-a-Recipe to follow it.</string>
+    <string name="share_open">Open</string>
+    <string name="share_done">Done</string>
+    <string name="share_no_link_title">No link to import</string>
+    <string name="share_no_link_body">Share a link to a recipe page or a cooking video.</string>
+    <string name="share_signed_out_title">Sign in to import</string>
+    <string name="share_signed_out_body">Open Pick-a-Recipe to sign in, then share the link again.</string>
+    <string name="share_open_to_sign_in">Open app to sign in</string>
+    <string name="share_unreachable_title">Couldn\'t reach your server</string>
+    <string name="share_unreachable_body">Check your connection and try again.</string>
+    <string name="share_refused_title">Couldn\'t import this link</string>
+    <string name="share_refused_body">Your server didn\'t accept this link.</string>
 </resources>

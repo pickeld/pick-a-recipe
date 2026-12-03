@@ -15,4 +15,7 @@
     <style name="Theme.PickARecipe.Redirect" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:windowAnimationStyle">@null</item>
     </style>
+
+    <!-- ShareActivity (P2-5): only its dialog draws, over the sharing app. -->
+    <style name="Theme.PickARecipe.Share" parent="android:Theme.Translucent.NoTitleBar" />
 </resources>
