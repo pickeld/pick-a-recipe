@@ -28,6 +28,8 @@ class ErrorOverlay(
     private var message: TextView? = null
     private var details: TextView? = null
     private var detailsToggle: View? = null
+    /** P3-1: the page's siblings hidden from TalkBack while the overlay covers them, with their modes before. */
+    private var hidden: List<Pair<View, Int>> = emptyList()
 
     fun show(failure: LoadFailure) {
         this.failure = failure
@@ -37,11 +39,29 @@ class ErrorOverlay(
         showDetails(false)
         view.isVisible = true
         view.bringToFront()
+        hidePage(view)
     }
 
     fun hide() {
         failure = null
         root?.isVisible = false
+        restorePage()
+    }
+
+    /**
+     * P3-1: the overlay is only drawn on top of the page, so TalkBack could still
+     * swipe into the stale or blank WebView underneath. Hide every sibling until
+     * [hide], as SplashCover does. A repeated [show] keeps the modes saved first.
+     */
+    private fun hidePage(overlay: View) {
+        if (hidden.isNotEmpty()) return
+        hidden = (0 until parent.childCount).map(parent::getChildAt).filter { it !== overlay }.map { it to it.importantForAccessibility }
+        hidden.forEach { (view, _) -> view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+    }
+
+    private fun restorePage() {
+        hidden.forEach { (view, mode) -> view.importantForAccessibility = mode }
+        hidden = emptyList()
     }
 
     /** P3-1: the Details toggle tells TalkBack whether the details are showing. */
@@ -91,6 +111,9 @@ class ErrorOverlay(
             // Covers the WebView entirely, touches included.
             isClickable = true
             isFocusable = true
+            // P3-1: not one TalkBack node with a dead "double-tap to activate"; the
+            // title (a heading), the reason and the buttons are read one by one.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             addView(title)
             addView(message)
             addView(button(R.string.error_retry, com.google.android.material.R.attr.materialButtonStyle) {
