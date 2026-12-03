@@ -74,6 +74,8 @@ class LaunchActivity : AppCompatActivity() {
                     legacy = graph.flutterImport,
                     // A sign-in over the running Main keeps its pages, so their build and offers stay.
                     onCompatible = { server, handshake -> SessionUpdates.started(server, handshake, keepPages = signInMode) },
+                    // P2-9: the server stops pushing to this device before the session ends.
+                    beforeSignOut = { runCatching { graph.push.leaving() } },
                 )
             }
         }

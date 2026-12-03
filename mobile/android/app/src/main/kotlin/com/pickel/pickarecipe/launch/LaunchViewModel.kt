@@ -151,6 +151,8 @@ class LaunchViewModel(
     private val legacy: LegacyImport = LegacyImport.None,
     /** P3-2: the handshake a server passed the gate with, for the shell's resume checks. */
     private val onCompatible: (String, Handshake) -> Unit = { _, _ -> },
+    /** P2-9: runs while the session still works, before a sign-out or a server switch ends it; must not throw. */
+    private val beforeSignOut: suspend () -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -507,6 +509,7 @@ class LaunchViewModel(
         mutableState.value = LaunchState.Working(signingOut = true)
         storage({ switchTo(url, handshake) }) {
             sessions.load()
+            beforeSignOut()
             sessions.signOut()
         } ?: return
         signOutGuard.discard()
@@ -772,6 +775,7 @@ class LaunchViewModel(
         mutableState.value = LaunchState.Working(signingOut = true)
         storage({ signOut() }) {
             sessions.load()
+            beforeSignOut()
             sessions.signOut()
         } ?: return
         signOutGuard.discard()

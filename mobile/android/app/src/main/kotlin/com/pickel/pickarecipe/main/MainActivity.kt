@@ -1,10 +1,12 @@
 package com.pickel.pickarecipe.main
 
+import android.Manifest
 import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -42,6 +44,7 @@ import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.BridgeContext
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
+import com.pickel.pickarecipe.bridge.handlers.NotificationPermission
 import com.pickel.pickarecipe.bridge.handlers.ThemeHost
 import com.pickel.pickarecipe.bridge.webViewUserAgent
 import com.pickel.pickarecipe.cook.CookChrome
@@ -98,6 +101,7 @@ import com.pickel.pickarecipe.web.WebViewPool
 import com.pickel.pickarecipe.web.pathUnder
 import com.pickel.pickarecipe.web.rehandoffNext
 import com.pickel.pickarecipe.webview.WebViewVersion
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -109,7 +113,7 @@ import kotlinx.serialization.json.put
  * per web screen and one standby. The path configuration decides what each
  * proposed visit becomes (ADR 0001, Option B).
  */
-class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner, ThemeHost {
+class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner, ThemeHost, NotificationPermission {
     override lateinit var server: String
     override lateinit var userAgent: String
     override lateinit var profile: String
@@ -152,6 +156,13 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private val recovery = AuthRecovery<String> { SystemClock.elapsedRealtime() }
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::signInFinished)
     private var signInOpen = false
+
+    // P2-9: `push.enable` asks here; a recreated activity answers a pending ask with false.
+    private var notificationAsk: CompletableDeferred<Boolean>? = null
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationAsk?.complete(granted)
+        notificationAsk = null
+    }
     private val standbyBudget = RendererBudget({ SystemClock.elapsedRealtime() }) // P1-4d
     private val screenBudgets = RendererBudgets<String> { SystemClock.elapsedRealtime() } // P1-4d
     private var selected = ""
@@ -604,6 +615,14 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         val page = pages[id] ?: return
         val url = page.restartUrl.ifEmpty { screens[id]?.url ?: return }
         loadScreen(page, url, page.scrollY)
+    }
+
+    override suspend fun request(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false // the system switch, not a prompt
+        notificationAsk?.let { return it.await() }
+        val ask = CompletableDeferred<Boolean>().also { notificationAsk = it }
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return ask.await()
     }
 
     private fun signInFinished(result: ActivityResult) {
