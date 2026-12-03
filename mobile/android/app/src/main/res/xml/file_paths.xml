@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- FileChooser.CAMERA_DIR: photos taken for a file input, each deleted once its document can no longer read it. -->
+<!-- DiagnosticsShare: the report the user chose to share, replaced by the next one. -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <cache-path name="diagnostics" path="diagnostics/share/" />
 </paths>

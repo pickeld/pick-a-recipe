@@ -47,12 +47,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.core.text.BidiFormatter
 import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.diagnostics.DiagnosticsReport
+import com.pickel.pickarecipe.diagnostics.DiagnosticsShare
 import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.locale.LanguageChoice
 import com.pickel.pickarecipe.nav.MoreScreenFactory
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The native More tab. */
 class MoreFragment : Fragment() {
@@ -92,6 +98,7 @@ class MoreFragment : Fragment() {
             MoreAction.ChangeServer -> shell?.changeServer()
             MoreAction.SignOut -> shell?.signOut()
             is MoreAction.OpenPrivacy -> openInBrowser(action.url)
+            MoreAction.ShareDiagnostics -> shareDiagnostics()
             is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
         }
@@ -109,6 +116,19 @@ class MoreFragment : Fragment() {
             } catch (e: ActivityNotFoundException) {
                 Toast.makeText(context, R.string.more_privacy_unavailable, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    /** P3-3: after the confirm in [MoreList]; the report is built and written off the main thread. */
+    private fun shareDiagnostics() {
+        val context = requireContext().applicationContext
+        val server = shell?.server
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (report, file) = withContext(Dispatchers.IO) {
+                val report = DiagnosticsReport.build(DiagnosticsShare.collect(context, server))
+                report to DiagnosticsShare.writeReport(context, report)
+            }
+            DiagnosticsShare.share(activity ?: return@launch, report, file)
         }
     }
 
@@ -136,6 +156,7 @@ private fun MoreList(
     var choosingAppearance by remember { mutableStateOf(false) }
     var choosingLanguage by remember { mutableStateOf(false) }
     var confirmingSignOut by remember { mutableStateOf(false) }
+    var confirmingDiagnostics by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
             items(rows, key = { it.title }) { row ->
@@ -147,6 +168,7 @@ private fun MoreList(
                         MoreAction.ChooseLanguage(perApp = false) -> choosingLanguage = true
                         MoreAction.ChooseLanguage(perApp = true) -> languages.systemPage()
                         MoreAction.SignOut -> confirmingSignOut = true
+                        MoreAction.ShareDiagnostics -> confirmingDiagnostics = true
                         else -> onAction(row.action)
                     }
                 }
@@ -172,6 +194,22 @@ private fun MoreList(
             text = { Text(stringResource(R.string.more_language_reload_body)) },
             confirmButton = { TextButton(onClick = languages::confirm) { Text(stringResource(R.string.more_language_change)) } },
             dismissButton = { TextButton(onClick = languages::cancel) { Text(stringResource(R.string.more_cancel)) } },
+        )
+    }
+    if (confirmingDiagnostics) {
+        AlertDialog(
+            onDismissRequest = { confirmingDiagnostics = false },
+            title = { Text(stringResource(R.string.diagnostics_confirm_title)) },
+            text = { Text(stringResource(R.string.diagnostics_confirm_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingDiagnostics = false
+                    onAction(MoreAction.ShareDiagnostics)
+                }) { Text(stringResource(R.string.diagnostics_share)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDiagnostics = false }) { Text(stringResource(R.string.more_cancel)) }
+            },
         )
     }
     if (confirmingSignOut) {

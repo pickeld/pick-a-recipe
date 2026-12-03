@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P3-3 "Share diagnostics" in More. Kept apart from strings.xml so parallel work doesn't collide. -->
+<resources>
+    <string name="diagnostics_row">שיתוף נתוני אבחון</string>
+    <string name="diagnostics_confirm_title">לשתף נתוני אבחון?</string>
+    <string name="diagnostics_confirm_body">ייווצר דוח טקסט שאפשר לשלוח באפליקציה שתבחרו. הוא כולל את גרסאות האפליקציה, Android ו-WebView, את דגם המכשיר, השפה, כתובת השרת בלי נתיב, פרטי הגרסה של השרת, יציאות אחרונות של האפליקציה ואזהרות אחרונות שלה.\n\nאסימונים, עוגיות, קודי כניסה, פרמטרים בכתובות אינטרנט וכתובות דוא\"ל מוסרים. דבר לא נשלח אלא אם תשתפו אותו.</string>
+    <string name="diagnostics_share">שיתוף</string>
+    <string name="diagnostics_chooser_title">שיתוף נתוני האבחון עם</string>
+    <string name="diagnostics_subject">נתוני אבחון של Pick-a-Recipe</string>
+    <string name="diagnostics_share_failed">אין במכשיר אפליקציה שיכולה לשתף את הדוח.</string>
+</resources>

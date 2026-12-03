@@ -18,6 +18,7 @@ import com.pickel.pickarecipe.auth.SessionManager
 import com.pickel.pickarecipe.auth.SignInCompletion
 import com.pickel.pickarecipe.auth.TokenPair
 import com.pickel.pickarecipe.auth.parseAuthCallback
+import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeClient
@@ -478,6 +479,7 @@ class LaunchViewModel(
         when (val verdict = StartupGate.evaluate(client.fetch(url), versionCode, debug)) {
             is GateVerdict.Blocked -> block(verdict.reason, url) { start { check(url) } }
             is GateVerdict.Compatible -> {
+                AppLog.handshake(verdict.handshake)
                 if (verdict.skippedMinBuild) Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
                 commit(url, verdict.handshake)
             }

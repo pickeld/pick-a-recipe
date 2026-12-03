@@ -19,6 +19,7 @@ class MoreRowsTest {
                 MoreAction.ChooseAppearance,
                 MoreAction.ChooseLanguage(perApp = true),
                 MoreAction.OpenPrivacy("https://recipes.example/privacy?lang=en"),
+                MoreAction.ShareDiagnostics,
                 MoreAction.SignOut,
             ),
             rows.map { it.action },
