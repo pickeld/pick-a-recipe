@@ -7,12 +7,13 @@ import {
 } from '@dnd-kit/core'
 import {
   CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Copy, Eraser, Link2, Loader2, MoreHorizontal, Plus, Repeat,
-  Share2, ShoppingCart, Sparkles, Trash2,
+  Share2, ShoppingCart, Sparkles, Trash2, TriangleAlert,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useDirection } from '@/i18n'
 import { isUnavailable, kitchen, SLOTS, type PlanEntry, type PlanResponse, type Slot, type WeekPlanResult } from '@/lib/kitchen'
+import { mixesMeatAndDairy } from '@/lib/kosher'
 import { addDays, monthGrid, parseISODate, sameMonth, toISODate, weekDays, weekStart } from '@/lib/kitchen-format'
 import { appNavigate } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
@@ -92,6 +93,17 @@ function EntryCard({ entry, compact, onRemove, onLeftovers, onServings, overlay 
         </NativeMenu>
       )}
     </div>
+  )
+}
+
+/** A meal slot that mixes meat and dairy: a warning, never a block. */
+function KosherWarning({ entries }: { entries: PlanEntry[] }) {
+  const { t } = useTranslation()
+  if (!mixesMeatAndDairy(entries.map((e) => e.kosher))) return null
+  return (
+    <p role="status" title={t('kosher.planWarningHint')} className="flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+      <TriangleAlert className="size-3 shrink-0" />{t('kosher.planWarning')}
+    </p>
   )
 }
 
@@ -447,6 +459,7 @@ export function PlannerPage() {
                   <div className="pt-2 text-xs font-medium text-muted-foreground">{t(`plan.slots.${slot}`)}</div>
                   {days.map((d) => (
                     <DropCell key={`${d}|${slot}`} id={`${d}|${slot}`} className="border bg-muted/20" onAdd={() => setPicker({ date: d, slot })}>
+                      <KosherWarning entries={byCell.get(`${d}|${slot}`) ?? []} />
                       {(byCell.get(`${d}|${slot}`) ?? []).map((e) => (
                         <EntryCard
                           key={e.id}
@@ -474,6 +487,7 @@ export function PlannerPage() {
                     <span className={cn('text-xs font-medium', d === today && 'text-primary')}>{parseISODate(d).getDate()}</span>
                     {nutrition(d)}
                   </div>
+                  {SLOTS.map((slot) => <KosherWarning key={slot} entries={(byCell.get(d) ?? []).filter((e) => e.slot === slot)} />)}
                   {(byCell.get(d) ?? []).map((e) => <EntryCard key={e.id} entry={e} compact onRemove={() => void confirmRemove(e)} />)}
                 </DropCell>
               ))}

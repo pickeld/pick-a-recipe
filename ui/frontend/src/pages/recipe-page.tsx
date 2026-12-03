@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
+import type { KosherUserValue } from '@/lib/kosher'
 import { over } from '@/lib/modal-route'
 import { appGoBack, appNavigate, isOutside, proposeVisit } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
@@ -27,6 +28,7 @@ import { NativeMenu } from '@/components/ui/native-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
+import { KosherPanel } from '@/components/kitchen/kosher'
 import { CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 const UNITS_KEY = 'kitchen-units'
@@ -201,6 +203,12 @@ export function RecipePage() {
 
   const meta = useMutation({
     mutationFn: (m: Parameters<typeof kitchen.setMeta>[1]) => kitchen.setMeta(recipeId, m),
+    onSuccess: invalidate,
+    onError: (e) => toast.error(errorText(e)),
+  })
+
+  const setKosher = useMutation({
+    mutationFn: (value: KosherUserValue | null) => kitchen.setKosher(recipeId, value),
     onSuccess: invalidate,
     onError: (e) => toast.error(errorText(e)),
   })
@@ -455,6 +463,7 @@ export function RecipePage() {
             )}
             <CreatorCredit creator={recipe.creator} />
           </div>
+          {recipe.kosher && <KosherPanel info={recipe.kosher} busy={setKosher.isPending} onChange={(v) => setKosher.mutate(v)} />}
           {recipe.tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5" dir={contentDir}>
               {recipe.tags.map((tag) => <Badge key={tag} variant="secondary" className="rounded-full px-2.5">{tag}</Badge>)}
