@@ -68,21 +68,29 @@ if (isNativeApp()) {
         duration: Infinity,
         dismissible: false,
         closeButton: false,
-        action: { label: i18n.t('appUpdate.reload'), onClick: () => void updateSW(true) },
+        action: { label: i18n.t('appUpdate.reload'), onClick: () => updates.requestReload() },
       }),
     apply: () => void updateSW(true),
+    reload: () => window.location.reload(),
   })
   document.addEventListener('visibilitychange', () => updates.check())
   let watchingTimers = false
+  // A timer that ends or is removed may free a waiting hidden tab.
+  const watchTimers = () => {
+    if (!updates.pending || watchingTimers) return
+    watchingTimers = true
+    timerBackend().subscribe(() => updates.check())
+  }
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
       updates.needRefresh()
-      // A timer that ends or is removed may free a waiting hidden tab.
-      if (updates.pending && !watchingTimers) {
-        watchingTimers = true
-        timerBackend().subscribe(() => updates.check())
-      }
+      watchTimers()
+    },
+    // Any tab's Reload activates the worker for every tab: each one decides whether to reload.
+    onNeedReload() {
+      updates.workerChanged()
+      watchTimers()
     },
     onRegisteredSW(_url, registration) {
       if (!registration) return
