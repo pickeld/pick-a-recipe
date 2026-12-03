@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P3-2: the update banner after a foreground handshake re-check. Kept apart from strings.xml so parallel work doesn't collide. -->
+<resources>
+    <string name="update_web_ready">A new version of Pick-a-Recipe is ready</string>
+    <string name="update_reload">Reload</string>
+    <string name="update_reload_description">Reload to use the new version</string>
+    <string name="update_app_available">An app update is available</string>
+    <string name="update_open">Update</string>
+    <string name="update_open_description">Open the app update</string>
+    <string name="update_dismiss">Dismiss</string>
+    <!-- %1$s is the banner's message. -->
+    <string name="update_dismiss_description">Dismiss: %1$s</string>
+</resources>

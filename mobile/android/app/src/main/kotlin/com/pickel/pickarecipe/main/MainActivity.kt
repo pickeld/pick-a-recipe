@@ -83,6 +83,7 @@ import com.pickel.pickarecipe.session.SessionAccess
 import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.ui.BlockingScreen
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
+import com.pickel.pickarecipe.update.ResumeUpdates
 import com.pickel.pickarecipe.web.PageHost
 import com.pickel.pickarecipe.web.ServerMount
 import com.pickel.pickarecipe.web.WebPage
@@ -145,6 +146,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private var splash: SplashCover? = null // P1-4
     private var insets: InsetController? = null // P1-4 insets
     private var heldOpen: TimerTap.HeldOpen? = null // P2-7: opens once the first page lands signed in
+    private var updates: ResumeUpdates? = null // P3-2
 
     // P2-7: every timer change reaches every loaded page; one that is still loading lists on connect.
     private val timersChanged: (TimerState) -> Unit = { state ->
@@ -210,6 +212,12 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         tabBar = findViewById(R.id.tab_bar)
         // P1-4d: offline banner; back online, every page drops the cache-first mode.
         OfflineBanner.attach(this, this, findViewById(R.id.main_root)) { (pages.values + listOfNotNull(pool.standby)).forEach { it.networkBack() } }
+        // P3-2: the handshake again on each return from the background; a refusal goes back through startup's screens.
+        updates = ResumeUpdates(
+            this, lifecycleScope, server, findViewById(R.id.main_root), findViewById(R.id.tab_host),
+            onReload = ::reloadPages,
+            onBlocked = { leave { Intent(this, LaunchActivity::class.java) } },
+        )
         setUpTabs()
         setUpInsets()
         setUpBack()
@@ -513,6 +521,14 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         }
     }
 
+    /** P3-2: every loaded screen reloads its own URL where it was; the standby refills with the new build. */
+    private fun reloadPages() {
+        if (closing) return
+        pages.keys.toList().forEach(::reload)
+        pool.drop()
+        if (standbyBudget.allowed) pool.refill()
+    }
+
     /** The screen's own URL again, where it was scrolled to. */
     private fun reload(id: String) {
         val page = pages[id] ?: return
@@ -760,6 +776,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         super.onStart()
         foreground = true
         KitchenTimers.resumed(this) // exact alarms granted while away take over
+        updates?.foregrounded(backgrounded)
         if (backgrounded && ::pool.isInitialized) {
             (pages.values + listOfNotNull(pool.standby)).forEach { it.emitWhenReady("appResumed") }
             timersChanged(KitchenTimers.state(this)) // P2-7: timers that ended while away

@@ -47,6 +47,7 @@ import com.pickel.pickarecipe.ui.ServerPickerScreen
 import com.pickel.pickarecipe.ui.SignInScreen
 import com.pickel.pickarecipe.ui.messages
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
+import com.pickel.pickarecipe.update.SessionUpdates
 import com.pickel.pickarecipe.webview.WebViewVersion
 import java.util.UUID
 import kotlinx.coroutines.launch
@@ -71,6 +72,7 @@ class LaunchActivity : AppCompatActivity() {
                     onReady = graph.offlineShopping::ready,
                     signOutGuard = graph.offlineShopping,
                     legacy = graph.flutterImport,
+                    onCompatible = SessionUpdates::started,
                 )
             }
         }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_web_ready">גרסה חדשה של Pick-a-Recipe מוכנה</string>
+    <string name="update_reload">טעינה מחדש</string>
+    <string name="update_reload_description">טעינה מחדש כדי להשתמש בגרסה החדשה</string>
+    <string name="update_app_available">יש עדכון לאפליקציה</string>
+    <string name="update_open">עדכון</string>
+    <string name="update_open_description">פתיחת עדכון האפליקציה</string>
+    <string name="update_dismiss">סגירה</string>
+    <string name="update_dismiss_description">סגירה: %1$s</string>
+</resources>

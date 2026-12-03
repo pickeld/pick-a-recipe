@@ -150,6 +150,8 @@ class LaunchViewModel(
     private val signOutGuard: SignOutGuard = SignOutGuard.None,
     /** Takes over the Flutter app's server once, before the first read. */
     private val legacy: LegacyImport = LegacyImport.None,
+    /** P3-2: the handshake a server passed the gate with, for the shell's resume checks. */
+    private val onCompatible: (String, Handshake) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -481,6 +483,7 @@ class LaunchViewModel(
             is GateVerdict.Compatible -> {
                 AppLog.handshake(verdict.handshake)
                 if (verdict.skippedMinBuild) Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
+                onCompatible(url, verdict.handshake)
                 commit(url, verdict.handshake)
             }
         }
