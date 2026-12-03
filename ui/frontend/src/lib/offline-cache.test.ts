@@ -31,12 +31,12 @@ class MemoryKv implements KeyValueStore {
     this.data.set(key, value)
     return true
   }
-  async purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker: string, token: string) {
+  async purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker?: string, token?: string) {
     what.keys.forEach((key) => this.data.delete(key))
     for (const key of [...this.data.keys()]) {
       if (what.prefixes.some((prefix) => key.startsWith(prefix)) && !what.keep?.(key)) this.data.delete(key)
     }
-    this.data.set(marker, token)
+    if (marker !== undefined) this.data.set(marker, token)
   }
 }
 

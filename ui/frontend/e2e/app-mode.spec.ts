@@ -8,6 +8,7 @@ import {
   open,
   openIcsFeed,
   persistedQueries,
+  stubShopping,
   recipe,
   sent,
   setVisibility,
@@ -189,6 +190,39 @@ test.describe('saved kitchen data', () => {
     await expect(page.getByText('Recipe not found')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Recipe A' })).toHaveCount(0)
     await expect.poll(() => persistedQueries(page)).not.toContain('Recipe A')
+  })
+})
+
+test.describe('the shopping outbox', () => {
+  const me = (user: string) => ({ user, is_admin: false, auth_mode: 'local', local_auth_enabled: true })
+
+  test('only ever replays a user’s edits under that user’s session', async ({ page, context }) => {
+    let account = 'cook'
+    let server: 'ok' | 'unreachable' = 'unreachable'
+    await context.route(/\/api\/me$/, (route) => route.fulfill({ json: me(account) }))
+    const synced = await stubShopping(context, () => server)
+    await page.goto('/shopping')
+    await page.getByLabel('Oat milk').click()
+    await expect(page.getByLabel('Oat milk')).toBeChecked()
+    await expect(page.getByText('1 pending')).toBeVisible()
+
+    // Someone else signs in while this page still holds the edit, and the connection comes back.
+    const lastUser = () => page.evaluate(() => localStorage.getItem(`par:lastUser:${location.origin}`))
+    account = 'ann'
+    server = 'ok'
+    await page.evaluate(() => dispatchEvent(new Event('online')))
+    await expect.poll(lastUser).toBe('ann')
+    expect(synced).toEqual([])
+
+    await page.reload()
+    await expect(page.getByLabel('Oat milk')).not.toBeChecked()
+    await page.evaluate(() => dispatchEvent(new Event('online')))
+    await expect(page.getByText('1 pending')).toHaveCount(0)
+    expect(synced).toEqual([])
+
+    account = 'cook'
+    await page.reload()
+    await expect.poll(() => synced).toEqual([[expect.objectContaining({ op: 'update', id: 1, patch: { checked: true } })]])
   })
 })
 

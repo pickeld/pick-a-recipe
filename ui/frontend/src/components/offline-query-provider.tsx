@@ -6,11 +6,14 @@ import {
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister'
 
 import { OfflineScopeContext } from '@/hooks/use-offline-scope'
+import { idbGet } from '@/lib/idb'
 import {
-  PERSIST_MAX_AGE_MS, activateScope, lastGoodData, scopedStorage, shouldPersistKey, type ActiveScope,
+  PERSIST_MAX_AGE_MS, activateScope, isOutboxKey, lastGoodData, scopedKey, scopedStorage, shouldPersistKey,
+  writeScoped, type ActiveScope,
 } from '@/lib/offline-cache'
 import {
-  BUSTER, ORIGIN, idbStore, lastUser, onPurgedElsewhere, purgeOfflineData, rememberLastUser, whoIsSignedIn, type Identity,
+  BUSTER, ORIGIN, idbStore, lastUser, onPurgedElsewhere, purgeOfflineData, rememberLastUser, whoIsSignedIn,
+  type Identity,
 } from '@/lib/offline-data'
 
 function persistOptions(client: QueryClient, active: ActiveScope, onPurged: () => void): PersistQueryClientOptions {
@@ -33,7 +36,9 @@ function persistOptions(client: QueryClient, active: ActiveScope, onPurged: () =
  * A different user, or a 401, purges the saved data before anything of it is
  * shown. When the server cannot be reached at all, the last user it confirmed
  * gets their saved data: every sign-in path passes a 401 or a sign-out first,
- * and both purge it.
+ * and both purge it. Those two purges keep each user's queue of shopping
+ * edits, which only ever goes out under its owner's session; an explicit
+ * sign-out asks before discarding it.
  */
 export function OfflineQueryProvider({ client, children }: { client: QueryClient; children: ReactNode }) {
   const [active, setActive] = useState<ActiveScope | null>(null)
@@ -69,7 +74,7 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     }
     if (identity === 'signed-out') {
       if (current) drop()
-      if (remembered) await purgeOfflineData()
+      if (remembered) await purgeOfflineData({ keep: isOutboxKey })
       return
     }
     if (current?.user === identity.user) {
@@ -77,7 +82,7 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
       return
     }
     if (current) drop()
-    if (remembered && remembered !== identity.user) await purgeOfflineData({ user: remembered })
+    if (remembered && remembered !== identity.user) await purgeOfflineData({ user: remembered, keep: isOutboxKey })
     rememberLastUser(identity.user)
     const next = await activateScope(idbStore, ORIGIN, identity.user)
     activeRef.current = next
@@ -124,11 +129,26 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     }
   }, [client, active, purgedElsewhere])
 
+  const store = useMemo(() => active && {
+    scope: active.scope,
+    read: <T,>(name: string) => idbGet<T>(scopedKey(active.scope, name)),
+    write: async (name: string, value: unknown) => {
+      const written = await writeScoped(idbStore, active, scopedKey(active.scope, name), value)
+      if (!written && activeRef.current === active) purgedElsewhere()
+      return written
+    },
+    ownerSignedIn: async () => {
+      const identity = await whoIsSignedIn()
+      void apply(identity)
+      return typeof identity === 'object' && identity.user === active.user
+    },
+  }, [active, apply, purgedElsewhere])
+
   const signedIn = useCallback((user: string) => void apply({ user }), [apply])
   const signedOut = useCallback(() => void apply('signed-out'), [apply])
   const value = useMemo(
-    () => ({ scope: active?.scope ?? null, verified, signedIn, signedOut }),
-    [active, verified, signedIn, signedOut],
+    () => ({ scope: active?.scope ?? null, verified, store, signedIn, signedOut }),
+    [active, verified, store, signedIn, signedOut],
   )
   return (
     <QueryClientProvider client={client}>

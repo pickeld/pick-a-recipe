@@ -311,6 +311,7 @@ const en = {
     clearChecked: 'Clear',
     offline: 'Offline. Changes are saved and will sync when you reconnect.',
     syncing: 'Syncing changes…',
+    notSaved: 'This change could not be saved on this device.',
     ...pl('pending', '{{count}} pending', '{{count}} pending'),
     ...pl('staleEdits', '{{count}} edit was older than someone else’s and was skipped', '{{count}} edits were older than someone else’s and were skipped'),
     ...pl('addedFromRecipe', 'Added {{count}} item', 'Added {{count}} items'),
