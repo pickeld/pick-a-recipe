@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.launch
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -101,6 +102,7 @@ class LaunchViewModel(
     private val debug: Boolean,
     private val subPathsSupported: Boolean = false,
     entry: LaunchEntry = LaunchEntry.Start,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -111,6 +113,9 @@ class LaunchViewModel(
     private var retryAction: () -> Unit = {}
     private var confirming: Handshake? = null
     private var unlock: Job? = null
+
+    /** Per server, the [clock] time a 429's Retry-After passes; it outlives the form. */
+    private val lockedUntil = mutableMapOf<String, Long>()
     private val autofillEvents = Channel<Boolean>(Channel.BUFFERED)
 
     /** One-shot: true commits the Autofill context after a valid password 200, false cancels it. */
@@ -167,7 +172,7 @@ class LaunchViewModel(
     /** The password is never trimmed, stored or logged. */
     fun submitPassword(username: String, password: String) {
         val form = mutableState.value as? LaunchState.SignIn ?: return
-        if (form.busy || form.locked || !form.options.localAuth) return
+        if (form.busy || form.locked || lockMillis(form.baseUrl) > 0 || !form.options.localAuth) return
         mutableState.value = form.copy(problem = null, serverText = null, canRetry = false, busy = true)
         start { signIn(form, username, password) }
     }
@@ -375,15 +380,19 @@ class LaunchViewModel(
         // TODO(P1-2 PR 4): an OIDC-only server gets the browser sign-in instead of this block.
         if (!options.localAuth) return block(BlockReason.NoAuthMethods) { start { check(url) } }
         retryAction = retry ?: {}
+        if (lockSeconds != null) lockedUntil[url] = clock() + lockSeconds * 1000
+        val lock = lockMillis(url)
         unlock?.cancel()
-        mutableState.value = LaunchState.SignIn(url, options, problem, serverText, retry != null, locked = lockSeconds != null)
-        if (lockSeconds != null) {
+        mutableState.value = LaunchState.SignIn(url, options, problem, serverText, retry != null, locked = lock > 0)
+        if (lock > 0) {
             unlock = viewModelScope.launch {
-                delay(lockSeconds * 1000)
-                mutableState.update { (it as? LaunchState.SignIn)?.copy(locked = false) ?: it }
+                delay(lock)
+                mutableState.update { (it as? LaunchState.SignIn)?.takeIf { form -> form.baseUrl == url }?.copy(locked = false) ?: it }
             }
         }
     }
+
+    private fun lockMillis(url: String) = (lockedUntil[url] ?: 0) - clock()
 
     private suspend fun <T> attempt(action: suspend () -> T): Result<T> = try {
         Result.success(action())

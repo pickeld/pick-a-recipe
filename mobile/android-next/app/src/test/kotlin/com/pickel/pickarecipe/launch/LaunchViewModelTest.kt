@@ -31,6 +31,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -91,6 +92,7 @@ class LaunchViewModelTest {
     private var webView: String? = "131.0.6778.135"
     private var handshake = fixture()
     private var meTimeoutMillis = 10_000L
+    private val now = AtomicLong(1_000_000)
 
     private val sessions = MemorySessions()
     private val pending = MemoryPending()
@@ -171,6 +173,7 @@ class LaunchViewModelTest {
             debug = false,
             subPathsSupported = subPaths,
             entry = entry,
+            clock = now::get,
         )
     }
 
@@ -567,6 +570,29 @@ class LaunchViewModelTest {
         onMain { vm.submitPassword("cook", "again") }
         settle()
         assertEquals(1, sent("a", LOGIN_PATH).size)
+    }
+
+    @Test
+    fun aThrottleOutlivesTheFormUntilItsRetryAfterPasses() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(429, "", "Retry-After" to "30"))
+        val vm = signedIn(a)
+        assertTrue(vm.awaitForm(a).locked)
+
+        // Change server, then Cancel, reopens the form.
+        onMain { vm.changeServer() }
+        onMain { vm.cancelServerChange() }
+        assertTrue(vm.awaitForm(a).locked)
+        onMain { vm.submitPassword("cook", "again") }
+        settle()
+        assertEquals(1, sent("a", LOGIN_PATH).size)
+
+        now.addAndGet(30_000)
+        onMain { vm.changeServer() }
+        onMain { vm.cancelServerChange() }
+        assertEquals(false, vm.awaitForm(a).locked)
+        onMain { vm.submitPassword("cook", "again") }
+        vm.await { it is LaunchState.SignIn && it.problem == SignInProblem.RateLimited && sent("a", LOGIN_PATH).size == 2 }
     }
 
     @Test
