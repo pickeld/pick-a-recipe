@@ -6,29 +6,24 @@ tags: [smoke]
 ---
 - runFlow: common/launch-clean.yaml
 - runFlow: common/pick-server.yaml
-- tapOn:
-    id: signin_username # VERIFY after P1-3: sign-in testTags (P1-2 5/6)
+- tapOn: ${output.s.username}
 - inputText: ${output.cfg.username}
-- tapOn:
-    id: signin_password
+- tapOn: ${output.s.password}
 - inputText: wrong-${output.cfg.password}
 - hideKeyboard
-- tapOn:
-    id: signin_submit
-# VERIFY after P1-3: the sign-in error testTag signin_error (P1-2 5/6).
+- tapOn: ${output.s.signIn}
+# SignInProblem.InvalidCredentials, shown under the fields.
 - extendedWaitUntil:
-    visible:
-      id: signin_error
+    visible: ${output.s.invalidCredentials}
     timeout: 15000
 - assertNotVisible:
     id: tab_extract
-# sign-in.yaml types into the fields again, so clear them first.
-- tapOn:
-    id: signin_username
-- eraseText
-- tapOn:
-    id: signin_password
-- eraseText
+# A filled Compose field no longer shows its label, so relaunch (the saved
+# server is kept) for empty fields instead of erasing them.
+- launchApp
+- extendedWaitUntil:
+    visible: ${output.s.signInTitle}
+    timeout: 20000
 - runFlow: common/sign-in.yaml
 - launchApp
 - extendedWaitUntil:
@@ -36,5 +31,4 @@ tags: [smoke]
       id: tab_extract
       selected: true
     timeout: 30000
-- assertNotVisible:
-    id: signin_username
+- assertNotVisible: ${output.s.signInTitle}

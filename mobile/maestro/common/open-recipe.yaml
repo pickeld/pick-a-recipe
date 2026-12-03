@@ -2,7 +2,7 @@
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 ---
 - tapOn:
-    id: tab_library # VERIFY after P1-3: tab testTag
+    id: tab_library
 - extendedWaitUntil:
     visible: ${output.cfg.recipe}
     timeout: 20000

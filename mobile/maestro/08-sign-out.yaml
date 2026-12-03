@@ -1,34 +1,29 @@
-# Sign out from the native More screen: back to sign-in on the same server,
-# and a relaunch stays signed out.
+# Sign out from the native More screen: a confirmation, then back to sign-in
+# on the same server, and a relaunch stays signed out.
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 08 sign out
 tags: [smoke]
 ---
 - runFlow: common/signed-in.yaml
 - tapOn:
-    id: tab_more # VERIFY after P1-3: tab testTag
-# VERIFY after P1-3: More row testTag more_sign_out, its label, and whether a
-# confirmation dialog follows (testTag signout_confirm).
-- assertVisible: ${output.s.moreSignOut}
-- tapOn:
-    id: more_sign_out
-- runFlow:
-    when:
-      visible:
-        id: signout_confirm
-    commands:
-      - tapOn:
-          id: signout_confirm
+    id: tab_more
+- tapOn: ${output.s.signOut}
+# MoreFragment's AlertDialog: title more_sign_out_confirm_title, confirm button
+# more_sign_out (the row's own label, so pick the one under the body text).
 - extendedWaitUntil:
-    visible:
-      id: signin_username # VERIFY after P1-3: sign-in testTag (P1-2 5/6)
+    visible: ${output.s.signOutTitle}
+    timeout: 10000
+- tapOn:
+    text: ${output.s.signOut}
+    below: ${output.s.signOutBody}
+- extendedWaitUntil:
+    visible: ${output.s.signInTitle}
     timeout: 15000
 # Sign-out keeps the server: no picker.
 - assertNotVisible: ${output.s.pickerTitle}
 - launchApp
 - extendedWaitUntil:
-    visible:
-      id: signin_username
+    visible: ${output.s.signInTitle}
     timeout: 20000
 - assertNotVisible:
     id: tab_extract

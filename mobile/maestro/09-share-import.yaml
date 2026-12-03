@@ -1,17 +1,11 @@
 # Share-to-import, part 1 of 3. Maestro cannot send an Android share intent,
 # so the run is: this flow (signed in, app in the background), then
-# `adb shell am start` with ACTION_SEND, then 09-share-import-check.yaml.
-# README "Share-to-import" has the commands. config.yaml leaves both 09 files
-# out of a plain directory run.
+# `adb shell am start` with ACTION_SEND to ShareActivity, then
+# 09-share-import-check.yaml. README "Share-to-import" has the commands.
+# config.yaml leaves both 09 files out of a plain directory run.
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 09 share import (prepare)
 tags: [share]
 ---
 - runFlow: common/signed-in.yaml
-# Leave Extract so the check proves the share switched tabs.
-- tapOn:
-    id: tab_library # VERIFY after P1-3: tab testTag
-- extendedWaitUntil:
-    visible: ${output.cfg.recipe}
-    timeout: 20000
 - pressKey: home

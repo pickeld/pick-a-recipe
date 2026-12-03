@@ -6,13 +6,15 @@ flows:
   - "!09-*"
 executionOrder:
   continueOnFailure: true
+  # Entries match each flow's `name:`, not its file name (Maestro looks flows
+  # up by config name first); an unmatched list silently runs unordered.
   flowsOrder:
-    - 00-launch
-    - 01-pick-server
-    - 02-sign-in
-    - 03-tabs
-    - 04-open-recipe
-    - 05-back-navigation
-    - 06-shopping-check-off
-    - 07-cook-timer
-    - 08-sign-out
+    - "00 launch"
+    - "01 pick server"
+    - "02 sign in"
+    - "03 tabs"
+    - "04 open recipe"
+    - "05 back navigation"
+    - "06 shopping check-off"
+    - "07 cook timer"
+    - "08 sign out"

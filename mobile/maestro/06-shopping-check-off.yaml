@@ -6,13 +6,16 @@ tags: [smoke]
 ---
 - runFlow: common/signed-in.yaml
 - tapOn:
-    id: tab_shopping # VERIFY after P1-3: tab testTag
+    id: tab_shopping
 - extendedWaitUntil:
     visible: ${output.cfg.item}
     timeout: 20000
-# The item checkbox carries aria-label = item.food (shopping-page.tsx ItemRow).
-# VERIFY after P1-3: the WebView exposes that label and the checked state
-# to Maestro, so text + checked picks the checkbox, not the row's text.
+# The item's <input type="checkbox"> carries aria-label = item.food
+# (shopping-page.tsx ItemRow, components/kitchen/bits.tsx Checkbox). The row's
+# text has the same words but is not checkable; it comes after the checkbox,
+# hence index 0 while both match checked=false.
+# VERIFY on the first emulator run: the WebView exposes the checkbox with its
+# aria-label and checked state. Not readable from code.
 - extendedWaitUntil:
     visible:
       text: ${output.cfg.item}
@@ -21,6 +24,7 @@ tags: [smoke]
 - tapOn:
     text: ${output.cfg.item}
     checked: false
+    index: 0
 - extendedWaitUntil:
     visible:
       text: ${output.cfg.item}
@@ -32,8 +36,8 @@ tags: [smoke]
     text: ${output.cfg.item}
     checked: true
 - extendedWaitUntil:
-    visible:
+    notVisible:
       text: ${output.cfg.item}
-      checked: false
+      checked: true
     timeout: 10000
 - assertNotVisible: ${output.s.inCartOne}

@@ -7,17 +7,32 @@ tags: [smoke]
 - runFlow: common/signed-in.yaml
 - runFlow: common/open-recipe.yaml
 - tapOn: ${output.s.cookMode}
-# /library/:recipeId/cook is par_presentation fullscreen.
+# /library/:recipeId/cook is `presentation: fullscreen`: InsetController hides
+# the tab bar (showTabBar) and the toolbar is gone (nav/Screens.kt).
 - extendedWaitUntil:
     visible: ${output.s.cookExit} # aria-label on the exit button
     timeout: 20000
 - assertNotVisible:
-    id: tab_library # VERIFY after P1-3: fullscreen hides the tab bar
+    id: tab_library
 # The seeded first step says "3 minutes"; TimerChip shows the short label.
 - tapOn: ${output.s.timerChip}
-# VERIFY after P1-3: with the native timers component, the web TimerTray still
-# shows the running timer (Pause / Dismiss); if the app shows a native timer
-# instead, switch these to its testTags.
+# The native timers component (TimerHandlers.start) explains exact alarms once
+# per install when they are not granted. launchApp grants runtime permissions,
+# so the notification prompt is only a fallback.
+- runFlow:
+    when:
+      visible: ${output.s.exactAlarmTitle}
+    commands:
+      - tapOn: ${output.s.exactAlarmLater}
+- runFlow:
+    when:
+      visible:
+        id: com.android.permissioncontroller:id/permission_allow_button
+    commands:
+      - tapOn:
+          id: com.android.permissioncontroller:id/permission_allow_button
+# The web TimerTray renders the app's timers too (timersChanged), with Pause
+# and Dismiss as aria-labels (components/kitchen/timers.tsx).
 - extendedWaitUntil:
     visible: ${output.s.timerPause}
     timeout: 10000

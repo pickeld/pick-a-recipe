@@ -1,8 +1,8 @@
 # From the server picker: enter output.cfg.server and connect. Ends on the
-# native sign-in screen.
+# native sign-in screen (LaunchState.SignIn, ui/SignInScreen.kt).
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 ---
-# The picker has no testTags yet; its label and button text are real strings.
+# No testTags in the app: the field's label and the button text are real strings.
 - tapOn: ${output.s.addressLabel}
 - eraseText
 - inputText: ${output.cfg.server}
@@ -13,11 +13,8 @@ appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
       - assertVisible: ${output.s.httpWarning}
 - hideKeyboard
 - tapOn: ${output.s.connect}
-# VERIFY after P1-3: the native sign-in screen (P1-2 5/6) and its testTags
-# (signin_username). Today the app hands off to the MainActivity placeholder.
 - extendedWaitUntil:
-    visible:
-      id: signin_username
+    visible: ${output.s.signInTitle}
     timeout: 20000
 - assertNotVisible: ${output.s.unreachable}
 - assertNotVisible: ${output.s.notRecognized}
