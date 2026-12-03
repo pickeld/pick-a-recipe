@@ -225,6 +225,22 @@ class OidcSignInTest {
     }
 
     @Test
+    fun aFailedExchangeANewerAttemptOvertookReportsNothing() = runBlocking {
+        selected()
+        launched()
+        auth.exchangeReply = AuthResult.Rejected(400)
+        val hold = Hold().also { auth.holdExchange = it }
+        val completing = async(start = CoroutineStart.UNDISPATCHED) { oidc.completeSignIn(CODE_URI) }
+        hold.entered.await()
+        val newer = launched()
+        hold.release.complete(Unit)
+
+        assertEquals(SignInCompletion.Ignored, completing.await())
+        assertTrue(manager.isCurrent(newer.ticket))
+        assertNotNull(pending.value)
+    }
+
+    @Test
     fun aMatchingProviderErrorEndsTheAttempt() = runBlocking {
         selected()
         launched()

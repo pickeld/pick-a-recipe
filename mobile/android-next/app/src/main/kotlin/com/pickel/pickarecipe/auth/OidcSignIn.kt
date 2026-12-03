@@ -25,7 +25,10 @@ sealed interface BeginResult {
 }
 
 sealed interface SignInCompletion {
-    /** Not this app's attempt, or already handled: the session and any live attempt are unchanged. */
+    /**
+     * Not this app's attempt, already handled, or an exchange a newer attempt
+     * overtook: the session and any live attempt are unchanged.
+     */
     data object Ignored : SignInCompletion
 
     /** The attempt is over; show [problem]. A retained pair is untouched. */
@@ -141,6 +144,8 @@ class OidcSignIn(
         val pending = claim.pending
         // The code is spent once sent: see the answer through, and never leave an issued pair unrevoked.
         val reply = withContext(NonCancellable) { transport.exchange(pending.server, code, pending.verifier) }
+        // A newer attempt, sign-out or server change owns the screen now: its failure isn't this one's.
+        if (reply !is AuthResult.Ok && !manager.isCurrent(claim.ticket)) return SignInCompletion.Ignored
         return when (reply) {
             is AuthResult.Ok -> {
                 if (!currentCoroutineContext().isActive) {
