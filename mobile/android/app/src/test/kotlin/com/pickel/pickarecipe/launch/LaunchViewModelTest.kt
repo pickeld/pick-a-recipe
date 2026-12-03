@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.launch
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.viewModelScope
 import com.pickel.pickarecipe.auth.AUTH_STATUS_PATH
 import com.pickel.pickarecipe.auth.AuthApi
 import com.pickel.pickarecipe.auth.AuthCallback
@@ -42,9 +43,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -96,6 +100,7 @@ private fun reply(code: Int, body: String = "", vararg headers: Pair<String, Str
 }
 
 /** Startup against a real MockWebServer, file and memory stores, and the real session manager; main is one thread. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class LaunchViewModelTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -144,13 +149,24 @@ class LaunchViewModelTest {
         server.start()
     }
 
+    /** Every view model a test made, so [tearDown] can stop its coroutines. */
+    private val made = CopyOnWriteArrayList<LaunchViewModel>()
+
+    /**
+     * Stops everything that could still touch Dispatchers.Main before resetting it. A coroutine left running
+     * from one test would otherwise dispatch to Main while the next test's setMain writes it, and
+     * kotlinx-coroutines-test fails that setMain with "Dispatchers.Main is used concurrently with setting it".
+     */
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
         gates.values.forEach(CountDownLatch::countDown)
         server.close()
-        io.cancel()
+        val jobs = made.map { it.viewModelScope.coroutineContext.job } + io.coroutineContext.job
+        jobs.forEach { it.cancel() }
+        runBlocking { withTimeoutOrNull(10_000) { jobs.joinAll() } }
+        Dispatchers.resetMain()
         mainExecutor.shutdownNow()
+        mainExecutor.awaitTermination(10, TimeUnit.SECONDS)
     }
 
     private fun base(name: String) = server.url("/$name").toString().trimEnd('/')
@@ -204,7 +220,7 @@ class LaunchViewModelTest {
             onReady = { readied += it },
             signOutGuard = guard,
             legacy = legacy,
-        )
+        ).also { made += it }
     }
 
     /** P2-12: [left] offline check-offs stay unsent however often [unsent] tries. */
