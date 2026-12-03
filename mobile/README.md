@@ -3,7 +3,7 @@
 This file used to describe the Flutter Android app in `mobile/lib` and
 `mobile/test`. That app was removed in #246 (P1-11), when the Kotlin app
 replaced it in `mobile/android` with the same package and signing key. Its last
-build is v26.12.03-27; its source is at git revision `ba44f46^`.
+build is v26.12.03-29; its source is at git revision `ba44f46^`.
 
 What is here now:
 

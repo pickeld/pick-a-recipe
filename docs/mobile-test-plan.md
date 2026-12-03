@@ -11,9 +11,9 @@ Scope: **Android only.** iOS is parked by owner decision.
 
 - On every APK release candidate before it is promoted to a normal release
   (section 4 explains how rcs are named and published).
-- The Kotlin app replaced the Flutter app in P1-11 (#246). Its first rc,
-  v26.12.03-30-rc1, installed over the last Flutter build, v26.12.03-27
-  (T02 has the record).
+- The Kotlin app replaced the Flutter app in P1-11 (#246); v26.12.03-29 is
+  the last Flutter build. The first Kotlin rc, v26.12.03-30-rc1, installed
+  over the Flutter build v26.12.03-27 (T02 has the record).
 - Run it on the primary phone for every rc, and on the full matrix when an rc
   changes `mobile/android/**`, `contracts/**`,
   `ui/frontend/src/lib/native/**`, the bridge `api_level`, or the WebView
@@ -254,11 +254,17 @@ Expected: no `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (same signing key), a
 higher `versionCode`, and the saved server is kept. A Kotlin-to-Kotlin
 upgrade also keeps the session: the app opens signed in.
 
-Record of the Flutter-to-Kotlin step (P1-11): v26.12.03-30-rc1 installed over
-v26.12.03-27 in place, with the same key, on an emulator. The Kotlin app took
-over the Flutter app's saved server once (#264), deleted the Flutter app's
-tokens, and asked for one sign-in. Phones below Android 10
-(API 29) cannot install the Kotlin app and stay on v26.12.03-27. A phone that
+Record of the Flutter-to-Kotlin step (P1-11), on emulators:
+- v26.12.03-30-rc1 installed over v26.12.03-27 in place, with the same key, and
+  opened on the server picker (it had no import yet).
+- The import (#264, first released in v26.12.03-34) was checked from its
+  branch: the v26.12.03-27 APK, re-signed with the debug key, upgraded in
+  place to a build of the branch without the `.debug` suffix. It took over the
+  saved server once, deleted the Flutter app's secure storage (tokens
+  included), and asked for one sign-in.
+
+Phones below Android 10 (API 29) cannot install the Kotlin app and stay on
+v26.12.03-29, the last Flutter build. A phone that
 still runs the Flutter build can repeat that check; otherwise T02 is the
 Kotlin-to-Kotlin regression check above.
 

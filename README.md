@@ -542,8 +542,9 @@ Every release builds both Android artifacts with Gradle, from the release tag
   `bundleRelease -Ppar.signingKey=upload` and uploads the AAB, signed with the
   Play upload key, to Google Play's internal track (without the
   `PLAY_SERVICE_ACCOUNT_JSON` secret it keeps the AAB as a run artifact). A
-  manual run can promote a tag to closed testing or production, or, with
-  `dry_run`, build and check without uploading.
+  manual run can promote a tag from internal to closed testing or production
+  (a release candidate to closed testing only), or, on the internal track
+  with `dry_run`, build and check without uploading.
 
 Both lanes fail unless the build is signed with the certificate pinned for its
 key set. The keystores and passwords are repository secrets; the key aliases
@@ -553,14 +554,15 @@ To build a release by hand, see "Release builds" in
 
 ### Upgrading from the Flutter app
 
-Until v26.12.03-27 the Android app was a Flutter app. The Kotlin app keeps its
-package (`com.pickel.pickarecipe`) and signing key, so it installs over the
-Flutter app in place; the first Kotlin release candidate, v26.12.03-30-rc1, was
-checked doing so. On first launch it takes over the server address the Flutter
-app saved and deletes the rest of the Flutter app's data, tokens included, so
-upgraded users sign in once more. The Kotlin app needs Android 10 (API 29),
-where the Flutter app ran on Android 7 (API 24): phones on Android 7 to 9 stay
-on v26.12.03-27.
+Up to v26.12.03-29 the Android app was a Flutter app; v26.12.03-30 is the
+first Kotlin release. The Kotlin app keeps its package (`com.pickel.pickarecipe`)
+and signing key, so it installs over the Flutter app in place (the first Kotlin
+release candidate, v26.12.03-30-rc1, was checked doing so over v26.12.03-27).
+From v26.12.03-34 (#264), on first launch it also takes over the server
+address the Flutter app saved and deletes what the Flutter app kept in its
+secure storage, tokens included, so upgraded users sign in once more. The
+Kotlin app needs Android 10 (API 29), where the Flutter app ran on Android 7
+(API 24): phones on Android 7 to 9 stay on v26.12.03-29.
 
 ### Testing
 

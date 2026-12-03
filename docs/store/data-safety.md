@@ -99,10 +99,14 @@ Notes:
   app state only: appearance, the sign-out note, the exact-alarm prompt, the
   WebView profile ledger and the one-time Flutter import ledger. The offline
   shopping list is kept in `files/offline/shopping.json` until it syncs to
-  the server, where it is already declared.
+  the server, where it is already declared. Also kept on the device, none of
+  it personal: running kitchen timers (`kitchen-timers.json`, not backed up),
+  the cached path configuration, and camera photos taken for an upload, in
+  the cache until sent.
 - **Upgrade from the Flutter app.** On first launch the Kotlin app reads the
-  server address the Flutter app saved, keeps it, and deletes the rest of the
-  Flutter app's data, tokens included. All of this stays on the device.
+  server address the Flutter app saved, keeps it, and deletes what the
+  Flutter app kept in its secure storage, tokens included. All of this stays
+  on the device.
 
 ## When to revisit
 
