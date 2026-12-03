@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.main
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -41,6 +42,7 @@ import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.BridgeContext
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
+import com.pickel.pickarecipe.bridge.handlers.ThemeHost
 import com.pickel.pickarecipe.bridge.webViewUserAgent
 import com.pickel.pickarecipe.cook.CookChrome
 import com.pickel.pickarecipe.timers.KitchenTimers
@@ -69,6 +71,11 @@ import com.pickel.pickarecipe.nav.WebSheetFragment
 import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.InsetController
 import com.pickel.pickarecipe.nav.feel.RefreshHost
+import com.pickel.pickarecipe.nav.feel.ReselectStep
+import com.pickel.pickarecipe.nav.feel.ScreenChrome
+import com.pickel.pickarecipe.nav.feel.StatusBars
+import com.pickel.pickarecipe.nav.feel.reselectStep
+import com.pickel.pickarecipe.nav.feel.scrollTopScript
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.popStep
 import com.pickel.pickarecipe.nav.feel.SplashCover
@@ -101,7 +108,7 @@ import kotlinx.serialization.json.put
  * per web screen and one standby. The path configuration decides what each
  * proposed visit becomes (ADR 0001, Option B).
  */
-class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner {
+class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner, ThemeHost {
     override lateinit var server: String
     override lateinit var userAgent: String
     override lateinit var profile: String
@@ -145,6 +152,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private var backgrounded = false
     private var splash: SplashCover? = null // P1-4
     private var insets: InsetController? = null // P1-4 insets
+    private val statusBars = StatusBars(this) // P3-3
     private var heldOpen: TimerTap.HeldOpen? = null // P2-7: opens once the first page lands signed in
     private var updates: ResumeUpdates? = null // P3-2
 
@@ -233,7 +241,17 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             tabBar.menu.add(0, item, order, label).setIcon(icon)
         }
         tabBar.setOnItemSelectedListener { item -> tabOf(item.itemId)?.takeIf { it != selected }?.let { selectTab(it) }; true }
-        tabBar.setOnItemReselectedListener { currentTab()?.popToRoot() }
+        tabBar.setOnItemReselectedListener { reselected() }
+    }
+
+    /** P3-3: the selected tab tapped again pops to its root, or at the root scrolls its page to the top. */
+    private fun reselected() {
+        val tab = currentTab() ?: return
+        when (reselectStep(tab.depth, visiblePage()?.overlayOpen == true)) {
+            ReselectStep.POP_TO_ROOT -> tab.popToRoot()
+            ReselectStep.SCROLL_TOP -> visiblePage()?.evaluate(scrollTopScript(ValueAnimator.areAnimatorsEnabled()))
+            ReselectStep.NONE -> Unit
+        }
     }
 
     private fun shownTabs(config: PathConfig) = config.tabs.map { it.id }.filter { it in TAB_ITEMS }
@@ -294,6 +312,18 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private fun visibleScreen(): WebScreenFragment? = sheet()?.screen ?: currentTab()?.top as? WebScreenFragment
 
     private fun visiblePage(): WebPage? = visibleScreen()?.let { pages[it.screenId] }
+
+    private fun screenChrome() = when {
+        sheet() != null -> ScreenChrome.SHEET
+        visibleScreen()?.fullscreen == true -> ScreenChrome.FULLSCREEN
+        else -> ScreenChrome.PAGE
+    }
+
+    /** P3-3: the visible page's `theme.set`. */
+    override fun webThemeReported(light: Boolean) {
+        statusBars.webLight = light
+        statusBars.apply(screenChrome())
+    }
 
     private fun idOf(page: WebPage) = pages.entries.firstOrNull { it.value === page }?.key
 
@@ -375,6 +405,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         // P1-4 insets: the controller derives the tab bar from fullscreen and the keyboard.
         insets?.fullscreen = visible?.fullscreen == true && sheet() == null
         if (foreground) CookChrome.apply(this, visible?.fullscreen == true) // P2-6: immersive, landscape
+        statusBars.apply(screenChrome()) // P3-3
         insets?.export(force = true) // P1-4 insets
         updateBack()
     }

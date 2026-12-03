@@ -9,6 +9,7 @@ import androidx.core.view.ViewCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.color.MaterialColors
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.bridge.handlers.refreshHaptic
 import com.pickel.pickarecipe.web.WebPage
 
 /**
@@ -51,7 +52,8 @@ class PullRefreshLayout(context: Context) : SwipeRefreshLayout(context) {
         // The layout's own canChildScrollUp only sees [frame]; a pull starts only where the rule allows it.
         setOnChildScrollUpCallback { _, _ -> !canPull() }
         // The listener runs after the settle animation, so refresh() checks the gate again.
-        setOnRefreshListener { refresh() }
+        // P3-3: a pull that starts a refresh ticks, as the system's own threshold feedback does.
+        setOnRefreshListener { if (refresh()) performHapticFeedback(refreshHaptic()) }
         // TalkBack users cannot pull; they get the same refresh as an action.
         ViewCompat.addAccessibilityAction(this, context.getString(R.string.pull_refresh_action)) { _, _ ->
             refresh().also { if (it) isRefreshing = true }

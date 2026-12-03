@@ -11,18 +11,28 @@ fun isLightAppearance(data: JsonObject): Boolean? = when (data.text("appearance"
     else -> null
 }
 
+/** An activity that decides its system bars per screen (MainActivity, through StatusBars). */
+fun interface ThemeHost {
+    fun webThemeReported(light: Boolean)
+}
+
 /**
- * `theme.set` (fire and forget): the system bars' icons follow the web
- * theme of the page on screen, dark icons over a light page and light over
- * a dark one. Every WebView reports; hidden ones change nothing.
+ * `theme.set` (fire and forget) from the page on screen; hidden ones change
+ * nothing. A [ThemeHost] keeps it and applies its own rule (StatusBars: only
+ * a fullscreen page is behind the bars); any other activity's bars follow it,
+ * dark icons over a light page and light over a dark one.
  */
 val ThemeHandler = BridgeHandler { request, context, reply ->
     val light = isLightAppearance(request.data) ?: return@BridgeHandler reply.send(outcome("invalidPayload"))
     if (!context.visible) return@BridgeHandler reply.send(outcome("notVisible"))
-    val window = context.activity.window
-    WindowCompat.getInsetsController(window, window.decorView).apply {
-        isAppearanceLightStatusBars = light
-        isAppearanceLightNavigationBars = light
+    val activity = context.activity
+    if (activity is ThemeHost) {
+        activity.webThemeReported(light)
+    } else {
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
     }
     reply.send(outcome())
 }
