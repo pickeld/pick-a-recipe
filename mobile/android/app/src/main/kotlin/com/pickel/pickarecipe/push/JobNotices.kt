@@ -70,6 +70,12 @@ object JobNotices {
         NotificationManagerCompat.from(context).notify(notice.tag, ID, notification)
     }
 
+    /** Clears every job notice still showing: they belong to a session that has ended. */
+    fun cancelAll(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.activeNotifications.filter { it.id == ID && it.notification.channelId == CHANNEL }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
     private fun channel(context: Context) {
         val channel = NotificationChannel(CHANNEL, context.getString(R.string.push_channel_jobs), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = context.getString(R.string.push_channel_jobs_description)

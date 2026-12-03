@@ -11,19 +11,24 @@ import com.pickel.pickarecipe.auth.AuthTransport
 import com.pickel.pickarecipe.auth.PendingSignInStore
 import com.pickel.pickarecipe.auth.PrefsSignOutNote
 import com.pickel.pickarecipe.auth.SessionManager
+import com.pickel.pickarecipe.auth.SessionSnapshot
 import com.pickel.pickarecipe.auth.SessionStore
 import com.pickel.pickarecipe.auth.authorizedClient
 import com.pickel.pickarecipe.auth.deviceLabel
+import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.push.EncryptedPushStore
 import com.pickel.pickarecipe.push.FirebaseTokens
 import com.pickel.pickarecipe.push.HttpPushApi
+import com.pickel.pickarecipe.push.JobNotices
+import com.pickel.pickarecipe.push.NoticeGate
 import com.pickel.pickarecipe.push.PushKeyManager
 import com.pickel.pickarecipe.push.PushOwner
 import com.pickel.pickarecipe.push.PushRegistrar
 import com.pickel.pickarecipe.push.UnifiedPushDistributors
+import com.pickel.pickarecipe.push.watchSessions
 import com.pickel.pickarecipe.server.AndroidFlutterStore
 import com.pickel.pickarecipe.server.FlutterServerImport
 import com.pickel.pickarecipe.server.LegacyImport
@@ -37,6 +42,7 @@ import com.pickel.pickarecipe.session.ProfileJanitor
 import com.pickel.pickarecipe.session.SessionAccess
 import com.pickel.pickarecipe.session.SessionManagerAccess
 import com.pickel.pickarecipe.session.WebSessionHandoff
+import com.pickel.pickarecipe.share.selectedSession
 import com.pickel.pickarecipe.shopping.AppPrivateFile
 import com.pickel.pickarecipe.shopping.HttpShoppingRemote
 import com.pickel.pickarecipe.shopping.OfflineShopping
@@ -132,15 +138,44 @@ class AppGraph(context: Context) {
             distributors = UnifiedPushDistributors(app, pushKeys),
             relayOrigin = BuildConfig.PUSH_RELAY_ORIGIN,
             appId = BuildConfig.APPLICATION_ID,
-            owner = { PushOwner(session.server, session.profile) },
+            owner = {
+                sessionManager.state.value.let { state ->
+                    val current = state.session?.takeIf { it.server == state.server }
+                    PushOwner(current?.server, current?.profile, current?.pair?.accountId)
+                }
+            },
         )
     }
 
     /** The UnifiedPush library reads this app's push keys through it. */
     val pushKeys by lazy { PushKeyManager { push } }
 
+    /** P2-9: a push notice shows only while the session it was opened for is signed in. */
+    val noticeGate = NoticeGate { sessionManager.state.value.takeIf { it.session != null && it.session.server == it.server }?.generation }
+
+    /**
+     * The signed-in session, for a push receiver. A process a push or a token change started
+     * has run no startup, so the stored session is loaded here, for the saved server, as startup
+     * would. Null when nobody is signed in or the disk can't be read.
+     */
+    suspend fun pushSession(): SessionSnapshot? {
+        if (!sessionManager.loaded.value) {
+            runCatching { selectedSession(sessionManager, ServerStore(app.serverDataStore)) }
+                .onFailure { AppLog.w("Push", "could not load the stored session", it) }
+        }
+        return sessionManager.state.value.takeIf { it.session != null && it.session.server == it.server }
+    }
+
     init {
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
+        // P2-9: an ended session's notices go; a session that starts pays the push deletes its account owes.
+        storeScope.launch {
+            watchSessions(
+                sessionManager.state,
+                ended = { noticeGate.ended { JobNotices.cancelAll(app) } },
+                started = { storeScope.launch { runCatching { push.resume() }.onFailure { AppLog.w("Push", "could not resume", it) } } },
+            )
+        }
         (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(offlineShopping::foregrounded))
     }
 }
