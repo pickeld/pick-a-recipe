@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -66,6 +67,7 @@ fun SignInScreen(
     onOpenSetup: () -> Unit,
     onChangeServer: () -> Unit,
     onSso: (() -> Unit)?,
+    onDismissNote: () -> Unit = {},
 ) {
     val autofillManager = LocalAutofillManager.current
     LaunchedEffect(autofill, autofillManager) {
@@ -86,6 +88,10 @@ fun SignInScreen(
         Text(stringResource(R.string.auth_sign_in_title), style = MaterialTheme.typography.headlineSmall)
         // Addresses read left to right even when the layout is right to left.
         Text(state.baseUrl, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
+        if (state.upgraded) {
+            Text(stringResource(R.string.upgrade_sign_in_again), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onDismissNote) { Text(stringResource(R.string.toast_dismiss)) }
+        }
         if (isInsecureServerUrl(state.baseUrl)) {
             Text(stringResource(R.string.server_http_warning), style = MaterialTheme.typography.bodyMedium)
         }

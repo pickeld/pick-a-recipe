@@ -17,7 +17,13 @@ import com.pickel.pickarecipe.auth.deviceLabel
 import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
+import com.pickel.pickarecipe.server.AndroidFlutterStore
+import com.pickel.pickarecipe.server.FlutterServerImport
+import com.pickel.pickarecipe.server.LegacyImport
+import com.pickel.pickarecipe.server.PrefsImportLedger
+import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.server.serverDataStore
 import com.pickel.pickarecipe.session.LoadedProfiles
 import com.pickel.pickarecipe.session.PrefsProfileLedger
 import com.pickel.pickarecipe.session.ProfileJanitor
@@ -83,6 +89,11 @@ class AppGraph(context: Context) {
      * 401. Derive other clients from it with `newBuilder()` so they share its refresh.
      */
     fun authorizedClient(): OkHttpClient = authorized
+
+    /** One per process, so two launches never import at once. */
+    val flutterImport: LegacyImport by lazy {
+        FlutterServerImport(ServerStore(app.serverDataStore), AndroidFlutterStore(app), PrefsImportLedger(app))
+    }
 
     /** P1-4e: accepted downloads outlive the activity that accepted them. */
     val downloads by lazy { DownloadSaver(app) }

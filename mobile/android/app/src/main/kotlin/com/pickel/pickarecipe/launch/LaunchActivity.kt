@@ -70,6 +70,7 @@ class LaunchActivity : AppCompatActivity() {
                     entry = entryOf(intent),
                     onReady = graph.offlineShopping::ready,
                     signOutGuard = graph.offlineShopping,
+                    legacy = graph.flutterImport,
                 )
             }
         }
@@ -170,6 +171,7 @@ class LaunchActivity : AppCompatActivity() {
                 onOpenSetup = { openSetup(state.baseUrl) },
                 onChangeServer = viewModel::changeServer,
                 onSso = viewModel::startSso,
+                onDismissNote = viewModel::dismissUpgradeNote,
             )
             is LaunchState.Browser -> BlockingScreen(
                 null,
