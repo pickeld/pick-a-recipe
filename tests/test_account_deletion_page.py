@@ -58,7 +58,14 @@ _SCRIPT = """
     pages['injected'] = fetch('?lang=en')
     account_deletion_page.CONTENT['en']['intro'][0] = first
 
+    # Signed in: the session cookie is re-issued, so the page goes private.
+    with client.session_transaction() as sess:
+        sess['user'] = 'alice'
+        sess.permanent = True
+    signed_in = fetch()
+
     emit(pages=pages,
+         signed_in=signed_in,
          setup_required=app_module._setup_required(),
          login_location=client.get('/login').headers.get('Location'))
 """
@@ -124,6 +131,11 @@ class AccountDeletionPageTests(unittest.TestCase):
                 self.assertEqual(page['nosniff'], 'nosniff')
                 self.assertIsNone(page['cookie'])
                 self.assertNotIn('Cookie', page['vary'])
+
+    def test_signed_in_visitor_is_not_publicly_cached(self):
+        page = self.local['signed_in']
+        self.assertEqual(page['status'], 200)
+        self.assertEqual(page['cache'], 'private, max-age=300')
 
     def test_escaping(self):
         body = self.pages['injected']['body']

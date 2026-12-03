@@ -1087,7 +1087,8 @@ def account_deletion():
     """Public "Delete your Pick-a-Recipe account" page, for the Play listing.
 
     No sign-in and no setup gate: it must open for someone who cannot sign in.
-    Static text only, so a shared cache may keep it briefly, per language.
+    Static text only, so a shared cache may keep it briefly, per language,
+    unless the request carries a session cookie.
     """
     lang = account_deletion_page.pick_language(request.args.get('lang'),
                                                request.accept_languages)
@@ -1097,7 +1098,11 @@ def account_deletion():
         lang=lang, c=account_deletion_page.CONTENT[lang])
     response = make_response(html)
     response.headers['Content-Language'] = lang
-    response.headers['Cache-Control'] = 'public, max-age=300'
+    # A signed-in visitor gets the session cookie re-issued with the page
+    # (SESSION_REFRESH_EACH_REQUEST), so a shared cache must not keep it.
+    has_session = app.config.get('SESSION_COOKIE_NAME', 'session') in request.cookies
+    response.headers['Cache-Control'] = (
+        'private, max-age=300' if has_session else 'public, max-age=300')
     response.vary.add('Accept-Language')
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'no-referrer'
