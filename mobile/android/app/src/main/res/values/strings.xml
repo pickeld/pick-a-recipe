@@ -143,6 +143,7 @@
     <!-- P2-5: share to import. -->
     <string name="share_confirm_title">Import this recipe?</string>
     <string name="share_confirm_body">Pick-a-Recipe will extract the recipe from this link on your server.</string>
+    <string name="share_confirm_switched_body">You\'re signed in to a different account than when you first tried. Import into the account you use now, on this server?</string>
     <string name="share_import">Import</string>
     <string name="share_working">Starting the import…</string>
     <string name="share_started_title">Extracting…</string>
@@ -156,6 +157,8 @@
     <string name="share_open_to_sign_in">Open app to sign in</string>
     <string name="share_unreachable_title">Couldn\'t reach your server</string>
     <string name="share_unreachable_body">Check your connection and try again.</string>
+    <string name="share_busy_title">Your server is busy</string>
+    <string name="share_busy_body">It is handling other imports. Try again in a minute.</string>
     <string name="share_refused_title">Couldn\'t import this link</string>
     <string name="share_refused_body">Your server didn\'t accept this link.</string>
 </resources>

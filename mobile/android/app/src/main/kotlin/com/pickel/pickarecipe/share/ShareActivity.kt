@@ -1,5 +1,7 @@
 package com.pickel.pickarecipe.share
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -26,8 +28,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
+import com.pickel.pickarecipe.main.MainActivity
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.serverDataStore
+import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 
 /**
@@ -62,6 +66,7 @@ class ShareActivity : AppCompatActivity() {
                     onConfirm = viewModel::confirm,
                     onRetry = viewModel::retry,
                     onOpenApp = ::openApp,
+                    onOpenJob = ::openJob,
                     onClose = ::finish,
                 )
             }
@@ -73,6 +78,20 @@ class ShareActivity : AppCompatActivity() {
         packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
         finish()
     }
+
+    /**
+     * PAR-068: the job's page, the way a push notification's tap opens one. A running shell on
+     * [server] opens it in place; otherwise startup's checks run first and then open it, and a
+     * shell on another server ignores it ([TimerTap.Held]).
+     */
+    private fun openJob(server: String?, jobId: String?) {
+        val path = jobId?.let { TimerTap.contentPath("/jobs/${Uri.encode(it)}") }
+        if (server == null || path == null) return openApp()
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        startActivity(TimerTap.Held(path, server.trimEnd('/'), any = true).into(open))
+        finish()
+    }
 }
 
 @Composable
@@ -81,10 +100,17 @@ private fun ShareSheet(
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
     onOpenApp: () -> Unit,
+    onOpenJob: (server: String?, jobId: String?) -> Unit,
     onClose: () -> Unit,
 ) {
     when (state) {
-        is ShareState.Confirm -> Sheet(R.string.share_confirm_title, R.string.share_confirm_body, state.url, onClose = onClose) {
+        is ShareState.Confirm -> Sheet(
+            R.string.share_confirm_title,
+            if (state.switchedTo == null) R.string.share_confirm_body else R.string.share_confirm_switched_body,
+            state.url,
+            server = state.switchedTo?.let(::serverLabel),
+            onClose = onClose,
+        ) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.share_import, onConfirm)
         }
@@ -93,7 +119,7 @@ private fun ShareSheet(
         }
         is ShareState.Started -> Sheet(R.string.share_started_title, R.string.share_started_body, state.url, onClose = onClose) {
             Action(R.string.share_done, onClose)
-            Action(R.string.share_open, onOpenApp)
+            Action(R.string.share_open) { onOpenJob(state.server, state.jobId) }
         }
         ShareState.NoLink -> Sheet(R.string.share_no_link_title, R.string.share_no_link_body, onClose = onClose) {
             Action(R.string.share_done, onClose)
@@ -103,6 +129,10 @@ private fun ShareSheet(
             Action(R.string.share_open_to_sign_in, onOpenApp)
         }
         is ShareState.Unreachable -> Sheet(R.string.share_unreachable_title, R.string.share_unreachable_body, state.url, onClose = onClose) {
+            Action(R.string.auth_cancel, onClose)
+            Action(R.string.startup_retry, onRetry)
+        }
+        is ShareState.Busy -> Sheet(R.string.share_busy_title, R.string.share_busy_body, state.url, onClose = onClose) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.startup_retry, onRetry)
         }
@@ -121,6 +151,7 @@ private fun Sheet(
     @StringRes title: Int?,
     @StringRes body: Int,
     url: String? = null,
+    server: String? = null,
     progress: Boolean = false,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
@@ -131,6 +162,9 @@ private fun Sheet(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(body))
+                server?.let {
+                    Text(it, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Ltr))
+                }
                 // Links read left to right even when the layout is right to left.
                 url?.let {
                     Text(
@@ -151,3 +185,6 @@ private fun Sheet(
 private fun Action(@StringRes label: Int, onClick: () -> Unit) {
     TextButton(onClick) { Text(stringResource(label)) }
 }
+
+/** The server as the sheet names it: host, port and path, without the scheme. */
+internal fun serverLabel(server: String): String = server.substringAfter("://").trimEnd('/')
