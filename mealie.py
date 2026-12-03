@@ -7,7 +7,7 @@ This module provides functionality to export recipes to Mealie.
 import os
 from config import config
 
-from recipe_exporter import RecipeExporter
+from recipe_exporter import RecipeExporter, description_with_creator
 from helpers import coerce_num, extract_servings, setup_logger
 from kitchen.ingredients import split_quantity_unit
 from recipe_schema import clean_steps
@@ -272,7 +272,7 @@ class Mealie(RecipeExporter):
 
         update_payload = {
             "name": original_recipe_schema.get("name") or original_recipe_schema.get("title") or "Untitled",
-            "description": original_recipe_schema.get("description") or "",
+            "description": description_with_creator(original_recipe_schema),
             "recipeYield": ry or None,
             "recipeYieldQuantity": ry_qty,
             "recipeServings": ry_qty,
@@ -310,7 +310,7 @@ class Mealie(RecipeExporter):
         recipe_name = recipe_data.get("name") or recipe_data.get("title") or "Untitled"
         base_payload = {
             "name": recipe_name,
-            "description": recipe_data.get("description") or "",
+            "description": description_with_creator(recipe_data),
         }
         create_url = f"{self.base_url}/api/recipes"
         logger.info(f"[Upload] Creating recipe in Mealie: {recipe_name}")

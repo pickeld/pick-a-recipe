@@ -40,6 +40,20 @@ test('the browser keeps the sidebar, the header and the PWA worker', async ({ pa
   expect(await page.evaluate(() => window.__sent)).toEqual([])
 })
 
+test('a recipe from a video credits its creator on the recipe page and the public share', async ({ page }) => {
+  const creator = { name: '@cookwithme', url: 'https://www.tiktok.com/@cookwithme', upload_date: '2025-11-02' }
+  const video = { ...recipe('v', 'https://www.tiktok.com/@cookwithme/video/1'), source_kind: 'video', creator }
+  await page.route(/\/api\/kitchen\/recipes\/v$/, (route) => route.fulfill({ json: video }))
+  await page.route(/\/api\/public\/share\/tok-v/, (route) => route.fulfill({ json: video }))
+
+  for (const path of ['/library/v', '/s/tok-v']) {
+    await page.goto(path)
+    const credit = page.getByTestId('creator-credit')
+    await expect(credit).toHaveText('from @cookwithme')
+    await expect(credit.getByRole('link', { name: '@cookwithme' })).toHaveAttribute('href', creator.url)
+  }
+})
+
 test('copies the calendar feed link on a plain-HTTP LAN origin, and says so when it cannot', async ({ page, baseURL }) => {
   await stubExecCommand(page)
   await openIcsFeed(page, lanOrigin(baseURL))

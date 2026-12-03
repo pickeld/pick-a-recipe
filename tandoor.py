@@ -6,7 +6,7 @@ API documentation: https://docs.tandoor.dev/api/
 """
 
 from config import config
-from recipe_exporter import RecipeExporter
+from recipe_exporter import RecipeExporter, description_with_creator
 from helpers import coerce_num, parse_iso_duration, extract_servings, parse_nutrition_value, setup_logger
 from kitchen.ingredients import split_quantity_unit
 
@@ -317,7 +317,8 @@ class Tandoor(RecipeExporter):
         )[:128]
         
         # Description is optional, max 512 chars
-        description = (recipe_data.get("description", "") or "")[:512]
+        # Ends with "From @creator" for a video recipe (recipe_exporter.creator_line).
+        description = description_with_creator(recipe_data, 512)
         
         # Servings
         servings = extract_servings(recipe_data)

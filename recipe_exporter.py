@@ -11,6 +11,49 @@ import os
 from helpers import create_http_session, setup_logger
 
 
+def creator_line(recipe_data: dict) -> str:
+    """"From @creator · https://…" for a recipe that came from a video, else "".
+
+    Tandoor and Mealie have no author field: their source field (Tandoor
+    ``source_url``, Mealie ``orgURL``) keeps the video URL, and this line goes
+    at the end of the description so the credit survives the export. Hebrew
+    recipes get the Hebrew word; every other language gets English.
+    """
+    author = recipe_data.get("author") if isinstance(recipe_data, dict) else None
+    if isinstance(author, list):
+        author = author[0] if author else None
+    if not isinstance(author, dict):
+        return ""
+    name = " ".join(str(author.get("name") or "").split())[:100]
+    if not name:
+        return ""
+    url = str(author.get("url") or "")
+    if not url.startswith(("https://", "http://")) or any(ch.isspace() for ch in url):
+        url = ""
+    lang = str(recipe_data.get("inLanguage") or "").lower()
+    word = "מאת" if lang.startswith(("he", "iw")) else "From"
+    return f"{word} {name}" + (f" · {url[:300]}" if url else "")
+
+
+def description_with_creator(recipe_data: dict, limit: int | None = None) -> str:
+    """The recipe description with creator_line() appended, within ``limit``.
+
+    When the two don't fit, the description is shortened, never the credit.
+    """
+    description = (recipe_data.get("description") or "").strip()
+    line = creator_line(recipe_data)
+    if not line:
+        return description[:limit] if limit else description
+    sep = "\n\n" if description else ""
+    if limit:
+        room = limit - len(line) - len(sep)
+        if room <= 0:
+            return line[:limit]
+        if len(description) > room:
+            description = description[:max(0, room - 1)].rstrip() + "…"
+    return f"{description}{sep}{line}"
+
+
 class RecipeExporter(ABC):
     """Abstract base class for recipe exporters.
     

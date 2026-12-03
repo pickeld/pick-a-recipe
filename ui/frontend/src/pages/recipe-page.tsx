@@ -27,7 +27,7 @@ import { NativeMenu } from '@/components/ui/native-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
-import { IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
+import { CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 const UNITS_KEY = 'kitchen-units'
 
@@ -453,6 +453,7 @@ export function RecipePage() {
                 <ExternalLinkIcon className="size-3.5" />{t('recipe.source')}
               </ExternalLink>
             )}
+            <CreatorCredit creator={recipe.creator} />
           </div>
           {recipe.tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5" dir={contentDir}>

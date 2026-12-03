@@ -157,6 +157,7 @@ const en = {
     prep: 'Prep',
     totalTime: 'Total time',
     source: 'Original',
+    fromCreator: 'from',
     deleteTitle: 'Delete this recipe?',
     deleteBody: '"{{name}}" will be removed from the library for everyone, including plans and shopping lists.',
     deleteFailed: 'Could not delete the recipe',

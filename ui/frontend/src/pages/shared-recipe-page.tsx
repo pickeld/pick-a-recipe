@@ -12,7 +12,7 @@ import { ExternalLink } from '@/components/external-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Minutes, RecipeImage, errorText } from '@/components/kitchen/bits'
-import { IngredientList, NutritionPanel, ServingsStepper, StepList } from '@/components/kitchen/recipe-parts'
+import { CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList } from '@/components/kitchen/recipe-parts'
 import { TimerTray } from '@/components/kitchen/timers'
 
 /** Read-only public view of a recipe shared by link; rendered without the app shell or a session. */
@@ -60,6 +60,7 @@ export function SharedRecipePage() {
                 <ExternalLink href={recipe.source_url}><ExternalLinkIcon className="size-4" />{t('recipe.source')}</ExternalLink>
               </Button>
             )}
+            <CreatorCredit creator={recipe.creator} className="text-sm" />
           </div>
         </div>
         {recipe.image_url && <RecipeImage src={recipe.image_url} alt={recipe.name} className="aspect-square w-full rounded-xl" />}

@@ -477,6 +477,40 @@ def add_image(conn: sqlite3.Connection, recipe_id: str, filename: str, *, first:
     return image_id
 
 
+def _http_url(value: Any, limit: int = 500) -> str:
+    text = " ".join(str(value or "").split())[:limit]
+    return text if re.match(r"^https?://[^\s/?#]+", text, re.IGNORECASE) else ""
+
+
+def schema_creator(schema: dict) -> tuple[str | None, str | None, str | None]:
+    """(name, url, upload_date) of a video's creator, from ``author`` and
+    ``video.uploadDate`` as video_downloader.apply_creator writes them."""
+    author = schema.get("author")
+    if isinstance(author, list):
+        author = author[0] if author else None
+    name = url = None
+    if isinstance(author, dict):
+        name = " ".join(str(author.get("name") or "").split())[:100] or None
+        url = _http_url(author.get("url")) or None
+    elif isinstance(author, str):
+        name = " ".join(author.split())[:100] or None
+    video = schema.get("video")
+    upload = video.get("uploadDate") if isinstance(video, dict) else None
+    upload_date = str(upload)[:10] if isinstance(upload, str) and re.match(r"^\d{4}-\d{2}-\d{2}", upload) else None
+    if not name:
+        url = None
+    return name, url, upload_date
+
+
+def creator_payload(row: sqlite3.Row) -> dict | None:
+    """The ``creator`` object of the recipe API, or None."""
+    keys = row.keys()
+    name = row["creator_name"] if "creator_name" in keys else None
+    if not name:
+        return None
+    return {"name": name, "url": row["creator_url"] or "", "upload_date": row["upload_date"] or ""}
+
+
 def find_existing(source_url: str = "", name: str = "") -> str | None:
     """A recipe already in the library with this source URL (or exact name)."""
     with connect() as conn:
@@ -533,6 +567,9 @@ def save_from_schema(
         name, description, " ".join(s["text"] for s in steps[:5])
     )
     stored_schema = {k: v for k, v in schema.items() if k not in ("image",)}
+    # Only a video carries a creator; web pages keep their current source
+    # behavior (the page's own author stays in schema_json, as before).
+    creator = schema_creator(schema) if source_kind == "video" else (None, None, None)
 
     stored_image = None
     if image_bytes:
@@ -553,23 +590,28 @@ def save_from_schema(
                 "UPDATE recipes SET name = ?, slug = ?, description = ?, servings = ?, yield_text = ?,"
                 " prep_time = ?, cook_time = ?, total_time = ?, total_minutes = ?, source_url = ?,"
                 " language = ?, cuisine = ?, category = ?, schema_json = ?,"
+                # A re-extraction that could not read the creator keeps the old one.
+                " creator_name = COALESCE(?, creator_name),"
+                " creator_url = CASE WHEN ? IS NULL THEN creator_url ELSE ? END,"
+                " upload_date = COALESCE(?, upload_date),"
                 " updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
                 (name, _unique_slug(conn, name, recipe_id), description, servings, yield_text,
                  prep, cook, total, total_minutes, source_url, language,
                  _first_text(schema.get("recipeCuisine"))[:80], _first_text(schema.get("recipeCategory"))[:80],
-                 json.dumps(stored_schema, ensure_ascii=False), recipe_id),
+                 json.dumps(stored_schema, ensure_ascii=False),
+                 creator[0], creator[0], creator[1], creator[2], recipe_id),
             )
         else:
             recipe_id = uuid.uuid4().hex
             conn.execute(
                 "INSERT INTO recipes(id, slug, name, description, servings, yield_text, prep_time,"
                 " cook_time, total_time, total_minutes, source_url, source_kind, language, cuisine,"
-                " category, history_id, schema_json, created_by)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " category, history_id, schema_json, created_by, creator_name, creator_url, upload_date)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (recipe_id, _unique_slug(conn, name), name, description, servings, yield_text,
                  prep, cook, total, total_minutes, source_url, source_kind, language,
                  _first_text(schema.get("recipeCuisine"))[:80], _first_text(schema.get("recipeCategory"))[:80],
-                 history_id, json.dumps(stored_schema, ensure_ascii=False), created_by),
+                 history_id, json.dumps(stored_schema, ensure_ascii=False), created_by, *creator),
             )
         _write_ingredients(conn, recipe_id, ingredients)
         _write_steps(conn, recipe_id, steps, ingredients)
@@ -843,6 +885,7 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         "total_minutes": row["total_minutes"],
         "source_url": row["source_url"],
         "source_kind": row["source_kind"],
+        "creator": creator_payload(row),
         "language": row["language"],
         "cuisine": row["cuisine"],
         "category": row["category"],
@@ -1221,6 +1264,14 @@ def recipe_to_schema(recipe_id: str) -> dict:
     })
     if data["language"]:
         schema["inLanguage"] = data["language"]
+    if data["creator"]:
+        author = {"@type": "Person", "name": data["creator"]["name"]}
+        if data["creator"]["url"]:
+            author["url"] = data["creator"]["url"]
+        schema["author"] = author
+        if data["creator"]["upload_date"]:
+            video = schema.get("video") if isinstance(schema.get("video"), dict) else {"@type": "VideoObject"}
+            schema["video"] = {**video, "uploadDate": data["creator"]["upload_date"]}
     if data["nutrition"]:
         from nutrition import schema_nutrition
         schema["nutrition"] = schema_nutrition(data["nutrition"]["per_serving"])

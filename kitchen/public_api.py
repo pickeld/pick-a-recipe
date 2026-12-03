@@ -38,7 +38,7 @@ def shared(token: str):
     data = recipes.get_recipe(recipe_id, servings=request.args.get("servings", type=float))
     public = {k: data[k] for k in (
         "name", "description", "servings", "base_servings", "yield_text", "prep_time", "cook_time",
-        "total_time", "total_minutes", "source_url", "language", "tags", "ingredients", "steps", "nutrition",
+        "total_time", "total_minutes", "source_url", "creator", "language", "tags", "ingredients", "steps", "nutrition",
     )}
     public["images"] = [
         {"id": img["id"], "url": f"/api/public/share/{token}/images/{img['id']}"} for img in data["images"]

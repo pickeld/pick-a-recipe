@@ -157,6 +157,7 @@ const he = {
     prep: 'הכנה',
     totalTime: 'זמן כולל',
     source: 'מקור',
+    fromCreator: 'מאת',
     deleteTitle: 'למחוק את המתכון?',
     deleteBody: '"{{name}}" יימחק מהספרייה של כולם, כולל מהתכנון ומרשימות הקניות.',
     deleteFailed: 'לא ניתן היה למחוק את המתכון',

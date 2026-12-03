@@ -92,6 +92,14 @@ export interface UserMeta {
   last_cooked: string | null
 }
 
+/** Who made the video a recipe came from. Absent for web pages and manual recipes. */
+export interface Creator {
+  name: string
+  url: string
+  /** YYYY-MM-DD, or '' when the site did not report it. */
+  upload_date: string
+}
+
 export interface Recipe {
   id: string
   slug: string
@@ -106,6 +114,7 @@ export interface Recipe {
   total_minutes: number | null
   source_url: string
   source_kind: string
+  creator?: Creator | null
   language: string
   cuisine: string
   category: string
@@ -126,7 +135,7 @@ export interface Recipe {
 
 export type SharedRecipe = Pick<Recipe,
   'name' | 'description' | 'servings' | 'base_servings' | 'yield_text' | 'prep_time' | 'cook_time' |
-  'total_time' | 'total_minutes' | 'source_url' | 'language' | 'tags' | 'ingredients' | 'steps' |
+  'total_time' | 'total_minutes' | 'source_url' | 'creator' | 'language' | 'tags' | 'ingredients' | 'steps' |
   'nutrition' | 'images' | 'image_url'>
 
 export interface RecipeDraft {
