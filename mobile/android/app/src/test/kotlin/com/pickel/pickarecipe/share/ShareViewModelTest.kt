@@ -32,6 +32,7 @@ import org.junit.rules.TemporaryFolder
 
 private const val SERVER = "https://recipes.example.com"
 private const val LINK = "https://example.com/r"
+private val ITEM = Shared.Link(LINK)
 private val SESSION = Session(SERVER, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account"))
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,7 +47,7 @@ class ShareViewModelTest {
     private var session: () -> Session? = { SESSION }
     private var made = 0
     private val scheduler = TestCoroutineScheduler()
-    private val started = ShareState.Started(LINK, SERVER, "j-1")
+    private val started = ShareState.Started(ITEM, SERVER, "j-1")
 
     @Before
     fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher(scheduler))
@@ -54,13 +55,13 @@ class ShareViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun model(link: SharedLink = SharedLink.Found(LINK), saved: SavedStateHandle = SavedStateHandle()) =
+    private fun model(shared: Shared = ITEM, saved: SavedStateHandle = SavedStateHandle()) =
         ShareViewModel(
-            link,
+            shared,
             saved,
             { session() },
-            { server, url, key ->
-                posts += server to url
+            { server, item, key ->
+                posts += server to ((item as? Shared.Link)?.url ?: item.toString())
                 keys += key
                 outcomes.removeFirstOrNull() ?: outcome
             },
@@ -74,9 +75,9 @@ class ShareViewModelTest {
     @Test
     fun `nothing is posted until the user confirms`() {
         val vm = model()
-        assertEquals(ShareState.Confirm(LINK), vm.state.value)
+        assertEquals(ShareState.Confirm(ITEM), vm.state.value)
         vm.retry()
-        assertEquals(ShareState.Confirm(LINK), vm.state.value)
+        assertEquals(ShareState.Confirm(ITEM), vm.state.value)
         assertEquals(emptyList<Pair<String, String>>(), posts)
         vm.confirm()
         assertEquals(started, vm.state.value)
@@ -103,12 +104,12 @@ class ShareViewModelTest {
     @Test
     fun `a second tap while the first is in flight posts once`() {
         val gate = CompletableDeferred<ShareOutcome>()
-        val vm = ShareViewModel(SharedLink.Found(LINK), SavedStateHandle(), { SESSION }, { server, url, _ ->
-            posts += server to url
+        val vm = ShareViewModel(ITEM, SavedStateHandle(), { SESSION }, { server, item, _ ->
+            posts += server to (item as Shared.Link).url
             gate.await()
         })
         vm.confirm()
-        assertEquals(ShareState.Working(LINK), vm.state.value)
+        assertEquals(ShareState.Working(ITEM), vm.state.value)
         vm.confirm()
         gate.complete(ShareOutcome.Started("j-1"))
         assertEquals(started, vm.state.value)
@@ -117,7 +118,7 @@ class ShareViewModelTest {
 
     @Test
     fun `no link posts nothing`() {
-        val vm = model(SharedLink.None)
+        val vm = model(Shared.None)
         vm.confirm()
         assertEquals(ShareState.NoLink, vm.state.value)
         assertEquals(emptyList<Pair<String, String>>(), posts)
@@ -140,7 +141,7 @@ class ShareViewModelTest {
     fun `unreachable offers a retry that posts again`() {
         outcome = ShareOutcome.Unreachable
         val vm = confirmed()
-        assertEquals(ShareState.Unreachable(LINK), vm.state.value)
+        assertEquals(ShareState.Unreachable(ITEM), vm.state.value)
         outcome = ShareOutcome.Started("j-1")
         vm.retry()
         assertEquals(started, vm.state.value)
@@ -179,7 +180,7 @@ class ShareViewModelTest {
         val vm = confirmed()
         session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
         vm.retry()
-        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), vm.state.value)
+        assertEquals(ShareState.Confirm(ITEM, switchedTo = SERVER), vm.state.value)
         assertEquals(listOf("key-1"), keys)
         outcome = ShareOutcome.Started("j-1")
         vm.confirm()
@@ -204,7 +205,7 @@ class ShareViewModelTest {
         val vm = confirmed()
         session = { SESSION.copy(server = "https://other.example.com") }
         vm.retry()
-        assertEquals(ShareState.Confirm(LINK, switchedTo = "https://other.example.com"), vm.state.value)
+        assertEquals(ShareState.Confirm(ITEM, switchedTo = "https://other.example.com"), vm.state.value)
         assertEquals(1, posts.size)
     }
 
@@ -218,7 +219,7 @@ class ShareViewModelTest {
         assertEquals(listOf("key-1", "key-1"), keys)
         session = { legacy.copy(profile = "p_b") }
         vm.retry()
-        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), vm.state.value)
+        assertEquals(ShareState.Confirm(ITEM, switchedTo = SERVER), vm.state.value)
         assertEquals(2, keys.size)
     }
 
@@ -229,7 +230,7 @@ class ShareViewModelTest {
         confirmed(saved)
         session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
         val restored = model(saved = saved).apply { confirm() }
-        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), restored.state.value)
+        assertEquals(ShareState.Confirm(ITEM, switchedTo = SERVER), restored.state.value)
         assertEquals(listOf("key-1"), keys)
     }
 
@@ -239,7 +240,7 @@ class ShareViewModelTest {
         val vm = confirmed()
         session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
         scheduler.advanceUntilIdle()
-        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), vm.state.value)
+        assertEquals(ShareState.Confirm(ITEM, switchedTo = SERVER), vm.state.value)
         assertEquals(1, posts.size)
     }
 
@@ -247,7 +248,7 @@ class ShareViewModelTest {
     fun `a short Retry-After is waited out behind the progress bar`() {
         outcomes += ShareOutcome.Busy(5_000)
         val vm = confirmed()
-        assertEquals(ShareState.Working(LINK), vm.state.value)
+        assertEquals(ShareState.Working(ITEM), vm.state.value)
         scheduler.advanceTimeBy(4_999)
         assertEquals(1, posts.size)
         scheduler.advanceTimeBy(2)
@@ -260,7 +261,7 @@ class ShareViewModelTest {
         outcome = ShareOutcome.Busy(5_000)
         val vm = confirmed()
         scheduler.advanceUntilIdle()
-        assertEquals(ShareState.Busy(LINK), vm.state.value)
+        assertEquals(ShareState.Busy(ITEM), vm.state.value)
         assertEquals(1 + ShareViewModel.AUTO_WAITS, posts.size)
     }
 
@@ -268,10 +269,10 @@ class ShareViewModelTest {
     fun `Retry after a long Retry-After waits out the rest of it`() {
         outcomes += ShareOutcome.Busy(60_000)
         val vm = confirmed()
-        assertEquals(ShareState.Busy(LINK), vm.state.value)
+        assertEquals(ShareState.Busy(ITEM), vm.state.value)
         scheduler.advanceTimeBy(20_000)
         vm.retry()
-        assertEquals(ShareState.Working(LINK), vm.state.value)
+        assertEquals(ShareState.Working(ITEM), vm.state.value)
         scheduler.advanceTimeBy(39_999)
         assertEquals(1, posts.size)
         scheduler.advanceTimeBy(2)
@@ -323,8 +324,59 @@ class ShareViewModelTest {
     fun `a sheet restored before the tap asks again`() {
         val saved = SavedStateHandle()
         model(saved = saved)
-        assertEquals(ShareState.Confirm(LINK), model(saved = saved).state.value)
+        assertEquals(ShareState.Confirm(ITEM), model(saved = saved).state.value)
         assertEquals(emptyList<Pair<String, String>>(), posts)
+    }
+
+    private val photos = Shared.Photos(listOf("content://media/1", "content://media/2"))
+
+    @Test
+    fun `shared photos wait for the tap, then open their staged batch`() {
+        outcome = ShareOutcome.Staged("tok")
+        val vm = model(photos)
+        assertEquals(ShareState.Confirm(photos), vm.state.value)
+        assertEquals(0, posts.size)
+        vm.confirm()
+        assertEquals(ShareState.Staged(SERVER, "tok"), vm.state.value)
+        assertEquals(1, posts.size)
+    }
+
+    @Test
+    fun `a restored sheet reopens the staged batch and uploads nothing`() {
+        val saved = SavedStateHandle()
+        outcome = ShareOutcome.Staged("tok")
+        model(photos, saved).confirm()
+        assertEquals(ShareState.Staged(SERVER, "tok"), model(photos, saved).apply { confirm(); retry() }.state.value)
+        assertEquals(1, posts.size)
+    }
+
+    @Test
+    fun `an account switch before a photo retry goes back to confirm`() {
+        outcome = ShareOutcome.Unreachable
+        val vm = model(photos).apply { confirm() }
+        assertEquals(ShareState.Unreachable(photos), vm.state.value)
+        session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
+        vm.retry()
+        assertEquals(ShareState.Confirm(photos, switchedTo = SERVER), vm.state.value)
+        assertEquals(1, posts.size)
+    }
+
+    @Test
+    fun `a file problem is final`() {
+        outcome = ShareOutcome.Failed(FileProblem.Unreadable)
+        val vm = model(Shared.Pdf("content://docs/r.pdf")).apply { confirm() }
+        assertEquals(ShareState.Failed(FileProblem.Unreadable), vm.state.value)
+        vm.retry()
+        vm.confirm()
+        assertEquals(1, posts.size)
+    }
+
+    @Test
+    fun `an unsupported share says so and posts nothing`() {
+        val vm = model(Shared.Unsupported)
+        assertEquals(ShareState.Failed(FileProblem.Unsupported), vm.state.value)
+        vm.confirm()
+        assertEquals(0, posts.size)
     }
 
     private fun <T> withStores(block: suspend (SessionManager, ServerStore, MemorySessions) -> T): T {

@@ -25,6 +25,12 @@ sealed interface ShareOutcome {
     /** The server queued job [jobId]. */
     data class Started(val jobId: String) : ShareOutcome
 
+    /** Shared files were read into staged batch [token], which `/import/<token>/options` reviews. */
+    data class Staged(val token: String) : ShareOutcome
+
+    /** A shared file the server, or the check before sending it, won't import. Trying again won't help. */
+    data class Failed(val problem: FileProblem) : ShareOutcome
+
     /** No session for the selected server, or the server ended it: the app has to sign in. */
     data object SignedOut : ShareOutcome
 

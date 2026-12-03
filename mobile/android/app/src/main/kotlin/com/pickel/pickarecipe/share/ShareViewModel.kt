@@ -14,30 +14,36 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** What the share sheet shows. [url] is the link being imported, shown so the user sees what was sent. */
+/** What the share sheet shows. [item] is what is being imported: a link is shown so the user sees what was sent. */
 sealed interface ShareState {
     /**
      * The link is shown; nothing is sent until the user taps Import. [switchedTo] is set when a
      * retry found another account or server than the first try's: the server the current
      * account is on, shown so the user sees where the import would go.
      */
-    data class Confirm(val url: String, val switchedTo: String? = null) : ShareState
+    data class Confirm(val item: Shared, val switchedTo: String? = null) : ShareState
 
-    data class Working(val url: String) : ShareState
+    data class Working(val item: Shared) : ShareState
 
     /** [jobId] on [server]: what Open shows. Both null only if a restore lost them. */
-    data class Started(val url: String, val server: String? = null, val jobId: String? = null) : ShareState
+    data class Started(val item: Shared, val server: String? = null, val jobId: String? = null) : ShareState
+
+    /** Shared files staged as [token] on [server]: the app opens `/import/<token>/options` to review them. */
+    data class Staged(val server: String, val token: String) : ShareState
 
     data object NoLink : ShareState
 
     data object SignedOut : ShareState
 
-    data class Unreachable(val url: String) : ShareState
+    data class Unreachable(val item: Shared) : ShareState
 
     /** PAR-068: the server asked for a longer wait than the sheet sits through; Retry honours the rest of it. */
-    data class Busy(val url: String) : ShareState
+    data class Busy(val item: Shared) : ShareState
 
     data object Refused : ShareState
+
+    /** Shared files that were not, or can't be, imported; final. */
+    data class Failed(val problem: FileProblem) : ShareState
 
     /** The saved server or sign-in could not be read. */
     data object StorageFailed : ShareState
@@ -45,7 +51,7 @@ sealed interface ShareState {
 
 /**
  * One import per share, and only after the user confirms it: the activity is
- * exported, so another app could launch it with a link of its choosing. A
+ * exported, so another app could launch it with a link or files of its choosing. A
  * recreated activity keeps this model, and a started import is remembered in
  * [saved] so a restored one never posts twice.
  * [session] resolves the session of the selected server and throws
@@ -57,16 +63,20 @@ sealed interface ShareState {
  * saved beside it: a try that finds another account or server drops both and goes
  * back to [ShareState.Confirm], and the user's tap mints a new key. Otherwise a lost
  * answer and an account switch would queue the import again in an account the user
- * never confirmed. A server that asks to wait
+ * never confirmed. Shared files go to endpoints without keys; the binding still holds, so a
+ * switch never uploads them to an account the user didn't confirm. A server that asks to wait
  * (409, 429, 503 with `Retry-After`) is waited for here while the wait is short;
  * a longer one shows [ShareState.Busy], and Retry waits out what is left of it.
  * [now] is a monotonic clock in milliseconds.
+ *
+ * Shared files are never kept here, only read from the share's intent: a restored sheet that
+ * lost its read grant shows [FileProblem.Unreadable] on the next tap instead of retrying.
  */
 class ShareViewModel(
-    private val link: SharedLink,
+    private val shared: Shared,
     private val saved: SavedStateHandle,
     private val session: suspend () -> Session?,
-    private val importer: suspend (server: String, url: String, key: String) -> ShareOutcome,
+    private val importer: suspend (server: String, item: Shared, key: String) -> ShareOutcome,
     private val newKey: () -> String = ::newIdempotencyKey,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : ViewModel() {
@@ -78,22 +88,28 @@ class ShareViewModel(
 
     /** The user tapped Import. A second tap, or one after the import started, does nothing. */
     fun confirm() {
-        (state.value as? ShareState.Confirm)?.let { run(it.url) }
+        (state.value as? ShareState.Confirm)?.let { run(it.item) }
     }
 
     /** Only after a failure worth repeating. */
     fun retry() {
-        val url = (link as? SharedLink.Found)?.url ?: return
         when (state.value) {
-            is ShareState.Unreachable, is ShareState.Busy, ShareState.StorageFailed -> run(url)
+            is ShareState.Unreachable, is ShareState.Busy, ShareState.StorageFailed -> run(shared)
             else -> Unit
         }
     }
 
     private fun initial(): ShareState {
-        val url = (link as? SharedLink.Found)?.url ?: return ShareState.NoLink
-        if (saved.get<Boolean>(KEY_STARTED) != true) return ShareState.Confirm(url)
-        return ShareState.Started(url, saved.get<String>(KEY_SERVER), saved.get<String>(KEY_JOB))
+        when (shared) {
+            Shared.None -> return ShareState.NoLink
+            Shared.Unsupported -> return ShareState.Failed(FileProblem.Unsupported)
+            else -> Unit
+        }
+        if (saved.get<Boolean>(KEY_STARTED) != true) return ShareState.Confirm(shared)
+        val server = saved.get<String>(KEY_SERVER)
+        val token = saved.get<String>(KEY_TOKEN)
+        if (server != null && token != null) return ShareState.Staged(server, token)
+        return ShareState.Started(shared, server, saved.get<String>(KEY_JOB))
     }
 
     /**
@@ -114,13 +130,13 @@ class ShareViewModel(
         return null
     }
 
-    private fun run(url: String) {
-        mutableState.value = ShareState.Working(url)
-        viewModelScope.launch { mutableState.value = post(url) }
+    private fun run(item: Shared) {
+        mutableState.value = ShareState.Working(item)
+        viewModelScope.launch { mutableState.value = post(item) }
     }
 
     /** The session is read again before every post, so one an auto-wait outlived is never used. */
-    private suspend fun post(url: String): ShareState {
+    private suspend fun post(item: Shared): ShareState {
         var waits = 0
         while (true) {
             if (notBefore != Long.MIN_VALUE) delay(notBefore - now())
@@ -133,22 +149,29 @@ class ShareViewModel(
             if (key == null) {
                 // The last Retry-After was the other account's.
                 notBefore = Long.MIN_VALUE
-                return ShareState.Confirm(url, switchedTo = current.server)
+                return ShareState.Confirm(item, switchedTo = current.server)
             }
-            when (val outcome = importer(current.server, url, key)) {
+            when (val outcome = importer(current.server, item, key)) {
                 is ShareOutcome.Started -> {
                     saved[KEY_SERVER] = current.server
                     saved[KEY_JOB] = outcome.jobId
                     saved[KEY_STARTED] = true
-                    return ShareState.Started(url, current.server, outcome.jobId)
+                    return ShareState.Started(item, current.server, outcome.jobId)
                 }
+                is ShareOutcome.Staged -> {
+                    saved[KEY_SERVER] = current.server
+                    saved[KEY_TOKEN] = outcome.token
+                    saved[KEY_STARTED] = true
+                    return ShareState.Staged(current.server, outcome.token)
+                }
+                is ShareOutcome.Failed -> return ShareState.Failed(outcome.problem)
                 is ShareOutcome.Busy -> {
                     val wait = outcome.retryAfterMillis
                     notBefore = now() + wait
-                    if (wait > AUTO_WAIT_MILLIS || waits++ >= AUTO_WAITS) return ShareState.Busy(url)
+                    if (wait > AUTO_WAIT_MILLIS || waits++ >= AUTO_WAITS) return ShareState.Busy(item)
                 }
                 ShareOutcome.SignedOut -> return ShareState.SignedOut
-                ShareOutcome.Unreachable -> return ShareState.Unreachable(url)
+                ShareOutcome.Unreachable -> return ShareState.Unreachable(item)
                 ShareOutcome.Refused -> return ShareState.Refused
             }
         }
@@ -158,6 +181,7 @@ class ShareViewModel(
         const val KEY_STARTED = "share.started"
         const val KEY_SERVER = "share.server"
         const val KEY_JOB = "share.job"
+        const val KEY_TOKEN = "share.stagedToken"
         const val KEY_IDEMPOTENCY = "share.idempotencyKey"
         const val KEY_ACCOUNT = "share.idempotencyAccount"
 

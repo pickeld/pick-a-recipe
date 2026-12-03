@@ -16,8 +16,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,6 +40,10 @@ import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
  * P2-5: the `ACTION_SEND` target. A translucent sheet over the sharing app
  * that shows the link and, once the user taps Import, starts the import in
  * this process with the app's own session. It never loads a WebView. It replaces the PWA share target inside the app.
+ *
+ * Shared photos (up to [MAX_PHOTOS]) or one PDF are uploaded the same way, read through the
+ * share's URI grant, which lasts while this activity does; the staged batch then opens in the
+ * app at `/import/<token>/options` on the server it was uploaded to.
  */
 class ShareActivity : AppCompatActivity() {
     private val viewModel: ShareViewModel by viewModels {
@@ -46,11 +52,14 @@ class ShareActivity : AppCompatActivity() {
                 val graph = applicationContext.appGraph
                 val servers = ServerStore(applicationContext.serverDataStore)
                 val importer = ShareImporter(graph.authorizedClient())
+                val files = FileImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
                 ShareViewModel(
-                    link = sharedLinkOf(intent),
+                    shared = sharedContentOf(intent, contentResolver, packageName),
                     saved = createSavedStateHandle(),
                     session = { selectedSession(graph.sessionManager, servers) },
-                    importer = importer::start,
+                    importer = { server, item, key ->
+                        if (item is Shared.Link) importer.start(server, item.url, key) else files.upload(server, item)
+                    },
                 )
             }
         }
@@ -66,7 +75,7 @@ class ShareActivity : AppCompatActivity() {
                     onConfirm = viewModel::confirm,
                     onRetry = viewModel::retry,
                     onOpenApp = ::openApp,
-                    onOpenJob = ::openJob,
+                    onOpenPath = ::openPath,
                     onClose = ::finish,
                 )
             }
@@ -80,16 +89,16 @@ class ShareActivity : AppCompatActivity() {
     }
 
     /**
-     * PAR-068: the job's page, the way a push notification's tap opens one. A running shell on
-     * [server] opens it in place; otherwise startup's checks run first and then open it, and a
-     * shell on another server ignores it ([TimerTap.Held]).
+     * PAR-068: a job's page, or a staged import's review, the way a push notification's tap
+     * opens one. A running shell on [server] opens it in place; otherwise startup's checks run
+     * first and then open it, and a shell on another server ignores it ([TimerTap.Held]).
      */
-    private fun openJob(server: String?, jobId: String?) {
-        val path = jobId?.let { TimerTap.contentPath("/jobs/${Uri.encode(it)}") }
-        if (server == null || path == null) return openApp()
+    private fun openPath(server: String?, path: String?) {
+        val content = TimerTap.contentPath(path)
+        if (server == null || content == null) return openApp()
         val open = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        startActivity(TimerTap.Held(path, server.trimEnd('/'), any = true).into(open))
+        startActivity(TimerTap.Held(content, server.trimEnd('/'), any = true).into(open))
         finish()
     }
 }
@@ -100,26 +109,47 @@ private fun ShareSheet(
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
     onOpenApp: () -> Unit,
-    onOpenJob: (server: String?, jobId: String?) -> Unit,
+    onOpenPath: (server: String?, path: String?) -> Unit,
     onClose: () -> Unit,
 ) {
     when (state) {
         is ShareState.Confirm -> Sheet(
-            R.string.share_confirm_title,
-            if (state.switchedTo == null) R.string.share_confirm_body else R.string.share_confirm_switched_body,
-            state.url,
+            confirmTitle(state.item),
+            stringResource(if (state.switchedTo == null) confirmBody(state.item) else R.string.share_confirm_switched_body),
+            linkOf(state.item),
             server = state.switchedTo?.let(::serverLabel),
+            note = (state.item as? Shared.Photos)?.takeIf { it.count > it.uris.size }?.let {
+                pluralStringResource(R.plurals.share_photos_first_only, it.count, it.count, MAX_PHOTOS)
+            },
             onClose = onClose,
         ) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.share_import, onConfirm)
         }
-        is ShareState.Working -> Sheet(null, R.string.share_working, state.url, progress = true, onClose = onClose) {
+        is ShareState.Working -> Sheet(
+            null,
+            if (state.item is Shared.Link) R.string.share_working else R.string.share_reading,
+            linkOf(state.item),
+            progress = true,
+            onClose = onClose,
+        ) {
             Action(R.string.auth_cancel, onClose)
         }
-        is ShareState.Started -> Sheet(R.string.share_started_title, R.string.share_started_body, state.url, onClose = onClose) {
+        is ShareState.Started -> Sheet(R.string.share_started_title, R.string.share_started_body, linkOf(state.item), onClose = onClose) {
             Action(R.string.share_done, onClose)
-            Action(R.string.share_open) { onOpenJob(state.server, state.jobId) }
+            Action(R.string.share_open) { onOpenPath(state.server, state.jobId?.let { "/jobs/${Uri.encode(it)}" }) }
+        }
+        is ShareState.Staged -> {
+            val review = "/import/${Uri.encode(state.token)}/options"
+            // Nothing is saved until the review: open it at once, the sheet is only a fallback.
+            LaunchedEffect(state) { onOpenPath(state.server, review) }
+            Sheet(R.string.share_staged_title, R.string.share_staged_body, onClose = onClose) {
+                Action(R.string.share_open) { onOpenPath(state.server, review) }
+            }
+        }
+        is ShareState.Failed -> {
+            val (title, body) = problemText(state.problem)
+            Sheet(title, body, onClose = onClose) { Action(R.string.share_done, onClose) }
         }
         ShareState.NoLink -> Sheet(R.string.share_no_link_title, R.string.share_no_link_body, onClose = onClose) {
             Action(R.string.share_done, onClose)
@@ -128,11 +158,11 @@ private fun ShareSheet(
             Action(R.string.auth_cancel, onClose)
             Action(R.string.share_open_to_sign_in, onOpenApp)
         }
-        is ShareState.Unreachable -> Sheet(R.string.share_unreachable_title, R.string.share_unreachable_body, state.url, onClose = onClose) {
+        is ShareState.Unreachable -> Sheet(R.string.share_unreachable_title, R.string.share_unreachable_body, linkOf(state.item), onClose = onClose) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.startup_retry, onRetry)
         }
-        is ShareState.Busy -> Sheet(R.string.share_busy_title, R.string.share_busy_body, state.url, onClose = onClose) {
+        is ShareState.Busy -> Sheet(R.string.share_busy_title, R.string.share_busy_body, linkOf(state.item), onClose = onClose) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.startup_retry, onRetry)
         }
@@ -146,6 +176,31 @@ private fun ShareSheet(
     }
 }
 
+private fun linkOf(item: Shared): String? = (item as? Shared.Link)?.url
+
+@Composable
+private fun confirmTitle(item: Shared): String = when (item) {
+    is Shared.Photos -> pluralStringResource(R.plurals.share_confirm_photos_title, item.uris.size, item.uris.size)
+    is Shared.Pdf -> stringResource(R.string.share_confirm_pdf_title)
+    else -> stringResource(R.string.share_confirm_title)
+}
+
+@StringRes
+private fun confirmBody(item: Shared): Int = when (item) {
+    is Shared.Photos -> R.string.share_confirm_photos_body
+    is Shared.Pdf -> R.string.share_confirm_pdf_body
+    else -> R.string.share_confirm_body
+}
+
+/** The sheet's title and body for a file that was not imported. */
+internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) {
+    FileProblem.TooLarge -> R.string.share_too_large_title to R.string.share_too_large_body
+    FileProblem.NothingFound -> R.string.share_nothing_found_title to R.string.share_nothing_found_body
+    FileProblem.Unsupported -> R.string.share_unsupported_title to R.string.share_unsupported_body
+    FileProblem.Unreadable -> R.string.share_unreadable_title to R.string.share_unreadable_body
+    FileProblem.Refused -> R.string.share_refused_file_title to R.string.share_refused_file_body
+}
+
 @Composable
 private fun Sheet(
     @StringRes title: Int?,
@@ -155,13 +210,26 @@ private fun Sheet(
     progress: Boolean = false,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
+) = Sheet(title?.let { stringResource(it) }, stringResource(body), url, server, null, progress, onClose, actions)
+
+@Composable
+private fun Sheet(
+    title: String?,
+    body: String,
+    url: String? = null,
+    server: String? = null,
+    note: String? = null,
+    progress: Boolean = false,
+    onClose: () -> Unit,
+    actions: @Composable () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onClose,
-        title = title?.let { { Text(stringResource(it)) } },
+        title = title?.let { { Text(it) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(body))
+                Text(body)
+                note?.let { Text(it) }
                 server?.let {
                     Text(it, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Ltr))
                 }

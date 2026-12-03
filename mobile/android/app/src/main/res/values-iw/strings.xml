@@ -149,4 +149,31 @@
     <string name="share_busy_body">השרת מטפל בייבואים אחרים. אפשר לנסות שוב בעוד דקה.</string>
     <string name="share_refused_title">לא ניתן לייבא את הקישור</string>
     <string name="share_refused_body">השרת לא קיבל את הקישור.</string>
+    <!-- Shared photos and PDFs. -->
+    <plurals name="share_confirm_photos_title">
+        <item quantity="one">לייבא את התמונה?</item>
+        <item quantity="two">לייבא %1$d תמונות?</item>
+        <item quantity="other">לייבא %1$d תמונות?</item>
+    </plurals>
+    <string name="share_confirm_photos_body">Pick-a-Recipe יקרא את המתכון שבתמונות האלה בשרת שלך, ואז אפשר יהיה לעבור עליו.</string>
+    <plurals name="share_photos_first_only">
+        <item quantity="one">שיתפת תמונה %1$d. Pick-a-Recipe קורא עד %2$d בכל פעם, ולכן ייובאו רק %2$d הראשונות.</item>
+        <item quantity="two">שיתפת %1$d תמונות. Pick-a-Recipe קורא עד %2$d בכל פעם, ולכן ייובאו רק %2$d הראשונות.</item>
+        <item quantity="other">שיתפת %1$d תמונות. Pick-a-Recipe קורא עד %2$d בכל פעם, ולכן ייובאו רק %2$d הראשונות.</item>
+    </plurals>
+    <string name="share_confirm_pdf_title">לייבא את קובץ ה-PDF?</string>
+    <string name="share_confirm_pdf_body">Pick-a-Recipe יקרא את המתכון שבקובץ ה-PDF בשרת שלך, ואז אפשר יהיה לעבור עליו.</string>
+    <string name="share_reading">המתכון נקרא… זה יכול לקחת דקה.</string>
+    <string name="share_staged_title">מוכן לבדיקה</string>
+    <string name="share_staged_body">יש לפתוח את Pick-a-Recipe כדי לבחור מה לשמור.</string>
+    <string name="share_too_large_title">הקובץ גדול מדי</string>
+    <string name="share_too_large_body">כל תמונה צריכה להיות קטנה מ-15MB, וקובץ PDF קטן מ-200MB.</string>
+    <string name="share_nothing_found_title">לא נמצא מתכון</string>
+    <string name="share_nothing_found_body">השרת שלך לא מצא בזה מתכון. קובץ PDF סרוק מיובא טוב יותר כתמונות.</string>
+    <string name="share_unsupported_title">אי אפשר לייבא את זה</string>
+    <string name="share_unsupported_body">אפשר לשתף קישור, עד 8 תמונות (JPEG, PNG, WebP או GIF) או קובץ PDF אחד.</string>
+    <string name="share_unreadable_title">לא ניתן לקרוא את הקובץ ששותף</string>
+    <string name="share_unreadable_body">האפליקציה האחרת כבר לא מאפשרת ל-Pick-a-Recipe לקרוא אותו. יש לשתף אותו שוב.</string>
+    <string name="share_refused_file_title">לא ניתן לייבא את הקובץ</string>
+    <string name="share_refused_file_body">השרת לא קיבל את הקובץ.</string>
 </resources>

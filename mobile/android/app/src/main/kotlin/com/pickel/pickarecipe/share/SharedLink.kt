@@ -1,6 +1,5 @@
 package com.pickel.pickarecipe.share
 
-import android.content.Intent
 import java.net.Inet4Address
 import java.net.InetAddress
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -43,17 +42,6 @@ fun parseSharedLink(text: CharSequence?, subject: CharSequence?): SharedLink {
         }
     }
     return SharedLink.None
-}
-
-/** The link in an `ACTION_SEND` of `text/plain`; anything else brings nothing. */
-fun sharedLinkOf(intent: Intent?): SharedLink {
-    if (intent?.action != Intent.ACTION_SEND) return SharedLink.None
-    val type = intent.type ?: return SharedLink.None
-    if (!type.startsWith("text/", ignoreCase = true)) return SharedLink.None
-    return parseSharedLink(
-        intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
-        intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT),
-    )
 }
 
 /** Drops sentence punctuation and closing brackets the link itself did not open. */
