@@ -1,15 +1,19 @@
 import UIKit
 
 /// Asks for the server address. Only a normalised address leaves this screen, and an
-/// http one is warned about before Connect, never upgraded or refused.
+/// http one is warned about before Connect, never upgraded or refused. An address under
+/// a sub-path is refused: the web app cannot be served from one yet.
 final class ServerPickerViewController: UIViewController, UITextFieldDelegate {
     private let prefill: String?
+    private let refusedSubPath: Bool
     private let onSubmit: (String) -> Void
     private let field = UITextField()
     private let message = UILabel()
 
-    init(prefill: String?, onSubmit: @escaping (String) -> Void) {
+    /// `refusedSubPath` opens with the sub-path error, for a saved address refused on start.
+    init(prefill: String?, refusedSubPath: Bool = false, onSubmit: @escaping (String) -> Void) {
         self.prefill = prefill
+        self.refusedSubPath = refusedSubPath
         self.onSubmit = onSubmit
         super.init(nibName: nil, bundle: nil)
     }
@@ -51,8 +55,10 @@ final class ServerPickerViewController: UIViewController, UITextFieldDelegate {
         stack.addArrangedSubview(UIButton(configuration: connect, primaryAction: UIAction { [weak self] _ in
             self?.submit()
         }))
-        showWarning()
+        if refusedSubPath { refuse(Self.subPathMessage) } else { showWarning() }
     }
+
+    static var subPathMessage: String { String(localized: "Servers under a sub-path aren't supported yet.") }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         submit()
@@ -67,12 +73,20 @@ final class ServerPickerViewController: UIViewController, UITextFieldDelegate {
 
     private func submit() {
         guard let address = ServerURL.normalise(field.text ?? "") else {
-            setMessage(String(localized: "Enter a valid HTTP or HTTPS server address."), color: .systemRed)
-            UIAccessibility.post(notification: .announcement, argument: message.text)
+            refuse(String(localized: "Enter a valid HTTP or HTTPS server address."))
+            return
+        }
+        guard !ServerURL.hasSubPath(address) else {
+            refuse(Self.subPathMessage)
             return
         }
         field.resignFirstResponder()
         onSubmit(address)
+    }
+
+    private func refuse(_ text: String) {
+        setMessage(text, color: .systemRed)
+        UIAccessibility.post(notification: .announcement, argument: text)
     }
 
     private func setMessage(_ text: String?, color: UIColor) {

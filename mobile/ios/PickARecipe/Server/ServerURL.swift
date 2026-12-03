@@ -66,6 +66,13 @@ enum ServerURL {
         return "\(scheme)://\(host)\(port)\(path)"
     }
 
+    /// True for a canonical address under a sub-path such as `/recipes`. The web app has
+    /// no router basename, so the app refuses these for now, as Android does.
+    static func hasSubPath(_ baseURL: String) -> Bool {
+        guard let separator = baseURL.range(of: "://") else { return false }
+        return baseURL[separator.upperBound...].contains("/")
+    }
+
     /// True for an address whose traffic is readable in transit. Warned about, not blocked.
     static func isInsecure(_ baseURL: String) -> Bool { baseURL.hasPrefix("http://") }
 

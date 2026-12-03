@@ -191,6 +191,16 @@
         }
       }
     },
+    "Servers under a sub-path aren't supported yet." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "עדיין אין תמיכה בשרתים שנמצאים תחת נתיב משנה."
+          }
+        }
+      }
+    },
     "The address didn't return a compatible Pick-a-Recipe response. Check the address and try again." : {
       "localizations" : {
         "he" : {

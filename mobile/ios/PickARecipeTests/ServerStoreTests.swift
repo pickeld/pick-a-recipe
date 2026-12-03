@@ -101,6 +101,14 @@ final class ServerURLTests: XCTestCase {
         }
     }
 
+    func testSubPath() {
+        XCTAssertFalse(ServerURL.hasSubPath("https://recipes.example.com"))
+        XCTAssertFalse(ServerURL.hasSubPath("http://[::1]:5006"))
+        XCTAssertTrue(ServerURL.hasSubPath("https://example.com/recipes"))
+        XCTAssertTrue(ServerURL.hasSubPath("https://example.com:8443/a/b"))
+        XCTAssertTrue(ServerURL.normalise("example.com/recipes/").map(ServerURL.hasSubPath) ?? false)
+    }
+
     func testInsecure() {
         XCTAssertTrue(ServerURL.isInsecure("http://192.168.1.10:5006"))
         XCTAssertFalse(ServerURL.isInsecure("https://recipes.example.com"))
