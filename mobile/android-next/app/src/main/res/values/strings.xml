@@ -45,6 +45,12 @@
     <string name="more_appearance_dark">Dark</string>
     <string name="more_language">Language</string>
     <string name="more_language_unavailable">Could not open the language settings.</string>
+    <string name="more_language_system">System default</string>
+    <string name="more_language_reload_body">Changing the language reloads the app. Unsaved changes in open pages will be lost.</string>
+    <string name="more_language_change">Change</string>
+    <!-- Each language in its own script, the same in every locale. -->
+    <string name="language_english" translatable="false">English</string>
+    <string name="language_hebrew" translatable="false">עברית</string>
     <string name="more_sign_out">Sign out</string>
     <string name="more_sign_out_confirm_title">Sign out?</string>
     <string name="more_sign_out_confirm_body">You will need to sign in again to use this server.</string>

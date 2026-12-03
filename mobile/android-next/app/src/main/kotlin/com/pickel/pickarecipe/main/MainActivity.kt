@@ -16,11 +16,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
@@ -85,7 +85,7 @@ import kotlinx.serialization.json.put
  * per web screen and one standby. The path configuration decides what each
  * proposed visit becomes (ADR 0001, Option B).
  */
-class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner {
+class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner {
     override lateinit var server: String
     override lateinit var userAgent: String
     private lateinit var mount: ServerMount

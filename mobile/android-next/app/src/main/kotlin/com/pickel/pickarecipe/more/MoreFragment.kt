@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,8 @@ import androidx.core.text.BidiFormatter
 import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.fragment.app.Fragment
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.locale.AppLocales
+import com.pickel.pickarecipe.locale.LanguageChoice
 import com.pickel.pickarecipe.nav.MoreScreenFactory
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
@@ -69,6 +72,8 @@ class MoreFragment : Fragment() {
                     MoreList(
                         rows = rows,
                         appearance = appearance,
+                        // P1-9: read once; a change recreates the activity and this fragment with it.
+                        languages = remember { LanguageFlow(AppLocales.choice(), AppLocales::choose, ::openLanguageSettings) },
                         onAppearance = {
                             appearance = it
                             store.write(it)
@@ -84,18 +89,16 @@ class MoreFragment : Fragment() {
             is MoreAction.OpenPath -> shell?.openPath(action.path)
             MoreAction.ChangeServer -> shell?.changeServer()
             MoreAction.SignOut -> shell?.signOut()
-            is MoreAction.ChooseLanguage -> openLanguageSettings(action.perApp)
+            is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
         }
     }
 
-    private fun openLanguageSettings(perApp: Boolean) {
+    /** API 33+: the system's per-app language page; the in-app picker covers older releases. */
+    private fun openLanguageSettings() {
         val context = requireContext()
-        val intent = if (perApp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
-        } else {
-            Intent(Settings.ACTION_LOCALE_SETTINGS)
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
         try {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
@@ -108,17 +111,23 @@ class MoreFragment : Fragment() {
 private fun MoreList(
     rows: List<MoreRow>,
     appearance: Appearance,
+    languages: LanguageFlow,
     onAppearance: (Appearance) -> Unit,
     onAction: (MoreAction) -> Unit,
 ) {
     var choosingAppearance by remember { mutableStateOf(false) }
+    var choosingLanguage by remember { mutableStateOf(false) }
     var confirmingSignOut by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
             items(rows, key = { it.title }) { row ->
-                MoreRowItem(row, appearance) {
+                MoreRowItem(row, appearance, languages.current) {
                     when (row.action) {
                         MoreAction.ChooseAppearance -> choosingAppearance = true
+                        // P1-9: below API 33 the app keeps its own language; from 33 the system's page does.
+                        // Either way the change reloads every page, so it waits for a confirm (LanguageFlow).
+                        MoreAction.ChooseLanguage(perApp = false) -> choosingLanguage = true
+                        MoreAction.ChooseLanguage(perApp = true) -> languages.systemPage()
                         MoreAction.SignOut -> confirmingSignOut = true
                         else -> onAction(row.action)
                     }
@@ -127,10 +136,25 @@ private fun MoreList(
         }
     }
     if (choosingAppearance) {
-        AppearanceDialog(appearance, onDismiss = { choosingAppearance = false }) {
+        ChoiceDialog(R.string.more_appearance, Appearance.entries, appearance, { it.label }, onDismiss = { choosingAppearance = false }) {
             choosingAppearance = false
             onAppearance(it)
         }
+    }
+    if (choosingLanguage) {
+        ChoiceDialog(R.string.more_language, LanguageChoice.entries, languages.current, { it.label }, onDismiss = { choosingLanguage = false }) {
+            choosingLanguage = false
+            languages.picked(it)
+        }
+    }
+    if (languages.pending != null) {
+        AlertDialog(
+            onDismissRequest = languages::cancel,
+            title = { Text(stringResource(R.string.more_language)) },
+            text = { Text(stringResource(R.string.more_language_reload_body)) },
+            confirmButton = { TextButton(onClick = languages::confirm) { Text(stringResource(R.string.more_language_change)) } },
+            dismissButton = { TextButton(onClick = languages::cancel) { Text(stringResource(R.string.more_cancel)) } },
+        )
     }
     if (confirmingSignOut) {
         AlertDialog(
@@ -151,13 +175,14 @@ private fun MoreList(
 }
 
 @Composable
-private fun MoreRowItem(row: MoreRow, appearance: Appearance, onClick: () -> Unit) {
+private fun MoreRowItem(row: MoreRow, appearance: Appearance, language: LanguageChoice, onClick: () -> Unit) {
     val danger = row.action == MoreAction.SignOut
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     val supporting: String? = when {
         // An isolate keeps the address left to right inside a right-to-left row.
         row.server != null -> BidiFormatter.getInstance().unicodeWrap(row.server, TextDirectionHeuristicsCompat.LTR)
         row.action == MoreAction.ChooseAppearance -> stringResource(appearance.label)
+        row.action is MoreAction.ChooseLanguage -> stringResource(language.label)
         else -> null
     }
     ListItem(
@@ -173,13 +198,20 @@ private fun MoreRowItem(row: MoreRow, appearance: Appearance, onClick: () -> Uni
 }
 
 @Composable
-private fun AppearanceDialog(current: Appearance, onDismiss: () -> Unit, onPick: (Appearance) -> Unit) {
+private fun <T> ChoiceDialog(
+    @StringRes title: Int,
+    options: List<T>,
+    current: T,
+    label: (T) -> Int,
+    onDismiss: () -> Unit,
+    onPick: (T) -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.more_appearance)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column {
-                Appearance.entries.forEach { option ->
+                options.forEach { option ->
                     Row(
                         Modifier.fillMaxWidth().selectable(
                             selected = option == current,
@@ -189,7 +221,7 @@ private fun AppearanceDialog(current: Appearance, onDismiss: () -> Unit, onPick:
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = option == current, onClick = null)
-                        Text(stringResource(option.label))
+                        Text(stringResource(label(option)))
                     }
                 }
             }

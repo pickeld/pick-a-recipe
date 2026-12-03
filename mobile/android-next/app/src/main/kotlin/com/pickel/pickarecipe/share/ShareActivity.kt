@@ -1,10 +1,10 @@
 package com.pickel.pickarecipe.share
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +35,7 @@ import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
  * that shows the link and, once the user taps Import, starts the import in
  * this process with the app's own session. It never loads a WebView. It replaces the PWA share target inside the app.
  */
-class ShareActivity : ComponentActivity() {
+class ShareActivity : AppCompatActivity() {
     private val viewModel: ShareViewModel by viewModels {
         viewModelFactory {
             initializer {

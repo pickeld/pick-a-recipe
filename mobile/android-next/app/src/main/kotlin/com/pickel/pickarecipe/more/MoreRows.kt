@@ -16,7 +16,7 @@ sealed interface MoreAction {
 
     data object ChooseAppearance : MoreAction
 
-    /** The system's per-app language page on API 33+, else the device language page. */
+    /** The system's per-app language page on API 33+, else the in-app picker (P1-9). */
     data class ChooseLanguage(val perApp: Boolean) : MoreAction
 
     data object SignOut : MoreAction

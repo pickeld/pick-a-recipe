@@ -124,6 +124,17 @@
                 android:value="Kitchen timer: rings a cooking countdown the user started, on time, while the user has not granted exact alarms. Runs only while such a timer counts down and stops when it ends." />
         </service>
 
+        <!-- P1-9: AppCompat keeps the in-app language choice below API 33 and hands it to
+             the system's per-app language on the first start on 33+. -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider
             android:name="androidx.core.content.FileProvider"

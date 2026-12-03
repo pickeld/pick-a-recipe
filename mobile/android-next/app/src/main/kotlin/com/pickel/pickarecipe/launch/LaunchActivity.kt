@@ -6,10 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 
 /** Owns startup: server choice, compatibility and sign-in, then hands off once. */
 @SuppressLint("CustomSplashScreen") // Installs the system splash; draws none of its own.
-class LaunchActivity : ComponentActivity() {
+class LaunchActivity : AppCompatActivity() {
     private val viewModel: LaunchViewModel by viewModels {
         viewModelFactory {
             initializer {

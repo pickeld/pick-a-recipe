@@ -4,6 +4,7 @@ kotlin = "2.4.21"
 compose-bom = "2026.11.01"
 core = "1.19.1"
 activity = "1.13.0"
+appcompat = "1.7.0"
 fragment = "1.8.6"
 splash = "1.2.0"
 material = "1.14.0"
@@ -26,6 +27,7 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
 androidx-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splash" }

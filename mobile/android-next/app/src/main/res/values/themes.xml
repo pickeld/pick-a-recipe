@@ -16,6 +16,17 @@
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 
-    <!-- ShareActivity (P2-5): only its dialog draws, over the sharing app. -->
-    <style name="Theme.PickARecipe.Share" parent="android:Theme.Translucent.NoTitleBar" />
+    <!-- ShareActivity (P2-5): only its dialog draws, over the sharing app. An AppCompat
+         theme, as android:Theme.Translucent.NoTitleBar sets it up, so the activity can take
+         the in-app language (P1-9). -->
+    <style name="Theme.PickARecipe.Share" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>
