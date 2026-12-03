@@ -137,6 +137,8 @@ class LaunchViewModel(
     private val subPathsSupported: Boolean = false,
     entry: LaunchEntry = LaunchEntry.Start,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    /** P2-12: the session for this server was just restored or signed in. */
+    private val onReady: (String) -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -710,6 +712,7 @@ class LaunchViewModel(
      */
     private suspend fun handOff(url: String) {
         if (drain() || running != intents) return
+        onReady(url)
         mutableState.value = LaunchState.Ready(url)
     }
 

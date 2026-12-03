@@ -198,8 +198,12 @@ class LaunchViewModelTest {
             subPathsSupported = subPaths,
             entry = entry,
             clock = now::get,
+            onReady = { readied += it },
         )
     }
+
+    /** P2-12: the servers startup handed off for, in order. */
+    private val readied = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     private fun LaunchViewModel.await(predicate: (LaunchState) -> Boolean): LaunchState = runBlocking {
         try {
@@ -455,6 +459,7 @@ class LaunchViewModelTest {
 
         assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
         assertEquals(listOf("Bearer ${OLD.accessToken}"), sent("a", ME_PATH).map { it.headers["Authorization"] })
+        assertEquals(listOf(a), readied)
     }
 
     @Test
