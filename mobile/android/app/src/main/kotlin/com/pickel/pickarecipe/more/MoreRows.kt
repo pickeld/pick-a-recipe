@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 import com.pickel.pickarecipe.R
 import java.net.URI
@@ -73,10 +74,11 @@ fun moreRows(server: String, sdkInt: Int, language: String = "en", fullScreenBlo
     MoreRow(R.string.more_sign_out, R.drawable.ic_more_sign_out, MoreAction.SignOut),
 )
 
-enum class Appearance(@param:StringRes val label: Int, val uiMode: Int) {
-    System(R.string.more_appearance_system, UiModeManager.MODE_NIGHT_AUTO),
-    Light(R.string.more_appearance_light, UiModeManager.MODE_NIGHT_NO),
-    Dark(R.string.more_appearance_dark, UiModeManager.MODE_NIGHT_YES),
+/** [uiMode] is UiModeManager's value (API 31+), [nightMode] AppCompatDelegate's (below). */
+enum class Appearance(@param:StringRes val label: Int, val uiMode: Int, val nightMode: Int) {
+    System(R.string.more_appearance_system, UiModeManager.MODE_NIGHT_AUTO, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM),
+    Light(R.string.more_appearance_light, UiModeManager.MODE_NIGHT_NO, AppCompatDelegate.MODE_NIGHT_NO),
+    Dark(R.string.more_appearance_dark, UiModeManager.MODE_NIGHT_YES, AppCompatDelegate.MODE_NIGHT_YES),
     ;
 
     fun isDark(systemDark: Boolean) = when (this) {
@@ -86,10 +88,17 @@ enum class Appearance(@param:StringRes val label: Int, val uiMode: Int) {
     }
 }
 
+/** Which API applies the choice: UiModeManager from API 31, AppCompat below. */
+fun appliesThroughUiModeManager(sdkInt: Int): Boolean = sdkInt >= Build.VERSION_CODES.S
+
 /**
- * The app's light or dark choice. Main has no AppCompat, so on API 31+ it goes
- * to UiModeManager, which keeps it and applies it to every activity; below
- * that it is only stored, and the shell passes [Appearance.isDark] to its theme.
+ * The app's light or dark choice. On API 31+ it goes to UiModeManager, which
+ * keeps it across restarts. Below that it goes to AppCompatDelegate, which
+ * keeps it only in memory, so [applyStored] runs again at process start. Every
+ * activity that draws is an AppCompatActivity on a DayNight theme, so either
+ * way the activity's uiMode follows the choice, and with it the Compose theme
+ * (isSystemInDarkTheme), the system bars, and the WebView's
+ * prefers-color-scheme, which it takes from the activity theme's isLightTheme.
  */
 class AppearanceStore(context: Context) {
     private val app = context.applicationContext
@@ -100,9 +109,17 @@ class AppearanceStore(context: Context) {
 
     fun write(appearance: Appearance) {
         prefs.edit { putString(KEY, appearance.name) }
+        // The same test as appliesThroughUiModeManager, spelled out so lint sees the API check.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             app.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(appearance.uiMode)
+        } else {
+            AppCompatDelegate.setDefaultNightMode(appearance.nightMode)
         }
+    }
+
+    /** From Application.onCreate, before any activity starts, so none is recreated. */
+    fun applyStored() {
+        if (!appliesThroughUiModeManager(Build.VERSION.SDK_INT)) AppCompatDelegate.setDefaultNightMode(read().nightMode)
     }
 
     private companion object {

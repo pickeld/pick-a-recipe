@@ -1,5 +1,7 @@
 package com.pickel.pickarecipe.more
 
+import android.app.UiModeManager
+import androidx.appcompat.app.AppCompatDelegate
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -52,6 +54,23 @@ class MoreRowsTest {
         fun language(sdk: Int) = moreRows("https://r.example", sdk).firstNotNullOf { it.action as? MoreAction.ChooseLanguage }
         assertEquals(MoreAction.ChooseLanguage(perApp = true), language(33))
         assertEquals(MoreAction.ChooseLanguage(perApp = false), language(32))
+    }
+
+    @Test
+    fun mapsAppearanceToEachNightModeApi() {
+        assertEquals(
+            listOf(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, AppCompatDelegate.MODE_NIGHT_NO, AppCompatDelegate.MODE_NIGHT_YES),
+            Appearance.entries.map { it.nightMode },
+        )
+        assertEquals(
+            listOf(UiModeManager.MODE_NIGHT_AUTO, UiModeManager.MODE_NIGHT_NO, UiModeManager.MODE_NIGHT_YES),
+            Appearance.entries.map { it.uiMode },
+        )
+    }
+
+    @Test
+    fun appliesThroughAppCompatBelowApi31() {
+        assertEquals(listOf(false, false, true, true), listOf(29, 30, 31, 36).map(::appliesThroughUiModeManager))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.pickel.pickarecipe
 import android.app.Application
 import android.content.Context
 import com.pickel.pickarecipe.diagnostics.AppLog
+import com.pickel.pickarecipe.more.AppearanceStore
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -13,6 +14,7 @@ class PickARecipeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(cacheDir) // P3-3: earlier runs' warnings for "Share diagnostics"
+        AppearanceStore(this).applyStored() // below API 31 AppCompat forgets the night mode with the process
         // Profiles a sign-out left behind, whatever stopped their deletion before. Not before the
         // stored session is loaded: a stale ledger must not doom the account about to be restored.
         MainScope().launch {
