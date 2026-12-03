@@ -1,0 +1,21 @@
+Pick-a-Recipe turns cooking videos and recipe web pages into clean, structured recipes, and keeps them in a library you can cook from.
+
+IMPORTANT: this app needs a Pick-a-Recipe server. It is a client for a server you or your household run yourselves (self-hosted). It does not work on its own and there is no account to sign up for here. To set up a server, see github.com/pickeld/pick-a-recipe.
+
+What you can do
+• Paste a link to a cooking video or a recipe page, and get a recipe with ingredients, steps, times and a photo
+• Review the result before it is saved
+• Keep a searchable recipe library with tags, collections, favorites, ratings and private notes
+• Cook step by step with built-in timers, and the screen stays on
+• Plan meals for the week and build a shopping list from them
+• Ask Sous Chef for ideas based on what you have at home
+• See nutrition estimates per serving
+• Share a recipe with a read-only link
+• Export recipes to Mealie or Tandoor, if your server is connected
+• Use it in English or Hebrew
+
+Your data stays with your server
+The app talks only to the server address you enter. Your recipes, account and history live on that server, under the control of whoever runs it. The app has no ads, no tracking and no analytics, and its developer receives none of your data. How recipes are extracted (which AI service, if any) is set by your server's admin.
+
+Signing in
+Use the account your server admin gave you, or your server's single sign-on. Plain-HTTP servers on a home network are supported; use HTTPS where you can.
