@@ -23,6 +23,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
@@ -48,6 +49,7 @@ import com.pickel.pickarecipe.nav.WebScreenFragment
 import com.pickel.pickarecipe.nav.WebSheetFragment
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.PageHost
 import com.pickel.pickarecipe.web.ServerMount
 import com.pickel.pickarecipe.web.WebPage
@@ -80,6 +82,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
     private val retention = Retention<String>(MAX_SCREENS)
     private val toasts = ToastDeduper { SystemClock.elapsedRealtime() }
     private val toastQueue = ToastQueue<Toast> { it.key }
+    private var toastShown: Snackbar? = null
     private val recovery = AuthRecovery<String> { SystemClock.elapsedRealtime() }
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::signInFinished)
     private var signInOpen = false
@@ -110,6 +113,15 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         pool = WebViewPool({ WebPage(this, this) }, { server + STANDBY_PATH })
 
         setContentView(R.layout.activity_main)
+        // A sheet's dialog shows in its onStart; a toast already up moves into it then.
+        supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
+                    if (f is WebSheetFragment) moveToast()
+                }
+            },
+            false,
+        )
         tabBar = findViewById(R.id.tab_bar)
         setUpTabs()
         setUpInsets()
@@ -347,12 +359,14 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         val path = page.path
         when (recovery.expired(id)) {
             AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
+                val attempt = recovery.attempt
                 val load = ShellGraph.sessionGate.onAuthExpired(server, path)
+                if (!recovery.isCurrent(attempt)) return@launch
                 when {
                     load == null -> if (recovery.gateEmpty()) nativeAuth(path)
                     pages[id] === page -> {
-                        // Done once the load or the server's redirect lands on the content path.
-                        recovery.gateLoaded(setOf(load.url, server + path))
+                        // Done once the load, or the server's redirect from the handoff, lands on the content path.
+                        recovery.gateLoaded(setOf(server + path, server + safeNext(path)))
                         page.load(load.url, load.headers, page.scrollY)
                     }
                     else -> recovery.gateLoaded(emptySet()).forEach(::reload)
@@ -412,8 +426,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         if (!pool.discard(page)) page.recreate()
     }
 
-    override fun onPageFinished(page: WebPage, url: String) {
-        idOf(page)?.let { id -> recovery.finished(id, url).forEach(::reload) }
+    override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
+        idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) }
     }
 
     override fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {
@@ -469,18 +483,35 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         toastQueue.offer(toast)?.let(::present)
     }
 
+    /**
+     * The open sheet's own window while it is up: the sheet takes every touch,
+     * so a toast behind it can't be reached without dismissing the sheet.
+     */
+    private fun toastParent(): View = sheet()?.dialog?.takeIf { it.isShowing }?.window?.decorView ?: findViewById(R.id.tab_host)
+
     /** An error stays until dismissed; the next toast waits for it. */
     private fun present(toast: Toast) {
         if (isDestroyed) return
-        val bar = Snackbar.make(findViewById(R.id.tab_host), toast.message, if (toast.error) Snackbar.LENGTH_INDEFINITE else Snackbar.LENGTH_LONG)
-        if (tabBar.isVisible) bar.anchorView = tabBar
+        val parent = toastParent()
+        val bar = Snackbar.make(parent, toast.message, if (toast.error) Snackbar.LENGTH_INDEFINITE else Snackbar.LENGTH_LONG)
+        if (parent.id == R.id.tab_host && tabBar.isVisible) bar.anchorView = tabBar
         if (toast.error) bar.setAction(toast.action) { toast.onAction() }
         bar.addCallback(object : Snackbar.Callback() {
             override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
-                toastQueue.dismissed()?.let(::present)
+                if (toastShown !== bar) return
+                toastShown = null
+                // Nothing here dismisses it but a window coming or going: it shows again where it can be reached.
+                if (event == DISMISS_EVENT_MANUAL) present(toast) else toastQueue.dismissed()?.let(::present)
             }
         })
+        toastShown = bar
         bar.show()
+    }
+
+    /** A sheet came up over the toast on screen: the toast moves into it. */
+    private fun moveToast() {
+        val bar = toastShown ?: return
+        if (bar.view.rootView !== toastParent().rootView) bar.dismiss()
     }
 
     /** P1-4's pull-to-refresh calls this; the page answers with `refreshDone`. */

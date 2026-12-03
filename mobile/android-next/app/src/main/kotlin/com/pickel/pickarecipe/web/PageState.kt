@@ -44,6 +44,32 @@ class DocumentGate {
 }
 
 /**
+ * How the main-frame load since [loading] went. WebView finishes aborted
+ * requests and error pages too, so it went well only when a document
+ * committed after it and no main-frame error came for it.
+ */
+class MainFrameLoad {
+    private var committed = false
+    private var failed = false
+
+    val ok: Boolean get() = committed && !failed
+
+    fun loading() {
+        committed = false
+        failed = false
+    }
+
+    fun committed() {
+        committed = true
+    }
+
+    /** An HTTP error or a network error; nothing later in this load is good. */
+    fun failed() {
+        failed = true
+    }
+}
+
+/**
  * A saved scroll offset the page may not be tall enough for yet, such as while
  * only its skeleton is on screen or its data is slow. Each [tick] follows one
  * attempt to scroll; a touch or another document drops it sooner (WebPage).

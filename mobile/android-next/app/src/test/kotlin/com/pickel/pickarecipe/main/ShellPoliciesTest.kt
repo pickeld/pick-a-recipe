@@ -21,10 +21,37 @@ class ShellPoliciesTest {
         assertEquals(Step.WAIT, recovery.expired("recipe"))
         assertEquals(Step.WAIT, recovery.expired("shopping"))
         assertEquals(emptySet<String>(), recovery.gateLoaded(setOf(landing)))
-        assertEquals(emptySet<String>(), recovery.finished("library", landing))
-        assertEquals(emptySet<String>(), recovery.finished("recipe", "https://r.example/login"))
-        assertEquals(setOf("library", "shopping"), recovery.finished("recipe", landing))
+        assertEquals(emptySet<String>(), recovery.finished("library", landing, ok = true))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", "https://r.example/login", ok = true))
+        assertEquals(setOf("library", "shopping"), recovery.finished("recipe", landing, ok = true))
         assertEquals(Step.RECOVER, recovery.expired("library"))
+    }
+
+    @Test
+    fun anAbortedOrFailedLoadIsNoLanding() {
+        recovery.expired("recipe")
+        recovery.expired("library")
+        recovery.gateLoaded(setOf(landing))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = false))
+        assertEquals(Step.WAIT, recovery.expired("shopping"))
+        assertEquals(setOf("library", "shopping"), recovery.finished("recipe", landing, ok = true))
+    }
+
+    @Test
+    fun aTimedOutAttemptsGateResultIsStale() {
+        recovery.expired("recipe")
+        val first = recovery.attempt
+        assertTrue(recovery.isCurrent(first))
+        now = 10_000
+        assertEquals(Step.RECOVER, recovery.expired("library"))
+        val second = recovery.attempt
+        assertFalse(recovery.isCurrent(first))
+        assertTrue(recovery.isCurrent(second))
+        recovery.gateLoaded(setOf(landing))
+        assertFalse(recovery.isCurrent(second))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = true))
+        assertEquals(Step.WAIT, recovery.expired("recipe"))
+        assertEquals(setOf("recipe"), recovery.finished("library", landing, ok = true))
     }
 
     @Test
@@ -36,7 +63,7 @@ class ShellPoliciesTest {
         assertEquals(Step.WAIT, recovery.expired("shopping"))
         now = 10_000
         assertEquals(Step.RECOVER, recovery.expired("shopping"))
-        assertEquals(emptySet<String>(), recovery.finished("recipe", landing))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = true))
     }
 
     @Test
@@ -57,7 +84,7 @@ class ShellPoliciesTest {
         recovery.expired("recipe")
         recovery.gateLoaded(setOf(landing))
         assertEquals(Step.SIGN_IN, recovery.expired("recipe"))
-        assertEquals(emptySet<String>(), recovery.finished("recipe", landing))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = true))
         assertEquals(setOf("recipe"), recovery.signInFinished(signedIn = true))
     }
 

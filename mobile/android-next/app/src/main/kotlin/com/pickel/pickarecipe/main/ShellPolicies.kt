@@ -18,10 +18,11 @@ fun rootReply(event: String): JsonObject =
 /**
  * One recovery per burst of `auth.expired`. The first screen to report asks
  * the session gate and loads its answer in itself; screens that report
- * meanwhile wait, and reload their own URL once that load lands on the
- * expected page (onPageFinished, so a hidden screen that never paints still
- * completes it). A burst that hasn't landed within [timeoutMs] is dropped, so
- * a later expiry starts a new one. When the gate has nothing, the burst needs
+ * meanwhile wait, and reload their own URL once that load lands, without an
+ * error, on the content path (onPageFinished, so a hidden screen that never
+ * paints still completes it). A burst that hasn't landed within [timeoutMs] is
+ * dropped, so a later expiry starts a new one, and the old gate call's result
+ * is ignored. When the gate has nothing, the burst needs
  * a sign-in: nothing reloads until one really happens. The expired path
  * itself is never reloaded before a sign-in.
  */
@@ -36,11 +37,16 @@ class AuthRecovery<K>(private val timeoutMs: Long = 10_000, private val now: () 
     private var landings = emptySet<String>()
     private var since = 0L
 
+    /** The id of the latest [Step.RECOVER]; its gate call's result applies only while [isCurrent]. */
+    var attempt = 0
+        private set
+
     fun expired(key: K): Step {
         if ((state == State.GATE || state == State.LOADING) && now() - since >= timeoutMs) finish(withOrigin = false)
         return when (state) {
             State.IDLE -> {
                 origin = key
+                attempt++
                 enter(State.GATE)
                 Step.RECOVER
             }
@@ -49,6 +55,9 @@ class AuthRecovery<K>(private val timeoutMs: Long = 10_000, private val now: () 
             else -> Step.WAIT.also { if (key != origin) waiting += key }
         }
     }
+
+    /** False once a timeout dropped [attempt] or a later one started: its gate result must change nothing. */
+    fun isCurrent(attempt: Int): Boolean = attempt == this.attempt && state == State.GATE
 
     /**
      * The gate's load went into the origin; it lands when the origin finishes
@@ -65,9 +74,12 @@ class AuthRecovery<K>(private val timeoutMs: Long = 10_000, private val now: () 
     /** The gate had nothing; true when the caller should show that sign-in is needed. */
     fun gateEmpty(): Boolean = (state == State.GATE).also { if (it) enter(State.SIGN_IN) }
 
-    /** [key] finished loading [url]; returns the screens that waited when that is the origin landing. */
-    fun finished(key: K, url: String): Set<K> =
-        if (state == State.LOADING && key == origin && url in landings) finish(withOrigin = false) else emptySet()
+    /**
+     * [key] finished loading [url]; returns the screens that waited when that
+     * is the origin landing. Not when the load was aborted or failed ([ok] false).
+     */
+    fun finished(key: K, url: String, ok: Boolean): Set<K> =
+        if (ok && state == State.LOADING && key == origin && url in landings) finish(withOrigin = false) else emptySet()
 
     /** A sign-in came back; after a real one every screen of the burst reloads, otherwise none and it still waits. */
     fun signInFinished(signedIn: Boolean): Set<K> =
