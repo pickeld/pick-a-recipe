@@ -9,18 +9,18 @@ class SplashHold(private val capMs: Long = CAP_MS) {
     private var startedAt: Long? = null
     private var released = false
 
-    /** Starts the budget once; later calls keep the first start. */
+    /** Starts the budget once; later calls (a recreated activity) keep the first start. */
     fun start(now: Long) {
         if (startedAt == null) startedAt = now
     }
 
-    /** A new budget: the user saw a screen, so what comes next is a fresh wait. */
+    /** A new budget: a fresh launch, so what comes next is a fresh wait. */
     fun restart(now: Long) {
         startedAt = now
         released = false
     }
 
-    /** The first screen rendered, or the launch showed its own UI. */
+    /** The launch showed its own UI: the system splash is done. */
     fun release() {
         released = true
     }
@@ -35,18 +35,33 @@ class SplashHold(private val capMs: Long = CAP_MS) {
     }
 
     /**
-     * Continues the launch's budget when the splash is still up at handoff,
-     * otherwise starts a fresh one. Returns the milliseconds to hold for.
+     * The one deadline LaunchActivity hands MainActivity's cover. While only
+     * the system splash has been on screen it is the launch budget's own end,
+     * already passed if the splash timed out, so the budget is never spent
+     * twice. Once launch UI was shown, what follows is a new wait: [now] + cap.
      */
-    fun handOff(now: Long): Long {
-        if (!holding(now)) restart(now)
-        return remaining(now)
+    fun handOffDeadline(now: Long): Long {
+        val start = startedAt
+        return if (released || start == null) now + capMs else start + capMs
     }
 
     companion object {
         const val CAP_MS = 4_000L
 
-        /** One per process: LaunchActivity starts it, MainActivity's cover ends it. */
+        /** One per process: LaunchActivity's system splash. */
         val launch = SplashHold()
+
+        /**
+         * Milliseconds the cover still holds for [deadline]: 0 once it passed,
+         * or when it lies more than [capMs] ahead (a deadline from another boot).
+         */
+        fun coverMs(deadline: Long, now: Long, capMs: Long = CAP_MS): Long {
+            val left = deadline - now
+            return if (left in 1..capMs) left else 0
+        }
+
+        /** Whether the cover swallows a touch: never once released (fading) or past the deadline. */
+        fun coverIntercepts(released: Boolean, deadline: Long, now: Long): Boolean =
+            !released && coverMs(deadline, now) > 0
     }
 }

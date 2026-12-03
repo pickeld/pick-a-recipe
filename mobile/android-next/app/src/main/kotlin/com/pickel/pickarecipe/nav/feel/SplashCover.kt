@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.nav.feel
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.SystemClock
 import android.view.Gravity
@@ -14,13 +15,12 @@ import com.pickel.pickarecipe.R
  * The launch splash continued inside MainActivity: the system splash ends
  * when LaunchActivity hands off, so this cover (same background and icon,
  * centred in the window) stays over the tabs until the first screen's
- * `visitRendered` or the shared 4 s cap, then fades out.
+ * `visitRendered` or the launch's one deadline, then fades out.
  */
-class SplashCover private constructor(private val cover: View, private val hold: SplashHold) {
+class SplashCover private constructor(private val cover: View, private val deadline: Long) {
     private var gone = false
 
     fun release() {
-        hold.release()
         if (gone) return
         gone = true
         cover.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
@@ -32,8 +32,15 @@ class SplashCover private constructor(private val cover: View, private val hold:
         private const val FADE_MS = 150L
         private const val ICON_DP = 160
 
-        /** Call right after setContentView, so the cover is in the activity's first frame. */
-        fun attach(activity: Activity, hold: SplashHold = SplashHold.launch): SplashCover {
+        /**
+         * Call right after setContentView, so the cover is in the activity's
+         * first frame. Draws nothing and returns null once [deadline]
+         * (`elapsedRealtime`, from LaunchActivity) has passed.
+         */
+        @SuppressLint("ClickableViewAccessibility") // The cover only blocks touches; it has no action.
+        fun attach(activity: Activity, deadline: Long): SplashCover? {
+            val holdMs = SplashHold.coverMs(deadline, SystemClock.elapsedRealtime())
+            if (holdMs == 0L) return null
             val root = activity.findViewById<ViewGroup>(android.R.id.content)
             val size = (ICON_DP * activity.resources.displayMetrics.density).toInt()
             val icon = ImageView(activity).apply {
@@ -42,13 +49,17 @@ class SplashCover private constructor(private val cover: View, private val hold:
             }
             val cover = FrameLayout(activity).apply {
                 setBackgroundColor(ContextCompat.getColor(activity, R.color.background))
-                // Swallows touches meant for the half-loaded page underneath.
-                isClickable = true
                 addView(icon, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
             }
             root.addView(cover, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            val splash = SplashCover(cover, hold)
-            cover.postDelayed({ splash.release() }, hold.handOff(SystemClock.elapsedRealtime()))
+            val splash = SplashCover(cover, deadline)
+            // Swallows touches meant for the half-loaded page underneath until release
+            // or the deadline, whichever is first, so never during the fade. Not
+            // clickable, so a refused touch falls through to the tabs.
+            cover.setOnTouchListener { _, _ ->
+                SplashHold.coverIntercepts(splash.gone, deadline, SystemClock.elapsedRealtime())
+            }
+            cover.postDelayed({ splash.release() }, holdMs)
             return splash
         }
     }

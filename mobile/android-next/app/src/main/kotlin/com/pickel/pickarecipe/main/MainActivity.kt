@@ -124,7 +124,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
             },
             false,
         )
-        if (savedInstanceState == null) splash = SplashCover.attach(this) // P1-4
+        if (savedInstanceState == null) splash = SplashCover.attach(this, intent.getLongExtra(EXTRA_SPLASH_DEADLINE, 0L)) // P1-4
         tabBar = findViewById(R.id.tab_bar)
         setUpTabs()
         setUpInsets()
@@ -598,6 +598,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
 
     companion object {
         private const val EXTRA_BASE_URL = "com.pickel.pickarecipe.extra.BASE_URL"
+        private const val EXTRA_SPLASH_DEADLINE = "com.pickel.pickarecipe.extra.SPLASH_DEADLINE"
         private const val KEY_TAB = "selected_tab"
         private const val BUNDLED_PATH_CONFIG = "json/path-configuration.json"
         private const val KEY_SIGNED_OUT = "native:signedOut"
@@ -635,7 +636,10 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
             "share.sharedWithYou" to R.string.share_shared_with_you,
         )
 
-        fun intent(context: Context, baseUrl: String): Intent =
-            Intent(context, MainActivity::class.java).putExtra(EXTRA_BASE_URL, baseUrl)
+        /** [splashDeadline]: `elapsedRealtime` at which the launch splash ends; 0, or passed, shows no cover. */
+        fun intent(context: Context, baseUrl: String, splashDeadline: Long = 0L): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_BASE_URL, baseUrl)
+                .putExtra(EXTRA_SPLASH_DEADLINE, splashDeadline)
     }
 }

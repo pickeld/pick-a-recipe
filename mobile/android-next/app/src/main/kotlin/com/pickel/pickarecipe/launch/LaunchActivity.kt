@@ -60,7 +60,9 @@ class LaunchActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // P1-4 splash: held while startup has nothing to show, 4 s at most.
-        SplashHold.launch.start(SystemClock.elapsedRealtime())
+        // A recreated activity keeps its launch's budget; a new launch starts its own.
+        val now = SystemClock.elapsedRealtime()
+        if (savedInstanceState == null) SplashHold.launch.restart(now) else SplashHold.launch.start(now)
         installSplashScreen().setKeepOnScreenCondition {
             keepSplash(viewModel.state.value, SplashHold.launch, SystemClock.elapsedRealtime())
         }
@@ -110,7 +112,9 @@ class LaunchActivity : ComponentActivity() {
             // A compatible server is not a session: success waits for P1-2's native sign-in.
             setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_SERVER, baseUrl))
         } else {
-            startActivity(MainActivity.intent(this, baseUrl))
+            // P1-4: one deadline for system splash and cover, so 4 s is never spent twice.
+            val deadline = SplashHold.launch.handOffDeadline(SystemClock.elapsedRealtime())
+            startActivity(MainActivity.intent(this, baseUrl, splashDeadline = deadline))
         }
         finish()
         WebFeel.noTransition(this) // P1-4: MainActivity's splash cover takes over in place.

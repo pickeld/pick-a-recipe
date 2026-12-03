@@ -40,9 +40,20 @@ class SplashHoldTest {
         assertFalse(hold.holding(4_000))
     }
 
-    @Test fun handOffContinuesARunningSplash() {
+    @Test fun handOffCarriesTheLaunchDeadline() {
+        val hold = SplashHold(capMs = 4_000).apply { start(1_000) }
+        assertEquals(5_000, hold.handOffDeadline(2_500))
+        assertEquals(2_500, SplashHold.coverMs(5_000, 2_500, capMs = 4_000))
+    }
+
+    @Test fun handshakeJustAfterTheSystemSplashExpiredSkipsTheCover() {
+        // The budget is spent once: no second 4 s for the cover.
         val hold = SplashHold(capMs = 4_000).apply { start(0) }
-        assertEquals(1_500, hold.handOff(2_500))
+        assertFalse(hold.holding(4_050))
+        val deadline = hold.handOffDeadline(4_050)
+        assertEquals(4_000, deadline)
+        assertEquals(0, SplashHold.coverMs(deadline, 4_050, capMs = 4_000))
+        assertEquals(0, SplashHold.coverMs(deadline, 4_000, capMs = 4_000))
     }
 
     @Test fun handOffAfterLaunchUiStartsAFreshBudget() {
@@ -50,10 +61,32 @@ class SplashHoldTest {
             start(0)
             release()
         }
-        assertEquals(4_000, shown.handOff(1_000))
-        val expired = SplashHold(capMs = 4_000).apply { start(0) }
-        assertEquals(4_000, expired.handOff(10_000))
-        assertEquals(4_000, SplashHold(capMs = 4_000).handOff(7))
+        assertEquals(11_000, shown.handOffDeadline(7_000))
+        assertEquals(4_000, SplashHold.coverMs(11_000, 7_000, capMs = 4_000))
+    }
+
+    @Test fun restartIsANewLaunch() {
+        val hold = SplashHold(capMs = 4_000).apply {
+            start(0)
+            release()
+            restart(60_000)
+        }
+        assertTrue(hold.holding(60_001))
+        assertEquals(64_000, hold.handOffDeadline(61_000))
+    }
+
+    @Test fun coverRejectsMissingOrForeignDeadlines() {
+        // No extra (0) and a deadline from before a reboot both show no cover.
+        assertEquals(0, SplashHold.coverMs(0, 5_000))
+        assertEquals(0, SplashHold.coverMs(900_000, 5_000))
+        assertEquals(SplashHold.CAP_MS, SplashHold.coverMs(5_000 + SplashHold.CAP_MS, 5_000))
+    }
+
+    @Test fun coverStopsInterceptingAtTheDeadlineOrOnRelease() {
+        assertTrue(SplashHold.coverIntercepts(released = false, deadline = 4_000, now = 3_999))
+        assertFalse(SplashHold.coverIntercepts(released = false, deadline = 4_000, now = 4_000))
+        // Fading out after visitRendered: touches already reach the page.
+        assertFalse(SplashHold.coverIntercepts(released = true, deadline = 4_000, now = 1_000))
     }
 
     @Test fun clockGoingBackwardsNeverExceedsTheCap() {
