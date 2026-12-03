@@ -34,6 +34,10 @@ import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
 import com.pickel.pickarecipe.bridge.webViewUserAgent
 import com.pickel.pickarecipe.cook.CookChrome
+import com.pickel.pickarecipe.timers.KitchenTimers
+import com.pickel.pickarecipe.timers.TimerState
+import com.pickel.pickarecipe.timers.TimerTap
+import com.pickel.pickarecipe.timers.TimerWire
 import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.nav.BackOwner
 import com.pickel.pickarecipe.nav.NavIntercept
@@ -108,6 +112,12 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private var splash: SplashCover? = null // P1-4
     private var insets: InsetController? = null // P1-4 insets
 
+    // P2-7: every timer change reaches every loaded page; one that is still loading lists on connect.
+    private val timersChanged: (TimerState) -> Unit = { state ->
+        val data = TimerWire.snapshot(state)
+        (pages.values + listOfNotNull(pool.standby)).forEach { it.emit("timersChanged", data) }
+    }
+
     private val homeTab get() = tabs.first()
     private fun tag(tab: String) = "tab:$tab"
     private fun currentTab() = supportFragmentManager.findFragmentByTag(tag(selected)) as? TabFragment
@@ -131,6 +141,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         config = loader.current(server)
         lifecycleScope.launch { loader.refresh(server)?.let { config = it } }
         pool = WebViewPool({ WebPage(this, this) }, { server + STANDBY_PATH })
+        KitchenTimers.store(this).listen(timersChanged) // P2-7
 
         setContentView(R.layout.activity_main)
         // A sheet's dialog shows in its onStart; a toast already up moves into it then.
@@ -603,8 +614,16 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         foreground = true
         if (backgrounded) {
             (pages.values + listOfNotNull(pool.standby)).forEach { it.emitWhenReady("appResumed") }
+            timersChanged(KitchenTimers.state(this)) // P2-7: timers that ended while away
         }
         visibilityChanged()
+    }
+
+    /** P2-7: a tap on a timer notification opens its cook page, unless it is already on screen. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val path = TimerTap.path(intent, server) ?: return
+        if (visiblePage()?.path?.substringBefore('?') != path) openPath(path)
     }
 
     override fun onStop() {
@@ -629,6 +648,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     override fun onDestroy() {
+        KitchenTimers.store(this).unlisten(timersChanged) // P2-7
         pages.values.forEach { it.destroy() }
         pages.clear()
         if (::pool.isInitialized) pool.drop()
