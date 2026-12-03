@@ -295,9 +295,10 @@ exactly `par://auth/callback?code=…&state=…` (the scheme is configurable wit
 `MOBILE_DEEP_LINK_SCHEMES`). The code is single-use, lasts 60 seconds and is
 worthless without the verifier: the app trades it for a token pair at
 `POST /api/mobile/auth/token` with `{code, code_verifier, device_label, platform}`.
-An app that intercepts the deep link therefore gets nothing it can use. Apps that
-send no challenge (releases before this change) still receive the pair in the URL
-fragment; that path is being retired.
+An app that intercepts the deep link therefore gets nothing it can use. No token
+is ever put in a URL. Single sign-on needs an app release that supports PKCE;
+older releases are refused with a request to update. Password sign-in is
+unaffected.
 
 Access tokens last 15 minutes and refresh tokens 30 days. `POST
 /api/mobile/auth/refresh` rotates them: each refresh spends the token it is given

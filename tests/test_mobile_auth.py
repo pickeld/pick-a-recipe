@@ -17,6 +17,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -139,14 +140,16 @@ class TestMobileEndpoints(MobileAuthTestCase):
     def test_login_url_shape(self):
         client = self._client()
         with mock.patch.object(self.app_module.oidc_client, 'load_server_metadata', return_value=_META):
-            resp = client.get('/api/mobile/auth/login-url?redirect=par://auth/callback')
+            resp = client.get('/api/mobile/auth/login-url?' + urlencode({
+                'redirect': 'par://auth/callback', 'code_challenge': _RFC_CHALLENGE,
+                'code_challenge_method': 'S256'}))
         self.assertEqual(resp.status_code, 200)
         body = resp.get_json()
         self.assertIn(_META['authorization_endpoint'], body['auth_url'])
         self.assertIn('state=', body['auth_url'])
         self.assertIn('client_id=test-client-id', body['auth_url'])
         self.assertEqual(parse_qs(urlsplit(body['auth_url']).query)['state'], [body['state']])
-        self.assertEqual(sorted(body), ['auth_url', 'state'])
+        self.assertEqual(sorted(body), ['auth_url', 'code_challenge_method', 'state'])
 
     def test_login_url_rejects_foreign_scheme(self):
         client = self._client()
@@ -195,11 +198,18 @@ class TestMobileEndpoints(MobileAuthTestCase):
         self.assertEqual(resp.status_code, 401)
 
 
-def _save_nonce(redirect='par://auth/callback', code_challenge=None):
+def _save_nonce(redirect='par://auth/callback', code_challenge=_RFC_CHALLENGE):
+    """Save a nonce; `code_challenge=None` stands in for one saved before PKCE was required."""
     from database import save_mobile_nonce
     nonce = secrets.token_urlsafe(32)
     assert save_mobile_nonce(nonce, redirect, code_challenge=code_challenge)
     return nonce
+
+
+def _nonce_count():
+    from database import get_db
+    with get_db() as conn:
+        return conn.execute('SELECT COUNT(*) FROM mobile_auth_nonces').fetchone()[0]
 
 
 class TestLoginUrlPkce(MobileAuthTestCase):
@@ -226,11 +236,14 @@ class TestLoginUrlPkce(MobileAuthTestCase):
         self.assertEqual(consume_mobile_nonce(body['state']), {
             'redirect_uri': 'par://auth/callback', 'code_challenge': _RFC_CHALLENGE})
 
-    def test_legacy_nonce_has_no_challenge(self):
+    def test_a_challenge_is_required(self):
+        """An app from before PKCE sends none, and is told to update."""
+        before = _nonce_count()
         resp = self._login_url('redirect=par://auth/callback')
-        from database import consume_mobile_nonce
-        self.assertEqual(consume_mobile_nonce(resp.get_json()['state']), {
-            'redirect_uri': 'par://auth/callback', 'code_challenge': None})
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json(), {
+            'error': 'Single sign-on needs a newer version of the app. Please update it.'})
+        self.assertEqual(_nonce_count(), before)
 
     def test_invalid_pkce_parameters_are_rejected(self):
         base = [('redirect', 'par://auth/callback')]
@@ -254,9 +267,13 @@ class TestLoginUrlPkce(MobileAuthTestCase):
                                 ('code_challenge_method', 'S256'),
                                 ('code_challenge_method', 'S256')],
         }
+        before = _nonce_count()
         for name, params in cases.items():
             with self.subTest(name):
-                self.assertEqual(self._login_url(urlencode(base + params)).status_code, 400)
+                resp = self._login_url(urlencode(base + params))
+                self.assertEqual(resp.status_code, 400)
+                self.assertIn('code_challenge_method=S256', resp.get_json()['error'])
+        self.assertEqual(_nonce_count(), before)
 
     def test_only_the_exact_callback_uri_is_allowed(self):
         for redirect in ('par://other/callback', 'par://auth/other', 'par://auth/callback/',
@@ -265,55 +282,59 @@ class TestLoginUrlPkce(MobileAuthTestCase):
                          'par://auth:443/callback', 'par://u@auth/callback',
                          'par://.auth/callback', 'par:auth/callback', 'PAR://auth/callback',
                          'https://auth/callback', ''):
-            for pkce in ({}, {'code_challenge': _RFC_CHALLENGE, 'code_challenge_method': 'S256'}):
-                with self.subTest(redirect=redirect, pkce=bool(pkce)):
-                    resp = self._login_url(urlencode({'redirect': redirect, **pkce}))
-                    self.assertEqual(resp.status_code, 400)
+            with self.subTest(redirect=redirect):
+                resp = self._login_url(urlencode({
+                    'redirect': redirect, 'code_challenge': _RFC_CHALLENGE,
+                    'code_challenge_method': 'S256'}))
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(resp.get_json(),
+                                 {'error': 'redirect must use an allowed app scheme'})
 
 
 class TestMobileCallback(MobileAuthTestCase):
-    def _save_nonce(self, redirect='par://auth/callback'):
-        return _save_nonce(redirect)
+    def _save_nonce(self, redirect='par://auth/callback', code_challenge=_RFC_CHALLENGE):
+        return _save_nonce(redirect, code_challenge=code_challenge)
 
     def test_persisted_nonce_with_disallowed_target_is_rejected(self):
         """A nonce saved before the exact check must not redirect anywhere."""
         client = self._client()
-        nonce = self._save_nonce('par://evil.example/callback')
-        with mock.patch.object(self.app_module.requests, 'post') as post:
-            resp = client.get(f'/auth/callback?code=real-code&state={nonce}')
-        self.assertEqual(resp.status_code, 400)
-        self.assertNotIn('Location', resp.headers)
-        post.assert_not_called()
+        for challenge in (_RFC_CHALLENGE, None):
+            with self.subTest(challenge=challenge):
+                nonce = self._save_nonce('par://evil.example/callback', challenge)
+                with mock.patch.object(self.app_module.requests, 'post') as post:
+                    resp = client.get(f'/auth/callback?code=real-code&state={nonce}')
+                self.assertEqual(resp.status_code, 400)
+                self.assertNotIn('Location', resp.headers)
+                post.assert_not_called()
 
-    def test_callback_redirects_to_deep_link_with_tokens(self):
-        client = self._client()
-        nonce = self._save_nonce()
-        token_payload = {
-            'access_token': 'idp-access-token',
-            'token_type': 'Bearer',
-            'id_token': 'fake-id-token',
-        }
-        with mock.patch.object(self.app_module.oidc_client, 'load_server_metadata', return_value=_META), \
-             mock.patch.object(self.app_module.requests, 'post', return_value=_FakeResponse(token_payload)), \
-             mock.patch.object(self.app_module.requests, 'get', return_value=_FakeResponse(_USERINFO)):
-            resp = client.get(f'/auth/callback?code=real-code&state={nonce}')
-        self.assertEqual(resp.status_code, 302)
-        location = resp.headers['Location']
-        self.assertTrue(location.startswith('par://auth/callback#access_token='))
-        self.assertIn('refresh_token=', location)
-        fragment = location.split('#', 1)[1]
-        from urllib.parse import parse_qs
-        claims = parse_qs(fragment)
-        self.assertIsNotNone(self.mobile_auth.decode_token(claims['access_token'][0], expected_type='access'))
-        self.assertIsNotNone(self.mobile_auth.decode_token(claims['refresh_token'][0], expected_type='refresh'))
-        self.assertEqual(claims['token_type'], ['Bearer'])
-        self.assertEqual(claims['expires_in'], ['900'])
-        self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
-        # A real family was opened: the pair is accepted, not merely decodable.
-        me = client.get('/api/mobile/me', headers={
-            'Authorization': f"Bearer {claims['access_token'][0]}"})
-        self.assertEqual(me.status_code, 200)
-        self.assertEqual(me.get_json(), {'username': 'mobile_user', 'is_admin': False})
+    def test_nonce_without_challenge_is_refused_before_the_provider(self):
+        """A nonce saved before PKCE was required gets no code, family or token."""
+        for query in ('code=real-code', 'error=access_denied', 'error=%3Cscript%3E', ''):
+            with self.subTest(query=query):
+                nonce = self._save_nonce(code_challenge=None)
+                before = _family_count('mobile_user')
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout), \
+                     mock.patch.object(self.app_module.oidc_client,
+                                       'load_server_metadata') as discovery, \
+                     mock.patch.object(self.app_module.requests, 'post') as post, \
+                     mock.patch.object(self.app_module.requests, 'get') as get, \
+                     mock.patch.object(self.mobile_auth, 'start_family') as start_family, \
+                     mock.patch.object(self.app_module.app_login_codes, 'issue') as issue:
+                    resp = self._client().get(f'/auth/callback?{query}&state={nonce}')
+                self.assertEqual(resp.status_code, 302)
+                self.assertEqual(resp.headers['Location'],
+                                 f'par://auth/callback?error=invalid_request&state={nonce}')
+                self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
+                for called in (discovery, post, get, start_family, issue):
+                    called.assert_not_called()
+                self.assertEqual(_family_count('mobile_user'), before)
+                # The PKCE guard refused it, not some later check.
+                self.assertIn('without a PKCE challenge', stdout.getvalue())
+                self.assertNotIn(nonce, stdout.getvalue())
+                # Spent all the same: a replay is the usual JSON 400.
+                replay = self._client().get(f'/auth/callback?{query}&state={nonce}')
+                self.assertEqual(replay.status_code, 400)
 
     def test_idp_error_travels_back_over_the_deep_link(self):
         """An error during app sign-in must not land on the web login page.
@@ -327,7 +348,7 @@ class TestMobileCallback(MobileAuthTestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(
             resp.headers['Location'],
-            'par://auth/callback#error=access_denied',
+            f'par://auth/callback?error=access_denied&state={nonce}',
         )
         self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
 
@@ -341,7 +362,7 @@ class TestMobileCallback(MobileAuthTestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(
             resp.headers['Location'],
-            'par://auth/callback#error=server_error',
+            f'par://auth/callback?error=server_error&state={nonce}',
         )
         self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
 
@@ -411,8 +432,13 @@ class PkceTestCase(MobileAuthTestCase):
 
 class TestPkceCallback(PkceTestCase):
     def assertNoTokens(self, location):
-        for leak in ('#', 'access_token', 'refresh_token', 'eyJ'):
+        for leak in ('#', 'access_token', 'refresh_token'):
             self.assertNotIn(leak, location)
+        # A JWT's shape (base64url never contains '.'), not the bare 'eyJ'
+        # substring, which a random 43-character code or state can contain.
+        self.assertIsNone(re.search(r'eyJ[\w-]*\.[\w-]*\.', location))
+        keys = {k for k, _ in parse_qsl(urlsplit(location).query)}
+        self.assertLessEqual(keys, {'code', 'error', 'state'})
 
     def test_success_sends_a_code_and_opens_no_family(self):
         nonce = _save_nonce(code_challenge=_RFC_CHALLENGE)
@@ -480,6 +506,27 @@ class TestPkceCallback(PkceTestCase):
         nonce = _save_nonce(code_challenge=_RFC_CHALLENGE)
         self.assertEqual(self._callback(f'code=c&state={nonce}').status_code, 302)
         self.assertEqual(self._callback(f'code=c&state={nonce}').status_code, 400)
+
+    def test_no_callback_location_carries_a_token(self):
+        paths = {
+            'success': ('code=c', {}),
+            'missing code': ('', {}),
+            'idp error': ('error=access_denied', {}),
+            'odd idp error': ('error=%3Cscript%3E', {}),
+            'discovery': ('code=c', {'meta': {'side_effect': RuntimeError('discovery')}}),
+            'exchange': ('code=c', {'token_status': 500}),
+            'no idp token': ('code=c', {'token': {}}),
+            'group': ('code=c', {'userinfo': {**_USERINFO, 'groups': ['strangers']}}),
+        }
+        for challenge in (_RFC_CHALLENGE, None):
+            for name, (query, kwargs) in paths.items():
+                with self.subTest(name, challenge=challenge):
+                    nonce = _save_nonce(code_challenge=challenge)
+                    resp = self._callback(f'{query}&state={nonce}', **kwargs)
+                    self.assertEqual(resp.status_code, 302)
+                    self.assertNoTokens(resp.headers['Location'])
+                    replay = self._callback(f'{query}&state={nonce}', **kwargs)
+                    self.assertNotIn('Location', replay.headers)
 
 
 class TestCodeExchange(PkceTestCase):

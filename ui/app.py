@@ -1312,17 +1312,8 @@ _OAUTH_ERROR_CODES = frozenset({
 
 
 def _app_redirect(nonce_row: dict, state: str, params: dict):
-    """Redirect to the app's deep link.
-
-    An app that sent a PKCE challenge gets `params` and its `state` in the
-    query. The shipped app, which sent none, keeps getting them in the
-    fragment, without the state.
-    """
-    if nonce_row.get('code_challenge'):
-        target = f"{nonce_row['redirect_uri']}?{urlencode({**params, 'state': state})}"
-    else:
-        target = f"{nonce_row['redirect_uri']}#{urlencode(params)}"
-    response = redirect(target)
+    """Redirect to the app's deep link with `params` and its `state` in the query."""
+    response = redirect(f"{nonce_row['redirect_uri']}?{urlencode({**params, 'state': state})}")
     response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -1338,9 +1329,8 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict, *, state: str):
     """Finish sign-in for the app and hand the result back via deep link.
 
     Runs the authorization-code exchange server-side (the client secret must
-    not ship in the app). An app that sent a PKCE challenge gets a one-time
-    code to redeem at /api/mobile/auth/token with its verifier. The shipped
-    app gets a freshly minted JWT pair in the URL fragment instead.
+    not ship in the app). The app gets a one-time code to redeem at
+    /api/mobile/auth/token with its PKCE verifier; no token is put in the URL.
     """
 
     def fail(reason: str, log: str):
@@ -1401,21 +1391,14 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict, *, state: str):
         is_admin=is_admin,
     )
 
-    if nonce_row.get('code_challenge'):
-        try:
-            app_code = app_login_codes.issue(
-                user_id=user['id'], username=user['username'],
-                code_challenge=nonce_row['code_challenge'])
-        except Exception:
-            return fail('server_error', 'could not store the app sign-in code')
-        print('[MobileAuth] issued app sign-in code')
-        return _app_redirect(nonce_row, state, {'code': app_code})
-
-    pair = mobile_auth.start_family(user['username'], user_id=user['id'])
-    if pair is None:
-        return fail('server_error', 'account vanished before issuance')
-    print('[MobileAuth] issued token pair')
-    return _app_redirect(nonce_row, state, pair)
+    try:
+        app_code = app_login_codes.issue(
+            user_id=user['id'], username=user['username'],
+            code_challenge=nonce_row['code_challenge'])
+    except Exception:
+        return fail('server_error', 'could not store the app sign-in code')
+    print('[MobileAuth] issued app sign-in code')
+    return _app_redirect(nonce_row, state, {'code': app_code})
 
 
 @app.route('/auth/callback')
@@ -1442,6 +1425,12 @@ def auth_callback():
                 print('[MobileAuth] rejected sign-in state with a disallowed redirect')
                 return jsonify({'error': 'This sign-in link is no longer valid. '
                                          'Please sign in again.'}), 400
+            # A nonce without a challenge (saved before PKCE was required) has
+            # nothing to bind a code to, so it is refused before the provider
+            # is contacted.
+            if not nonce_row.get('code_challenge'):
+                print('[MobileAuth] rejected sign-in state issued without a PKCE challenge')
+                return _app_redirect(nonce_row, state, {'error': 'invalid_request'})
             if idp_error:
                 return _mobile_idp_error(nonce_row, idp_error, state=state)
             return _mobile_oidc_callback(request.args.get('code'), nonce_row, state=state)
@@ -2276,8 +2265,9 @@ def api_app_path_config():
 # Two ways in, matching the two AUTH_MODEs. Under `local` the app posts a
 # username and password straight to /api/mobile/auth/login. Under `oidc`
 # the app cannot hold the OIDC client secret, so it opens the system browser and
-# the server completes the code exchange, handing back a JWT pair over a
-# custom-scheme deep link. Both are disabled unless JWT_SECRET_KEY is set.
+# the server completes the code exchange, handing back a one-time code over a
+# custom-scheme deep link. The app redeems it with its PKCE verifier at
+# /api/mobile/auth/token. Both are disabled unless JWT_SECRET_KEY is set.
 
 @app.route('/api/mobile/auth/login', methods=['POST'])
 def api_mobile_password_login():
@@ -2338,14 +2328,15 @@ def api_mobile_login_url():
 
     challenges = request.args.getlist('code_challenge')
     methods = request.args.getlist('code_challenge_method')
-    code_challenge = None
-    if challenges or methods:
-        if (len(challenges) != 1 or methods != ['S256']
-                or not _PKCE_CHALLENGE.fullmatch(challenges[0])):
-            return jsonify({'error': 'Send one code_challenge of 43 base64url '
-                                     'characters with code_challenge_method=S256, '
-                                     'or neither.'}), 400
-        code_challenge = challenges[0]
+    if not challenges and not methods:
+        # What an app from before PKCE sends; it shows this text as is.
+        return jsonify({'error': 'Single sign-on needs a newer version of the app. '
+                                 'Please update it.'}), 400
+    if (len(challenges) != 1 or methods != ['S256']
+            or not _PKCE_CHALLENGE.fullmatch(challenges[0])):
+        return jsonify({'error': 'Send one code_challenge of 43 base64url '
+                                 'characters with code_challenge_method=S256.'}), 400
+    code_challenge = challenges[0]
 
     nonce = secrets.token_urlsafe(32)
     if not save_mobile_nonce(nonce, redirect_uri, code_challenge=code_challenge):
@@ -2366,15 +2357,13 @@ def api_mobile_login_url():
         'scope': OIDC_SCOPES,
         'state': nonce,
     }
-    body = {
+    # The app opens the browser only after seeing the acknowledgment, so a
+    # server too old to store its challenge never receives the sign-in.
+    return jsonify({
         'auth_url': f"{meta['authorization_endpoint']}?{urlencode(params)}",
         'state': nonce,
-    }
-    # The new app opens the browser only after seeing this, so a server that
-    # would still put tokens in the fragment never gets the chance.
-    if code_challenge:
-        body['code_challenge_method'] = 'S256'
-    return jsonify(body)
+        'code_challenge_method': 'S256',
+    })
 
 
 _PKCE_CHALLENGE = re.compile(r'[A-Za-z0-9_-]{43}')
