@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import { emit, setAdapter, type BridgeEnvelope } from './bridge.ts'
 import {
-  anchorPath, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, leaveModalRoute, localPath, setBrowserNavigator,
-  shouldIntercept,
+  anchorPath, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, leaveModalRoute, localPath, modalRouteCloser,
+  setBrowserNavigator, shouldIntercept,
 } from './navigation.ts'
 import { pushOverlay } from './overlay-stack.ts'
 
@@ -111,6 +111,20 @@ describe('leaveModalRoute', () => {
     assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'replace' }])
     assert.equal(back.mock.callCount(), 1)
     assert.deepEqual(routed, [['/library/4', { replace: true }]])
+  })
+
+  it('a modal route closer leaves only once', () => {
+    const close = modalRouteCloser('/library/3', { overBackground: false })
+    close()
+    close()
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'replace' }])
+    const back = mock.fn()
+    ;(globals.window as Record<string, unknown>).history = { back }
+    stubUserAgent('Mozilla/5.0')
+    const closeDialog = modalRouteCloser('/library/3', { overBackground: true })
+    closeDialog()
+    closeDialog()
+    assert.equal(back.mock.callCount(), 1)
   })
 })
 

@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test'
+
 import { openToastAction } from '../fixtures.ts'
 import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test } from './fixtures.ts'
 
@@ -38,15 +40,21 @@ test('the shopping toast opens the shopping list', async ({ page }) => {
   await expect(page.getByText('Nothing to buy')).toBeVisible()
 })
 
+const editDialog = (page: Page) => page.getByRole('dialog', { name: 'Edit recipe' })
+
+/** Opens the editor dialog from the More menu and waits until Escape would reach it. */
+async function openEditor(page: Page) {
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Edit' }).click()
+  // Until the menu has animated out, Escape would close it instead of the dialog.
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  // The dialog loads lazily; before its form mounts, Escape reaches nothing.
+  await expect(editDialog(page).getByLabel('Name', { exact: true })).toHaveValue(RECIPE.name)
+}
+
 test('recipe edit is a dialog over the recipe with its own URL; Escape goes back, Save saves', async ({ page, calls }) => {
-  const openEditor = async () => {
-    await page.getByRole('button', { name: 'More actions' }).click()
-    await page.getByRole('menuitem', { name: 'Edit' }).click()
-    // Until the menu has animated out, Escape would close it instead of the dialog.
-    await expect(page.getByRole('menu')).toHaveCount(0)
-  }
-  const dialog = page.getByRole('dialog', { name: 'Edit recipe' })
-  await openEditor()
+  const dialog = editDialog(page)
+  await openEditor(page)
   await expect(page).toHaveURL(`${DETAIL}/edit`)
   // The dialog hides the page from the accessibility tree, not from view.
   await expect(page.locator('h2', { hasText: RECIPE.name })).toBeVisible()
@@ -55,14 +63,40 @@ test('recipe edit is a dialog over the recipe with its own URL; Escape goes back
   await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(DETAIL)
 
-  await openEditor()
-  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue(RECIPE.name)
+  await openEditor(page)
   await dialog.getByLabel('Name', { exact: true }).fill('Tomato soup, roasted')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(DETAIL)
   const [patch] = callsTo(calls, 'PATCH', `/api/kitchen/recipes/${RECIPE_ID}`)
   expect(patch.postDataJSON()).toMatchObject({ name: 'Tomato soup, roasted', ingredients: ['6 tomatoes'], servings: 4 })
+})
+
+test('Escape during a pending save goes back once, and the save finishing stays on the recipe', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  let saving = false
+  await page.route(`**/api/kitchen/recipes/${RECIPE_ID}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    saving = true
+    await held
+    await route.fulfill({ json: RECIPE })
+  })
+  const dialog = editDialog(page)
+  await openEditor(page)
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => saving).toBe(true)
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(DETAIL)
+
+  release()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  // A second history.back() would pop asynchronously; give it the time it would take.
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(DETAIL)
+  await expect(page.getByRole('heading', { name: RECIPE.name })).toBeVisible()
 })
 
 test('a modal route loaded directly is a page that leaves for the recipe', async ({ page }) => {

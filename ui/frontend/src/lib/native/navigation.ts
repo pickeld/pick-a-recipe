@@ -76,6 +76,19 @@ export function leaveModalRoute(parent: string, { overBackground }: { overBackgr
   else browserNavigator?.(parent, { replace: true })
 }
 
+/**
+ * `leaveModalRoute` for one modal screen, at most once: Escape or Cancel during a pending save, then the save's own
+ * close, would otherwise go back twice in the browser and propose twice in the app.
+ */
+export function modalRouteCloser(parent: string, options: { overBackground: boolean }): () => void {
+  let closed = false
+  return () => {
+    if (closed) return
+    closed = true
+    leaveModalRoute(parent, options)
+  }
+}
+
 /** Runs a native `navigate` in this WebView's router. Never proposes it back. */
 export function handleNativeNavigate(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false

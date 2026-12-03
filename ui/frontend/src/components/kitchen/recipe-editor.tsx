@@ -221,7 +221,7 @@ export function RecipeEditorForm({ initial, submitLabel, onSubmit, onCancel }: {
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <FormFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>{t('common.cancel')}</Button>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>
         <Button type="submit" disabled={busy}>
           {busy && <Loader2 className="size-4 animate-spin" />}
           {submitLabel ?? t('common.save')}

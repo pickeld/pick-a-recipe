@@ -1,8 +1,8 @@
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 
 import { modalParent } from '@/lib/modal-route'
-import { leaveModalRoute } from '@/lib/native/navigation'
+import { modalRouteCloser } from '@/lib/native/navigation'
 import { PageHeader } from '@/components/kitchen/bits'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
@@ -26,7 +26,7 @@ export function RouteDialog({ title, description, className, children }: {
 }) {
   const overBackground = useContext(OverBackground)
   const { pathname } = useLocation()
-  const close = () => leaveModalRoute(modalParent(pathname), { overBackground })
+  const close = useMemo(() => modalRouteCloser(modalParent(pathname), { overBackground }), [pathname, overBackground])
 
   if (!overBackground) {
     return (

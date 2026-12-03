@@ -24,8 +24,8 @@ export function RecipeEditPage() {
   return (
     <RouteDialog title={t('editor.editTitle')} className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
       {(close) =>
-        error ? <p className="text-sm text-destructive">{errorText(error)}</p>
-        : !initial ? <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        // A failed refetch keeps the data, so it must not replace a form with unsaved edits.
+        !initial ? (error ? <p className="text-sm text-destructive">{errorText(error)}</p> : <Loader2 className="size-5 animate-spin text-muted-foreground" />)
         : (
           <RecipeEditorForm
             initial={initial}
