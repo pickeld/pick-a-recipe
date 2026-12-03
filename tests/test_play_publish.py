@@ -46,7 +46,7 @@ class FakePlay:
         return [(u, j) for m, u, j in self.calls if m == "PUT"]
 
     def commits(self):
-        return [u for m, u, _ in self.calls if m == "POST" and u.endswith(":commit")]
+        return [u for m, u, _ in self.calls if m == "POST" and ":commit" in u]
 
 
 def is_upload(m, u):
@@ -54,7 +54,7 @@ def is_upload(m, u):
 
 
 def is_commit(m, u):
-    return u.endswith(":commit")
+    return ":commit" in u
 
 
 def err(msg):
@@ -83,6 +83,7 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(rel["status"], "completed")
         self.assertEqual(rel["releaseNotes"], [{"language": "en-US", "text": "x"}])
         self.assertEqual(len(play.commits()), 1)
+        self.assertTrue(play.commits()[0].endswith(":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"))
 
     def test_reused_version_code_is_assigned_not_uploaded(self):
         play = FakePlay([(is_upload, 403, err("APK specifies a version code that has already been used."))])
@@ -128,6 +129,16 @@ class PromoteTests(unittest.TestCase):
         self.assertEqual(rel["status"], "inProgress")
         self.assertEqual(rel["userFraction"], 0.2)
         self.assertEqual(rel["releaseNotes"], [{"language": "en-US", "text": "notes"}])
+
+    def test_staged_rollout_advanced_from_target_track(self):
+        target = (lambda m, u: m == "GET" and u.endswith("/tracks/production"), 200,
+                  {"releases": [{"name": "26.12.03-6", "versionCodes": ["26120306"], "status": "inProgress",
+                                 "userFraction": 0.2}]})
+        play = FakePlay([target, self.source(["26120399"])])
+        pp.promote(play, 26120306, "internal", "production", "completed", log=print)
+        (url, body), = play.puts()
+        self.assertEqual(body["releases"][0]["status"], "completed")
+        self.assertNotIn("userFraction", body["releases"][0])
 
     def test_missing_version_code_fails(self):
         play = FakePlay([self.source(["26120305"])])

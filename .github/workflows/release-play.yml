@@ -58,9 +58,12 @@ on:
         description: 'Share of users for a staged rollout (status inProgress), e.g. 0.2'
         required: false
 
+# Serial: two releases landing together must both upload, in order. queue:
+# max keeps every pending run; the default keeps one and cancels the rest.
 concurrency:
   group: release-play
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -79,7 +82,12 @@ jobs:
         id: release
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          STATUS: ${{ inputs.status }}
         run: |
+          if [[ $STATUS == inProgress ]]; then
+            echo "::error::A staged rollout (inProgress) is for production only"
+            exit 1
+          fi
           if ! code=$(python3 scripts/version_code.py -- "$TAG"); then
             echo "::error::The release tag is not a calendar version vYY.MM.DD[-N][-rcK] (details above)"
             exit 1
@@ -213,7 +221,7 @@ jobs:
           STATUS: ${{ inputs.status == 'draft' && 'draft' || 'completed' }}
         run: |
           if [[ -z "$SA_JSON" ]]; then
-            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not set: bundle built, upload skipped. Download the artifact to upload it by hand."
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not set: bundle built, upload skipped. Before uploading the artifact by hand, enrol the existing app signing key (play-signing-export.yml) and check Play Console shows its certificate, SHA-256 6B:F7:...:38:06: a Google-generated key would cut GitHub installs off from Play updates."
             exit 0
           fi
           umask 077

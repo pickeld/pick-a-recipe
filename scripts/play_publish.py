@@ -97,8 +97,11 @@ class Edit:
         body = {"track": track, "releases": [release]}
         return self._call("PUT", f"{self.base}/{self.id}/tracks/{track}", json=body)
 
-    def commit(self):
-        return self._call("POST", f"{self.base}/{self.id}:commit")
+    def commit(self, keep_review=False):
+        # keep_review: fail rather than cancel a release Google is reviewing.
+        # The default commit cancels that review and resubmits everything.
+        query = "?changesInReviewBehavior=ERROR_IF_IN_REVIEW" if keep_review else ""
+        return self._call("POST", f"{self.base}/{self.id}:commit{query}")
 
 
 def make_release(version_code, name, status, notes=None, fraction=None):
@@ -134,16 +137,23 @@ def upload(session, aab, version_code, track, name, notes, status="completed", l
         if got != version_code:
             raise PlayError(f"Play read versionCode {got} from the bundle, expected {version_code}")
         edit.set_track(track, make_release(version_code, name, st, notes))
-        edit.commit()
+        # Automatic uploads must never restart a review of another release.
+        edit.commit(keep_review=True)
         return st
 
     return _with_draft_retry(session, run, status, log)
 
 
+def _find(track_body, version_code):
+    return [r for r in track_body.get("releases", []) if str(version_code) in r.get("versionCodes", [])]
+
+
 def promote(session, version_code, from_track, track, status="completed", fraction=None, log=print):
     def run(edit, st):
-        source = edit.get_track(from_track)
-        match = [r for r in source.get("releases", []) if str(version_code) in r.get("versionCodes", [])]
+        # Already on the target track (a staged rollout being raised or
+        # completed): take it from there, since a newer build may have
+        # replaced it on the source track meanwhile.
+        match = _find(edit.get_track(track), version_code) or _find(edit.get_track(from_track), version_code)
         if not match:
             raise PlayError(f"versionCode {version_code} is not on the {from_track} track")
         rel = match[0]
