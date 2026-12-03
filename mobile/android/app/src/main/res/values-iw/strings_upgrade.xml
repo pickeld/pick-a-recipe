@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown once on sign-in after the Flutter app's server was taken over. -->
+<resources>
+    <string name="upgrade_sign_in_again">Pick-a-Recipe עודכנה. יש להתחבר שוב.</string>
+</resources>

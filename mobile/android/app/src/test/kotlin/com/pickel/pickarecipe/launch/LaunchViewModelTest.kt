@@ -25,6 +25,7 @@ import com.pickel.pickarecipe.auth.TokenPair
 import com.pickel.pickarecipe.auth.authorizedClient
 import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.HandshakeClient
+import com.pickel.pickarecipe.server.LegacyImport
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.server.fixture
@@ -63,6 +64,7 @@ import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -184,6 +186,7 @@ class LaunchViewModelTest {
         entry: LaunchEntry = LaunchEntry.Start,
         sessionManager: SessionManager = manager,
         subPaths: Boolean = true,
+        legacy: LegacyImport = LegacyImport.None,
     ) = onMain {
         val authorized = OkHttpClient.Builder().callTimeout(meTimeoutMillis, TimeUnit.MILLISECONDS).build()
         LaunchViewModel(
@@ -200,6 +203,7 @@ class LaunchViewModelTest {
             clock = now::get,
             onReady = { readied += it },
             signOutGuard = guard,
+            legacy = legacy,
         )
     }
 
@@ -551,6 +555,52 @@ class LaunchViewModelTest {
         assertEquals(listOf("""{"refresh_token":"${OLD.refreshToken}"}"""), sent("a", LOGOUT_PATH).map { it.body!!.utf8() })
         assertTrue(requests.none { it.headers["Authorization"] != null })
         assertNull(sessions.value)
+    }
+
+    /** Imports [url] on its first run, with a note until cleared. */
+    private class FakeLegacy(private val store: ServerStore, private val url: String) : LegacyImport {
+        val runs = AtomicInteger()
+        @Volatile var note = false
+
+        override suspend fun runOnce() {
+            if (runs.getAndIncrement() == 0) {
+                store.save(url)
+                note = true
+            }
+        }
+
+        override suspend fun notePending() = note
+
+        override suspend fun clearNote() {
+            note = false
+        }
+    }
+
+    @Test
+    fun anImportedServerShowsTheUpgradeNoteUntilDismissed() {
+        val a = base("a")
+        val legacy = FakeLegacy(sharedStore, a)
+        val vm = viewModel(sharedStore, legacy = legacy)
+        assertTrue(vm.awaitForm(a).upgraded)
+
+        onMain { vm.dismissUpgradeNote() }
+        assertFalse((vm.state.value as LaunchState.SignIn).upgraded)
+        settle()
+        assertFalse(legacy.note)
+        assertFalse(viewModel(sharedStore, legacy = legacy).awaitForm(a).upgraded)
+    }
+
+    @Test
+    fun signingInClearsTheUpgradeNote() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        val legacy = FakeLegacy(sharedStore, a)
+        val vm = viewModel(sharedStore, legacy = legacy)
+        assertTrue(vm.awaitForm(a).upgraded)
+        onMain { vm.submitPassword("cook", "pass") }
+        vm.await { it is LaunchState.Ready }
+        assertFalse(legacy.note)
     }
 
     // Password sign-in: Flutter's auth_controller_test signInWithPassword group

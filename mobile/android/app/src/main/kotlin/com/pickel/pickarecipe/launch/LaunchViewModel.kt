@@ -21,6 +21,7 @@ import com.pickel.pickarecipe.auth.parseAuthCallback
 import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeClient
+import com.pickel.pickarecipe.server.LegacyImport
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.authOptions
 import com.pickel.pickarecipe.server.hasServerSubPath
@@ -85,7 +86,8 @@ sealed interface LaunchState {
      * [locked] after a 429 until its Retry-After passes; [serverText] is that
      * 429's text, shown as it is; [canRetry] offers Try again. [ssoProblem]:
      * how the last browser sign-in ended; [ssoName]: the server's provider
-     * name, for display only.
+     * name, for display only. [upgraded]: the server came from the replaced
+     * Flutter app, so the user is told to sign in again, until it is dismissed.
      */
     data class SignIn(
         val baseUrl: String,
@@ -97,6 +99,7 @@ sealed interface LaunchState {
         val locked: Boolean = false,
         val ssoProblem: CallbackProblem? = null,
         val ssoName: String? = null,
+        val upgraded: Boolean = false,
     ) : LaunchState
 
     /** The browser sign-in: asking for its login URL, then [waiting] for the browser. Cancel abandons it. */
@@ -144,6 +147,8 @@ class LaunchViewModel(
     /** P2-12: the session for this server was just restored or signed in; may send queued check-offs first. */
     private val onReady: suspend (String) -> Unit = {},
     private val signOutGuard: SignOutGuard = SignOutGuard.None,
+    /** Takes over the Flutter app's server once, before the first read. */
+    private val legacy: LegacyImport = LegacyImport.None,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -160,6 +165,7 @@ class LaunchViewModel(
     private var retryAction: () -> Unit = {}
     private var confirming: Handshake? = null
     private var unlock: Job? = null
+    private var upgradeNote = false
 
     /** Per server, the [clock] time a 429's Retry-After passes; it outlives the form. */
     private val lockedUntil = mutableMapOf<String, Long>()
@@ -340,6 +346,13 @@ class LaunchViewModel(
         if (gate != null) enqueue { drain() }
     }
 
+    /** The sign-in form's upgrade note: gone for good. */
+    fun dismissUpgradeNote() {
+        upgradeNote = false
+        mutableState.update { (it as? LaunchState.SignIn)?.copy(upgraded = false) ?: it }
+        viewModelScope.launch { legacy.clearNote() }
+    }
+
     fun setupOpenFailed() {
         mutableState.update { (it as? LaunchState.SignIn)?.copy(problem = SignInProblem.SetupOpenFailed) ?: it }
     }
@@ -436,6 +449,8 @@ class LaunchViewModel(
         mutableState.value = LaunchState.Reading
         // Main's Change server: the attempts init fenced are cleared before any picker shows.
         if (pick) storage({ readSaved(pick = true) }) { sessions.clearAbandoned() } ?: return
+        legacy.runOnce()
+        upgradeNote = legacy.notePending()
         val value = attempt { store.read() }.getOrElse { return block(BlockReason.StorageRead) { start { readSaved(pick) } } }
         saved = value
         val url = value?.let(::normaliseServerUrl)
@@ -728,6 +743,10 @@ class LaunchViewModel(
      */
     private suspend fun handOff(url: String) {
         if (drain() || running != intents) return
+        if (upgradeNote) {
+            upgradeNote = false
+            legacy.clearNote()
+        }
         onReady(url)
         if (running != intents) return
         mutableState.value = LaunchState.Ready(url)
@@ -766,6 +785,7 @@ class LaunchViewModel(
         unlock?.cancel()
         mutableState.value = LaunchState.SignIn(
             url, options, problem, serverText, retry != null, locked = lock > 0, ssoProblem = ssoProblem, ssoName = ssoNames[url],
+            upgraded = upgradeNote,
         )
         if (options.oidc && url !in ssoNames) {
             ssoNames[url] = null
