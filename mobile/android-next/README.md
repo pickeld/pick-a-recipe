@@ -105,6 +105,10 @@ and a record that opened is never reset because the next write failed. A disk
 error is reported and nothing is reset. Tokens are never logged and never
 decoded.
 
+A browser sign-in in progress lives in `files/datastore/pending-sign-in.pb`,
+kept the same way under a key of its own, so that a callback can still be
+claimed after Android kills the app while the browser is in front.
+
 ## Network trust
 
 The server is chosen at runtime, so `network_security_config.xml` applies

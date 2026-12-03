@@ -8,7 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 const val SESSION_FILE = "session.pb"
-private const val SESSION_ALIAS = "pickarecipe.session.v1"
+internal const val SESSION_ALIAS = "pickarecipe.session.v1"
 
 /** Not a data class, so it has no generated toString to print the tokens. */
 @Serializable
