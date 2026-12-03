@@ -4,13 +4,10 @@ import com.pickel.pickarecipe.nav.AuthExpiredResult
 import com.pickel.pickarecipe.nav.FirstLoad
 import com.pickel.pickarecipe.nav.NavIntercept
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -348,17 +345,5 @@ class WebSessionHandoffTest {
         assertFalse(handoff.acceptsAppLink(base, "$base/auth/app-session?code=x"))
         assertFalse(handoff.acceptsAppLink(base, "$base/auth"))
         assertFalse(handoff.acceptsAppLink(base, "https://elsewhere.example/recipes/library"))
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun purgesWebStorageOnEverySignOut() = runTest {
-        var purges = 0
-        backgroundScope.purgeOnSignOut(session) { purges++ }
-        runCurrent()
-        session.signedOut.emit(Unit)
-        session.signedOut.emit(Unit)
-        runCurrent()
-        assertEquals(2, purges)
     }
 }

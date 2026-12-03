@@ -5,10 +5,11 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -69,13 +70,21 @@ import com.pickel.pickarecipe.nav.feel.PageFiles
 import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.RendererBudgets
 import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.session.SessionAccess
+import com.pickel.pickarecipe.session.WebStorageOwner
+import com.pickel.pickarecipe.session.WebStoragePurge
 import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.PageHost
 import com.pickel.pickarecipe.web.ServerMount
 import com.pickel.pickarecipe.web.WebPage
 import com.pickel.pickarecipe.web.WebViewPool
 import com.pickel.pickarecipe.web.pathUnder
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -97,9 +106,18 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private lateinit var overlayBack: OnBackPressedCallback
     private lateinit var homeBack: OnBackPressedCallback
     private lateinit var gate: WebSessionGate
+    private lateinit var session: SessionAccess
+    private lateinit var storageOwner: WebStorageOwner
     private val moreScreens: MoreScreenFactory = MoreFragment.Factory
 
     override val files = PageFiles(this) // P1-4e: restores its picker launches in onCreate
+
+    /** Completes once the WebView store holds nothing but this server's data; no screen loads before. */
+    private val storageReady = CompletableDeferred<Unit>()
+
+    /** Set when this activity is leaving for a sign-out or another server: nothing loads again. */
+    private var closing = false
+
     private val pages = HashMap<String, WebPage>()
     private val screens = HashMap<String, WebScreenFragment>()
     private val retention = Retention<String>(MAX_SCREENS)
@@ -142,6 +160,18 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         }
         mount = ServerMount(server)
         gate = appGraph.sessionGate
+        session = appGraph.session
+        storageOwner = WebStorageOwner(this)
+        if (storageOwner.claim(server)) {
+            storageReady.complete(Unit)
+        } else {
+            lifecycleScope.launch {
+                purgeWebStorage(owner = server)
+                storageReady.complete(Unit)
+            }
+        }
+        // From the session state, so a revoked or replaced session is never missed while this runs.
+        lifecycleScope.launch { session.signedOut.collect { leave(Intent(this@MainActivity, LaunchActivity::class.java)) } }
         userAgent = webViewUserAgent(WebSettings.getDefaultUserAgent(this), BuildConfig.VERSION_CODE)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         loader = PathConfigLoader(filesDir, appUserAgent(BuildConfig.VERSION_CODE), bundled = {
@@ -261,10 +291,19 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     private fun loadScreen(page: WebPage, url: String, scroll: Int) {
+        if (closing || pages.values.none { it === page }) return
+        if (!storageReady.isCompleted) {
+            lifecycleScope.launch {
+                storageReady.await()
+                loadScreen(page, url, scroll)
+            }
+            return
+        }
         if (firstLoadPrepared) return page.load(url, scroll = scroll)
         firstLoadPrepared = true
         lifecycleScope.launch {
             val first = gate.prepareFirstLoad(server, pathUnder(server, url))
+            if (closing) return@launch
             if (first != null) page.load(first.url, first.headers, scroll) else page.load(url, scroll = scroll)
         }
     }
@@ -402,6 +441,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         lifecycleScope.launch {
             val load = gate.rehandoff(server, next)
             when {
+                closing -> Unit
                 load == null -> nativeAuth(next)
                 idOf(page) != null -> page.load(load.url, load.headers)
             }
@@ -417,7 +457,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
                 val attempt = recovery.attempt
                 val result = gate.onAuthExpired(server, path)
-                if (!recovery.isCurrent(attempt)) return@launch
+                if (closing || !recovery.isCurrent(attempt)) return@launch
                 when {
                     result == AuthExpiredResult.SignedOut -> signOut()
                     result !is AuthExpiredResult.Load -> if (recovery.gateEmpty()) nativeAuth(path)
@@ -444,11 +484,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private fun signInFinished(result: ActivityResult) {
         signInOpen = false
         val picked = result.data?.getStringExtra(LaunchActivity.EXTRA_SERVER)?.trimEnd('/')
-        if (picked != null && picked != server) {
-            startActivity(intent(this, picked))
-            finish()
-            return
-        }
+        if (picked != null && picked != server) return leave(intent(this, picked))
         val signedIn = result.resultCode == RESULT_OK
         recovery.signInFinished(signedIn).forEach(::reload)
         if (!signedIn) showSignInNeeded()
@@ -458,7 +494,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
 
     override fun intercept(page: WebPage, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
-        if (request.url.scheme != "http" && request.url.scheme != "https") return true
+        if (closing || request.url.scheme != "http" && request.url.scheme != "https") return true
         // Another origin, or the same origin outside the mount: not this server's app.
         val route = mount.routeOf(url) ?: run {
             if (request.hasGesture()) openExternal(url)
@@ -503,6 +539,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     override fun onMessage(page: WebPage, envelope: Envelope) {
+        if (closing) return
         if (envelope.component != BridgeCodec.APP) return component(page, envelope)
         // A send() waits for exactly this, so it goes out before anything the event sets off.
         page.reply(envelope, rootReply(envelope.event))
@@ -592,18 +629,55 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
 
     override fun openPath(path: String) = route(path)
 
-    /** Drops the web session, then LaunchActivity ends the native one on its server and shows sign-in. */
-    override fun signOut() {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
-        LaunchActivity.signOut(this)
+    /**
+     * Native sign-out: the web storage goes first, so nothing of this account
+     * outlives it, even offline. Then LaunchActivity's sign-out entry ends the
+     * native session, once, and shows sign-in.
+     */
+    override fun signOut() = leave(LaunchActivity.signOutIntent(this))
+
+    /**
+     * Back to the server picker. Picking the same server again keeps the web
+     * storage; another server's first start wipes it (see [WebStorageOwner]).
+     */
+    override fun changeServer() {
+        if (closing) return
+        closing = true
+        destroyPages()
+        startActivity(LaunchActivity.changeServerIntent(this))
         finish()
     }
 
-    /** Stub: back to the server picker. */
-    override fun changeServer() {
-        startActivity(LaunchActivity.changeServerIntent(this))
-        finish()
+    /** Starts [next] once the web storage is wiped. */
+    private fun leave(next: Intent) {
+        if (closing) return
+        closing = true
+        lifecycleScope.launch {
+            purgeWebStorage(owner = null)
+            startActivity(next)
+            finish()
+        }
+    }
+
+    /** Destroys every WebView, the standby included, then wipes the store; [owner] is the server about to load into it. */
+    private suspend fun purgeWebStorage(owner: String?) = withContext(NonCancellable) {
+        destroyPages()
+        // WebPage destroys its WebView in a task it posts.
+        suspendCancellableCoroutine { continuation -> Handler(Looper.getMainLooper()).post { continuation.resume(Unit) } }
+        storageOwner.purging()
+        WebStoragePurge(this@MainActivity).purge()
+        // A fresh store: its first screen goes through the session gate again.
+        firstLoadPrepared = false
+        storageOwner.purged(owner)
+    }
+
+    private fun destroyPages() {
+        for (page in pages.values) {
+            (page.view.parent as? ViewGroup)?.removeView(page.view)
+            page.destroy()
+        }
+        pages.clear()
+        if (::pool.isInitialized) pool.drop()
     }
 
     /**
@@ -667,9 +741,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
 
     override fun onDestroy() {
         KitchenTimers.store(this).unlisten(timersChanged) // P2-7
-        pages.values.forEach { it.destroy() }
-        pages.clear()
-        if (::pool.isInitialized) pool.drop()
+        destroyPages()
         super.onDestroy()
     }
 
