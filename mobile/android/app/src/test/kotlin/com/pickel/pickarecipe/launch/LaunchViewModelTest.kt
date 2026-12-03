@@ -457,7 +457,7 @@ class LaunchViewModelTest {
         vm.awaitForm(a)
     }
 
-    // Restore: Flutter's auth_controller_test restore group
+    // Restore: the former Flutter app's auth_controller_test restore group
 
     @Test
     fun startupPrunesAnExpiredBrowserAttemptAndWithoutAPairShowsSignIn() {
@@ -603,7 +603,7 @@ class LaunchViewModelTest {
         assertFalse(legacy.note)
     }
 
-    // Password sign-in: Flutter's auth_controller_test signInWithPassword group
+    // Password sign-in: the former Flutter app's auth_controller_test signInWithPassword group
 
     private fun signedIn(a: String, username: String = "cook", password: String = "pass word "): LaunchViewModel {
         val vm = viewModel(savedStore(a))

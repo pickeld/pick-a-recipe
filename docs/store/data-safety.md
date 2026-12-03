@@ -1,7 +1,9 @@
 # Google Play Data safety form
 
 Play Console > Policy > App content > Data safety. Draft answers for the
-Android app at commit 00a0004, with the reasoning, so the owner can decide.
+Kotlin Android app (`mobile/android`), first written at commit 00a0004 and
+rechecked against its storage, permissions and libraries at e09b9fbb, with the
+reasoning, so the owner can decide.
 Where Google's rules leave room, each answer gives a **recommended**
 (conservative) choice and the **alternative**.
 
@@ -44,7 +46,7 @@ policy strike; not advised.
 | Do you provide a way for users to request that their data is deleted? | **Yes**, with the delete account URL https://recipes.pickel.me/account-deletion | Users delete their own account in Settings (in the app and on the web), in both local and single sign-on mode, and admins can delete any account. The page explains both. The server serves it itself, so there is nothing to host ([account-deletion.md](account-deletion.md)). |
 
 **Encryption in transit.** The app allows plain `http://` servers (see
-`mobile/android-next/README.md`, "Network trust"; signed off 2026-12-02), and
+`mobile/android/README.md`, "Network trust"; signed off 2026-12-02), and
 the user, not the developer, picks the server. So "all user data is
 encrypted" cannot be promised. **Recommended: No.** The privacy policy
 explains why and tells users to prefer `https://`.
@@ -64,13 +66,13 @@ personalization by the developer, or developer communications.
 | Personal info > User IDs | Yes | No | Required | No | The username sent at sign-in; the server keeps it with the account. Purposes: App functionality, Account management. |
 | Personal info > Name, Email address | **No** (recommended) | No | n/a | n/a | The app never sends them. With single sign-on the server gets them from the sign-on provider, not from the app. Alternative: declare both as optional if the owner wants to cover SSO servers. |
 | Personal info > Other info | **Yes** (recommended) | No | Required | No | The password typed at sign-in. Google's list has no password type; declaring it here is the cautious reading. Alternative: leave it out, since it only authenticates and the server keeps a hash. |
-| Photos and videos > Photos | Yes | No | Optional | No | Recipe photos the user uploads. **Check after P1-3** that the WebView file picker ships; if no upload path exists in the app, answer No. |
+| Photos and videos > Photos | Yes | No | Optional | No | Recipe photos the user uploads through the WebView file picker (`nav/feel/FileChooser.kt`, P1-4 e1). |
 | App activity > Other user-generated content | Yes | No | Optional | No | Recipes, notes, ratings, favorites, cook log, meal plans, shopping lists, pantry, Sous Chef questions. |
 | App activity > In-app search history | Yes | No | Optional | **Yes** (recommended, to confirm) | Library searches go to the server, which answers and does not store the query. Owner or a reviewer should confirm no search is logged. |
 | App activity > Other actions | Yes | No | Optional | No | Links to videos and recipe pages the user submits to import. The server keeps them in the job and history. Alternative: Web browsing > Web browsing history. Recommended against: these are links the user chose to import, not a record of sites visited. |
 | Device or other IDs | **Yes** (recommended) | No | Required | No | The server keeps a record per app sign-in (device label, platform, sign-in ID). Once push ships (P2-8/P2-9), the FCM push token too. Alternative: No until push ships, treating the device model as not an identifier. |
 | App info and performance | No | No | n/a | n/a | No crash, diagnostics or performance data. The user agent carries the build number and platform only. |
-| Location, Financial, Health, Messages, Audio, Files, Calendar, Contacts | No | No | n/a | n/a | Not accessed. The only permission is `INTERNET`. |
+| Location, Financial, Health, Messages, Audio, Files, Calendar, Contacts | No | No | n/a | n/a | Not accessed. The permissions are network access and state, and for kitchen timers notifications, exact alarms, boot completed, a foreground service and a wake lock; none reads personal data. |
 
 Notes:
 
@@ -82,13 +84,29 @@ Notes:
   shared for App functionality, to cover the AI provider step. Recommended
   against: the developer does not control or choose that transfer, and the
   privacy policy already describes it.
-- **No SDKs collect data.** `mobile/android-next/gradle/libs.versions.toml`
+- **No SDKs collect data.** `mobile/android/gradle/libs.versions.toml`
   has AndroidX, Material components, Kotlin libraries and OkHttp only: no
   analytics, ads, crash reporting or Firebase. **Check again** when P2-9 adds
   push: an FCM library may send its own data (the FCM token, at least), and
   the form must then list it.
 - **Android backup** of the server address goes to the user's own Google
   backup. The app does not send it anywhere; not declared.
+- **On-device storage** is not collection. The session and a browser sign-in
+  in progress are files under `files/datastore/`, each encrypted with its own
+  AndroidKeyStore key (`pickarecipe.session.v1`,
+  `pickarecipe.pending-sign-in.v1`). The server address is a DataStore file
+  (`server.preferences_pb`), the only thing backed up. SharedPreferences hold
+  app state only: appearance, the sign-out note, the exact-alarm prompt, the
+  WebView profile ledger and the one-time Flutter import ledger. The offline
+  shopping list is kept in `files/offline/shopping.json` until it syncs to
+  the server, where it is already declared. Also kept on the device, none of
+  it personal: running kitchen timers (`kitchen-timers.json`, not backed up),
+  the cached path configuration, and camera photos taken for an upload, in
+  the cache until sent.
+- **Upgrade from the Flutter app.** On first launch the Kotlin app reads the
+  server address the Flutter app saved, keeps it, and deletes what the
+  Flutter app kept in its secure storage, tokens included. All of this stays
+  on the device.
 
 ## When to revisit
 

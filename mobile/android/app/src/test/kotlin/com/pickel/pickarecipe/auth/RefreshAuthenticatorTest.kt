@@ -58,7 +58,10 @@ private fun held(arrived: CountDownLatch, release: CountDownLatch, then: MockRep
     then(it)
 }
 
-/** Flutter's auth_interceptor_test, one test per group, plus the Android-only cases. */
+/**
+ * Ported from the former Flutter app's auth_interceptor_test, one test per group, plus the
+ * Android-only cases.
+ */
 class RefreshAuthenticatorTest {
     private val harnesses = mutableListOf<Harness>()
     private val seen = CopyOnWriteArrayList<String?>()

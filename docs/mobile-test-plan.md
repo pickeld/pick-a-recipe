@@ -11,10 +11,11 @@ Scope: **Android only.** iOS is parked by owner decision.
 
 - On every APK release candidate before it is promoted to a normal release
   (section 4 explains how rcs are named and published).
-- Before the cutover (P1-11), when the Kotlin release build first replaces
-  the Flutter app, run the whole plan on every device in the matrix.
-- After that, run it on the primary phone for every rc, and on the full matrix
-  when an rc changes `mobile/android/**`, `contracts/**`,
+- The Kotlin app replaced the Flutter app in P1-11 (#246); v26.12.03-29 is
+  the last Flutter build. The first Kotlin rc, v26.12.03-30-rc1, installed
+  over the Flutter build v26.12.03-27 (T02 has the record).
+- Run it on the primary phone for every rc, and on the full matrix when an rc
+  changes `mobile/android/**`, `contracts/**`,
   `ui/frontend/src/lib/native/**`, the bridge `api_level`, or the WebView
   setup.
 
@@ -66,7 +67,7 @@ Version facts that change what you see:
   system CAs unless they opt in. This app opts in with `src="user"` in its
   network security config
   (https://developer.android.com/privacy-and-security/security-config;
-  `mobile/android-next/app/src/main/res/xml/network_security_config.xml`).
+  `mobile/android/app/src/main/res/xml/network_security_config.xml`).
 - **Photo picker.** The system photo picker is on Android 11 (API 30) and
   later with Google System Updates. Android 4.4 to 10 can get a backport
   through Google Play services, and without either the app falls back to
@@ -155,17 +156,17 @@ devices running Android 8 (API 26) or later. It expands globally in 2027
 affected and the install is blocked, record it as a defect against the
 release process (P3-6), and finish the run by installing with `adb`.
 
-**Before the cutover (P1-11)** the GitHub release APK is still the Flutter app
-(`release-apk.yml` builds `mobile/android`). To test Kotlin work before then:
+**Testing work that is not in an rc.** The GitHub release APK is the Kotlin
+app (`release-apk.yml` builds `mobile/android`). To test a branch before it
+is released:
 
 - the CI artifact `android-debug-apk` installs as
   `com.pickel.pickarecipe.debug`, "Pick-a-Recipe (dev)", next to the
   published app. Debug builds skip the `min_app_build` block, so skip T04;
   or
-- a release build made by hand as in `mobile/android-next/README.md`
+- a release build made by hand as in `mobile/android/README.md`
   ("Release builds"), signed with the release keystore. This one replaces
-  the Flutter app, and installing it over the Flutter app is T02's cutover
-  check.
+  the published app, so T02 applies to it.
 
 ## 4. Distribution: rc prereleases
 
@@ -244,17 +245,28 @@ must never fall back to HTTP silently. Entering `http://…` shows the open
 padlock and the HTTP warning, and **Connect** goes on to sign-in. The
 address field stays left to right in Hebrew.
 
-**T02 Upgrade in place.** P1-11 for the Flutter-to-Kotlin step; P0-7 for
-every rc · available now.
+**T02 Upgrade in place.** P0-7 for every rc · available now.
 1. With the previous release installed and signed in, install the rc as in
    3.4.
 2. Launch.
 
 Expected: no `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (same signing key), a
-higher `versionCode`, and the saved server is kept. From P1-2 on, a
-Kotlin-to-Kotlin upgrade also keeps the session: the app opens signed in.
-For the first Kotlin build over Flutter, record whether you had to sign in
-again (open question, section 8).
+higher `versionCode`, and the saved server is kept. A Kotlin-to-Kotlin
+upgrade also keeps the session: the app opens signed in.
+
+Record of the Flutter-to-Kotlin step (P1-11), on emulators:
+- v26.12.03-30-rc1 installed over v26.12.03-27 in place, with the same key, and
+  opened on the server picker (it had no import yet).
+- The import (#264, first released in v26.12.03-34) was checked from its
+  branch: the v26.12.03-27 APK, re-signed with the debug key, upgraded in
+  place to a build of the branch without the `.debug` suffix. It took over the
+  saved server once, deleted the Flutter app's secure storage (tokens
+  included), and asked for one sign-in.
+
+Phones below Android 10 (API 29) cannot install the Kotlin app and stay on
+v26.12.03-29, the last Flutter build. A phone that
+still runs the Flutter build can repeat that check; otherwise T02 is the
+Kotlin-to-Kotlin regression check above.
 
 **T03 Server too old or wrong address.** P1-1 · available now.
 1. **Change server**, enter `http://<LAN-HTTP>/nope` (a path that returns
@@ -591,9 +603,6 @@ note.
 
 ## 8. Open questions
 
-- Whether the first Kotlin build installed over the Flutter app keeps the
-  sign-in (T02). The Kotlin app keeps its own encrypted session store (P1-2),
-  so it may not read the Flutter app's session.
 - Which PR is "the release PR" when an rc covers several merged PRs. This
   plan uses the PR the rc was built from.
 - How to force WebView cookie loss on a real device without root (the

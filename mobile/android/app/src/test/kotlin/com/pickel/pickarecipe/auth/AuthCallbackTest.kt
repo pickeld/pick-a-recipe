@@ -5,11 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
- * contracts/fixtures/auth-callback.v1.json covers the Flutter cases: code and
- * state, percent encoding, known and unknown errors, neither or both fields,
- * duplicate or empty fields, missing or duplicate state, fragments, unrelated
- * links and case-insensitive scheme and host. It adds bad escapes and
- * case-sensitive parameter names. DeviceRuntimeTest runs the same vectors.
+ * contracts/fixtures/auth-callback.v1.json covers the former Flutter app's
+ * cases: code and state, percent encoding, known and unknown errors, neither or
+ * both fields, duplicate or empty fields, missing or duplicate state,
+ * fragments, unrelated links and case-insensitive scheme and host. It adds bad
+ * escapes and case-sensitive parameter names. DeviceRuntimeTest runs the same
+ * vectors.
  */
 class AuthCallbackTest {
     @Test

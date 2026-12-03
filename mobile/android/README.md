@@ -127,7 +127,8 @@ claimed after Android kills the app while the browser is in front.
 
 The auth endpoints use a client that sends no cookies or bearer, follows no
 redirects and never resends a request, so a password or one-time code goes
-out once. The server's session contract is in `mobile/README.md`.
+out once. The server's session contract is in the root README ("Session
+contract").
 
 `PickARecipeApplication` owns one `AppGraph` per process, and its
 `SessionManager` is the only writer of both records. Every activity, and the
