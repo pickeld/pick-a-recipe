@@ -459,9 +459,10 @@ export const kitchen = {
   updateShoppingItem: (id: number, patch: Record<string, unknown>) =>
     request<ShoppingItem & { stale?: boolean }>(`${K}/shopping/items/${id}`, { method: 'PATCH', json: patch }),
   deleteShoppingItem: (id: number) => request<{ status: string }>(`${K}/shopping/items/${id}`, { method: 'DELETE' }),
-  syncShopping: (ops: unknown[]) =>
+  /** `owner`: the user whose queue this is; the server refuses it (409) under anyone else's session. */
+  syncShopping: (ops: unknown[], owner?: string) =>
     request<{ results: { id?: number; temp_id?: string; ok: boolean; stale?: boolean; error?: string }[] }>(
-      `${K}/shopping/sync`, { method: 'POST', json: { ops } }),
+      `${K}/shopping/sync`, { method: 'POST', json: owner === undefined ? { ops } : { ops, owner } }),
   generateShopping: (body: { list_id?: number; recipe_id?: string; servings?: number | null; only_foods?: string[]; start?: string; end?: string }) =>
     request<ShoppingPayload & { added: number; recipes?: number }>(`${K}/shopping/generate`, { method: 'POST', json: body }),
   clearShopping: (listId: number, all = false) =>
