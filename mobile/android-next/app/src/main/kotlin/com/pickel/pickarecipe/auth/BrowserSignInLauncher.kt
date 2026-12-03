@@ -12,12 +12,18 @@ import androidx.core.net.toUri
 import androidx.core.os.bundleOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import java.util.UUID
 
 private const val CHROME = "com.android.chrome"
 private const val REDIRECT_SCHEME = "par"
 private const val STATE_KEY = "com.pickel.pickarecipe.auth.browser"
 private const val AWAITING = "awaiting"
 private const val LEFT = "left"
+private const val CHECKING = "checking"
+private const val PROCESS = "process"
+
+/** This process: a count of callbacks in check means something only to the sign-in that will answer them. */
+private val thisProcess = UUID.randomUUID().toString()
 
 /** A Custom Tabs provider to open, and whether to open it as an Auth Tab. */
 data class BrowserChoice(val packageName: String, val authTab: Boolean)
@@ -41,7 +47,10 @@ fun authTabOutcome(resultCode: Int, resultUri: String?): BrowserOutcome = when (
  * holds off the cancel until the sign-in has answered it, and ends the wait
  * only if it was claimed: a callback for another attempt leaves it running.
  */
-class BrowserWait(awaiting: Boolean = false, left: Boolean = false) {
+class BrowserWait(awaiting: Boolean = false, left: Boolean = false, checking: Int = 0) {
+    /** What recreation keeps: [process] tells a rotation, whose sign-in still answers, from process death. */
+    data class Saved(val awaiting: Boolean, val left: Boolean, val checking: Int, val process: String)
+
     /** A Custom Tab was opened and hasn't answered. */
     var awaiting = awaiting
         private set
@@ -50,7 +59,9 @@ class BrowserWait(awaiting: Boolean = false, left: Boolean = false) {
     var left = left
         private set
 
-    private var checking = false
+    /** Forwarded callbacks the sign-in hasn't answered yet: each gets exactly one [callbackHandled]. */
+    var checking = checking
+        private set
 
     fun launched() {
         awaiting = true
@@ -66,15 +77,15 @@ class BrowserWait(awaiting: Boolean = false, left: Boolean = false) {
     }
 
     /** True when the browser was left without a callback: report a cancel. */
-    fun resumed(): Boolean = (awaiting && left && !checking).also { if (it) end() }
+    fun resumed(): Boolean = (awaiting && left && checking == 0).also { if (it) end() }
 
     fun callbackArrived() {
-        if (awaiting) checking = true
+        checking++
     }
 
     /** Ends the wait if [claimed]; otherwise true when a cancel it held off is due, the app being [inForeground]. */
     fun callbackHandled(claimed: Boolean, inForeground: Boolean): Boolean {
-        checking = false
+        if (checking > 0) checking--
         if (claimed) end()
         return !claimed && inForeground && resumed()
     }
@@ -82,6 +93,15 @@ class BrowserWait(awaiting: Boolean = false, left: Boolean = false) {
     private fun end() {
         awaiting = false
         left = false
+    }
+
+    fun save(process: String) = Saved(awaiting, left, checking, process)
+
+    companion object {
+        /** After process death nothing will answer the callbacks that were in check, so they hold off no cancel. */
+        fun restore(saved: Saved?, process: String): BrowserWait = saved?.let {
+            BrowserWait(it.awaiting, it.left, if (it.process == process) it.checking else 0)
+        } ?: BrowserWait()
     }
 }
 
@@ -104,12 +124,19 @@ class BrowserSignInLauncher(
         onOutcome(authTabOutcome(it.resultCode, it.resultUri?.toString()))
     }
 
-    /** Kept across recreation. */
-    private val wait = activity.savedStateRegistry.consumeRestoredStateForKey(STATE_KEY)
-        ?.let { BrowserWait(it.getBoolean(AWAITING), it.getBoolean(LEFT)) } ?: BrowserWait()
+    /** Kept across recreation, with the callbacks still in check, so a rotation mid-check reports no cancel. */
+    private val wait = BrowserWait.restore(
+        activity.savedStateRegistry.consumeRestoredStateForKey(STATE_KEY)?.let {
+            BrowserWait.Saved(it.getBoolean(AWAITING), it.getBoolean(LEFT), it.getInt(CHECKING), it.getString(PROCESS).orEmpty())
+        },
+        thisProcess,
+    )
 
     init {
-        activity.savedStateRegistry.registerSavedStateProvider(STATE_KEY) { bundleOf(AWAITING to wait.awaiting, LEFT to wait.left) }
+        activity.savedStateRegistry.registerSavedStateProvider(STATE_KEY) {
+            val saved = wait.save(thisProcess)
+            bundleOf(AWAITING to saved.awaiting, LEFT to saved.left, CHECKING to saved.checking, PROCESS to saved.process)
+        }
         activity.lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 when (event) {

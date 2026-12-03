@@ -341,6 +341,19 @@ class SessionManagerTest {
     }
 
     @Test
+    fun aRecoveryReportedTwiceIsSpentByOneLoadAndSparesTheNextSignIn() = runBlocking {
+        // readAttempt notes a reset browser record; the load that follows also finds a reset session record.
+        pending.nextRead = StoreRead.Recovered
+        manager.readAttempt()
+        sessions.nextRead = StoreRead.Recovered
+        assertNull(manager.load().session)
+
+        val signedIn = signIn(SECOND)
+        assertEquals(signedIn, manager.load())
+        assertEquals(Session(A, SECOND), sessions.value)
+    }
+
+    @Test
     fun aRecoveryWhoseSessionClearFailsIsFinishedByTheNextLoad() = runBlocking {
         sessions.value = Session(A, FIRST)
         pending.nextRead = StoreRead.Recovered
@@ -377,6 +390,41 @@ class SessionManagerTest {
         assertFalse(manager.savePendingIfCurrent(first, attempt()))
         assertEquals(loaded, manager.state.value)
         assertEquals(loaded.generation, second.generation)
+    }
+
+    @Test
+    fun aBeginCancelledDuringItsClearStillEndsThePreviousAttempt() = runBlocking {
+        manager.selectServer(A)
+        assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
+        val hold = Hold().also { pending.holdNextClear = it }
+        val beginning = launch(start = CoroutineStart.UNDISPATCHED) { manager.beginSignIn(A) }
+        hold.entered.await()
+        beginning.cancel()
+        hold.release.complete(Unit)
+        beginning.join()
+        assertNull(pending.value)
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+    }
+
+    @Test
+    fun abandoningFencesEveryTicketButLetsACommitFinish() = runBlocking {
+        manager.selectServer(A)
+        val stale = manager.beginSignIn(A)
+        assertTrue(manager.savePendingIfCurrent(stale, attempt()))
+        manager.abandonAttempts()
+        assertEquals(false, manager.attemptMatches("SYNTHETIC-state"))
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+        assertEquals(InstallResult.Superseded, manager.install(stale, FIRST))
+        manager.clearAbandoned()
+        assertNull(pending.value)
+
+        val write = Hold().also { sessions.holdNextWrite = it }
+        val installing = async(start = CoroutineStart.UNDISPATCHED) { manager.install(manager.beginSignIn(A), SECOND) }
+        write.entered.await()
+        manager.abandonAttempts()
+        write.release.complete(Unit)
+        assertTrue(installing.await() is InstallResult.Installed)
+        assertEquals(Session(A, SECOND), sessions.value)
     }
 
     @Test

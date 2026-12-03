@@ -22,12 +22,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
+import com.pickel.pickarecipe.auth.BrowserSignInLauncher
 import com.pickel.pickarecipe.main.MainActivity
 import com.pickel.pickarecipe.nav.feel.SplashHold
 import com.pickel.pickarecipe.nav.feel.WebFeel
@@ -43,6 +47,7 @@ import com.pickel.pickarecipe.ui.messages
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import com.pickel.pickarecipe.webview.WebViewVersion
 import java.util.UUID
+import kotlinx.coroutines.launch
 
 /** Owns startup: server choice, compatibility and sign-in, then hands off once. */
 @SuppressLint("CustomSplashScreen") // Installs the system splash; draws none of its own.
@@ -67,6 +72,7 @@ class LaunchActivity : ComponentActivity() {
     }
 
     private var handedOff = false
+    private lateinit var browser: BrowserSignInLauncher
 
     /** P2-7: a timer tap from a cold start, held in the intent until the gate opens; only from this process. */
     private val heldTap by lazy { TimerTap.held(intent)?.takeIf { trusted(intent) } }
@@ -89,6 +95,19 @@ class LaunchActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // After super.onCreate, before the activity starts: it registers the Auth Tab result launcher.
+        browser = BrowserSignInLauncher(this, viewModel::browserReturned)
+        browser.callbackFrom(intent)?.let(viewModel::callbackArrived)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.browserEffects.collect { effect ->
+                    when (effect) {
+                        is BrowserEffect.Open -> if (!browser.launch(effect.request.url)) viewModel.browserLaunchFailed(effect.request)
+                        is BrowserEffect.Handled -> browser.callbackHandled(effect.claimed)
+                    }
+                }
+            }
+        }
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -96,6 +115,12 @@ class LaunchActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) { LaunchContent(state) }
             }
         }
+    }
+
+    /** A callback AuthRedirectActivity forwarded to this running activity; onResume follows. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        browser.callbackFrom(intent)?.let(viewModel::callbackArrived)
     }
 
     @Composable
@@ -130,9 +155,16 @@ class LaunchActivity : ComponentActivity() {
                 onRetry = viewModel::retry,
                 onOpenSetup = { openSetup(state.baseUrl) },
                 onChangeServer = viewModel::changeServer,
-                // TODO(P1-2 PR 4): onSso = viewModel::startSso, once OidcSignIn can open the browser.
-                onSso = null,
+                onSso = viewModel::startSso,
             )
+            is LaunchState.Browser -> BlockingScreen(
+                null,
+                if (state.waiting) R.string.auth_browser_waiting else R.string.auth_browser_preparing,
+                progress = true,
+                address = state.baseUrl,
+            ) {
+                OutlinedButton(viewModel::cancelSso) { Text(stringResource(R.string.auth_cancel)) }
+            }
             is LaunchState.Blocked -> {
                 val (title, body) = state.reason.messages()
                 BlockingScreen(title, body) {
