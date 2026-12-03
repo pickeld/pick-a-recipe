@@ -98,10 +98,13 @@ final class NavRouterTests: XCTestCase {
         for presentation in Presentation.allCases {
             let route = routes[presentation] ?? "/"
             XCTAssertEqual(decide(route, .advance, in: sheet), advanced(presentation), route)
-            let dismissed = NavCommand.dismissSheet(thenNavigatePresenter: route == "/library/7" ? nil : route,
-                                                    refreshPresenter: true)
-            XCTAssertEqual(decide(route, .replace, in: sheet), dismissed, route)
-            XCTAssertEqual(decide(route, .pop, in: sheet), dismissed, route)
+            // Only a push route (here the presenter's own) dismisses the sheet into the
+            // presenter; every other rule is carried out as it would be on advance.
+            let closed = presentation == .push
+                ? NavCommand.dismissSheet(thenNavigatePresenter: nil, refreshPresenter: true)
+                : advanced(presentation)
+            XCTAssertEqual(decide(route, .replace, in: sheet), closed, route)
+            XCTAssertEqual(decide(route, .pop, in: sheet), closed, route)
         }
     }
 
@@ -120,6 +123,15 @@ final class NavRouterTests: XCTestCase {
         unknownPresenter.sheetPresenterRoute = nil
         XCTAssertEqual(decide("/library/7", .pop, in: unknownPresenter),
                        .dismissSheet(thenNavigatePresenter: "/library/7", refreshPresenter: true))
+    }
+
+    /// A client-side visit in the presenter would skip `decidePolicyFor`: the web login,
+    /// an external page or a second tab root would render inside it.
+    func testReplaceFromASheetToANonPushRouteIsCarriedOutByItsRule() {
+        XCTAssertEqual(decide("/login", .replace, in: sheet), .nativeAuth(route: "/login"))
+        XCTAssertEqual(decide("/setup", .pop, in: sheet), .openExternal(URL(string: "https://r.example/setup")!))
+        XCTAssertEqual(decide("/library", .replace, in: sheet), .replaceRoot(tab: "library", route: "/library"))
+        XCTAssertEqual(decide("/library", .pop, in: sheet), .replaceRoot(tab: "library", route: "/library"))
     }
 
     func testAdvanceFromASheetPushesOnTheCurrentTabOrReplacesTheSheet() {

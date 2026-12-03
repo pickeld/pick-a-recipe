@@ -38,7 +38,8 @@ enum NavCommand: Sendable, Equatable {
     /// `popViewController` on the current tab.
     case pop
     case openExternal(URL)
-    /// The re-handoff path, with `route` as its `next`.
+    /// The re-handoff path. Its `next` is the proposer's last content path (AGENTS.md),
+    /// never `route`: `route` is the auth page itself (`/login`), kept for logging only.
     case nativeAuth(route: String)
     /// A deliberate no-op. The proposal still gets its reply.
     case drop
@@ -55,14 +56,20 @@ enum NavRouter {
         guard context.proposerIsVisible else { return .drop }
         guard let route = mount.route(bridgePath: proposal.path) else { return outside(proposal.path, mount: mount) }
 
+        let rule = config.rule(for: route)
         if context.isSheet, proposal.action != .advance {
+            // The presenter navigates in place only to its own route or a push route: a
+            // client-side visit never reaches `decidePolicyFor`, so any other rule goes
+            // through the switch below, whose commands dismiss the sheet themselves.
             let samePlace = context.sheetPresenterRoute.map { ServerMount.sameVisit($0, route) } ?? false
-            return .dismissSheet(thenNavigatePresenter: samePlace ? nil : route, refreshPresenter: true)
+            if samePlace || rule.presentation == .push {
+                return .dismissSheet(thenNavigatePresenter: samePlace ? nil : route, refreshPresenter: true)
+            }
+        } else if proposal.action == .pop, context.stackDepth > 1 {
+            return .pop
         }
-        if proposal.action == .pop, context.stackDepth > 1 { return .pop }
 
         // From here `pop` has nothing below it, and shows the route as `replace` would.
-        let rule = config.rule(for: route)
         switch rule.presentation {
         case .push:
             return proposal.action == .advance ? .push(route: route, rule: rule) : .navigateInPlace(route: route)
