@@ -26,8 +26,9 @@ Most flows target screens that land with P1-2 5/6 (native sign-in) and P1-3
 
 `common/` holds subflows (`launch-clean`, `pick-server`, `sign-in`,
 `signed-in`, `open-recipe`) and `strings.js`. `config.yaml` sets the run order
-and leaves the 09 flows out of a directory run. Every flow starts from
-`launchApp: clearState: true`, so each one runs alone.
+and leaves the 09 flows out of a directory run. Every flow except
+`09-share-import-check` starts from `launchApp: clearState: true`, so each one
+runs alone; the 09 pair runs as described in Share-to-import.
 
 ## English and Hebrew
 
