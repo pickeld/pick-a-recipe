@@ -56,7 +56,7 @@ final class URLSessionHandshakeClient: HandshakeClient {
 
 /// A redirect would mean trusting an origin, a sign-in page or an http downgrade the
 /// user never chose. The 3xx itself comes back instead, and reads as unreachable.
-private final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         nil
