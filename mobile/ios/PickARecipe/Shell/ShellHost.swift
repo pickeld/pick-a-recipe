@@ -3,7 +3,7 @@ import UIKit
 import WebKit
 import os
 
-/// What the shell needs of a page. `WebPage` is the only real one; tests use fakes, so
+/// What the shell needs of a page. `AppWebPage` is the only real one; tests use fakes, so
 /// the shell's logic runs without WebKit.
 @MainActor
 protocol ShellPage: AnyObject {
@@ -20,7 +20,7 @@ protocol ShellPage: AnyObject {
     func navigate(bridgePath: String, replace: Bool, onMissed: @escaping @MainActor () -> Void)
 }
 
-extension WebPage: ShellPage {
+extension AppWebPage: ShellPage {
     var contentView: UIView { webView }
     var scrollView: UIScrollView { webView.scrollView }
 }
@@ -151,7 +151,7 @@ final class ShellHost {
     }
 
     convenience init(factory: WebViewFactory, config: PathConfig, firstLoad: ShellFirstLoad? = nil) {
-        self.init(config: config, mount: factory.mount, firstLoad: firstLoad) { WebPage(factory: factory, host: $0) }
+        self.init(config: config, mount: factory.mount, firstLoad: firstLoad) { AppWebPage(factory: factory, host: $0) }
     }
 
     /// The selected tab's top screen; nil on a native root.
@@ -408,13 +408,13 @@ final class ShellHost {
     fileprivate func id(of page: any ShellPage) -> UUID? { registry.id { $0 === page } }
 }
 
-extension ShellHost: WebPageHost {
-    func page(_ page: WebPage, received envelope: Envelope) {
+extension ShellHost: AppWebPageHost {
+    func page(_ page: AppWebPage, received envelope: Envelope) {
         handle(envelope, from: page)
     }
 
     /// An `external` rule opens outside the app; anything else is the session's to judge.
-    func page(_ page: WebPage, decide url: URL) async -> WebNavigationDecision {
+    func page(_ page: AppWebPage, decide url: URL) async -> WebNavigationDecision {
         if let route = mount.route(of: url), config.rule(for: route).presentation == .external {
             openExternal(url)
             return .cancel
@@ -423,7 +423,7 @@ extension ShellHost: WebPageHost {
         return await session.shell(self, classify: url)
     }
 
-    func page(_ page: WebPage, cancelledFor decision: WebNavigationDecision) {
+    func page(_ page: AppWebPage, cancelledFor decision: WebNavigationDecision) {
         switch decision {
         case let .rehandoff(next):
             if let id = id(of: page) { session?.shell(self, rehandoff: id, next: next) }
@@ -434,20 +434,20 @@ extension ShellHost: WebPageHost {
         }
     }
 
-    func page(_ page: WebPage, openExternally url: URL) {
+    func page(_ page: AppWebPage, openExternally url: URL) {
         openExternal(url)
     }
 
-    func page(_ page: WebPage, responded url: URL?, ok: Bool) {
+    func page(_ page: AppWebPage, responded url: URL?, ok: Bool) {
         if let id = id(of: page) { session?.shell(self, screen: id, responded: url, ok: ok) }
     }
 
-    func page(_ page: WebPage, finished url: URL?) {
+    func page(_ page: AppWebPage, finished url: URL?) {
         if let id = id(of: page) { session?.shell(self, screen: id, finished: url) }
     }
 
     /// The native error view is P1-8's; until then the screen stays as it is.
-    func pageNeedsErrorView(_ page: WebPage) {
+    func pageNeedsErrorView(_ page: AppWebPage) {
         Self.log.error("shell: a page has nothing to reload")
     }
 }
