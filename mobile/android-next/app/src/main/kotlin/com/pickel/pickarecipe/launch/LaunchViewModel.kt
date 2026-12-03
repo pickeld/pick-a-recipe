@@ -4,12 +4,20 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.pickel.pickarecipe.auth.AuthCallback
 import com.pickel.pickarecipe.auth.AuthResult
 import com.pickel.pickarecipe.auth.AuthTicket
 import com.pickel.pickarecipe.auth.AuthTransport
+import com.pickel.pickarecipe.auth.BeginResult
+import com.pickel.pickarecipe.auth.BrowserOutcome
+import com.pickel.pickarecipe.auth.BrowserRequest
+import com.pickel.pickarecipe.auth.CallbackProblem
 import com.pickel.pickarecipe.auth.InstallResult
+import com.pickel.pickarecipe.auth.OidcSignIn
 import com.pickel.pickarecipe.auth.SessionManager
+import com.pickel.pickarecipe.auth.SignInCompletion
 import com.pickel.pickarecipe.auth.TokenPair
+import com.pickel.pickarecipe.auth.parseAuthCallback
 import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeClient
@@ -21,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,9 +70,12 @@ sealed interface LaunchState {
     data class ConfirmServerChange(val from: String, val to: String) : LaunchState
 
     /**
-     * The password form. [busy] while a submit and its `/me` run; [locked]
-     * after a 429 until its Retry-After passes; [serverText] is that 429's
-     * text, shown as it is; [canRetry] offers Try again.
+     * The sign-in form: password when [AuthOptions.localAuth], the browser
+     * when [AuthOptions.oidc]. [busy] while a submit and its `/me` run;
+     * [locked] after a 429 until its Retry-After passes; [serverText] is that
+     * 429's text, shown as it is; [canRetry] offers Try again. [ssoProblem]:
+     * how the last browser sign-in ended; [ssoName]: the server's provider
+     * name, for display only.
      */
     data class SignIn(
         val baseUrl: String,
@@ -73,12 +85,26 @@ sealed interface LaunchState {
         val canRetry: Boolean = false,
         val busy: Boolean = false,
         val locked: Boolean = false,
+        val ssoProblem: CallbackProblem? = null,
+        val ssoName: String? = null,
     ) : LaunchState
+
+    /** The browser sign-in: asking for its login URL, then [waiting] for the browser. Cancel abandons it. */
+    data class Browser(val baseUrl: String, val options: AuthOptions, val waiting: Boolean = false) : LaunchState
 
     data class Ready(val baseUrl: String) : LaunchState
 }
 
 enum class SignInProblem { RestoreFailed, InvalidCredentials, SsoOnly, SetupRequired, SetupOpenFailed, RateLimited, Unavailable, Failed }
+
+/** One-shot requests to LaunchActivity, which owns the browser. Never replayed to a recreated activity. */
+sealed interface BrowserEffect {
+    /** Open [request] in the browser once. */
+    data class Open(val request: BrowserRequest) : BrowserEffect
+
+    /** The callback LaunchActivity forwarded was answered: [claimed] unless it was ignored. */
+    data class Handled(val claimed: Boolean) : BrowserEffect
+}
 
 /** Why LaunchActivity started: a cold start, or Main's Sign out or Change server. */
 enum class LaunchEntry { Start, SignOut, ChangeServer }
@@ -121,6 +147,26 @@ class LaunchViewModel(
     /** One-shot: true commits the Autofill context after a valid password 200, false cancels it. */
     val autofill: Flow<Boolean> = autofillEvents.receiveAsFlow()
 
+    private val browserEvents = Channel<BrowserEffect>(Channel.BUFFERED)
+
+    /** One-shot, for LaunchActivity's BrowserSignInLauncher. */
+    val browserEffects: Flow<BrowserEffect> = browserEvents.receiveAsFlow()
+
+    private val oidc = OidcSignIn(sessions, auth, ::acceptBrowserPair)
+
+    /** The browser attempt this process opened; gone after process death, when only its stored record remains. */
+    private var request: BrowserRequest? = null
+
+    /** The server [SessionManager.selectServer] and [SessionManager.load] ran for: only then is a callback answered. */
+    private var gate: String? = null
+    private var gateOptions: AuthOptions? = null
+
+    /** A callback that arrived before [gate] was set: answered before the ordinary restore. */
+    private var queued: AuthCallback? = null
+
+    /** Per server, the provider name for the SSO button; null while unknown. */
+    private val ssoNames = mutableMapOf<String, String?>()
+
     private val savedUrl get() = saved?.let(::normaliseServerUrl)
 
     /** The saved server a Cancel goes back to; never one this build refuses. */
@@ -158,6 +204,8 @@ class LaunchViewModel(
     fun changeServer() {
         job?.cancel()
         leaveForm()
+        gate = null
+        request = null
         mutableState.value = LaunchState.Picker(candidate, canCancel = cancelTarget != null)
     }
 
@@ -178,6 +226,50 @@ class LaunchViewModel(
         if (form.busy || form.locked || lockMillis(form.baseUrl) > 0 || !form.options.localAuth) return
         mutableState.value = form.copy(problem = null, serverText = null, canRetry = false, busy = true)
         start { signIn(form, username, password) }
+    }
+
+    /** The SSO button: stores a new attempt, then asks the activity to open its login URL. */
+    fun startSso() {
+        val form = mutableState.value as? LaunchState.SignIn ?: return
+        if (form.busy || !form.options.oidc) return
+        leaveForm()
+        mutableState.value = LaunchState.Browser(form.baseUrl, form.options)
+        start { sso(form.baseUrl, form.options) }
+    }
+
+    /** The waiting screen's Cancel: a late callback for the attempt can't sign in. */
+    fun cancelSso() {
+        val browsing = mutableState.value as? LaunchState.Browser ?: return
+        val current = request
+        request = null
+        start {
+            if (current != null) storage({ showSignIn(browsing.baseUrl, browsing.options) }) { oidc.cancel(current) } ?: return@start
+            showSignIn(browsing.baseUrl, browsing.options)
+        }
+    }
+
+    /** No browser could open [failed]. */
+    fun browserLaunchFailed(failed: BrowserRequest) {
+        if (request === failed) browserDone(failed) { oidc.browserLaunchFailed(failed) }
+    }
+
+    /** An Auth Tab result, or the fallback browser left without a callback. */
+    fun browserReturned(outcome: BrowserOutcome) {
+        val current = request
+        if (current != null) return browserDone(current) { oidc.browserReturned(current, outcome) }
+        // After process death the attempt is only on disk: its callback can still finish it.
+        (outcome as? BrowserOutcome.Callback)?.let { parseAuthCallback(it.uri) }?.let(::callbackArrived)
+    }
+
+    /** A callback AuthRedirectActivity forwarded; held until startup has loaded and selected the server. */
+    fun callbackArrived(callback: AuthCallback) {
+        val url = gate
+        val options = gateOptions
+        if (url == null || options == null) {
+            queued = callback
+        } else {
+            viewModelScope.launch { answer(callback, url, options) }
+        }
     }
 
     fun setupOpenFailed() {
@@ -233,6 +325,7 @@ class LaunchViewModel(
 
     private suspend fun check(url: String) {
         candidate = url
+        gate = null
         mutableState.value = LaunchState.Checking(url)
         when (val verdict = StartupGate.evaluate(client.fetch(url), versionCode, debug)) {
             is GateVerdict.Blocked -> block(verdict.reason) { start { check(url) } }
@@ -301,7 +394,80 @@ class LaunchViewModel(
                 loaded
             }
         } ?: return
+        gate = url
+        gateOptions = options
+        // A cold-start callback goes first; one that claims nothing leaves the session as it was.
+        queued?.let { callback ->
+            queued = null
+            if (answer(callback, url, options)) return
+        }
         if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation)
+    }
+
+    private suspend fun sso(url: String, options: AuthOptions) {
+        when (val begun = storage({ showSignIn(url, options) }) { oidc.begin(url) } ?: return) {
+            is BeginResult.Launch -> {
+                request = begun.request
+                mutableState.value = LaunchState.Browser(url, options, waiting = true)
+                browserEvents.trySend(BrowserEffect.Open(begun.request))
+            }
+            is BeginResult.Failed -> showSignIn(url, options, ssoProblem = begun.problem)
+            // Overtaken: whatever overtook it owns the screen, unless nothing did.
+            BeginResult.Ignored -> if (mutableState.value == LaunchState.Browser(url, options)) showSignIn(url, options)
+        }
+    }
+
+    private fun browserDone(current: BrowserRequest, work: suspend () -> SignInCompletion) {
+        val url = current.ticket.server
+        val options = gateOptions ?: return
+        viewModelScope.launch {
+            if (!complete(url, options, work) && request === current && mutableState.value is LaunchState.Browser) {
+                request = null
+                showSignIn(url, options)
+            }
+        }
+    }
+
+    /** Answers a forwarded callback, then tells the activity whether it was claimed. True if it routed. */
+    private suspend fun answer(callback: AuthCallback, url: String, options: AuthOptions): Boolean {
+        var claimed = false
+        try {
+            return complete(url, options) { oidc.completeSignIn(callback).also { claimed = it != SignInCompletion.Ignored } }
+        } finally {
+            browserEvents.trySend(BrowserEffect.Handled(claimed))
+        }
+    }
+
+    /** Runs a completion; true when it routed the screen, false when it was ignored. */
+    private suspend fun complete(url: String, options: AuthOptions, work: suspend () -> SignInCompletion): Boolean =
+        when (val completion = storage({ restore(url, options) }) { work() }) {
+            null -> true
+            SignInCompletion.Ignored -> false
+            is SignInCompletion.Ended -> {
+                stopOtherWork()
+                request = null
+                showSignIn(url, options, ssoProblem = completion.problem)
+                true
+            }
+            // acceptBrowserPair has routed.
+            is SignInCompletion.Issued -> true
+        }
+
+    /** A claimed callback's pair: the screen is this sign-in's now, checked and installed like a password pair. */
+    private suspend fun acceptBrowserPair(ticket: AuthTicket, pair: TokenPair) {
+        stopOtherWork()
+        request = null
+        // Claims need a selected server, so the gate's options are this server's.
+        val options = gateOptions ?: AuthOptions(mobileAuth = true, localAuth = false, oidc = true)
+        leaveForm()
+        mutableState.value = LaunchState.Working()
+        acceptPair(ticket, pair, options)
+    }
+
+    /** Cancels the startup or sign-in work, unless that is the caller. */
+    private suspend fun stopOtherWork() {
+        val self = currentCoroutineContext()[Job]
+        job?.takeIf { it != self }?.cancel()
     }
 
     /** `/me` for the stored session of [generation]. A pair that can't be checked stays, with Try again. */
@@ -384,15 +550,24 @@ class LaunchViewModel(
         problem: SignInProblem? = null,
         serverText: String? = null,
         lockSeconds: Long? = null,
+        ssoProblem: CallbackProblem? = null,
         retry: (() -> Unit)? = null,
     ) {
-        // TODO(P1-2 PR 4): an OIDC-only server gets the browser sign-in instead of this block.
-        if (!options.localAuth) return block(BlockReason.NoAuthMethods) { start { check(url) } }
         retryAction = retry ?: {}
         if (lockSeconds != null) lockedUntil[url] = clock() + lockSeconds * 1000
         val lock = lockMillis(url)
         unlock?.cancel()
-        mutableState.value = LaunchState.SignIn(url, options, problem, serverText, retry != null, locked = lock > 0)
+        mutableState.value = LaunchState.SignIn(
+            url, options, problem, serverText, retry != null, locked = lock > 0, ssoProblem = ssoProblem, ssoName = ssoNames[url],
+        )
+        if (options.oidc && url !in ssoNames) {
+            ssoNames[url] = null
+            viewModelScope.launch {
+                val name = auth.providerName(url) ?: return@launch
+                ssoNames[url] = name
+                mutableState.update { (it as? LaunchState.SignIn)?.takeIf { form -> form.baseUrl == url }?.copy(ssoName = name) ?: it }
+            }
+        }
         if (lock > 0) {
             unlock = viewModelScope.launch {
                 delay(lock)

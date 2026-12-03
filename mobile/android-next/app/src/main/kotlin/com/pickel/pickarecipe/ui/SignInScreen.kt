@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.auth.messageRes
 import com.pickel.pickarecipe.launch.LaunchState
 import com.pickel.pickarecipe.launch.SignInProblem
 import com.pickel.pickarecipe.server.isInsecureServerUrl
@@ -51,9 +52,10 @@ private fun SignInProblem.message() = when (this) {
 }
 
 /**
- * The password form. [autofill] commits (true) or cancels (false) the Autofill
+ * The sign-in form. [autofill] commits (true) or cancels (false) the Autofill
  * context; the form stays up while a submit runs, so a commit lands before it
- * leaves. [onSso] is the browser sign-in, shown when the server offers OIDC.
+ * leaves. The password fields show when the server offers local sign-in;
+ * [onSso] is the browser sign-in, shown when it offers OIDC.
  */
 @Composable
 fun SignInScreen(
@@ -87,35 +89,45 @@ fun SignInScreen(
         if (isInsecureServerUrl(state.baseUrl)) {
             Text(stringResource(R.string.server_http_warning), style = MaterialTheme.typography.bodyMedium)
         }
-        OutlinedTextField(
-            state = username,
-            modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
-            inputTransformation = keepWhileBusy,
-            label = { Text(stringResource(R.string.auth_username)) },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
-        )
-        OutlinedSecureTextField(
-            state = password,
-            modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
-            inputTransformation = keepWhileBusy,
-            label = { Text(stringResource(R.string.auth_password)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            onKeyboardAction = { if (canSubmit) submit() },
-        )
+        if (state.options.localAuth) {
+            OutlinedTextField(
+                state = username,
+                modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
+                inputTransformation = keepWhileBusy,
+                label = { Text(stringResource(R.string.auth_username)) },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            )
+            OutlinedSecureTextField(
+                state = password,
+                modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+                inputTransformation = keepWhileBusy,
+                label = { Text(stringResource(R.string.auth_password)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                onKeyboardAction = { if (canSubmit) submit() },
+            )
+        }
         state.problem?.let { problem ->
             // A 429's own text is shown as the server sent it, untranslated.
             val text = state.serverText.takeIf { problem == SignInProblem.RateLimited } ?: stringResource(problem.message())
             Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
+        state.ssoProblem?.let { problem ->
+            Text(stringResource(problem.messageRes()), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
         if (state.busy) {
             CircularProgressIndicator()
             Text(stringResource(R.string.auth_signing_in))
         }
-        Button(submit, Modifier.fillMaxWidth(), enabled = canSubmit) { Text(stringResource(R.string.auth_sign_in)) }
+        if (state.options.localAuth) {
+            Button(submit, Modifier.fillMaxWidth(), enabled = canSubmit) { Text(stringResource(R.string.auth_sign_in)) }
+        }
         if (state.options.oidc && onSso != null) {
-            OutlinedButton(onSso, Modifier.fillMaxWidth(), enabled = !state.busy) {
-                Text(stringResource(R.string.auth_sso_generic))
+            val label = state.ssoName?.let { stringResource(R.string.auth_sso_continue_named, it) } ?: stringResource(R.string.auth_sso_continue)
+            if (state.options.localAuth) {
+                OutlinedButton(onSso, Modifier.fillMaxWidth(), enabled = !state.busy) { Text(label) }
+            } else {
+                Button(onSso, Modifier.fillMaxWidth(), enabled = !state.busy) { Text(label) }
             }
         }
         if (state.problem == SignInProblem.SetupRequired || state.problem == SignInProblem.SetupOpenFailed) {

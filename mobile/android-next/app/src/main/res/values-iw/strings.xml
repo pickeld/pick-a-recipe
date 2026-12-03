@@ -73,6 +73,8 @@
     <string name="auth_sign_in_incomplete">הכניסה לא הושלמה. יש להתחיל מחדש.</string>
     <string name="auth_not_authorized">לחשבון שלך אין הרשאה להשתמש ב־Pick-a-Recipe. יש לפנות למנהל המערכת.</string>
     <string name="auth_provider_unreachable">לא ניתן להתחבר לספק הזהות. אפשר לנסות שוב.</string>
+    <string name="auth_browser_preparing">הכניסה בדפדפן בהכנה…</string>
+    <string name="auth_browser_waiting">יש להשלים את הכניסה בדפדפן.</string>
     <string name="pull_refresh_action">רענון</string>
     <!-- P1-4d: errors and offline. -->
     <string name="error_title">לא הצלחנו לטעון את הדף</string>
@@ -104,7 +106,8 @@
     <string name="auth_username">שם משתמש</string>
     <string name="auth_password">סיסמה</string>
     <string name="auth_sign_in">כניסה</string>
-    <string name="auth_sso_generic">כניסה באמצעות הזדהות אחודה</string>
+    <string name="auth_sso_continue">המשך באמצעות הזדהות אחודה</string>
+    <string name="auth_sso_continue_named">המשך באמצעות %1$s</string>
     <string name="auth_signing_in">מתבצעת כניסה…</string>
     <string name="auth_invalid_credentials">שם המשתמש או הסיסמה שגויים.</string>
     <string name="auth_sso_only">השרת משתמש בהזדהות אחודה. יש לבדוק את אפשרויות הכניסה לשרת ולנסות שוב.</string>

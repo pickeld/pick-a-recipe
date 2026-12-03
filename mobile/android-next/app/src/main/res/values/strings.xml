@@ -77,6 +77,8 @@
     <string name="auth_sign_in_incomplete">Sign-in did not complete. Please start again.</string>
     <string name="auth_not_authorized">Your account is not authorized to use Pick-a-Recipe. Contact your administrator.</string>
     <string name="auth_provider_unreachable">Could not reach the identity provider. Please try again.</string>
+    <string name="auth_browser_preparing">Preparing browser sign-in…</string>
+    <string name="auth_browser_waiting">Finish signing in with your browser.</string>
     <!-- P1-4c: the accessibility action that stands in for the pull. -->
     <string name="pull_refresh_action">Refresh</string>
     <!-- P1-4d: errors and offline. -->
@@ -111,7 +113,8 @@
     <string name="auth_username">Username</string>
     <string name="auth_password">Password</string>
     <string name="auth_sign_in">Sign in</string>
-    <string name="auth_sso_generic">Sign in with single sign-on</string>
+    <string name="auth_sso_continue">Continue with single sign-on</string>
+    <string name="auth_sso_continue_named">Continue with %1$s</string>
     <string name="auth_signing_in">Signing in…</string>
     <string name="auth_invalid_credentials">Invalid username or password.</string>
     <string name="auth_sso_only">This server uses single sign-on. Check the server’s sign-in options and try again.</string>
