@@ -28,8 +28,8 @@ On first launch the app asks for a server address, normalised by the rules in
 before connecting to a plain-`http://` one. The address is saved only once the
 server passes the handshake; a saved address is checked again on every launch.
 A server that redirects the handshake is not followed: enter its final address.
-**Change server** clears the saved address; a stored pair is ended on its own
-server once another one passes. Copy is in English and Hebrew, in
+**Change server** first ends the session on its server (asking when one is
+signed in), then clears the saved address. Copy is in English and Hebrew, in
 `PickARecipe/Resources/*.xcstrings`.
 
 ## Sign-in core (P1-6a)

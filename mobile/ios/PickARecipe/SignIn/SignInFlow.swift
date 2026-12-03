@@ -117,6 +117,13 @@ final class SignInFlow {
         }
     }
 
+    /// Before the address changes. False, showing the storage problem, if the device
+    /// could not be cleared: the address must then stay.
+    func signOutForServerChange() async -> Bool {
+        stop()
+        return await endSession(epoch)
+    }
+
     // MARK: - Work
 
     private func run(_ work: @escaping Work) {

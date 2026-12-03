@@ -69,3 +69,20 @@ func until(_ condition: () async -> Bool, file: StaticString = #filePath, line: 
     }
     XCTFail("condition not reached", file: file, line: line)
 }
+
+/// Holds a fake server reply until the test opens it.
+actor Gate {
+    private var open = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if open { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        open = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}

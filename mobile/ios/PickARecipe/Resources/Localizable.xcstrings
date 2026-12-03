@@ -11,12 +11,42 @@
         }
       }
     },
+    "Cancel" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ביטול"
+          }
+        }
+      }
+    },
     "Change server" : {
       "localizations" : {
         "he" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "בחירת שרת אחר"
+          }
+        }
+      }
+    },
+    "Change servers?" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לעבור לשרת אחר?"
+          }
+        }
+      }
+    },
+    "Changing servers signs you out of the current server." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מעבר לשרת אחר יוציא אותך מהחשבון בשרת הנוכחי."
           }
         }
       }
