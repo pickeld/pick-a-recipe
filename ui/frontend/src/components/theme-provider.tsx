@@ -1,8 +1,7 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 
 import { reportTheme } from '@/lib/native/chrome'
-
-type Theme = 'dark' | 'light'
+import { applyTheme, createThemeStore, type Theme } from '@/lib/theme'
 
 interface ThemeContextValue {
   theme: Theme
@@ -16,32 +15,34 @@ const ThemeContext = createContext<ThemeContextValue>({
   toggleTheme: () => {},
 })
 
-const STORAGE_KEY = 'pick-a-recipe-theme'
-
-function applyTheme(theme: Theme) {
-  document.documentElement.classList.toggle('dark', theme === 'dark')
+function browserStorage(): Storage | undefined {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
 }
 
 /**
- * The app is dark-first (matching its original design); light mode is
- * opt-in via the toggle and persisted to localStorage.
+ * Follows the system light/dark setting until the user picks a theme with
+ * the toggle; that choice is stored and wins from then on (see lib/theme).
  */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(() => {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    return stored === 'light' || stored === 'dark' ? stored : 'dark'
-  })
+  const [store] = useState(() =>
+    createThemeStore({
+      store: browserStorage(),
+      matchMedia: typeof window.matchMedia === 'function' ? (q) => window.matchMedia(q) : undefined,
+      events: window,
+    }),
+  )
+  const theme = useSyncExternalStore(store.subscribe, store.getTheme)
 
   useEffect(() => {
-    applyTheme(theme)
+    applyTheme(document, theme)
     reportTheme(theme)
   }, [theme])
 
-  const setTheme = (next: Theme) => {
-    setThemeState(next)
-    localStorage.setItem(STORAGE_KEY, next)
-  }
-
+  const setTheme = store.setTheme
   const toggleTheme = () => setTheme(theme === 'dark' ? 'light' : 'dark')
 
   return (
