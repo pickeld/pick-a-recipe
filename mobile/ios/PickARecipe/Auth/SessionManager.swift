@@ -79,6 +79,8 @@ actor SessionManager {
     private var committing = false
     private var commitWaiters: [CheckedContinuation<Void, Never>] = []
     private var stateObservers = Observers<SessionSnapshot>()
+    /// The one refresh in flight and the snapshot it renews.
+    private var flight: (expected: SessionSnapshot, task: Task<RefreshOutcome, Never>)?
     private var signedOutObservers = Observers<SignedOut>()
 
     init(store: any CredentialStore, auth: any SessionAuth, clock: @escaping @Sendable () -> Date = { Date() }) {
@@ -266,6 +268,41 @@ actor SessionManager {
         signingOut = (fenced, task)
         try await task.value
         return true
+    }
+
+    // MARK: - Refresh
+
+    /// Joins the refresh of `expected`, or starts `perform` as it. Nil when `expected`
+    /// is no longer the snapshot, for the caller to recheck. The check and the join are
+    /// one actor turn, so a caller that read the old pair can't start a second refresh
+    /// after the first has published. The flight is its own task: no caller's
+    /// cancellation stops it, and the actor is free while it waits on the network.
+    func refreshFlight(for expected: SessionSnapshot,
+                       perform: @escaping @Sendable () async -> RefreshOutcome) -> Task<RefreshOutcome, Never>? {
+        guard snapshot == expected, expected.session != nil else { return nil }
+        if let flight, flight.expected == expected { return flight.task }
+        let task = Task { [weak self] in
+            let outcome = await perform()
+            await self?.landed(expected)
+            return outcome
+        }
+        flight = (expected, task)
+        return task
+    }
+
+    /// Inside the refresh lock: another process (the Share Extension) may have rotated
+    /// the pair while this one waited. Its pair is adopted, already stored, under the
+    /// same generation. Nil if the Keychain still holds `expected`'s pair.
+    func adoptStored(over expected: SessionSnapshot) throws -> SessionSnapshot? {
+        guard snapshot == expected, let mine = expected.session,
+              case let .found(stored) = try store.readSession(),
+              stored.server == mine.server, stored.pair.refreshToken != mine.pair.refreshToken else { return nil }
+        publish(SessionSnapshot(server: expected.server, session: stored, generation: expected.generation))
+        return snapshot
+    }
+
+    private func landed(_ expected: SessionSnapshot) {
+        if flight?.expected == expected { flight = nil }
     }
 
     // MARK: - Private
