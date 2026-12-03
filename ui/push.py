@@ -437,8 +437,8 @@ def _fit_payload(payload: dict[str, str]) -> str:
     return encode()
 
 
-def _deliver(username: str, data: str, ttl: int) -> None:
-    """Fan a payload out to every device the user has registered."""
+def _deliver(username: str, payloads: dict[str, str], ttl: int) -> None:
+    """Fan a payload out to every device the user has registered, each in its language."""
     subscriptions = get_push_subscriptions(username)
     if not subscriptions:
         return
@@ -469,7 +469,7 @@ def _deliver(username: str, data: str, ttl: int) -> None:
                         'endpoint': url,
                         'keys': {'p256dh': sub['p256dh'], 'auth': sub['auth']},
                     },
-                    data=data,
+                    data=payloads.get(sub.get('lang') or 'en') or payloads['en'],
                     vapid_private_key=private,
                     # Pinned sends POST to an IP; the audience is still the name.
                     vapid_claims={**claims, 'aud': dest.origin},
@@ -513,11 +513,47 @@ def _deliver(username: str, data: str, ttl: int) -> None:
             logger.exception('Unexpected error pushing to %s.', username)
 
 
+# Notification text per language. Templates are ours; params are filled in
+# with str.format, so a recipe name can never act as a placeholder.
+PUSH_LANGUAGES = ('en', 'he')
+_MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
+    'recipe_saved': {
+        'en': ('Recipe saved', '{recipe} was added to {target}.'),
+        'he': ('המתכון נשמר', '{recipe} נוסף ל־{target}.'),
+    },
+    'recipe_failed': {
+        'en': ('Recipe failed', '{error}'),
+        'he': ('המתכון נכשל', '{error}'),
+    },
+    'recipe_failed_unknown': {
+        'en': ('Recipe failed', 'Extraction did not finish.'),
+        'he': ('המתכון נכשל', 'החילוץ לא הסתיים.'),
+    },
+    'recipe_needs_approval': {
+        'en': ('Recipe needs your approval', '{recipe} is ready to review.'),
+        'he': ('מתכון ממתין לאישור', '{recipe} מוכן לבדיקה.'),
+    },
+}
+_DEFAULT_RECIPE_NAME = {'en': 'Your recipe', 'he': 'המתכון שלך'}
+# uploaders.format_targets labels; product names stay as they are.
+_TARGET_NAMES = {'he': {'Library': 'ספריית המתכונים', 'no target': 'שום יעד'}}
+
+
+def _render(message: str, lang: str, params: dict[str, str]) -> tuple[str, str]:
+    title, body = _MESSAGES[message][lang]
+    names = _TARGET_NAMES.get(lang, {})
+    target = ' & '.join(names.get(part, part) for part in str(params.get('target') or '').split(' & '))
+    values = {**params, 'target': target, 'recipe': params.get('recipe') or _DEFAULT_RECIPE_NAME[lang]}
+    return title, body.format(**values)
+
+
 def notify_user(
     username: Optional[str],
     *,
-    title: str,
-    body: str,
+    title: str = '',
+    body: str = '',
+    message: Optional[str] = None,
+    params: Optional[dict[str, str]] = None,
     url: str = '/',
     tag: Optional[str] = None,
     ttl: int = _DEFAULT_TTL_SECONDS,
@@ -526,6 +562,9 @@ def notify_user(
 
     Called from job worker threads, so it must not raise and must not block:
     the caller is in the middle of finishing someone's recipe.
+
+    `message` names an entry in _MESSAGES, rendered in each device's language
+    with `params`; plain `title` and `body` go out as they are.
 
     `ttl` is how long the push service should keep trying to reach an offline
     device. Shorten it for anything that goes stale -- a notification that
@@ -542,14 +581,16 @@ def notify_user(
         return
 
     try:
-        data = _fit_payload({
-            'title': title,
-            'body': body,
-            'url': url,
-            # Collapses supersedable notifications for the same job, so a user
-            # who was away does not come back to three cards about one recipe.
-            'tag': tag or _DEFAULT_TAG,
-        })
+        texts = (
+            {lang: _render(message, lang, params or {}) for lang in PUSH_LANGUAGES}
+            if message else {'en': (title, body)}
+        )
+        # Collapses supersedable notifications for the same job, so a user
+        # who was away does not come back to three cards about one recipe.
+        data = {
+            lang: _fit_payload({'title': t, 'body': b, 'url': url, 'tag': tag or _DEFAULT_TAG})
+            for lang, (t, b) in texts.items()
+        }
     except Exception:
         # Runs on the job's thread: a bad notification must not fail the job.
         logger.exception('Could not build a notification for %s.', username)

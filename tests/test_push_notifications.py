@@ -136,7 +136,7 @@ class TestSubscriptionOwnership(unittest.TestCase):
         self.assertIsNone(save_push_subscription('mallory', endpoint, 'p', 'other-a'))
 
         self.assertEqual(get_push_subscriptions('alice'),
-                         [{'endpoint': endpoint, 'p256dh': 'p', 'auth': 'a'}])
+                         [{'endpoint': endpoint, 'p256dh': 'p', 'auth': 'a', 'lang': None}])
         self.assertEqual(get_push_subscriptions('mallory'), [])
 
     def test_the_same_browser_subscription_moves_to_the_new_user(self):
@@ -159,7 +159,7 @@ class TestSubscriptionOwnership(unittest.TestCase):
         self.assertTrue(save_push_subscription('alice', endpoint, 'p2', 'a2'))
 
         self.assertEqual(get_push_subscriptions('alice'),
-                         [{'endpoint': endpoint, 'p256dh': 'p2', 'auth': 'a2'}])
+                         [{'endpoint': endpoint, 'p256dh': 'p2', 'auth': 'a2', 'lang': None}])
 
 class TestDelivery(unittest.TestCase):
     """Fan-out, pruning, and the guarantee that a push never breaks a recipe."""
@@ -218,6 +218,36 @@ class TestDelivery(unittest.TestCase):
         self.assertEqual(payload['body'], 'Shakshuka')
         self.assertEqual(payload['url'], '/jobs/abc')
         self.assertEqual(payload['tag'], 'job-abc')
+
+    def test_each_device_gets_the_message_in_its_language(self):
+        import json
+        from database import save_push_subscription
+        save_push_subscription('alice', 'https://fcm.googleapis.com/fcm/send/two', 'p2', 'a2', 'he')
+        calls = self._capture()
+
+        self.push.notify_user(
+            'alice', message='recipe_saved',
+            params={'recipe': 'שקשוקה', 'target': 'Library & Mealie'}, url='/jobs/abc',
+        )
+
+        by_endpoint = {c['subscription_info']['endpoint'].rsplit('/', 1)[1]: json.loads(c['data'])
+                       for c in calls}
+        self.assertEqual((by_endpoint['one']['title'], by_endpoint['one']['body']),
+                         ('Recipe saved', 'שקשוקה was added to Library & Mealie.'))
+        self.assertEqual((by_endpoint['two']['title'], by_endpoint['two']['body']),
+                         ('המתכון נשמר', 'שקשוקה נוסף ל־ספריית המתכונים & Mealie.'))
+
+    def test_every_message_renders_in_every_language(self):
+        params = {'recipe': '', 'target': 'Library', 'error': 'boom {recipe}'}
+        for message in self.push._MESSAGES:
+            for lang in self.push.PUSH_LANGUAGES:
+                with self.subTest(message=message, lang=lang):
+                    title, body = self.push._render(message, lang, params)
+                    self.assertTrue(title and body)
+                    self.assertNotIn('{', title + body.replace('boom {recipe}', ''))
+        # The fallback recipe name is localized, and params are never templates.
+        self.assertEqual(self.push._render('recipe_needs_approval', 'he', params)[1], 'המתכון שלך מוכן לבדיקה.')
+        self.assertEqual(self.push._render('recipe_failed', 'en', params)[1], 'boom {recipe}')
 
     def test_gone_endpoint_is_pruned(self):
         from database import get_push_subscriptions
@@ -304,6 +334,11 @@ class TestJobLifecycleHooks(unittest.TestCase):
         self.sent = []
 
         def record(username, **kwargs):
+            # Rendered in English, as a device with no language receives it.
+            if kwargs.get('message'):
+                import push
+                kwargs['title'], kwargs['body'] = push._render(
+                    kwargs['message'], 'en', kwargs.get('params') or {})
             self.sent.append((username, kwargs))
 
         self._real_notify = job_manager.notify_user
@@ -428,6 +463,19 @@ class TestPushEndpoints(unittest.TestCase):
                  alice_still_subscribed=len(database.get_push_subscriptions('alice')))
         """)
         self.assertEqual(out['alice_still_subscribed'], 1)
+
+    def test_subscribe_stores_a_supported_language_only(self):
+        out = _run_app("""
+            client = app.test_client()
+            auth = bearer('alice')
+            client.post('/api/push/subscribe', json={'subscription': SUB, 'lang': 'he'}, headers=auth)
+            he = [s['lang'] for s in database.get_push_subscriptions('alice')]
+            client.post('/api/push/subscribe', json={'subscription': SUB, 'lang': 'xx'}, headers=auth)
+            other = [s['lang'] for s in database.get_push_subscriptions('alice')]
+            emit(he=he, other=other)
+        """)
+        self.assertEqual(out['he'], ['he'])
+        self.assertEqual(out['other'], [None])
 
     def test_subscribe_answers_409_for_another_users_endpoint(self):
         out = _run_app("""

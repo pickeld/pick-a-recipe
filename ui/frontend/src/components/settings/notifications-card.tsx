@@ -47,7 +47,7 @@ export function NotificationsCard() {
  * make this device claim it is subscribed.
  */
 function BrowserNotificationsCard() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const supported = isPushSupported()
 
   const [subscribed, setSubscribed] = useState(false)
@@ -73,7 +73,7 @@ function BrowserNotificationsCard() {
     setBusy(true)
     try {
       if (next) {
-        await enablePush()
+        await enablePush(i18n.language)
         toast.success('Notifications on for this browser')
       } else {
         await disablePush()

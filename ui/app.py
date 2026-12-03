@@ -3130,7 +3130,9 @@ def push_subscribe():
         return jsonify({'error': 'push_endpoint_not_allowed'}), 400
     # _current_username() rather than session['user']: api_login_required also
     # accepts a Bearer token, and the Android app has no session cookie to read.
-    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth)
+    lang = data.get('lang') if isinstance(data, dict) else None
+    lang = lang if lang in push.PUSH_LANGUAGES else None
+    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth, lang)
     if saved is None:
         # Another user's row, and the caller could not show the same keys.
         return jsonify({'error': 'push_endpoint_taken'}), 409

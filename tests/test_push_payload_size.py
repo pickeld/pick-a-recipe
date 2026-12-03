@@ -103,6 +103,15 @@ class TestJobNotificationSize(unittest.TestCase):
         self.assertEqual(payload['title'], 'Recipe saved')
         self.assertTrue(payload['body'].startswith('בְּרֵאשִׁית'))
 
+    def test_completion_in_hebrew_with_a_long_pointed_name(self):
+        from database import save_push_subscription
+        save_push_subscription('alice', ENDPOINT, self.p256dh, self.auth, 'he')
+        job_id = self._job()
+        self.jm.complete_job(job_id, {'name': HEBREW_WITH_NIQQUD}, None, 'Library')
+
+        payload = self._check(self.sent[-1], job_id)
+        self.assertEqual(payload['title'], 'המתכון נשמר')
+
     def test_failure_with_a_long_hebrew_error(self):
         job_id = self._job()
         self.jm.fail_job(job_id, ('התמלול נכשל אחרי זמן רב מדי ' * 300)[:5000])

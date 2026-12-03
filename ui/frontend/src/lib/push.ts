@@ -52,6 +52,20 @@ async function registration(): Promise<ServiceWorkerRegistration> {
   return existing
 }
 
+/**
+ * Tell the server this browser's notifications should now arrive in `lang`.
+ * Best effort: the same endpoint and keys re-register under the same user, and
+ * a failure only leaves notifications in the old language.
+ */
+export async function syncPushLanguage(lang: string): Promise<void> {
+  try {
+    const subscription = await currentSubscription()
+    if (subscription) await api.pushSubscribe(subscription.toJSON(), lang)
+  } catch {
+    // Signed out, offline or no worker: the next subscribe sends it again.
+  }
+}
+
 /** The active subscription for this browser, if it has one. */
 export async function currentSubscription(): Promise<PushSubscription | null> {
   if (!isPushSupported()) return null
@@ -61,7 +75,7 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Ask permission, subscribe, and register the endpoint with the server. */
-export async function enablePush(): Promise<void> {
+export async function enablePush(lang?: string): Promise<void> {
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
     throw new Error(
@@ -94,7 +108,7 @@ export async function enablePush(): Promise<void> {
   })
 
   try {
-    await api.pushSubscribe(subscription.toJSON())
+    await api.pushSubscribe(subscription.toJSON(), lang)
   } catch (err) {
     // Left in place, the browser would report a subscription the server never
     // stored, and the toggle would show notifications on.

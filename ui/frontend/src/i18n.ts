@@ -43,6 +43,8 @@ void i18n.use(initReactI18next).init({
 applyDocument(i18n.language)
 i18n.on('languageChanged', (lang) => {
   applyDocument(lang)
+  // Loaded lazily: push.ts is not needed before a language switch.
+  void import('@/lib/push').then((push) => push.syncPushLanguage(lang))
   try {
     localStorage.setItem(STORAGE_KEY, lang)
   } catch {

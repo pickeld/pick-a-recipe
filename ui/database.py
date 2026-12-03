@@ -193,6 +193,12 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         )
     ''')
 
+    try:
+        # The language a device asked for its notifications in; NULL is English.
+        cursor.execute('ALTER TABLE push_subscriptions ADD COLUMN lang TEXT')
+    except sqlite3.OperationalError:
+        pass
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS mobile_auth_nonces (
             nonce TEXT PRIMARY KEY,
@@ -1696,7 +1702,9 @@ def cleanup_expired_pending_uploads() -> int:
     return 0
 
 
-def save_push_subscription(username: str, endpoint: str, p256dh: str, auth_key: str) -> Optional[bool]:
+def save_push_subscription(
+    username: str, endpoint: str, p256dh: str, auth_key: str, lang: Optional[str] = None,
+) -> Optional[bool]:
     """Store a subscription. True when saved, None when another user holds it, False on error.
 
     The endpoint comes from the client, so it is no proof of ownership: an
@@ -1709,16 +1717,17 @@ def save_push_subscription(username: str, endpoint: str, p256dh: str, auth_key: 
         with get_db() as conn:
             cursor = conn.cursor()
             cursor.execute('''
-                INSERT INTO push_subscriptions (username, endpoint, p256dh, auth)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, lang)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(endpoint) DO UPDATE SET
                     username = excluded.username,
                     p256dh = excluded.p256dh,
-                    auth = excluded.auth
+                    auth = excluded.auth,
+                    lang = excluded.lang
                 WHERE push_subscriptions.username = excluded.username
                    OR (push_subscriptions.p256dh = excluded.p256dh
                        AND push_subscriptions.auth = excluded.auth)
-            ''', (username, endpoint, p256dh, auth_key))
+            ''', (username, endpoint, p256dh, auth_key, lang))
             conn.commit()
             return True if cursor.rowcount > 0 else None
     except sqlite3.Error:
@@ -1729,7 +1738,7 @@ def get_push_subscriptions(username: str) -> List[Dict[str, Any]]:
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE username = ?',
+            'SELECT endpoint, p256dh, auth, lang FROM push_subscriptions WHERE username = ?',
             (username,),
         )
         return [dict(row) for row in cursor.fetchall()]

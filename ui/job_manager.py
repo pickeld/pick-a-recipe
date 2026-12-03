@@ -506,11 +506,11 @@ class JobManager:
         }
         self._emit_to_rooms('job_complete', payload, job_id)
 
-        recipe_name = recipe_data.get('name') or job.get('video_title') or 'Your recipe'
         notify_user(
             job.get('user_id'),
-            title='Recipe saved',
-            body=f'{recipe_name} was added to {output_target}.',
+            message='recipe_saved',
+            params={'recipe': recipe_data.get('name') or job.get('video_title') or '',
+                    'target': output_target},
             url=f'/jobs/{job_id}',
             tag=f'job-{job_id}',
         )
@@ -550,8 +550,8 @@ class JobManager:
 
         notify_user(
             job.get('user_id'),
-            title='Recipe failed',
-            body=error_message or 'Extraction did not finish.',
+            message='recipe_failed' if error_message else 'recipe_failed_unknown',
+            params={'error': error_message or ''},
             url=f'/jobs/{job_id}',
             tag=f'job-{job_id}',
         )
@@ -622,8 +622,8 @@ class JobManager:
             )
         notify_user(
             user_id,
-            title='Recipe needs your approval',
-            body=f'{recipe_name} is ready to review.',
+            message='recipe_needs_approval',
+            params={'recipe': recipe_data.get('name') or (job or {}).get('video_title') or ''},
             url=f'/jobs/{job_id}',
             tag=f'job-{job_id}',
         )
