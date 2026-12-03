@@ -207,6 +207,29 @@ export const offlineStore = (page: Page) => page.evaluate(() => new Promise<Reco
 export const persistedQueries = async (page: Page, user = 'cook') =>
   (await offlineStore(page))[`rq:v1:${new URL(page.url()).origin}|${user}`] ?? ''
 
+/**
+ * A one-item shopping list ("Oat milk", id 1). Returns the batches the page syncs; `sync` says whether the
+ * server is reachable for each one.
+ */
+export async function stubShopping(context: BrowserContext, sync: () => 'ok' | 'unreachable' = () => 'ok'): Promise<unknown[][]> {
+  const item = {
+    id: 1, list_id: 1, food: 'Oat milk', quantity: null, unit: '', aisle: 'dairy', checked: false, excluded: false,
+    position: 0, note: '', sources: [], manual: true, updated_at: '2026-12-01T10:00:00Z',
+  }
+  const synced: unknown[][] = []
+  await context.route(/\/api\/kitchen\/shopping\/lists$/, (route) => route.fulfill({ json: { lists: [{ id: 1, name: 'Weekly', open_items: 1 }] } }))
+  await context.route(/\/api\/kitchen\/shopping(\?list=1)?$/, (route) => route.fulfill({
+    json: { list_id: 1, aisles: ['dairy'], groups: [{ aisle: 'dairy', items: [item] }], checked: [], excluded: [] },
+  }))
+  await context.route(/\/api\/kitchen\/shopping\/sync$/, (route) => {
+    if (sync() === 'unreachable') return route.abort('connectionrefused')
+    const { ops } = route.request().postDataJSON() as { ops: unknown[] }
+    synced.push(ops)
+    return route.fulfill({ json: { results: ops.map(() => ({ ok: true })) } })
+  })
+  return synced
+}
+
 export const test = base.extend<{ signedIn: boolean; nativeReplies: NativeReplies }>({
   signedIn: [true, { option: true }],
   nativeReplies: [NATIVE_REPLIES, { option: true }],

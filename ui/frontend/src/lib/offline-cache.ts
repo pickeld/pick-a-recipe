@@ -119,6 +119,10 @@ export function scopedStorage(kv: KeyValueStore, active: ActiveScope, onPurged: 
   }
 }
 
+/** The shopping page's queue of offline edits, under each user's scope. */
+export const OUTBOX = 'shopping:queue'
+export const isOutboxKey = (key: string) => key.endsWith(`|${OUTBOX}`)
+
 export type PurgeTarget = {
   kv: KeyValueStore
   storage: KeyStorage | undefined

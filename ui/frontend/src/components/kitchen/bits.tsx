@@ -93,13 +93,14 @@ export function RecipeImage({
 }
 
 export function Checkbox({
-  checked, onChange, label, className,
-}: { checked: boolean; onChange: (v: boolean) => void; label?: string; className?: string }) {
+  checked, onChange, label, className, disabled,
+}: { checked: boolean; onChange: (v: boolean) => void; label?: string; className?: string; disabled?: boolean }) {
   return (
     <input
       type="checkbox"
       checked={checked}
       aria-label={label}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.checked)}
       className={cn('size-4 shrink-0 cursor-pointer accent-primary', className)}
     />

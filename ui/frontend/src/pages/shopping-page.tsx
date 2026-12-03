@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -7,13 +7,15 @@ import {
 import { toast } from 'sonner'
 
 import { ApiError } from '@/lib/api'
-import { idbGet, idbSet } from '@/lib/idb'
 import { kitchen, type ShoppingItem, type ShoppingPayload } from '@/lib/kitchen'
 import { formatAmount } from '@/lib/kitchen-format'
 import { platform } from '@/lib/platform'
-import { applyQueue, enqueue, nowIso, remapTempId, type QueuedOp } from '@/lib/shopping-queue'
+import { scopedKey } from '@/lib/offline-cache'
+import { applyQueue, nowIso, type QueuedOp } from '@/lib/shopping-queue'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
+import { useOfflineScope } from '@/hooks/use-offline-scope'
+import { useOutboxOps, useShoppingOutbox } from '@/hooks/use-shopping-outbox'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -23,96 +25,79 @@ import { NativeMenu } from '@/components/ui/native-menu'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox, EmptyState, PageHeader, errorText } from '@/components/kitchen/bits'
 
-const QUEUE_KEY = 'shopping:queue'
 const LIST_KEY = 'shopping:list'
+
+function readListId(scope: string | null): number | null {
+  try {
+    return scope ? Number(localStorage.getItem(scopedKey(scope, LIST_KEY))) || null : null
+  } catch {
+    return null
+  }
+}
+
+function rememberListId(scope: string | null, id: number): void {
+  try {
+    if (scope) localStorage.setItem(scopedKey(scope, LIST_KEY), String(id))
+  } catch {
+    // Storage refused: the list choice just lasts until the next load.
+  }
+}
 
 function isNetworkError(err: unknown) {
   return !(err instanceof ApiError)
 }
 
-/** Edits go through a persistent queue so the list keeps working offline. */
+/** Edits go through the signed-in user's outbox, so the list keeps working offline. */
 function useShoppingQueue(onSynced: () => void) {
   const { t } = useTranslation()
-  const [queue, setQueue] = useState<QueuedOp[]>([])
-  const [loaded, setLoaded] = useState(false)
-  const queueRef = useRef<QueuedOp[]>([])
-  const flushing = useRef(false)
-  const tempIds = useRef(-1)
-
-  useEffect(() => {
-    void idbGet<QueuedOp[]>(QUEUE_KEY).then((q) => {
-      const initial = q ?? []
-      queueRef.current = initial
-      setQueue(initial)
-      tempIds.current = Math.min(-1, ...initial.filter((o) => o.op === 'add').map((o) => (o as { temp_id: number }).temp_id - 1))
-      setLoaded(true)
-    })
-  }, [])
-
-  const save = (next: QueuedOp[]) => {
-    queueRef.current = next
-    setQueue(next)
-    idbSet(QUEUE_KEY, next).catch(() => undefined)
-  }
+  const outbox = useShoppingOutbox()
+  const queue = useOutboxOps(outbox)
 
   const flush = useCallback(async () => {
-    if (flushing.current || !queueRef.current.length) return
-    flushing.current = true
-    const sending = queueRef.current
-    try {
-      const { results } = await kitchen.syncShopping(sending)
-      let rest = queueRef.current.filter((op) => !sending.includes(op))
-      let stale = 0
-      sending.forEach((op, i) => {
-        const r = results[i]
-        if (op.op === 'add' && r?.ok && r.id) rest = remapTempId(rest, op.temp_id, r.id)
-        if (r?.stale) stale += 1
-      })
-      save(rest)
-      if (stale) toast.info(t('shopping.staleEdits', { count: stale }))
-      onSynced()
-    } catch (err) {
-      if (!isNetworkError(err)) {
-        // The server refused the batch outright; dropping it beats retrying forever.
-        save(queueRef.current.filter((op) => !sending.includes(op)))
-        toast.error(errorText(err))
-        onSynced()
-      }
-    } finally {
-      flushing.current = false
-    }
-  }, [onSynced, t])
+    const outcome = await outbox?.flush()
+    if (!outcome || outcome === 'held') return
+    if ('refused' in outcome) toast.error(errorText(outcome.refused))
+    else if (outcome.stale) toast.info(t('shopping.staleEdits', { count: outcome.stale }))
+    onSynced()
+  }, [outbox, onSynced, t])
 
   useEffect(() => {
-    if (!loaded) return
+    if (!outbox) return
     void flush()
     const onOnline = () => void flush()
     window.addEventListener('online', onOnline)
-    const id = setInterval(() => { if (queueRef.current.length && navigator.onLine) void flush() }, 15000)
+    const id = setInterval(() => { if (outbox.ops.length && navigator.onLine) void flush() }, 15000)
     return () => {
       window.removeEventListener('online', onOnline)
       clearInterval(id)
     }
-  }, [loaded, flush])
+  }, [outbox, flush])
 
-  const push = (op: QueuedOp) => {
-    save(enqueue(queueRef.current, op))
+  const push = async (op: QueuedOp | null) => {
+    if (!op || !outbox || !(await outbox.push(op))) {
+      toast.error(t('shopping.notSaved'))
+      return
+    }
     void flush()
   }
 
   return {
     queue,
+    ready: outbox !== null,
     update: (id: number, patch: Record<string, unknown>) => push({ op: 'update', id, patch, client_ts: nowIso() }),
     remove: (id: number) => push({ op: 'delete', id, client_ts: nowIso() }),
-    add: (listId: number, food: string) => push({ op: 'add', temp_id: tempIds.current--, list_id: listId, food, client_ts: nowIso() }),
+    add: (listId: number, food: string) =>
+      push(outbox && { op: 'add', temp_id: outbox.nextTempId(), list_id: listId, food, client_ts: nowIso() }),
   }
 }
 
-function ItemRow({ item, aisles, onUpdate, onRemove }: {
+function ItemRow({ item, aisles, onUpdate, onRemove, disabled }: {
   item: ShoppingItem
   aisles: string[]
   onUpdate: (patch: Record<string, unknown>) => void
   onRemove: () => void
+  /** Until the server has said whose list this is, there is nowhere to queue an edit. */
+  disabled: boolean
 }) {
   const { t } = useTranslation()
   const amount = formatAmount(item.quantity, item.unit)
@@ -126,6 +111,7 @@ function ItemRow({ item, aisles, onUpdate, onRemove }: {
         }}
         label={item.food}
         className="size-5"
+        disabled={disabled}
       />
       <div className={cn('min-w-0 flex-1', item.checked && 'text-muted-foreground line-through')}>
         <p className="leading-tight" dir="auto">
@@ -159,7 +145,9 @@ function ItemRow({ item, aisles, onUpdate, onRemove }: {
 export function ShoppingPage() {
   const { t } = useTranslation()
   const qc = useQueryClient()
-  const [listId, setListId] = useState<number | null>(() => Number(localStorage.getItem(LIST_KEY)) || null)
+  const { scope, store } = useOfflineScope()
+  const [picked, setListId] = useState<number | null>(null)
+  const listId = picked ?? readListId(scope)
   const [offline, setOffline] = useState(!navigator.onLine)
   const [quick, setQuick] = useState('')
   const [showExcluded, setShowExcluded] = useState(false)
@@ -175,18 +163,19 @@ export function ShoppingPage() {
 
   const { data: lists } = useQuery({ queryKey: ['kitchen', 'shopping', 'lists'], queryFn: kitchen.shoppingLists })
   const activeId = listId && lists?.lists.some((l) => l.id === listId) ? listId : lists?.lists[0]?.id ?? listId ?? undefined
-  const cacheKey = `shopping:payload:${activeId ?? 'default'}`
+  const cacheName = `shopping:payload:${activeId ?? 'default'}`
 
   const { data: payload, isLoading } = useQuery({
     queryKey: ['kitchen', 'shopping', 'items', activeId ?? 'default'],
     queryFn: async (): Promise<ShoppingPayload> => {
       try {
         const fresh = await kitchen.shopping(activeId)
-        idbSet(cacheKey, fresh).catch(() => undefined)
+        // A copy for offline use; a refused or failed write only means there is none.
+        store?.write(cacheName, fresh).catch(() => false)
         setOffline(false)
         return fresh
       } catch (err) {
-        const cached = await idbGet<ShoppingPayload>(cacheKey)
+        const cached = await store?.read<ShoppingPayload>(cacheName)
         if (cached && isNetworkError(err)) {
           setOffline(true)
           return cached
@@ -203,7 +192,7 @@ export function ShoppingPage() {
   const view = useMemo(() => (payload ? applyQueue(payload, q.queue) : null), [payload, q.queue])
 
   const selectList = (id: number) => {
-    localStorage.setItem(LIST_KEY, String(id))
+    rememberListId(scope, id)
     setListId(id)
   }
 
@@ -272,7 +261,7 @@ export function ShoppingPage() {
 
       <form className="mb-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); quickAdd() }}>
         <Input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={t('shopping.quickAdd')} enterKeyHint="done" />
-        <Button type="submit" disabled={!quick.trim()}><Plus className="size-4" />{t('common.add')}</Button>
+        <Button type="submit" disabled={!quick.trim() || !q.ready}><Plus className="size-4" />{t('common.add')}</Button>
       </form>
 
       {isLoading ? (
@@ -289,7 +278,7 @@ export function ShoppingPage() {
               <p className="border-b px-3 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t(`aisles.${g.aisle}`)} · {g.items.length}</p>
               <ul className="divide-y">
                 {g.items.map((item) => (
-                  <ItemRow key={item.id} item={item} aisles={view.aisles} onUpdate={(p) => q.update(item.id, p)} onRemove={() => q.remove(item.id)} />
+                  <ItemRow key={item.id} item={item} aisles={view.aisles} onUpdate={(p) => q.update(item.id, p)} onRemove={() => q.remove(item.id)} disabled={!q.ready} />
                 ))}
               </ul>
             </Card>
@@ -307,7 +296,7 @@ export function ShoppingPage() {
               </div>
               <ul className="divide-y">
                 {view.checked.map((item) => (
-                  <ItemRow key={item.id} item={item} aisles={view.aisles} onUpdate={(p) => q.update(item.id, p)} onRemove={() => q.remove(item.id)} />
+                  <ItemRow key={item.id} item={item} aisles={view.aisles} onUpdate={(p) => q.update(item.id, p)} onRemove={() => q.remove(item.id)} disabled={!q.ready} />
                 ))}
               </ul>
             </Card>
@@ -324,7 +313,7 @@ export function ShoppingPage() {
           {showExcluded && (
             <ul className="mt-1 divide-y rounded-lg border opacity-80">
               {view.excluded.map((item) => (
-                <ItemRow key={item.id} item={item} aisles={view.aisles} onUpdate={(p) => q.update(item.id, p)} onRemove={() => q.remove(item.id)} />
+                <ItemRow key={item.id} item={item} aisles={view.aisles} onUpdate={(p) => q.update(item.id, p)} onRemove={() => q.remove(item.id)} disabled={!q.ready} />
               ))}
             </ul>
           )}

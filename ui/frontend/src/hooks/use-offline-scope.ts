@@ -2,11 +2,22 @@ import { createContext, useContext, useEffect } from 'react'
 import { useSession } from '@/hooks/use-session'
 import { ApiError } from '@/lib/api'
 
+/** Reads and writes under one user's scope; writes refuse once that user's data has been purged. */
+export interface ScopedStore {
+  scope: string
+  read: <T>(name: string) => Promise<T | undefined>
+  /** Resolves false once the data was purged; rejects when storage fails. */
+  write: (name: string, value: unknown) => Promise<boolean>
+  /** True only when the server says this scope's user is signed in now. */
+  ownerSignedIn: () => Promise<boolean>
+}
+
 export interface OfflineScopeValue {
   /** Prefix for this user's offline keys, or null until a user is known. */
   scope: string | null
   /** True once the server has confirmed that user in this page; false while it could not be asked. */
   verified: boolean
+  store: ScopedStore | null
   signedIn: (user: string) => void
   signedOut: () => void
 }
@@ -14,6 +25,7 @@ export interface OfflineScopeValue {
 export const OfflineScopeContext = createContext<OfflineScopeValue>({
   scope: null,
   verified: false,
+  store: null,
   signedIn: () => {},
   signedOut: () => {},
 })
