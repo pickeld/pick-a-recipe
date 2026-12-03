@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -541,6 +542,7 @@ function TaskRowItem({
   onDeleteRow,
   onReupload,
 }: TaskRowProps) {
+  const { t } = useTranslation()
   const isTerminal = TERMINAL_STATUSES.has(row.status)
   const isApproval = row.bucket === 'approval'
   const isQueued = row.bucket === 'queued'
@@ -713,7 +715,7 @@ function TaskRowItem({
             className={cn(!canManage && !isSuccess && 'invisible')}
           >
             <MoreVerticalIcon />
-            <span className="sr-only">More actions</span>
+            <span className="sr-only">{t('common.more')}</span>
           </Button>
         </NativeMenu>
       </div>
@@ -766,6 +768,7 @@ const FILTER_OPTIONS: { value: FilterBucket; label: string }[] = [
 ]
 
 export function TasksPage() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { data: session } = useSession()
 
@@ -1006,7 +1009,7 @@ export function TasksPage() {
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
       <div>
-        <h1 className="text-xl font-semibold">Tasks</h1>
+        <h1 className="text-xl font-semibold">{t('nav.tasks')}</h1>
         <p className="text-sm text-muted-foreground">
           Live jobs up top — everything that finished settles below as Done
         </p>

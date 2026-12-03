@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useState, useCallback, useRef } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -40,6 +41,7 @@ function isValidUrl(s: string): boolean {
 }
 
 export function HomePage() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { data: session } = useSession()
   const [searchParams] = useSearchParams()
@@ -321,7 +323,7 @@ export function HomePage() {
               <button
                 type="button"
                 className="shrink-0 rounded-md p-1 text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
-                aria-label="Dismiss error"
+                aria-label={t('common.dismissError')}
                 onClick={() =>
                   setDismissedFailures((prev) =>
                     prev.includes(notice.key) ? prev : [...prev, notice.key],

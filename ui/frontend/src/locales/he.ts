@@ -44,6 +44,11 @@ const he = {
     back: 'חזרה',
     loading: 'טוען…',
     exportFailed: 'הייצוא נכשל',
+    cancelJob: 'ביטול המשימה',
+    dismissError: 'סגירת השגיאה',
+    removeIngredient: 'הסרת מרכיב',
+    removeStep: 'הסרת שלב',
+    toggleSidebar: 'הצגה או הסתרה של סרגל הצד',
   },
   platform: {
     openFailed: 'לא ניתן לפתוח את הקישור.',

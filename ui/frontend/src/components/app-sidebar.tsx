@@ -73,7 +73,7 @@ export function AppSidebar() {
             )}
           </NavLink>
           {badges[item.key] > 0 && (
-            <SidebarMenuBadge className={cn('top-1.5 rounded-full px-1.5', item.key === 'tasks' ? 'bg-destructive text-white' : 'bg-foreground/10')}>
+            <SidebarMenuBadge className={cn('top-1.5 rounded-full px-1.5', item.key === 'tasks' ? 'bg-destructive text-white dark:text-background' : 'bg-foreground/10')}>
               {badges[item.key]}
             </SidebarMenuBadge>
           )}

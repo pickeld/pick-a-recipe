@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { PlusIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -94,6 +95,7 @@ interface RecipeEditFormProps {
 }
 
 export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
+  const { t } = useTranslation()
   const name = recipe.name ?? ''
   const description = recipe.description ?? ''
   const recipeYield = recipe.recipeYield ?? ''
@@ -267,10 +269,10 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                         size="icon-sm"
                         className="col-span-1"
                         onClick={() => pushIngredients(removeRow(ingredientState, i, emptyIngredient()))}
-                        title="Remove ingredient"
+                        title={t('common.removeIngredient')}
                       >
                         <Trash2Icon />
-                        <span className="sr-only">Remove ingredient</span>
+                        <span className="sr-only">{t('common.removeIngredient')}</span>
                       </Button>
                     </div>
                   )
@@ -348,10 +350,10 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                           size="icon-sm"
                           className="mt-1"
                           onClick={() => pushSteps(removeRow(stepState, i, emptyStep()))}
-                          title="Remove step"
+                          title={t('common.removeStep')}
                         >
                           <Trash2Icon />
-                          <span className="sr-only">Remove step</span>
+                          <span className="sr-only">{t('common.removeStep')}</span>
                         </Button>
                       </li>
                     )

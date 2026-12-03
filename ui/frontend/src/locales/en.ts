@@ -44,6 +44,11 @@ const en = {
     back: 'Back',
     loading: 'Loading…',
     exportFailed: 'Could not export',
+    cancelJob: 'Cancel job',
+    dismissError: 'Dismiss error',
+    removeIngredient: 'Remove ingredient',
+    removeStep: 'Remove step',
+    toggleSidebar: 'Toggle sidebar',
   },
   platform: {
     openFailed: 'The link could not open.',
