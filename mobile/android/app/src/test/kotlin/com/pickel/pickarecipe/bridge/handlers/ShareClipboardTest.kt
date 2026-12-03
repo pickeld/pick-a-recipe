@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ShareClipboardTest {
@@ -54,6 +55,19 @@ class ShareClipboardTest {
             json("""{"ok":false,"error":"notVisible"}"""),
             run(ShareHandler, "share", "open", """{"url":"https://r.example/",$meta}""", visible = false),
         )
+    }
+
+    @Test
+    fun answersOpenedOnlyOnceTheChooserIsQueued() {
+        var started = 0
+        assertEquals(json("""{"ok":true}"""), startOutcome { started++ })
+        assertEquals(1, started)
+        // ActivityNotFoundException is an android.jar stub here, so a stand-in plays it.
+        assertEquals(
+            json("""{"ok":false,"error":"noShareTarget"}"""),
+            startOutcome({ it is UnsupportedOperationException }) { throw UnsupportedOperationException("no chooser") },
+        )
+        assertThrows(IllegalStateException::class.java) { startOutcome { throw IllegalStateException("other") } }
     }
 
     @Test

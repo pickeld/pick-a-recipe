@@ -33,18 +33,32 @@ internal fun outcome(error: String? = null): JsonObject = buildJsonObject {
     error?.let { put("error", it) }
 }
 
-/** Acknowledges before the share sheet opens, as the wire rules ask of any picker. */
+/**
+ * Acknowledges before the share sheet shows, as the wire rules ask of any picker: `startActivity`
+ * only queues the chooser, which appears after this reply. PAR-069: a device with nothing to
+ * handle it answers `noShareTarget` instead of `opened`, so the page can fall back.
+ */
 val ShareHandler = BridgeHandler { request, context, reply ->
     val share = ShareRequest.parse(request.data) ?: return@BridgeHandler reply.send(outcome("invalidUrl"))
     if (!context.visible) return@BridgeHandler reply.send(outcome("notVisible"))
-    reply.send(outcome())
     val send = Intent(Intent.ACTION_SEND)
         .setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, share.body)
         .apply { share.title?.let { putExtra(Intent.EXTRA_SUBJECT, it).putExtra(Intent.EXTRA_TITLE, it) } }
-    try {
-        context.activity.startActivity(Intent.createChooser(send, null))
-    } catch (e: ActivityNotFoundException) {
-        // Every device has the system chooser; the page already has its answer either way.
-    }
+    reply.send(startOutcome { context.activity.startActivity(Intent.createChooser(send, null)) })
+}
+
+/**
+ * [start]'s reply: `{ok: true}` once it queued the activity, `noShareTarget` when nothing can
+ * handle it ([nothingHandles], an `ActivityNotFoundException`). Anything else still throws.
+ */
+internal fun startOutcome(
+    nothingHandles: (Exception) -> Boolean = { it is ActivityNotFoundException },
+    start: () -> Unit,
+): JsonObject = try {
+    start()
+    outcome()
+} catch (e: Exception) {
+    if (!nothingHandles(e)) throw e
+    outcome("noShareTarget")
 }

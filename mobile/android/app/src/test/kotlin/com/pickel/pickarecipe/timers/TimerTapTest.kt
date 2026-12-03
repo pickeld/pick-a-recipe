@@ -81,4 +81,15 @@ class TimerTapTest {
         assertEquals("/library/7/cook", held.take(server, "$server/", ok = true))
         assertNull(held.take(server, "$server/library/7/cook", ok = true))
     }
+
+    @Test
+    fun `a held open reports what is still pending, for a recreation to keep`() {
+        val server = "https://a.test"
+        val held = TimerTap.HeldOpen("/library/7/cook")
+        assertEquals("/library/7/cook", held.pending)
+        held.take(server, "$server/login", ok = true)
+        assertEquals("/library/7/cook", held.pending)
+        held.take(server, "$server/", ok = true)
+        assertNull(held.pending)
+    }
 }

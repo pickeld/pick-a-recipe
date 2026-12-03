@@ -172,6 +172,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private var insets: InsetController? = null // P1-4 insets
     private val statusBars = StatusBars(this) // P3-3
     private var heldOpen: TimerTap.HeldOpen? = null // P2-7: opens once the first page lands signed in
+    private val resumeQueue = ResumeQueue { supportFragmentManager.isStateSaved } // PAR-069, PAR-070
     private var updates: ResumeUpdates? = null // P3-2
 
     // P2-7: every timer change reaches every loaded page; one that is still loading lists on connect.
@@ -250,7 +251,9 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         selectTab(savedInstanceState?.getString(KEY_TAB)?.takeIf { it in tabs } ?: homeTab)
         // P2-7: the cook page a cold-start timer tap held through startup, checked again here; P2-9: or a
         // push's content path. LaunchActivity checked the tap's kind before passing it.
-        if (savedInstanceState == null) heldOpen = TimerTap.contentPath(intent.getStringExtra(EXTRA_OPEN_PATH))?.let(TimerTap::HeldOpen)
+        // PAR-070: a recreation before it opened keeps it.
+        val held = if (savedInstanceState == null) intent.getStringExtra(EXTRA_OPEN_PATH) else savedInstanceState.getString(KEY_HELD_OPEN)
+        heldOpen = TimerTap.contentPath(held)?.let(TimerTap::HeldOpen)
     }
 
     private fun setUpTabs() {
@@ -481,7 +484,10 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
     /** P2-2 `pop`: the top screen goes; with nothing below it, [path] replaces it ([popStep]). */
     private fun pop(path: String, from: WebPage) {
-        if (supportFragmentManager.isStateSaved) return
+        if (supportFragmentManager.isStateSaved) {
+            // PAR-069: done on resume instead of dropped, while the page that asked is still on screen.
+            return resumeQueue.run(KEY_POP) { if (from === visiblePage()) pop(path, from) }
+        }
         val tab = currentTab() ?: return
         when (popStep(sheet() != null, tab.depth)) {
             PopStep.DISMISS_SHEET -> sheet()?.dismiss()
@@ -680,7 +686,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         handoffEnded(page, url, ok)
         idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) } ?: return
         // P2-7: a held cold-start timer tap opens after the first handoff landed, so it loads with the cookie.
-        if (!supportFragmentManager.isStateSaved) heldOpen?.take(server, url, ok)?.let { heldOpen = null; openPath(it) }
+        // PAR-070: a load that lands while the state is saved opens it on resume; until then it is still held.
+        if (heldOpen != null) resumeQueue.run(KEY_HELD_OPEN) { heldOpen?.take(server, url, ok)?.let { heldOpen = null; openPath(it) } }
     }
 
     override fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {
@@ -896,9 +903,15 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         }
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        resumeQueue.resumed() // PAR-069, PAR-070
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         for ((id, page) in pages) screens[id]?.scroll = page.scrollY
         outState.putString(KEY_TAB, selected)
+        heldOpen?.pending?.let { outState.putString(KEY_HELD_OPEN, it) } // PAR-070
         super.onSaveInstanceState(outState)
     }
 
@@ -913,6 +926,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         private const val EXTRA_SPLASH_DEADLINE = "com.pickel.pickarecipe.extra.SPLASH_DEADLINE"
         private const val EXTRA_OPEN_PATH = "com.pickel.pickarecipe.extra.OPEN_PATH"
         private const val KEY_TAB = "selected_tab"
+        private const val KEY_HELD_OPEN = "held_open"
+        private const val KEY_POP = "pop"
         private const val BUNDLED_PATH_CONFIG = "json/path-configuration.json"
         private const val KEY_SIGNED_OUT = "native:signedOut"
         private const val KEY_RECONNECT = "native:reconnect"
