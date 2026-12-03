@@ -1,0 +1,60 @@
+{
+  "list_id": 1,
+  "groups": [
+    {
+      "aisle": "produce",
+      "items": [
+        {
+          "id": 11,
+          "list_id": 1,
+          "food": "SYNTHETIC tomatoes",
+          "quantity": 2.5,
+          "unit": "kg",
+          "aisle": "produce",
+          "checked": false,
+          "excluded": false,
+          "position": 0,
+          "note": "SYNTHETIC ripe",
+          "sources": [{ "id": "SYNTHETIC-recipe", "name": "SYNTHETIC soup" }],
+          "manual": false,
+          "updated_at": "2026-12-03T08:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "checked": [
+    {
+      "id": 12,
+      "list_id": 1,
+      "food": "SYNTHETIC milk",
+      "quantity": null,
+      "unit": "",
+      "aisle": "dairy",
+      "checked": true,
+      "excluded": false,
+      "position": 1,
+      "note": "",
+      "sources": [],
+      "manual": true,
+      "updated_at": "2026-12-03T08:05:00.000Z"
+    }
+  ],
+  "excluded": [
+    {
+      "id": 13,
+      "list_id": 1,
+      "food": "SYNTHETIC salt",
+      "quantity": 1,
+      "unit": "tsp",
+      "aisle": "spices",
+      "checked": false,
+      "excluded": true,
+      "position": 2,
+      "note": "",
+      "sources": [],
+      "manual": false,
+      "updated_at": "2026-12-03T08:10:00.000Z"
+    }
+  ],
+  "aisles": ["produce", "dairy", "meat", "fish", "bakery", "pantry", "spices", "canned", "frozen", "drinks", "snacks", "household", "other"]
+}
