@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import {
-  ICS_URL, expect, offlineStore, openIcsFeed, persistedQueries, recipe, setVisibility, startVisibility, stubShopping, test,
+  ICS_URL, expect, offlineStore, openIcsFeed, persistedQueries, recipe, seedOfflineStore, setVisibility, startVisibility, stubShopping, test,
 } from './fixtures.ts'
 
 declare global {
@@ -180,7 +180,7 @@ test.describe('signing out with shopping edits not on the server', () => {
     await context.route(/\/logout$/, (route) => route.fulfill({ contentType: 'text/html', body: '<p>Signed out</p>' }))
   })
 
-  test('asks before discarding them, and keeps them when the user stays', async ({ page, context }) => {
+  test('asks before discarding them, keeps them when the user stays, and never drops another user’s', async ({ page, context }) => {
     const synced = await stubShopping(context, () => 'unreachable')
     await page.goto('/shopping')
     await page.getByLabel('Oat milk').click()
@@ -194,11 +194,15 @@ test.describe('signing out with shopping edits not on the server', () => {
     await expect(dialog).toHaveCount(0)
     await expect(page.getByText('1 pending')).toBeVisible()
     expect(await queued(page)).toHaveLength(1)
+    // Kept from an earlier session on this device; sign-out counted only this user's edits.
+    const others = `${new URL(page.url()).origin}|ann|shopping:queue`
+    await seedOfflineStore(page, { [others]: [{ op: 'update', id: 1, patch: { checked: true }, client_ts: '2026-12-01T00:00:00Z' }] })
 
     await page.locator('a[href="/logout"]').click()
+    await expect(page.getByRole('alertdialog')).toContainText('1 shopping list change has not reached the server yet')
     await page.getByRole('button', { name: 'Discard and log out' }).click()
     await expect(page.getByText('Signed out')).toBeVisible()
-    expect(Object.keys(await offlineStore(page)).filter((key) => !key.startsWith('par:purge:'))).toEqual([])
+    expect(Object.keys(await offlineStore(page)).filter((key) => !key.startsWith('par:purge:'))).toEqual([others])
     expect(synced).toEqual([])
   })
 
@@ -215,6 +219,29 @@ test.describe('signing out with shopping edits not on the server', () => {
     await expect(page.getByText('Signed out')).toBeVisible()
     expect(synced).toEqual([[expect.objectContaining({ op: 'update', id: 1, patch: { checked: true } })]])
   })
+})
+
+test('emptying a shopping list asks first, and does nothing when the user cancels', async ({ page, context }) => {
+  await stubShopping(context)
+  const cleared: unknown[] = []
+  await context.route(/\/api\/kitchen\/shopping\/clear$/, (route) => {
+    cleared.push(route.request().postDataJSON())
+    return route.fulfill({ json: { removed: 1 } })
+  })
+  await page.goto('/shopping')
+  await expect(page.getByLabel('Oat milk')).toBeVisible()
+
+  await page.getByRole('button', { name: 'More actions' }).first().click()
+  await page.getByRole('menuitem', { name: 'Empty this list' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Empty “Weekly”?' })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(cleared).toEqual([])
+
+  await page.getByRole('button', { name: 'More actions' }).first().click()
+  await page.getByRole('menuitem', { name: 'Empty this list' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Empty this list' }).click()
+  await expect.poll(() => cleared).toEqual([{ list_id: 1, all: true }])
 })
 
 test.describe('the PWA worker', () => {

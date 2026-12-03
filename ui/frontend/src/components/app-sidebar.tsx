@@ -13,6 +13,7 @@ import { kitchen } from '@/lib/kitchen'
 import { purgeBeforeSignOut } from '@/lib/offline-data'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/hooks/use-session'
+import { useOfflineScope } from '@/hooks/use-offline-scope'
 import { useShoppingOutbox } from '@/hooks/use-shopping-outbox'
 import { useSocketEvent } from '@/lib/socket'
 import { LANGUAGES, useDirection } from '@/i18n'
@@ -40,8 +41,8 @@ const NAV_ITEMS = [
   { key: 'settings', to: '/settings', icon: Settings },
 ] as const
 
-async function leave() {
-  await purgeBeforeSignOut()
+async function leave(user: string | undefined) {
+  await purgeBeforeSignOut(user)
   // oxlint-disable-next-line no-restricted-properties -- /logout is a server route, loaded once the offline data is gone
   window.location.assign('/logout')
 }
@@ -53,6 +54,8 @@ export function AppSidebar() {
   const { data: session } = useSession()
   const { theme, toggleTheme } = useTheme()
   const outbox = useShoppingOutbox()
+  // Whose queue the outbox counts; only that one is discarded on sign-out.
+  const owner = useOfflineScope().store?.user
   const [unsynced, setUnsynced] = useState(0)
 
   // Shopping edits not on the server yet go out first; what cannot is discarded only once the user agrees.
@@ -66,7 +69,7 @@ export function AppSidebar() {
         return
       }
     }
-    await leave()
+    await leave(owner)
   }
 
   // Approvals badge count, refreshed on socket pings + every 30s
@@ -188,7 +191,7 @@ export function AppSidebar() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void leave()}>{t('nav.discardAndLogout')}</AlertDialogAction>
+            <AlertDialogAction variant="destructive" onClick={() => void leave(owner)}>{t('nav.discardAndLogout')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

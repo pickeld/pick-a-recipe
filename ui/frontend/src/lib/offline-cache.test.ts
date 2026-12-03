@@ -7,6 +7,7 @@ import {
   adoptLegacyShopping,
   cacheBuster,
   imageScopeKey,
+  keepOthersQueues,
   lastGoodData,
   lastUserKey,
   persistKey,
@@ -257,6 +258,22 @@ describe('purgeOffline', () => {
       'rq:v1:http://other.example|ann',
     ])
     assert.deepEqual([...storage.data.keys()], ['pick-a-recipe-theme'])
+  })
+
+  it('keeps other users’ queues on sign-out, and drops the signing-out user’s own', async () => {
+    const { kv, storage, caches } = seed()
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', keep: keepOthersQueues(ORIGIN, 'ann') })
+    assert.deepEqual(scopeKeys(kv), [
+      'https://recipes.example|anna|shopping:queue',
+      'https://recipes.example|bob|shopping:queue',
+      'rq:v1:http://other.example|ann',
+    ])
+  })
+
+  it('keeps every queue on sign-out when no user was confirmed', async () => {
+    const { kv, storage, caches } = seed()
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', keep: keepOthersQueues(ORIGIN, undefined) })
+    assert.equal(scopeKeys(kv).filter((key) => key.endsWith('|shopping:queue')).length, 3)
   })
 
   it('still clears storage when the caches refuse', async () => {

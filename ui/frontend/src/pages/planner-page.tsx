@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { NativeMenu } from '@/components/ui/native-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox, PageHeader, RecipeImage, errorText } from '@/components/kitchen/bits'
@@ -293,7 +294,36 @@ export function PlannerPage() {
     },
     onSettled: () => void invalidate(),
   })
-  const remove = useMutation({ mutationFn: kitchen.deletePlanEntry, onSuccess: () => void invalidate() })
+  const remove = useMutation({
+    mutationFn: kitchen.deletePlanEntry,
+    onSuccess: () => void invalidate(),
+    onError: (err) => toast.error(errorText(err)),
+  })
+  const [confirm, confirmDialog] = useNativeConfirm()
+  const confirmRemove = async (entry: PlanEntry) => {
+    const confirmed = await confirm({
+      title: t('plan.removeTitle', { name: entry.title }),
+      confirmLabel: t('plan.remove'),
+      destructive: true,
+    })
+    if (confirmed) remove.mutate(entry.id)
+  }
+  const clearWeek = async () => {
+    const confirmed = await confirm({
+      title: t('plan.clearWeekTitle'),
+      message: t('plan.clearWeekBody'),
+      confirmLabel: t('plan.clearWeek'),
+      destructive: true,
+    })
+    if (!confirmed) return
+    try {
+      const r = await kitchen.clearPlan(weekStartIso, weekEndIso)
+      void invalidate()
+      toast.success(t('plan.cleared', { count: r.removed }))
+    } catch (err) {
+      toast.error(errorText(err))
+    }
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -376,7 +406,7 @@ export function PlannerPage() {
                 {
                   label: t('plan.clearWeek'),
                   icon: <Eraser />,
-                  onSelect: async () => { const r = await kitchen.clearPlan(weekStartIso, weekEndIso); void invalidate(); toast.success(t('plan.cleared', { count: r.removed })) },
+                  onSelect: () => void clearWeek(),
                 },
                 'separator',
                 { label: t('ics.title'), icon: <Link2 />, onSelect: () => setIcsOpen(true) },
@@ -421,7 +451,7 @@ export function PlannerPage() {
                         <EntryCard
                           key={e.id}
                           entry={e}
-                          onRemove={() => remove.mutate(e.id)}
+                          onRemove={() => void confirmRemove(e)}
                           onLeftovers={() => void leftovers(e)}
                           onServings={() => { setServingsFor(e); setServingsDraft(e.servings ? String(e.servings) : '') }}
                         />
@@ -444,7 +474,7 @@ export function PlannerPage() {
                     <span className={cn('text-xs font-medium', d === today && 'text-primary')}>{parseISODate(d).getDate()}</span>
                     {nutrition(d)}
                   </div>
-                  {(byCell.get(d) ?? []).map((e) => <EntryCard key={e.id} entry={e} compact onRemove={() => remove.mutate(e.id)} />)}
+                  {(byCell.get(d) ?? []).map((e) => <EntryCard key={e.id} entry={e} compact onRemove={() => void confirmRemove(e)} />)}
                 </DropCell>
               ))}
             </div>
@@ -491,6 +521,7 @@ export function PlannerPage() {
       </Dialog>
       <IcsDialog open={icsOpen} onOpenChange={setIcsOpen} />
       <PlanWeekDialog open={planOpen} onOpenChange={setPlanOpen} start={view === 'week' ? start : weekStartIso} end={view === 'week' ? end : weekEndIso} />
+      {confirmDialog}
     </div>
   )
 }

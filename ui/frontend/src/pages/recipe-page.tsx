@@ -270,7 +270,12 @@ export function RecipePage() {
       destructive: true,
     })
     if (!confirmed) return
-    await kitchen.deleteRecipe(recipe.id)
+    try {
+      await kitchen.deleteRecipe(recipe.id)
+    } catch {
+      toast.error(t('recipe.deleteFailed'))
+      return
+    }
     void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
     // Back to the screen below, unless it shows this recipe too (its cook mode or editor): never a deleted page.
     appGoBack('/library', { accept: isOutside(`/library/${recipe.id}`) })

@@ -883,6 +883,13 @@ export function TasksPage() {
   }, [])
 
   const handleReject = useCallback(async (uploadId: string) => {
+    const confirmed = await confirm({
+      title: t('tasks.rejectTitle'),
+      message: t('tasks.rejectBody'),
+      confirmLabel: t('tasks.reject'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await api.cancelPendingUpload(uploadId)
       toast.success('Rejected')
@@ -890,16 +897,24 @@ export function TasksPage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Reject failed')
     }
-  }, [invalidate])
+  }, [confirm, invalidate, t])
 
   const handleCancelJob = useCallback(async (jobId: string) => {
+    const confirmed = await confirm({
+      title: t('tasks.cancelTitle'),
+      message: t('tasks.cancelBody'),
+      confirmLabel: t('common.cancelJob'),
+      cancelLabel: t('tasks.keepRunning'),
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       await api.cancelJob(jobId)
       invalidate()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Cancel failed')
     }
-  }, [invalidate])
+  }, [confirm, invalidate, t])
 
   const handlePriorityShift = useCallback(async (jobId: string, delta: number) => {
     const row = rows.find((r) => r.jobId === jobId)

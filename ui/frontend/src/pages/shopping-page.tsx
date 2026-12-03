@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { NativeMenu } from '@/components/ui/native-menu'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox, EmptyState, PageHeader, errorText } from '@/components/kitchen/bits'
@@ -152,6 +153,7 @@ export function ShoppingPage() {
   const [quick, setQuick] = useState('')
   const [showExcluded, setShowExcluded] = useState(false)
   const [renaming, setRenaming] = useState<{ id: number | null; name: string } | null>(null)
+  const [confirm, confirmDialog] = useNativeConfirm()
 
   useEffect(() => {
     const on = () => setOffline(false)
@@ -235,13 +237,43 @@ export function ShoppingPage() {
                   label: t('shopping.deleteList'),
                   icon: <Trash2 />,
                   destructive: true,
-                  onSelect: async () => { await kitchen.deleteShoppingList(activeId); setListId(null); refresh() },
+                  onSelect: async () => {
+                    const name = lists?.lists.find((l) => l.id === activeId)?.name ?? ''
+                    const confirmed = await confirm({
+                      title: t('shopping.deleteListTitle', { name }),
+                      message: t('shopping.deleteListBody'),
+                      confirmLabel: t('shopping.deleteList'),
+                      destructive: true,
+                    })
+                    if (!confirmed) return
+                    try {
+                      await kitchen.deleteShoppingList(activeId)
+                      setListId(null)
+                      refresh()
+                    } catch (err) {
+                      toast.error(errorText(err))
+                    }
+                  },
                 },
                 'separator',
                 !!activeId && {
                   label: t('shopping.clearAll'),
                   icon: <Trash2 />,
-                  onSelect: async () => { await kitchen.clearShopping(activeId, true); refresh() },
+                  onSelect: async () => {
+                    const confirmed = await confirm({
+                      title: t('shopping.clearAllTitle', { name: lists?.lists.find((l) => l.id === activeId)?.name ?? '' }),
+                      message: t('shopping.clearAllBody'),
+                      confirmLabel: t('shopping.clearAll'),
+                      destructive: true,
+                    })
+                    if (!confirmed) return
+                    try {
+                      await kitchen.clearShopping(activeId, true)
+                      refresh()
+                    } catch (err) {
+                      toast.error(errorText(err))
+                    }
+                  },
                 },
               ]}
             >
@@ -344,6 +376,7 @@ export function ShoppingPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </div>
   )
 }
