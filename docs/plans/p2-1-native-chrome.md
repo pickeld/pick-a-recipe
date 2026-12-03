@@ -6,7 +6,7 @@ The web side of native confirm dialogs, menus, selects and theme. Native handler
 
 `contracts/bridge-contract.json` goes to `api_level` 2 (policy ruling 2026-12-02: a wire format change bumps the level even while level 1 is open). The new components carry `"since": 2`; `scripts/gen-bridge.mjs` validates it (1..`api_level`) and emits `COMPONENT_SINCE`. `supportsComponent()` needs the UA `bridge <N>` to reach the component's `since`; a `data-bridge-components` list narrows that further, so an app at bridge 1 never gets them, even if it declares them. No `parity.yaml` rule needs level 2.
 
-The path configuration at level 2 differs from level 1 only in `settings.bridge`; `export_path_config.py` rewrites the golden and the Android bundled copy.
+The path configuration at level 2 differs from level 1 only in `settings.bridge`. The golden carries level 2. Each bundled copy follows its app's pin in `<app root>/.bridge-level` (Android: 1), so the Android copy stays at `bridge: 1`; P2-2 raises the pin with its handlers.
 
 ## Wire
 
@@ -27,5 +27,6 @@ The path configuration at level 2 differs from level 1 only in `settings.bridge`
 
 - Declare `alert`, `menu`, `select` and `theme` in `data-bridge-components` and report `bridge 2` in the UA only once all four are handled.
 - Show a dialog at once over the WebView that asked; reply when it closes, dismissal included. One dialog at a time per WebView: answer a second request while one is showing as dismissed.
+- Clear the "dialog showing" state before replying. Menu → confirm (Delete) and menu → submenu send the next request as soon as the reply arrives; if the state is still set, that request is answered as dismissed and Delete never works in the app.
 - Destructive confirm buttons and items use the platform's destructive style. Back dismisses the dialog and is not passed to the WebView.
 - `theme.set` sets the toolbar, status bar and navigation bar appearance; the last message wins.

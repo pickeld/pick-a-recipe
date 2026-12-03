@@ -205,7 +205,7 @@
     }
   ],
   "settings": {
-    "bridge": 2,
+    "bridge": 1,
     "schema": 1,
     "tabs": [
       {

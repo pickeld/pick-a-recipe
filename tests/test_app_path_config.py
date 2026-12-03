@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'ui'))
@@ -240,13 +241,15 @@ class ExporterTests(unittest.TestCase):
         return code, err.getvalue()
 
     def test_check_reports_every_problem_without_writing(self):
-        body = export_path_config.expected_body()
+        golden = export_path_config.expected_body()
+        body = export_path_config.expected_body(1)
         (android_app, android_copy), (ios_app, ios_copy) = export_path_config.APP_COPIES
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             android = root / android_copy
-            # Only the app root exists; the assets directory does not yet.
+            # Only the app root and its pin exist; the assets directory does not yet.
             (root / android_app).mkdir(parents=True)
+            (root / android_app / export_path_config.PIN_FILE).write_text('1\n')
             code, err = self.run_main('--check', '--root', tmp)
             self.assertEqual(code, 1)
             self.assertIn(f'{export_path_config.GOLDEN} is missing', err)
@@ -256,7 +259,7 @@ class ExporterTests(unittest.TestCase):
             self.assertFalse(android.parent.exists())
 
             self.assertEqual(self.run_main('--root', tmp)[0], 0)
-            self.assertEqual((root / export_path_config.GOLDEN).read_bytes(), body)
+            self.assertEqual((root / export_path_config.GOLDEN).read_bytes(), golden)
             self.assertEqual(android.read_bytes(), body)
             self.assertFalse((root / ios_app).exists())
             self.assertEqual(self.run_main('--check', '--root', tmp), (0, ''))
@@ -267,19 +270,69 @@ class ExporterTests(unittest.TestCase):
             self.assertIn(f'{android_copy} is stale', err)
             self.assertEqual(android.read_bytes(), body + b' ')
 
-    def test_a_new_app_root_needs_its_copy(self):
+    def test_a_new_app_root_needs_its_pin_and_copy(self):
         (_, android_copy), (ios_app, ios_copy) = export_path_config.APP_COPIES
+        pin = f'{ios_app}/{export_path_config.PIN_FILE}'
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.assertEqual(self.run_main('--root', tmp)[0], 0)
             self.assertFalse((root / android_copy).exists())
             (root / ios_app).mkdir(parents=True)
+            for argv in (('--check',), ()):
+                code, err = self.run_main(*argv, '--root', tmp)
+                self.assertEqual(code, 1)
+                self.assertIn(f'{pin} is missing', err)
+            self.assertFalse((root / ios_copy).exists())
+            for bad in ('0', '01', 'two', '', str(API_LEVEL + 1)):
+                (root / pin).write_text(bad)
+                code, err = self.run_main('--root', tmp)
+                self.assertEqual(code, 1, bad)
+                self.assertIn(f'{pin} must hold a bridge level from 1 to api_level {API_LEVEL}', err)
+            (root / pin).write_text(f'{API_LEVEL}\n')
             code, err = self.run_main('--check', '--root', tmp)
             self.assertEqual(code, 1)
             self.assertIn(f'{ios_copy} is missing', err)
             self.assertNotIn(android_copy, err)
             self.assertEqual(self.run_main('--root', tmp)[0], 0)
-            self.assertEqual((root / ios_copy).read_bytes(), export_path_config.expected_body())
+            self.assertEqual((root / ios_copy).read_bytes(), export_path_config.expected_body(API_LEVEL))
+
+    def test_a_copy_follows_its_pin_and_the_golden_does_not(self):
+        # /cook-log gated at level 2: an app pinned at 1 must not bundle it.
+        parity = Path(app_contract.PARITY_YAML).read_text(encoding='utf-8')
+        gated = parity.replace('title_key: nav.cookLog, pull_to_refresh: true, since: 1}',
+                               'title_key: nav.cookLog, pull_to_refresh: true, since: 2}')
+        self.assertNotEqual(gated, parity)
+        self.assertGreaterEqual(API_LEVEL, 2)
+        cook_log = app_contract.path_regex('/cook-log')
+        android_app, android_copy = export_path_config.APP_COPIES[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'parity.yaml').write_text(gated, encoding='utf-8')
+            (root / android_app).mkdir(parents=True)
+            goldens = []
+            with mock.patch.object(app_contract, 'PARITY_YAML', str(root / 'parity.yaml')):
+                for level in (1, API_LEVEL):
+                    (root / android_app / export_path_config.PIN_FILE).write_text(f'{level}\n')
+                    self.assertEqual(self.run_main('--root', tmp)[0], 0)
+                    bundled = json.loads((root / android_copy).read_bytes())
+                    self.assertEqual(bundled['settings']['bridge'], level)
+                    self.assertEqual(cook_log in _patterns(bundled), level >= 2)
+                    goldens.append((root / export_path_config.GOLDEN).read_bytes())
+            self.assertEqual(goldens[0], goldens[1])
+            golden = json.loads(goldens[0])
+            self.assertEqual(golden['settings']['bridge'], API_LEVEL)
+            self.assertIn(cook_log, _patterns(golden))
+
+    def test_the_bundled_android_copy_is_pinned_at_1(self):
+        android_app, android_copy = export_path_config.APP_COPIES[0]
+        self.assertEqual(export_path_config.pinned_level(Path(ROOT), android_app, API_LEVEL), 1)
+        bundled = Path(ROOT, android_copy).read_bytes()
+        self.assertEqual(bundled, export_path_config.expected_body(1))
+        self.assertEqual(json.loads(bundled)['settings']['bridge'], 1)
+        parity = app_contract.load_parity_yaml(Path(app_contract.PARITY_YAML).read_text(encoding='utf-8'))
+        later = {app_contract.path_regex(r['pattern']) for r in parity['rules'] if r['since'] > 1}
+        self.assertFalse(later & set(_patterns(json.loads(bundled))))
+        self.assertEqual(GOLDEN.read_bytes(), export_path_config.expected_body())
 
 
 _PREAMBLE = """
