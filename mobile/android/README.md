@@ -79,8 +79,18 @@ credentials and following no redirects. `StartupGate` applies, in order:
    "server not recognized".
 4. `min_app_build.android` above this build: update the app. Debug builds log
    this and carry on.
-5. `bridge_api.max` below 1: update the server. `bridge_api.min` above 1: update
-   the app.
+5. `bridge_api.max` below 1: update the server. `bridge_api.min` above the app's
+   level (`APP_BRIDGE_LEVEL`, 2): update the app.
+
+Back from the background, `MainActivity` asks the handshake again
+(`update/ResumeCheck.kt`), at most once a minute, the startup check
+included. A failed or unreadable reply, a 404 included, is silent. A newer
+`schema` and rules 4 and 5 go back through `LaunchActivity`, which shows the
+startup screen. A new `web_build` offers Reload in a banner above the tabs;
+a `bridge_api.max` above the app's level offers Update, which opens Google
+Play for a Play install and the GitHub release page otherwise. A server back
+on the pages' build withdraws Reload, and a sign-in over the running shell
+keeps the pages' build, so a pending Reload stays.
 
 Only an address that passes is saved. Then the WebView must be major 111 or
 later, or the app sends the user to Google Play. An address without a scheme

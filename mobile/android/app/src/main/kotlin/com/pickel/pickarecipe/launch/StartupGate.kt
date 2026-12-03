@@ -43,6 +43,11 @@ object StartupGate {
             ParsedHandshake.Malformed -> return blocked(BlockReason.NotRecognized)
             is ParsedHandshake.Valid -> parsed.handshake
         }
+        return compatibility(handshake, versionCode, debug)
+    }
+
+    /** The gates a readable handshake still has to pass; the P3-2 resume check applies them too. */
+    fun compatibility(handshake: Handshake, versionCode: Int, debug: Boolean): GateVerdict {
         val belowMinBuild = handshake.minAppBuild.android > versionCode
         return when {
             belowMinBuild && !debug -> blocked(BlockReason.UpdateApp)
