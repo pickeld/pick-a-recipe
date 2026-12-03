@@ -1,0 +1,149 @@
+/**
+ * What the app keeps for offline use, and under which keys.
+ *
+ * Everything is scoped to the server origin and the signed-in user, so one
+ * device can be shared without one account's data showing up for another.
+ * The query cache persists only an allow-list of kitchen reads. A purge
+ * (sign-out, a 401, another user) bumps a marker in the same transaction as
+ * its deletes, and every write checks that marker, so no tab can write a
+ * purged user's data back.
+ */
+
+export const PERSIST_SCHEMA = 1
+export const PERSIST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+type Key = readonly unknown[]
+
+// Matched on whole key elements, so ['kitchen', 'recipe'] does not cover ['kitchen', 'recipes'].
+const PERSISTED: Key[] = [
+  ['kitchen', 'shopping', 'lists'],
+  ['kitchen', 'shopping', 'items'],
+  ['kitchen', 'recipes'],
+  ['kitchen', 'recipe'],
+  ['kitchen', 'tags'],
+  ['kitchen', 'collections'],
+  ['kitchen', 'plan'],
+]
+const NEVER: Key[] = [['kitchen', 'recipes', 'picker']]
+
+const startsWith = (key: Key, prefix: Key) => prefix.every((part, i) => key[i] === part)
+
+/** Query key prefixes that get the persisted cache's gcTime. */
+export const PERSISTED_PREFIXES: readonly Key[] = PERSISTED
+
+export function shouldPersistKey(key: Key): boolean {
+  return PERSISTED.some((prefix) => startsWith(key, prefix)) && !NEVER.some((prefix) => startsWith(key, prefix))
+}
+
+/** Changes with every build, so a cache dehydrated by older code is dropped instead of restored. */
+export function cacheBuster(entryUrl: string): string {
+  return `${PERSIST_SCHEMA}:${new URL(entryUrl).pathname}`
+}
+
+export const userScope = (origin: string, user: string) => `${origin}|${encodeURIComponent(user)}`
+export const persistKey = (scope: string) => `rq:v1:${scope}`
+export const scopedKey = (scope: string, name: string) => `${scope}|${name}`
+export const lastUserKey = (origin: string) => `par:lastUser:${origin}`
+export const purgeMarkerKey = (origin: string) => `par:purge:${origin}`
+
+type KeyStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
+
+export function readLastUser(storage: KeyStorage | undefined, origin: string): string | null {
+  try {
+    return storage?.getItem(lastUserKey(origin)) || null
+  } catch {
+    return null
+  }
+}
+
+export function rememberUser(storage: KeyStorage | undefined, origin: string, user: string): void {
+  try {
+    storage?.setItem(lastUserKey(origin), user)
+  } catch {
+    // Storage refused: the next offline load just has no cache to show.
+  }
+}
+
+function removeKeys(storage: KeyStorage, match: (key: string) => boolean): void {
+  const keys: string[] = []
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i)
+    if (key !== null && match(key)) keys.push(key)
+  }
+  keys.forEach((key) => storage.removeItem(key))
+}
+
+export type KeyValueStore = {
+  get(key: string): Promise<unknown>
+  del(key: string): Promise<void>
+  /** Writes only while `guard` holds `expected`; resolves to whether it wrote. Rejects when storage fails. */
+  setIf(key: string, value: unknown, guard: string, expected: unknown): Promise<boolean>
+  /** Deletes the keys and prefixes `keep` does not claim, and sets `marker` to `token`, atomically. */
+  purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker: string, token: string): Promise<void>
+}
+
+/** One user's offline data, as of the last purge this page had seen when it took the user on. */
+export type ActiveScope = { origin: string; user: string; scope: string; token: unknown }
+
+export async function activateScope(kv: KeyValueStore, origin: string, user: string): Promise<ActiveScope> {
+  return { origin, user, scope: userScope(origin, user), token: await kv.get(purgeMarkerKey(origin)) }
+}
+
+/** Writes for `active` unless a purge, from any tab, came after it was taken on. */
+export function writeScoped(kv: KeyValueStore, active: ActiveScope, key: string, value: unknown): Promise<boolean> {
+  return kv.setIf(key, value, purgeMarkerKey(active.origin), active.token)
+}
+
+/** The persister's storage for `active`. A refused save means another tab purged it: `onPurged` runs. */
+export function scopedStorage(kv: KeyValueStore, active: ActiveScope, onPurged: () => void) {
+  const key = persistKey(active.scope)
+  return {
+    getItem: async () => {
+      const value = await kv.get(key)
+      return typeof value === 'string' ? value : null
+    },
+    setItem: async (_key: string, value: string) => {
+      if (!(await writeScoped(kv, active, key, value))) onPurged()
+    },
+    removeItem: () => kv.del(key),
+  }
+}
+
+export type PurgeTarget = {
+  kv: KeyValueStore
+  storage: KeyStorage | undefined
+  caches: Pick<CacheStorage, 'keys' | 'delete'> | undefined
+  origin: string
+  /** New value for the purge marker; anything no tab holds yet. */
+  token: string
+  /** One user's data on a change of user; every user at `origin` when omitted. */
+  user?: string
+  /** IndexedDB keys to leave in place. */
+  keep?: (key: string) => boolean
+}
+
+export async function purgeOffline({ kv, storage, caches, origin, token, user, keep }: PurgeTarget): Promise<void> {
+  const prefix = user === undefined ? `${origin}|` : `${userScope(origin, user)}|`
+  try {
+    if (storage) {
+      removeKeys(storage, (key) => key.startsWith(prefix))
+      if (user === undefined || readLastUser(storage, origin) === user) storage.removeItem(lastUserKey(origin))
+    }
+  } catch {
+    // Storage unavailable: nothing was kept there either.
+  }
+  const what = user === undefined
+    ? { keys: [], prefixes: [persistKey(prefix), prefix], keep }
+    : { keys: [persistKey(userScope(origin, user))], prefixes: [prefix], keep }
+  await Promise.all([kv.purge(what, purgeMarkerKey(origin), token), dropCaches(caches)])
+}
+
+// The service worker's runtime caches cannot vary on the session cookie, so they go too.
+async function dropCaches(caches: PurgeTarget['caches']): Promise<void> {
+  try {
+    const names = (await caches?.keys()) ?? []
+    await Promise.all(names.filter((name) => name.startsWith('par-')).map((name) => caches?.delete(name)))
+  } catch {
+    // Cache Storage unavailable: nothing was cached there either.
+  }
+}

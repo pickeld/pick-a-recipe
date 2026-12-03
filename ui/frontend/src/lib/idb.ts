@@ -33,16 +33,59 @@ export async function idbGet<T>(key: string): Promise<T | undefined> {
   }
 }
 
-export async function idbSet(key: string, value: unknown): Promise<void> {
-  try {
-    const db = await open()
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readwrite')
-      tx.objectStore(STORE).put(value, key)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-    })
-  } catch {
-    // Storage unavailable (private mode, quota): the app still works online.
-  }
+/** Rejects when nothing was written: storage unavailable, or the quota is full. */
+async function write(change: (store: IDBObjectStore) => void): Promise<void> {
+  const db = await open()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    // Every failure ends in abort, including a quota error that fails no single request.
+    tx.onabort = () => reject(tx.error ?? new DOMException('The write was aborted', 'AbortError'))
+    tx.oncomplete = () => resolve()
+    change(tx.objectStore(STORE))
+  })
+}
+
+export function idbSet(key: string, value: unknown): Promise<void> {
+  return write((store) => store.put(value, key))
+}
+
+export function idbDel(key: string): Promise<void> {
+  return write((store) => store.delete(key))
+}
+
+/**
+ * Writes `value` only while `guard` still holds `expected`, and resolves to
+ * whether it did. One transaction, so a purge from another tab cannot land
+ * between the check and the write.
+ */
+export async function idbSetIf(key: string, value: unknown, guard: string, expected: unknown): Promise<boolean> {
+  let written = false
+  await write((store) => {
+    const current = store.get(guard)
+    current.onsuccess = () => {
+      if (current.result !== expected) return
+      store.put(value, key)
+      written = true
+    }
+  })
+  return written
+}
+
+export type PurgeSet = { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }
+
+/** Deletes `keys` and every key under `prefixes` that `keep` does not claim, and sets `marker` to `token`, in one transaction. */
+export function idbPurge({ keys, prefixes, keep }: PurgeSet, marker: string, token: string): Promise<void> {
+  return write((store) => {
+    keys.forEach((key) => store.delete(key))
+    for (const prefix of prefixes) {
+      const cursor = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`))
+      cursor.onsuccess = () => {
+        const at = cursor.result
+        if (!at) return
+        if (!keep?.(String(at.key))) at.delete()
+        at.continue()
+      }
+    }
+    store.put(token, marker)
+  })
 }
