@@ -1,8 +1,10 @@
 # Pick-a-Recipe for Android: Privacy Policy
 
-<!-- **Owner:** fill every <...> placeholder, then host this page (GitHub Pages or a
-link from the README) and put its URL in Play Console. Based on the code at
-commit 00a0004; re-check it when the app gains features. -->
+<!-- Served by the server at /privacy (ui/privacy_page.py, en and he), which is
+the URL for Play Console: https://recipes.pickel.me/privacy. Keep that file in
+step with this one. **Owner:** the developer name, support email and effective
+date are filled in ui/privacy_page.py. Based on the code at commit 00a0004;
+re-check it when the app gains features. -->
 
 Effective date: <effective date>
 
@@ -84,17 +86,9 @@ To do its work, the server contacts other services. Your admin chooses which:
 
 Each of these services handles data under its own privacy policy.
 
-## Notifications (to be confirmed)
-
-<!-- TO CONFIRM when P2-8 (push relay) and P2-9 ship. The relay does not exist
-yet; rewrite this section to match what ships, or remove it. -->
-
-If notifications are enabled, your server tells you when a recipe is ready.
-To reach your phone, a notification passes through a relay run by the
-developer and through Google's push service (Firebase Cloud Messaging). The
-content is encrypted by your server before it leaves, so the relay and Google
-see only an encrypted message, a device push token, and the time it was sent.
-The relay keeps nothing beyond what it needs to deliver the message.
+<!-- Notifications: left out while push is deferred (MVP, 2026-12-03). When P2-8
+and P2-9 ship, add a section on the relay and Firebase Cloud Messaging here
+and in ui/privacy_page.py. -->
 
 ## Security
 

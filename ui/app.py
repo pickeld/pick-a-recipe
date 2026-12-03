@@ -28,6 +28,7 @@ from flask import Flask, abort, render_template, request, redirect, url_for, ses
 from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
 import account_deletion_page
+import privacy_page
 import app_contract
 import app_login_codes
 import mobile_auth
@@ -1076,22 +1077,17 @@ def setup():
     return redirect(url_for('index'))
 
 
-@app.route('/account-deletion')
-def account_deletion():
-    """Public "Delete your Pick-a-Recipe account" page, for the Play listing.
+def _public_page(template, **context):
+    """Render a standalone public page: no sign-in, no setup gate, no script.
 
-    No sign-in and no setup gate: it must open for someone who cannot sign in.
     Static text only, so a shared cache may keep it briefly, per language,
     unless the request carries a session cookie.
     """
-    lang = account_deletion_page.pick_language(request.args.get('lang'),
-                                               request.accept_languages)
     # Straight from the Jinja environment: the context processors read the
     # session and the database, and this page needs neither.
-    html = app.jinja_env.get_template('account_deletion.html').render(
-        lang=lang, c=account_deletion_page.CONTENT[lang])
+    html = app.jinja_env.get_template(template).render(**context)
     response = make_response(html)
-    response.headers['Content-Language'] = lang
+    response.headers['Content-Language'] = context['lang']
     # A signed-in visitor gets the session cookie re-issued with the page
     # (SESSION_REFRESH_EACH_REQUEST), so a shared cache must not keep it.
     has_session = app.config.get('SESSION_COOKIE_NAME', 'session') in request.cookies
@@ -1105,6 +1101,30 @@ def account_deletion():
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
         "form-action 'none'; frame-ancestors 'none'")
     return response
+
+
+@app.route('/account-deletion')
+def account_deletion():
+    """Public "Delete your Pick-a-Recipe account" page, for the Play listing.
+
+    No sign-in and no setup gate: it must open for someone who cannot sign in.
+    """
+    lang = account_deletion_page.pick_language(request.args.get('lang'),
+                                               request.accept_languages)
+    return _public_page('account_deletion.html', lang=lang,
+                        c=account_deletion_page.CONTENT[lang])
+
+
+@app.route('/privacy')
+def privacy_policy():
+    """Public privacy policy, linked from the Play listing and the app.
+
+    Same rules as /account-deletion: it must open without an account.
+    """
+    lang = privacy_page.pick_language(request.args.get('lang'),
+                                      request.accept_languages)
+    return _public_page('privacy.html', lang=lang, c=privacy_page.CONTENT[lang],
+                        effective_date=privacy_page.EFFECTIVE_DATE)
 
 
 @app.route('/api/setup', methods=['GET', 'POST'])
