@@ -3,7 +3,8 @@
 The web outbox queues `{op, id, patch, client_ts}`: the time is on the op, not
 in the patch. A replay must be judged by that time, so a late replay of an
 older edit loses to a newer one, such as a native offline check-off sent with
-PATCH /api/kitchen/shopping/items/<id>.
+PATCH /api/kitchen/shopping/items/<id>. A replayed delete is judged the same way:
+it cannot erase an item edited after the delete was queued.
 """
 
 import os
@@ -37,16 +38,17 @@ _SCRIPT = f"""
 
     added = client.post('/api/kitchen/shopping/items', json={{'food': 'milk'}}).get_json()
     item = added.get('id') or added.get('item', {{}}).get('id')
+    other = client.post('/api/kitchen/shopping/items', json={{'food': 'bread'}}).get_json()
+    other = other.get('id') or other.get('item', {{}}).get('id')
 
     # Times after the item was created, and not in the future (the server caps those).
-    time.sleep(0.05)
+    time.sleep(0.2)
     base = datetime.now(timezone.utc)
-    time.sleep(0.05)
     def at(ms):
         return (base + timedelta(milliseconds=ms)).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
     def ts(label):
-        return {{'queued': at(10), 'native': at(20), 'inner': at(15), 'newer': at(30), 'op': at(40)}}[label]
-    time.sleep(0.1)
+        return {{'queued': at(100), 'native': at(200), 'inner': at(150), 'newer': at(300), 'op': at(400)}}[label]
+    time.sleep(0.5)
 
     out = {{}}
     # A newer edit lands first (the native app).
@@ -70,6 +72,18 @@ _SCRIPT = f"""
           'client_ts': ts('op')}},
     ]}}).get_json()
     out['inner_stale'] = inner['results'][0].get('stale')
+    # A delete queued before a newer edit does not erase that edit; one queued after it does.
+    client.patch(f'/api/kitchen/shopping/items/{{other}}', json={{'note': 'rye', 'client_ts': ts('native')}})
+    old_delete = client.post('/api/kitchen/shopping/sync', json={{'ops': [
+        {{'op': 'delete', 'id': other, 'client_ts': ts('queued')}},
+    ]}}).get_json()
+    out['old_delete_stale'] = old_delete['results'][0].get('stale')
+    out['kept_after_old_delete'] = checked(other) is not None
+    new_delete = client.post('/api/kitchen/shopping/sync', json={{'ops': [
+        {{'op': 'delete', 'id': other, 'client_ts': ts('op')}},
+    ]}}).get_json()
+    out['new_delete_stale'] = new_delete['results'][0].get('stale')
+    out['gone_after_new_delete'] = checked(other) is None
     emit(**out)
 """
 
@@ -90,6 +104,14 @@ class ShoppingSyncClientTsTests(unittest.TestCase):
 
     def test_the_patch_time_wins_over_the_op_time(self):
         self.assertTrue(self.res['inner_stale'])
+
+    def test_a_delete_queued_before_a_newer_edit_keeps_the_item(self):
+        self.assertTrue(self.res['old_delete_stale'])
+        self.assertTrue(self.res['kept_after_old_delete'])
+
+    def test_a_delete_queued_after_the_last_edit_applies(self):
+        self.assertFalse(self.res['new_delete_stale'])
+        self.assertTrue(self.res['gone_after_new_delete'])
 
 
 if __name__ == '__main__':

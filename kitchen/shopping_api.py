@@ -113,8 +113,8 @@ def sync():
                 item = shopping.update_item(int(op["id"]), patch)
                 results.append({"id": op["id"], "ok": True, "stale": bool(item.get("stale"))})
             elif kind == "delete":
-                shopping.delete_item(int(op["id"]))
-                results.append({"id": op["id"], "ok": True})
+                deleted = shopping.delete_item(int(op["id"]), op.get("client_ts"))
+                results.append({"id": op["id"], "ok": True, "stale": not deleted})
             elif kind == "add":
                 new_id = shopping.add_item(
                     _list_id(op.get("list_id")), food=op.get("food") or "",
