@@ -43,6 +43,11 @@ targets:
         buildPhase: resources
       - path: ../../contracts/fixtures/auth-callback.v1.json
         buildPhase: resources
+      # The golden path configuration, and the rules it is compiled from.
+      - path: ../../contracts/generated/path-config.json
+        buildPhase: resources
+      - path: ../../contracts/parity.yaml
+        buildPhase: resources
     dependencies:
       - target: PickARecipe
     settings:
