@@ -38,6 +38,9 @@ final class WebScreenViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Again on a cancelled swipe back, when `willShow` already showed the bar for the
+        // screen below.
+        (navigationController as? ShellNavigationController)?.applyBarVisibility(for: self, animated: animated)
         guard let page = host?.show(screen.id) else { return }
         attach(page)
     }

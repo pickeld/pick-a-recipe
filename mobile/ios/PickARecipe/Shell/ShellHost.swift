@@ -339,7 +339,7 @@ final class ShellHost {
         guard let route, let id = existing, let page = registry.page(id) else { return }
         guard page.committedRoute != nil else {
             registry.update(id) { $0.route = route }
-            return loadFirst(id, route: route)
+            return loadFirst(id)
         }
         navigateInPlace(id, to: route)
     }
@@ -367,19 +367,31 @@ final class ShellHost {
         registry.register(screen, page: newPage(screen))
         roots[tab] = screen.id
         stacks[tab, default: []].insert(screen.id, at: 0)
-        loadFirst(screen.id, route: route)
+        loadFirst(screen.id)
         return screen
     }
 
-    /// The latest first load wins; a released screen's never loads.
-    private func loadFirst(_ id: UUID, route: String) {
-        firstLoads[id]?.cancel()
+    /// The screen's route as it is when the load runs, so the latest route wins; a
+    /// released screen's never loads. A first load already running is never cancelled for
+    /// a new route: that would cancel slice 7's shared mint and fail the joiner carrying the
+    /// route (#157). It finishes, and when the route changed meanwhile its request is
+    /// dropped and a first load of the newer route follows.
+    private func loadFirst(_ id: UUID) {
+        guard firstLoads[id] == nil else { return }
         firstLoads[id] = Task { [weak self] in
-            guard let self else { return }
-            let request = await self.firstLoad(route)
-            guard !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, var route = self.registry.screen(id)?.route else { return }
+            while true {
+                let request = await self.firstLoad(route)
+                guard !Task.isCancelled else { return }
+                guard let latest = self.registry.screen(id)?.route else { break }
+                if latest != route {
+                    route = latest
+                    continue
+                }
+                if let request, let page = self.registry.page(id) { page.load(request) }
+                break
+            }
             self.firstLoads[id] = nil
-            if let request, let page = self.registry.page(id) { page.load(request) }
         }
     }
 

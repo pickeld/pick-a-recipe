@@ -11,6 +11,10 @@ final class ShellLog {
     var pages: [FakePage] = []
     var firstLoads: [String] = []
     var opened: [URL] = []
+    /// While true, first loads wait. Like slice 7's mint they share one flight: cancelling
+    /// any waiting caller fails every caller.
+    var holdFirstLoads = false
+    var firstLoadCancelled = false
 }
 
 /// A page without WebKit: it records what the host asks of it.
@@ -27,6 +31,8 @@ final class FakePage: ShellPage {
     private(set) var replies: [[String: Any]] = []
     private(set) var emitted: [String] = []
     private(set) var navigations: [String] = []
+    /// The last `navigate`'s fallback; a test calls it to play a missed visit.
+    private(set) var onMissed: (@MainActor () -> Void)?
 
     init(log: ShellLog) { self.log = log }
 
@@ -47,6 +53,7 @@ final class FakePage: ShellPage {
 
     func navigate(bridgePath: String, replace: Bool, onMissed: @escaping @MainActor () -> Void) {
         navigations.append(bridgePath)
+        self.onMissed = onMissed
     }
 
     /// The `error` of the last reply, or nil for a handled one.
@@ -69,6 +76,16 @@ final class FakeScreens: ShellScreens {
     func screen(_ id: UUID, changed change: ScreenChange) { changes.append((id, change)) }
 }
 
+/// Records what the shell asks of the session.
+@MainActor
+final class FakeSession: ShellSessionDelegate {
+    private(set) var nativeAuth: [(UUID, String)] = []
+
+    func shell(_ host: ShellHost, nativeAuthFor screen: UUID, next: String) {
+        nativeAuth.append((screen, next))
+    }
+}
+
 func goldenConfig() throws -> PathConfig {
     let url = try XCTUnwrap(Bundle(for: ShellLog.self).url(forResource: "path-config", withExtension: "json"))
     return try PathConfig(data: Data(contentsOf: url))
@@ -81,6 +98,11 @@ func makeShell(cap: Int = 8) throws -> (ShellHost, FakeScreens, ShellLog) {
     let mount = try XCTUnwrap(ServerMount(server: shellServer))
     let host = ShellHost(config: try goldenConfig(), mount: mount, cap: cap, firstLoad: { route in
         log.firstLoads.append(route)
+        while log.holdFirstLoads, !log.firstLoadCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+            if Task.isCancelled { log.firstLoadCancelled = true }
+        }
+        guard !log.firstLoadCancelled else { return nil }
         return mount.url(route: route).map { URLRequest(url: $0) }
     }, openExternal: { log.opened.append($0) }) { _ in
         let page = FakePage(log: log)

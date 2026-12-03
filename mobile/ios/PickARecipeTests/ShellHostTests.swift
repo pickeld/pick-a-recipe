@@ -80,6 +80,69 @@ final class ShellHostTests: XCTestCase {
         withExtendedLifetime(screens) {}
     }
 
+    /// #157 with slice 7's shared mint: a replace_root while the root's first load is
+    /// running must not cancel it, and the pending route still loads.
+    @MainActor
+    func testReplaceRootDuringARunningFirstLoadStillLoadsThePendingRoute() async throws {
+        let (host, screens, log) = try makeShell()
+        log.holdFirstLoads = true
+        let (_, extract) = try root(host, "extract")
+        let (libraryID, library) = try root(host, "library")
+        await settle { log.firstLoads.count == 2 }
+        XCTAssertEqual(Set(log.firstLoads), ["/", "/library"])
+        try propose("/library?q=soup", from: extract, in: host)
+        log.holdFirstLoads = false
+        await settle { !library.loads.isEmpty }
+        XCTAssertFalse(log.firstLoadCancelled, "the running first load was not cancelled")
+        XCTAssertEqual(library.loads, [shellServer + "/library?q=soup"], "the stale request is dropped")
+        XCTAssertEqual(log.firstLoads.filter { $0.hasPrefix("/library") }, ["/library", "/library?q=soup"])
+        XCTAssertEqual(host.screen(libraryID)?.route, "/library?q=soup")
+        withExtendedLifetime(screens) {}
+    }
+
+    @MainActor
+    func testAMissedInPlaceNavigationLoadsTheRouteCold() async throws {
+        let (host, screens, _) = try makeShell()
+        host.didSelect(tab: "library")
+        let (_, library) = try root(host, "library")
+        await settle { !library.loads.isEmpty }
+        library.committedRoute = "/library"
+        try propose("/library?q=stew", from: library, in: host)
+        XCTAssertEqual(library.navigations, ["/library?q=stew"])
+        let missed = try XCTUnwrap(library.onMissed)
+        missed()
+        XCTAssertEqual(library.loads, [shellServer + "/library", shellServer + "/library?q=stew"])
+        withExtendedLifetime(screens) {}
+    }
+
+    @MainActor
+    func testMorePushesThroughOpenPathOntoItsOwnStack() throws {
+        let (host, screens, log) = try makeShell()
+        host.didSelect(tab: "more")
+        XCTAssertNil(host.visibleScreen, "More is a native root")
+        host.openPath("/settings")
+        let settings = try XCTUnwrap(host.visibleScreen)
+        XCTAssertEqual(host.stacks["more"], [settings])
+        XCTAssertEqual((host.page(settings) as? FakePage)?.loads, [shellServer + "/settings"])
+        XCTAssertEqual(log.entries.last, "push /settings on more")
+        withExtendedLifetime(screens) {}
+    }
+
+    @MainActor
+    func testANativeAuthRouteGoesToTheSessionWithTheContentPath() throws {
+        let (host, screens, log) = try makeShell()
+        let session = FakeSession()
+        host.session = session
+        let (id, extract) = try root(host, "extract")
+        extract.committedRoute = "/jobs/3"
+        log.entries = []
+        try propose("/login", from: extract, in: host)
+        XCTAssertEqual(log.entries, ["reply visitProposed"], "nothing is pushed or loaded")
+        XCTAssertEqual(session.nativeAuth.map { $0.0 }, [id])
+        XCTAssertEqual(session.nativeAuth.map { $0.1 }, ["/jobs/3"])
+        withExtendedLifetime(screens) {}
+    }
+
     @MainActor
     func testRetentionTrimsTheLeastRecentlyShownScreenNeverARoot() throws {
         let (host, screens, log) = try makeShell(cap: 2)
