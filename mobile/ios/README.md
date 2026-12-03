@@ -61,7 +61,9 @@ refused replay keeps the pair for a retry inside the server's 60 s grace window.
 Refreshes take `RefreshLock`, a `flock` on a file in the App Group container named by
 `PARAppGroup` in `Info.plist` (the temporary directory when it is unset), and re-read
 the Keychain inside it, so the Share Extension (P2-5) and the app never spend the same
-token twice.
+token twice. A stored session carries a random sign-in id, kept across rotations: a
+pair is adopted only when its id matches, and a session that changed while the
+refresh waited for the lock is not refreshed at all.
 
 ## Server handshake
 

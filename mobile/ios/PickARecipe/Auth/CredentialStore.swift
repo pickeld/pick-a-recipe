@@ -110,7 +110,7 @@ final class KeychainCredentialStore: CredentialStore {
     }
 
     func readSession() throws -> StoreRead<Session> {
-        try Self.lock.withLock { try load(Session.self, Self.sessionAccount) { !$0.server.isEmpty } }
+        try Self.lock.withLock { try load(Session.self, Self.sessionAccount) { !$0.server.isEmpty && !$0.signInID.isEmpty } }
     }
 
     func writeSession(_ session: Session) throws {

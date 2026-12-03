@@ -12,6 +12,11 @@ final class SessionManagerTests: XCTestCase {
         PendingSignIn(server: server, state: state, verifier: "SYNTHETIC-verifier", createdAt: now)
     }
 
+    private func storedPair() throws -> TokenPair? {
+        guard case let .found(session) = try store.readSession() else { return nil }
+        return session.pair
+    }
+
     /// Signs in to `server` with `pair` through the public path.
     private func signIn(_ server: String = serverA, _ pair: TokenPair = pair1) async throws -> SessionSnapshot {
         try await manager.selectServer(server)
@@ -24,10 +29,11 @@ final class SessionManagerTests: XCTestCase {
     }
 
     func testLoadPublishesTheStoredSessionAndARecoveryClearsBoth() async throws {
-        try store.writeSession(Session(server: serverA, pair: pair1))
+        let stored = Session(server: serverA, pair: pair1)
+        try store.writeSession(stored)
         try store.savePending(pending(state: "live"))
         let loaded = try await manager.load()
-        XCTAssertEqual(loaded.session, Session(server: serverA, pair: pair1))
+        XCTAssertEqual(loaded.session, stored)
         XCTAssertEqual(loaded.generation, 1)
 
         try items.write(Data("{".utf8), KeychainCredentialStore.pendingAccount)
@@ -57,7 +63,7 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(second.generation, first.generation + 1)
         let loggedOut = await auth.loggedOut
         XCTAssertEqual(loggedOut, ["\(serverA) SYNTHETIC-r1"])
-        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair2)))
+        XCTAssertEqual(try storedPair(), pair2)
     }
 
     func testALateCallbackAfterSignOutClaimsNothingAndALateInstallIsRevoked() async throws {
@@ -174,7 +180,7 @@ final class SessionManagerTests: XCTestCase {
         try await manager.load()
         async let second = manager.signOut()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair1)),
+        XCTAssertEqual(try storedPair(), pair1,
                        "still stored until its logout has been sent")
         await auth.releaseLogout()
         let (ended, joined) = try await (first, second)
@@ -203,7 +209,7 @@ final class SessionManagerTests: XCTestCase {
         _ = try await newer
         guard case let .installed(snapshot) = result else { return XCTFail("\(result)") }
         XCTAssertEqual(snapshot.session?.pair, pair2)
-        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair2)))
+        XCTAssertEqual(try storedPair(), pair2)
     }
 
     func testAFailedWriteAfterEndingTheRetainedFamilySignsItOut() async throws {
@@ -233,6 +239,6 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertNil(replaced)
         let cleared = try await manager.clearIf(signedIn)
         XCTAssertFalse(cleared)
-        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair1)))
+        XCTAssertEqual(try storedPair(), pair1)
     }
 }

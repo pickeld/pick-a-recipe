@@ -22,13 +22,17 @@ private actor FakeHTTP: AuthHTTPClient {
     func count(_ bearer: String) -> Int { sent.filter { $0.hasSuffix(" " + bearer) }.count }
 }
 
-/// Runs the body at once, after `onAcquire`: what another process did while this one waited.
+/// Runs the body at once, after `onAcquire` (what happened while this process waited
+/// for the lock) and before `onRelease` (what happens before the caller replays).
 private final class FakeLock: RefreshLock, @unchecked Sendable {
-    var onAcquire: (@Sendable () throws -> Void)?
+    var onAcquire: (@Sendable () async throws -> Void)?
+    var onRelease: (@Sendable () async throws -> Void)?
 
     func withLock<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
-        try onAcquire?()
-        return try await body()
+        try await onAcquire?()
+        let result = try await body()
+        try await onRelease?()
+        return result
     }
 }
 
@@ -67,10 +71,17 @@ final class AuthorizedClientTests: XCTestCase {
     }
 
     func testTheBearerGoesOnlyToTheSelectedBase() async throws {
-        let covered = ["https://example.com/recipes/api/recipes", "https://EXAMPLE.com:443/recipes/api/mobile/me"]
+        let covered = ["https://example.com/recipes/api/recipes", "https://EXAMPLE.com:443/recipes/api/mobile/me",
+                       "https://example.com/recipes/api/%72ecipes/"]
         let uncovered = ["http://example.com/recipes/api", "https://example.com:8443/recipes/api",
                          "https://example.com/recipesx/api", "https://example.com/other", "https://evil.example/recipes/api",
-                         "https://user@example.com/recipes/api"]
+                         "https://user@example.com/recipes/api",
+                         // Ambiguous, or a credential endpoint spelled another way.
+                         "https://example.com/recipes/%2e%2e/admin", "https://example.com/recipes/%2E./admin",
+                         "https://example.com/recipes/../admin", "https://example.com/recipes/./api",
+                         "https://example.com/recipes//api", "https://example.com/recipes/api%5Cx",
+                         serverA + "/api/mobile/auth/%6Cogin", serverA + "/api/mobile/auth%2Flogin",
+                         serverA + "/api/mobile/auth/refresh/"]
             + AuthorizedClient.credentialPaths.map { serverA + $0 }
         await http.setRespond { _ in 200 }
         for url in covered + uncovered { _ = await send(URLRequest(url: URL(string: url)!)) }
@@ -171,7 +182,8 @@ final class AuthorizedClientTests: XCTestCase {
 
     func testAPairAnotherProcessRotatedIsUsedWithoutARefresh() async throws {
         let store = self.store
-        lock.onAcquire = { try store.writeSession(Session(server: serverA, pair: pair2)) }
+        let signInID = try XCTUnwrap(manager.current.session).signInID
+        lock.onAcquire = { try store.writeSession(Session(server: serverA, pair: pair2, signInID: signInID)) }
         let outcome = await send()
         XCTAssertEqual(outcome, .success(200))
         let refreshed = await auth.refreshed
@@ -222,5 +234,58 @@ final class AuthorizedClientTests: XCTestCase {
         XCTAssertTrue(result)
         let again = try await waiter.withLock { 1 }
         XCTAssertEqual(again, 1, "released after the body")
+    }
+
+    // MARK: - Review interleavings
+
+    /// The app installed another account on the same server while this process waited
+    /// for the lock: its pair is not this sign-in's rotation.
+    func testAnotherSignInStoredMeanwhileIsNeitherAdoptedNorRefreshed() async throws {
+        let store = self.store
+        lock.onAcquire = { try store.writeSession(Session(server: serverA, pair: pair2)) }
+        let outcome = await send()
+        XCTAssertEqual(outcome, .failure(.sessionChanged))
+        let refreshed = await auth.refreshed
+        XCTAssertEqual(refreshed, [])
+        let replays = await http.count("Bearer SYNTHETIC-a2")
+        XCTAssertEqual(replays, 0)
+        let snapshot = await manager.snapshot
+        XCTAssertEqual(snapshot.session?.pair, pair1)
+    }
+
+    /// A sign-out, or a switch away and back, while the flight waits for the lock: the
+    /// refresh token is never sent.
+    func testAFlightFencedWhileWaitingForTheLockSendsNoRefresh() async throws {
+        let manager = self.manager
+        let fences: [@Sendable () async throws -> Void] = [
+            {
+                try await manager.selectServer(serverB)
+                try await manager.selectServer(serverA)
+            },
+            { _ = try await manager.signOut(remote: false) },
+        ]
+        for fence in fences {
+            lock.onAcquire = fence
+            let outcome = await send()
+            XCTAssertEqual(outcome, .failure(.sessionChanged))
+        }
+        let refreshed = await auth.refreshed
+        XCTAssertEqual(refreshed, [])
+        let sent = await http.sent.count
+        XCTAssertEqual(sent, 2, "only the two first requests")
+    }
+
+    /// A sign-out after the rotated pair is stored but before the replay starts: the
+    /// replay is not sent.
+    func testASignOutBeforeTheReplayStartsSendsNoReplay() async throws {
+        let manager = self.manager
+        await auth.enqueue(.success(pair2))
+        lock.onRelease = { _ = try await manager.signOut() }
+        let outcome = await send()
+        XCTAssertEqual(outcome, .failure(.sessionChanged))
+        let replays = await http.count("Bearer SYNTHETIC-a2")
+        XCTAssertEqual(replays, 0)
+        let loggedOut = await auth.loggedOut
+        XCTAssertEqual(loggedOut, ["\(serverA) SYNTHETIC-r2"], "the stored, rotated pair is the one ended")
     }
 }

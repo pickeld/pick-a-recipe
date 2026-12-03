@@ -50,6 +50,17 @@ struct TokenPair: Codable, Sendable, Equatable, CustomStringConvertible, CustomD
 struct Session: Codable, Sendable, Equatable, CustomStringConvertible {
     let server: String
     let pair: TokenPair
+    /// Random, minted when a sign-in is installed and kept across its rotations, so a
+    /// pair another process stored for a different sign-in is never taken for a rotation.
+    let signInID: String
+
+    enum CodingKeys: String, CodingKey { case server, pair, signInID = "sign_in_id" }
+
+    init(server: String, pair: TokenPair, signInID: String = UUID().uuidString) {
+        self.server = server
+        self.pair = pair
+        self.signInID = signInID
+    }
 
     var description: String { "Session(server: \(server), pair: \(pair))" }
 }

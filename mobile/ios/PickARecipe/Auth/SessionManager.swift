@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The selected server, its signed-in session and the generation, which changes on
 /// every sign-in and sign-out but not on a rotation. `selection` changes whenever the
@@ -38,6 +39,8 @@ struct ClaimedCallback: Sendable, Equatable {
     let ticket: AuthTicket
 }
 
+enum StoredCheck: Sendable, Equatable { case current, adopted, superseded }
+
 /// The calls the session needs from the server. `AuthAPI` is the real one.
 protocol SessionAuth: Sendable {
     func refresh(server: String, refreshToken: String) async throws -> AuthResult<TokenPair>
@@ -62,6 +65,8 @@ actor SessionManager {
 
     /// The source of truth: route on a nil `session` and on the generation.
     private(set) var snapshot = SessionSnapshot(server: nil, session: nil, generation: 0)
+    /// `snapshot`, readable without a hop, so a request is checked right before it starts.
+    private let mirror = Mutex(SessionSnapshot(server: nil, session: nil, generation: 0))
     private var attempt = 0
     private var closing = 0
     /// True when a clear of the session failed, or is under way: the Keychain may still
@@ -223,7 +228,7 @@ actor SessionManager {
     func replace(_ expected: SessionSnapshot, with next: TokenPair) throws -> SessionSnapshot? {
         guard snapshot == expected, let session = expected.session,
               case let .found(stored) = try store.readSession(), stored == session else { return nil }
-        let rotated = Session(server: session.server, pair: next)
+        let rotated = Session(server: session.server, pair: next, signInID: session.signInID)
         try store.writeSession(rotated)
         var published = expected
         published.session = rotated
@@ -290,15 +295,23 @@ actor SessionManager {
         return task
     }
 
-    /// Inside the refresh lock: another process (the Share Extension) may have rotated
-    /// the pair while this one waited. Its pair is adopted, already stored, under the
-    /// same generation. Nil if the Keychain still holds `expected`'s pair.
-    func adoptStored(over expected: SessionSnapshot) throws -> SessionSnapshot? {
+    /// The snapshot as of the last actor turn, read synchronously.
+    nonisolated var current: SessionSnapshot { mirror.withLock { $0 } }
+
+    /// Inside the refresh lock: what the Keychain holds for `expected`. Another process
+    /// (the Share Extension) may have rotated the same sign-in while this one waited, and
+    /// its pair is then adopted, already stored, under the same generation. Anything else
+    /// (a sign-out, a switch, another account, an empty item) is `superseded`, and the
+    /// caller must not spend the refresh token.
+    func checkStored(_ expected: SessionSnapshot) throws -> StoredCheck {
         guard snapshot == expected, let mine = expected.session,
               case let .found(stored) = try store.readSession(),
-              stored.server == mine.server, stored.pair.refreshToken != mine.pair.refreshToken else { return nil }
-        publish(SessionSnapshot(server: expected.server, session: stored, generation: expected.generation))
-        return snapshot
+              stored.server == mine.server, stored.signInID == mine.signInID else { return .superseded }
+        guard stored.pair != mine.pair else { return .current }
+        var next = expected
+        next.session = stored
+        publish(next)
+        return .adopted
     }
 
     private func landed(_ expected: SessionSnapshot) {
@@ -367,6 +380,7 @@ actor SessionManager {
 
     private func publish(_ next: SessionSnapshot) {
         snapshot = next
+        mirror.withLock { $0 = next }
         stateObservers.yield(next)
     }
 
