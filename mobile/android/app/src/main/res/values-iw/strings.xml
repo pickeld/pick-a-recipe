@@ -144,6 +144,8 @@
     <string name="share_open_to_sign_in">פתיחת האפליקציה להתחברות</string>
     <string name="share_unreachable_title">אין חיבור לשרת</string>
     <string name="share_unreachable_body">יש לבדוק את החיבור ולנסות שוב.</string>
+    <string name="share_busy_title">השרת שלך עמוס</string>
+    <string name="share_busy_body">השרת מטפל בייבואים אחרים. אפשר לנסות שוב בעוד דקה.</string>
     <string name="share_refused_title">לא ניתן לייבא את הקישור</string>
     <string name="share_refused_body">השרת לא קיבל את הקישור.</string>
 </resources>

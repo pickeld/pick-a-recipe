@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -39,17 +40,33 @@ class ShareViewModelTest {
     val folder = TemporaryFolder()
 
     private val posts = mutableListOf<Pair<String, String>>()
+    private val keys = mutableListOf<String>()
     private var outcome: ShareOutcome = ShareOutcome.Started("j-1")
+    private val outcomes = ArrayDeque<ShareOutcome>()
     private var session: () -> Session? = { SESSION }
+    private var made = 0
+    private val scheduler = TestCoroutineScheduler()
+    private val started = ShareState.Started(LINK, SERVER, "j-1")
 
     @Before
-    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher(scheduler))
 
     @After
     fun tearDown() = Dispatchers.resetMain()
 
     private fun model(link: SharedLink = SharedLink.Found(LINK), saved: SavedStateHandle = SavedStateHandle()) =
-        ShareViewModel(link, saved, { session() }, { server, url -> posts += server to url; outcome })
+        ShareViewModel(
+            link,
+            saved,
+            { session() },
+            { server, url, key ->
+                posts += server to url
+                keys += key
+                outcomes.removeFirstOrNull() ?: outcome
+            },
+            newKey = { "key-${++made}" },
+            now = { scheduler.currentTime },
+        )
 
     /** A model whose user has tapped Import. */
     private fun confirmed(saved: SavedStateHandle = SavedStateHandle()) = model(saved = saved).apply { confirm() }
@@ -62,7 +79,7 @@ class ShareViewModelTest {
         assertEquals(ShareState.Confirm(LINK), vm.state.value)
         assertEquals(emptyList<Pair<String, String>>(), posts)
         vm.confirm()
-        assertEquals(ShareState.Started(LINK), vm.state.value)
+        assertEquals(started, vm.state.value)
         assertEquals(listOf(SERVER to LINK), posts)
     }
 
@@ -86,15 +103,15 @@ class ShareViewModelTest {
     @Test
     fun `a second tap while the first is in flight posts once`() {
         val gate = CompletableDeferred<ShareOutcome>()
-        val vm = ShareViewModel(SharedLink.Found(LINK), SavedStateHandle(), { SESSION }) { server, url ->
+        val vm = ShareViewModel(SharedLink.Found(LINK), SavedStateHandle(), { SESSION }, { server, url, _ ->
             posts += server to url
             gate.await()
-        }
+        })
         vm.confirm()
         assertEquals(ShareState.Working(LINK), vm.state.value)
         vm.confirm()
         gate.complete(ShareOutcome.Started("j-1"))
-        assertEquals(ShareState.Started(LINK), vm.state.value)
+        assertEquals(started, vm.state.value)
         assertEquals(1, posts.size)
     }
 
@@ -124,10 +141,81 @@ class ShareViewModelTest {
         outcome = ShareOutcome.Unreachable
         val vm = confirmed()
         assertEquals(ShareState.Unreachable(LINK), vm.state.value)
-        outcome = ShareOutcome.Started("j-2")
+        outcome = ShareOutcome.Started("j-1")
         vm.retry()
-        assertEquals(ShareState.Started(LINK), vm.state.value)
+        assertEquals(started, vm.state.value)
         assertEquals(2, posts.size)
+    }
+
+    @Test
+    fun `every try of one share sends the same key`() {
+        outcome = ShareOutcome.Unreachable
+        val vm = confirmed()
+        vm.retry()
+        outcome = ShareOutcome.Started("j-1")
+        vm.retry()
+        assertEquals(listOf("key-1", "key-1", "key-1"), keys)
+    }
+
+    @Test
+    fun `a restored sheet keeps the key`() {
+        val saved = SavedStateHandle()
+        outcome = ShareOutcome.Unreachable
+        confirmed(saved)
+        model(saved = saved).apply { confirm() }
+        assertEquals(listOf("key-1", "key-1"), keys)
+    }
+
+    @Test
+    fun `another share gets another key`() {
+        confirmed()
+        confirmed()
+        assertEquals(listOf("key-1", "key-2"), keys)
+    }
+
+    @Test
+    fun `a short Retry-After is waited out behind the progress bar`() {
+        outcomes += ShareOutcome.Busy(5_000)
+        val vm = confirmed()
+        assertEquals(ShareState.Working(LINK), vm.state.value)
+        scheduler.advanceTimeBy(4_999)
+        assertEquals(1, posts.size)
+        scheduler.advanceTimeBy(2)
+        assertEquals(started, vm.state.value)
+        assertEquals(listOf("key-1", "key-1"), keys)
+    }
+
+    @Test
+    fun `a server that stays busy ends in Busy`() {
+        outcome = ShareOutcome.Busy(5_000)
+        val vm = confirmed()
+        scheduler.advanceUntilIdle()
+        assertEquals(ShareState.Busy(LINK), vm.state.value)
+        assertEquals(1 + ShareViewModel.AUTO_WAITS, posts.size)
+    }
+
+    @Test
+    fun `Retry after a long Retry-After waits out the rest of it`() {
+        outcomes += ShareOutcome.Busy(60_000)
+        val vm = confirmed()
+        assertEquals(ShareState.Busy(LINK), vm.state.value)
+        scheduler.advanceTimeBy(20_000)
+        vm.retry()
+        assertEquals(ShareState.Working(LINK), vm.state.value)
+        scheduler.advanceTimeBy(39_999)
+        assertEquals(1, posts.size)
+        scheduler.advanceTimeBy(2)
+        assertEquals(started, vm.state.value)
+        assertEquals(2, posts.size)
+    }
+
+    @Test
+    fun `Retry once the wait is over posts at once`() {
+        outcomes += ShareOutcome.Busy(60_000)
+        val vm = confirmed()
+        scheduler.advanceTimeBy(61_000)
+        vm.retry()
+        assertEquals(started, vm.state.value)
     }
 
     @Test
@@ -147,7 +235,7 @@ class ShareViewModelTest {
         assertEquals(ShareState.StorageFailed, vm.state.value)
         session = { SESSION }
         vm.retry()
-        assertEquals(ShareState.Started(LINK), vm.state.value)
+        assertEquals(started, vm.state.value)
     }
 
     @Test
@@ -155,7 +243,8 @@ class ShareViewModelTest {
         val saved = SavedStateHandle()
         confirmed(saved)
         val restored = model(saved = saved)
-        assertEquals(ShareState.Started(LINK), restored.state.value)
+        // Open still knows which job to show.
+        assertEquals(started, restored.state.value)
         restored.confirm()
         assertEquals(1, posts.size)
     }
