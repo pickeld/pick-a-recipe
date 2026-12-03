@@ -313,7 +313,9 @@ class TestMobileCallback(MobileAuthTestCase):
         me = client.get('/api/mobile/me', headers={
             'Authorization': f"Bearer {claims['access_token'][0]}"})
         self.assertEqual(me.status_code, 200)
-        self.assertEqual(me.get_json(), {'username': 'mobile_user', 'is_admin': False})
+        self.assertEqual(sorted(me.get_json()), ['account_id', 'is_admin', 'username'])
+        self.assertEqual({k: me.get_json()[k] for k in ('username', 'is_admin')},
+                         {'username': 'mobile_user', 'is_admin': False})
 
     def test_idp_error_travels_back_over_the_deep_link(self):
         """An error during app sign-in must not land on the web login page.
@@ -516,7 +518,8 @@ class TestCodeExchange(PkceTestCase):
         me = client.get('/api/mobile/me',
                         headers={'Authorization': f"Bearer {pair['access_token']}"})
         self.assertEqual(me.status_code, 200)
-        self.assertEqual(me.get_json(), {'username': 'mobile_user', 'is_admin': False})
+        self.assertEqual(me.get_json(), {'username': 'mobile_user', 'is_admin': False,
+                                         'account_id': pair['account_id']})
 
     def assertInvalidGrant(self, resp):
         self.assertEqual(resp.status_code, 400)

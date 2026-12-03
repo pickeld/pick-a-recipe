@@ -2583,11 +2583,19 @@ def api_mobile_logout():
 
 @app.route('/api/mobile/me', methods=['GET'])
 def api_mobile_me():
-    """Identity behind the presented Bearer token."""
+    """Identity behind the presented Bearer token.
+
+    `account_id` is the token pair's (contracts/fixtures/token-pair.v1.json):
+    the apps compare it for equality, to keep offline data with its account.
+    """
     identity = _bearer_identity_safe()
     if identity is None:
         return jsonify({'error': 'Authentication required'}), 401
-    return jsonify({'username': identity['username'], 'is_admin': identity['is_admin']})
+    return jsonify({
+        'username': identity['username'],
+        'is_admin': identity['is_admin'],
+        'account_id': mobile_auth.account_id(identity['user_id']),
+    })
 
 
 # ===== App WebView session handoff =====
