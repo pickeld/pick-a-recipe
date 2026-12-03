@@ -107,7 +107,7 @@ object TimerNotices {
      * USE_FULL_SCREEN_INTENT only to alarm and calling apps, and the user can turn it off; without
      * it the ring stays a heads-up alarm notification, which is what it was before.
      */
-    private fun canFullScreen(context: Context): Boolean =
+    fun canFullScreen(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
             context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 

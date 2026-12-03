@@ -60,4 +60,14 @@ class MoreRowsTest {
         assertEquals(listOf(false, false), listOf(true, false).map(Appearance.Light::isDark))
         assertEquals(listOf(true, true), listOf(true, false).map(Appearance.Dark::isDark))
     }
+
+    @Test
+    fun offersTheLockScreenRowOnlyFromApi34WithoutTheGrant() {
+        assertEquals(true, lockScreenTimersBlocked(34, canUseFullScreenIntent = false))
+        assertEquals(false, lockScreenTimersBlocked(34, canUseFullScreenIntent = true))
+        assertEquals(false, lockScreenTimersBlocked(33, canUseFullScreenIntent = false))
+        val actions = moreRows("https://r.example", 34, fullScreenBlocked = true).map { it.action }
+        assertEquals(MoreAction.LockScreenTimers, actions[actions.indexOf(MoreAction.ChooseLanguage(perApp = true)) + 1])
+        assertEquals(false, MoreAction.LockScreenTimers in rows.map { it.action })
+    }
 }

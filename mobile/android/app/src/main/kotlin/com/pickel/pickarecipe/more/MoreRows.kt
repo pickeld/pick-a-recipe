@@ -25,6 +25,9 @@ sealed interface MoreAction {
 
     data object SignOut : MoreAction
 
+    /** API 34+ without the full-screen intent grant: the system page that lets a timer ring over the lock screen. */
+    data object LockScreenTimers : MoreAction
+
     /** P3-3: a redacted plain-text report, shared only through the system share sheet. */
     data object ShareDiagnostics : MoreAction
 }
@@ -35,7 +38,13 @@ data class MoreRow(
     val action: MoreAction,
     /** Shown left to right under the title, whatever the layout direction. */
     val server: String? = null,
+    /** A line under the title in the app's language. */
+    @param:StringRes val hint: Int? = null,
 )
+
+/** The lock-screen row shows only from API 34, where the full-screen intent grant can be missing. */
+fun lockScreenTimersBlocked(sdkInt: Int, canUseFullScreenIntent: Boolean): Boolean =
+    sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !canUseFullScreenIntent
 
 /** `<origin>/privacy?lang=<language>` of [server], or null when it has no scheme and host. */
 fun privacyUrl(server: String, language: String): String? {
@@ -45,7 +54,7 @@ fun privacyUrl(server: String, language: String): String? {
     return "$scheme://$authority/privacy?lang=$language"
 }
 
-fun moreRows(server: String, sdkInt: Int, language: String = "en"): List<MoreRow> = listOfNotNull(
+fun moreRows(server: String, sdkInt: Int, language: String = "en", fullScreenBlocked: Boolean = false): List<MoreRow> = listOfNotNull(
     MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks, MoreAction.OpenPath("/tasks")),
     MoreRow(R.string.more_import, R.drawable.ic_more_import, MoreAction.OpenPath("/import")),
     MoreRow(R.string.more_cook_log, R.drawable.ic_more_cook_log, MoreAction.OpenPath("/cook-log")),
@@ -57,6 +66,8 @@ fun moreRows(server: String, sdkInt: Int, language: String = "en"): List<MoreRow
         R.drawable.ic_more_language,
         MoreAction.ChooseLanguage(perApp = sdkInt >= Build.VERSION_CODES.TIRAMISU),
     ),
+    MoreRow(R.string.timers_lock_screen_row, R.drawable.ic_timer, MoreAction.LockScreenTimers, hint = R.string.timers_lock_screen_hint)
+        .takeIf { fullScreenBlocked },
     privacyUrl(server, language)?.let { MoreRow(R.string.more_privacy, R.drawable.ic_more_privacy, MoreAction.OpenPrivacy(it)) },
     MoreRow(R.string.diagnostics_row, R.drawable.ic_more_diagnostics, MoreAction.ShareDiagnostics),
     MoreRow(R.string.more_sign_out, R.drawable.ic_more_sign_out, MoreAction.SignOut),
