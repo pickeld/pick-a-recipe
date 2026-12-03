@@ -113,6 +113,15 @@ The auth endpoints use a client that sends no cookies or bearer, follows no
 redirects and never resends a request, so a password or one-time code goes
 out once. The server's session contract is in `mobile/README.md`.
 
+`PickARecipeApplication` owns one `AppGraph` per process, and its
+`SessionManager` is the only writer of both records. Every activity, and the
+share activity planned for P2-5, uses that graph; never move a component into
+another process. `authorizedClient()` attaches the bearer only to the selected
+server's scheme, host, port and base path, refreshes once on a 401 (concurrent
+401s share one refresh), and persists the rotated pair before replaying. A
+refused refresh, or a replay refused again, signs out locally; a timeout or
+server error keeps the pair so the same refresh token can be tried again.
+
 ## Network trust
 
 The server is chosen at runtime, so `network_security_config.xml` applies
