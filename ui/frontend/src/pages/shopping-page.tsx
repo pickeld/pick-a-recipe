@@ -51,7 +51,7 @@ function useShoppingQueue(onSynced: () => void) {
   const save = (next: QueuedOp[]) => {
     queueRef.current = next
     setQueue(next)
-    void idbSet(QUEUE_KEY, next)
+    idbSet(QUEUE_KEY, next).catch(() => undefined)
   }
 
   const flush = useCallback(async () => {
@@ -173,7 +173,7 @@ export function ShoppingPage() {
     queryFn: async (): Promise<ShoppingPayload> => {
       try {
         const fresh = await kitchen.shopping(activeId)
-        void idbSet(cacheKey, fresh)
+        idbSet(cacheKey, fresh).catch(() => undefined)
         setOffline(false)
         return fresh
       } catch (err) {

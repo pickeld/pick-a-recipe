@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  activateScope,
+  cacheBuster,
+  lastUserKey,
+  persistKey,
+  purgeMarkerKey,
+  purgeOffline,
+  readLastUser,
+  rememberUser,
+  scopedKey,
+  scopedStorage,
+  shouldPersistKey,
+  userScope,
+  writeScoped,
+  type KeyValueStore,
+} from './offline-cache.ts'
+
+const ORIGIN = 'https://recipes.example'
+
+class MemoryKv implements KeyValueStore {
+  data = new Map<string, unknown>()
+  async get(key: string) { return this.data.get(key) }
+  async del(key: string) { this.data.delete(key) }
+  async setIf(key: string, value: unknown, guard: string, expected: unknown) {
+    if (this.data.get(guard) !== expected) return false
+    this.data.set(key, value)
+    return true
+  }
+  async purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker: string, token: string) {
+    what.keys.forEach((key) => this.data.delete(key))
+    for (const key of [...this.data.keys()]) {
+      if (what.prefixes.some((prefix) => key.startsWith(prefix)) && !what.keep?.(key)) this.data.delete(key)
+    }
+    this.data.set(marker, token)
+  }
+}
+
+class MemoryStorage {
+  data = new Map<string, string>()
+  get length() { return this.data.size }
+  key(i: number) { return [...this.data.keys()][i] ?? null }
+  getItem(key: string) { return this.data.get(key) ?? null }
+  setItem(key: string, value: string) { this.data.set(key, value) }
+  removeItem(key: string) { this.data.delete(key) }
+}
+
+describe('shouldPersistKey', () => {
+  it('keeps the kitchen reads a shopper needs offline', () => {
+    for (const key of [
+      ['kitchen', 'shopping', 'lists'],
+      ['kitchen', 'shopping', 'items', 3],
+      ['kitchen', 'shopping', 'items', 'default'],
+      ['kitchen', 'recipes', { q: 'soup' }],
+      ['kitchen', 'recipes', 'count'],
+      ['kitchen', 'recipe', 'abc', null, 'original'],
+      ['kitchen', 'tags'],
+      ['kitchen', 'collections'],
+      ['kitchen', 'plan', '2026-12-01', '2026-12-07'],
+    ]) assert.equal(shouldPersistKey(key), true, JSON.stringify(key))
+  })
+
+  it('leaves out sessions, admin data, AI answers, live jobs and the calendar feed secret', () => {
+    for (const key of [
+      ['session'], ['authStatus'], ['setupInfo'], ['config'], ['aiProviders'], ['modelCatalog', 'x', 'y'], ['users'],
+      ['jobs'], ['pending-uploads'], ['pending-upload', 'u1'], ['tasks', 'mine'], ['recipes'], ['history-item', 1],
+      ['history-recent'], ['history-recent-failed'],
+      ['kitchen', 'recipes', 'picker', 'soup'], ['kitchen', 'ics'], ['kitchen', 'import', 'sources'],
+      ['kitchen', 'review', 'a'], ['kitchen', 'substitute', 'a', 'egg'], ['kitchen', 'shared', 't', null],
+      ['kitchen', 'souschef', 'diets'], ['kitchen', 'shopping'], ['kitchen', 'stats', 2026], ['kitchen', 'cook-log'],
+      ['kitchen'], [],
+    ]) assert.equal(shouldPersistKey(key), false, JSON.stringify(key))
+  })
+
+  it('matches whole key elements, not string prefixes', () => {
+    assert.equal(shouldPersistKey(['kitchen', 'planner']), false)
+    assert.equal(shouldPersistKey(['kitchen', 'recipes-old']), false)
+  })
+})
+
+describe('keys', () => {
+  it('scopes by origin and user, and a user name cannot reach into another scope', () => {
+    assert.equal(persistKey(userScope(ORIGIN, 'cook')), 'rq:v1:https://recipes.example|cook')
+    assert.equal(scopedKey(userScope(ORIGIN, 'a|b'), 'shopping:queue'), 'https://recipes.example|a%7Cb|shopping:queue')
+    assert.equal(userScope(ORIGIN, 'a|b').startsWith(`${userScope(ORIGIN, 'a')}|`), false)
+  })
+
+  it('busts the cache with every build', () => {
+    assert.equal(cacheBuster('https://recipes.example/assets/index-1a2b3c4d.js'), '1:/assets/index-1a2b3c4d.js')
+    assert.notEqual(cacheBuster('https://x/assets/index-1a2b3c4d.js'), cacheBuster('https://x/assets/index-5e6f7a8b.js'))
+  })
+
+  it('remembers the last user per origin', () => {
+    const storage = new MemoryStorage()
+    assert.equal(readLastUser(storage, ORIGIN), null)
+    rememberUser(storage, ORIGIN, 'cook')
+    assert.equal(readLastUser(storage, ORIGIN), 'cook')
+    assert.equal(readLastUser(storage, 'http://other.example'), null)
+    assert.equal(readLastUser(undefined, ORIGIN), null)
+  })
+})
+
+describe('scoped writes', () => {
+  const purge = (kv: KeyValueStore, token: string) =>
+    purgeOffline({ kv, storage: undefined, caches: undefined, origin: ORIGIN, token })
+
+  it('read and write only their own scope', async () => {
+    const kv = new MemoryKv()
+    const storage = scopedStorage(kv, await activateScope(kv, ORIGIN, 'cook'), () => assert.fail('not purged'))
+    await storage.setItem('ignored', '{"a":1}')
+    assert.deepEqual([...kv.data.keys()], ['rq:v1:https://recipes.example|cook'])
+    assert.equal(await storage.getItem(), '{"a":1}')
+    await storage.removeItem()
+    assert.equal(kv.data.size, 0)
+  })
+
+  it('cannot write back after a purge from any tab, and say so', async () => {
+    const kv = new MemoryKv()
+    const thisTab = await activateScope(kv, ORIGIN, 'cook')
+    const otherTab = await activateScope(kv, ORIGIN, 'cook')
+    let purged = 0
+    const storage = scopedStorage(kv, thisTab, () => purged++)
+    await purge(kv, 't1')
+    await storage.setItem('ignored', '{"late":true}')
+    assert.equal(await writeScoped(kv, otherTab, scopedKey(otherTab.scope, 'shopping:queue'), []), false)
+    assert.deepEqual([...kv.data.keys()], [purgeMarkerKey(ORIGIN)])
+    assert.equal(purged, 1)
+
+    const fresh = await activateScope(kv, ORIGIN, 'cook')
+    assert.equal(await writeScoped(kv, fresh, persistKey(fresh.scope), '{}'), true)
+  })
+})
+
+describe('purgeOffline', () => {
+  function seed() {
+    const kv = new MemoryKv()
+    const storage = new MemoryStorage()
+    const names = ['par-img-v1', 'par-api-v1', 'workbox-precache-v2', 'unrelated']
+    const caches = {
+      keys: async () => [...names],
+      delete: async (name: string) => { names.splice(names.indexOf(name), 1); return true },
+    }
+    for (const user of ['ann', 'anna', 'bob']) {
+      const scope = userScope(ORIGIN, user)
+      kv.data.set(persistKey(scope), '{}')
+      kv.data.set(scopedKey(scope, 'shopping:queue'), [])
+      kv.data.set(scopedKey(scope, 'shopping:payload:1'), {})
+      storage.setItem(scopedKey(scope, 'shopping:list'), '1')
+    }
+    kv.data.set(persistKey(userScope('http://other.example', 'ann')), '{}')
+    storage.setItem('pick-a-recipe-theme', 'light')
+    rememberUser(storage, ORIGIN, 'ann')
+    return { kv, storage, caches, names }
+  }
+  const scopeKeys = (kv: MemoryKv) => [...kv.data.keys()].filter((key) => key !== purgeMarkerKey(ORIGIN)).sort()
+
+  it('drops one user, and only that user, on a change of user', async () => {
+    const { kv, storage, caches, names } = seed()
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', user: 'ann' })
+    assert.deepEqual(scopeKeys(kv), [
+      'https://recipes.example|anna|shopping:payload:1',
+      'https://recipes.example|anna|shopping:queue',
+      'https://recipes.example|bob|shopping:payload:1',
+      'https://recipes.example|bob|shopping:queue',
+      'rq:v1:http://other.example|ann',
+      'rq:v1:https://recipes.example|anna',
+      'rq:v1:https://recipes.example|bob',
+    ])
+    assert.equal(storage.getItem(lastUserKey(ORIGIN)), null)
+    assert.equal(storage.getItem(scopedKey(userScope(ORIGIN, 'anna'), 'shopping:list')), '1')
+    assert.deepEqual(names, ['workbox-precache-v2', 'unrelated'])
+    assert.equal(kv.data.get(purgeMarkerKey(ORIGIN)), 't')
+  })
+
+  it('keeps the last user mark when it names someone else', async () => {
+    const { kv, storage, caches } = seed()
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', user: 'bob' })
+    assert.equal(storage.getItem(lastUserKey(ORIGIN)), 'ann')
+  })
+
+  it('drops every user at this origin on sign-out, except what it is told to keep', async () => {
+    const { kv, storage, caches } = seed()
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', keep: (key) => key.endsWith('|shopping:queue') })
+    assert.deepEqual(scopeKeys(kv), [
+      'https://recipes.example|anna|shopping:queue',
+      'https://recipes.example|ann|shopping:queue',
+      'https://recipes.example|bob|shopping:queue',
+      'rq:v1:http://other.example|ann',
+    ])
+    assert.deepEqual([...storage.data.keys()], ['pick-a-recipe-theme'])
+  })
+
+  it('still clears storage when the caches refuse', async () => {
+    const { kv, storage } = seed()
+    const caches = { keys: () => Promise.reject(new Error('blocked')), delete: () => Promise.reject(new Error('blocked')) }
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't' })
+    assert.deepEqual(scopeKeys(kv), ['rq:v1:http://other.example|ann'])
+  })
+})
