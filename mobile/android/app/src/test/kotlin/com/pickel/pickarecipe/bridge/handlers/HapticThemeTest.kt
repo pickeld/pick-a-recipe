@@ -34,7 +34,7 @@ class HapticThemeTest {
             listOf(
                 HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.VIRTUAL_KEY, HapticFeedbackConstants.LONG_PRESS,
                 HapticFeedbackConstants.CONFIRM, HapticFeedbackConstants.REJECT, HapticFeedbackConstants.REJECT,
-                HapticFeedbackConstants.CLOCK_TICK,
+                HapticFeedbackConstants.SEGMENT_TICK,
             ),
             styles.map { hapticConstant(it, sdk = 34) },
         )
@@ -47,6 +47,16 @@ class HapticThemeTest {
         assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, hapticConstant("success", sdk = 29))
         assertEquals(HapticFeedbackConstants.LONG_PRESS, hapticConstant("error", sdk = 29))
         assertEquals(HapticFeedbackConstants.LONG_PRESS, hapticConstant("warning", sdk = 29))
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, hapticConstant("selection", sdk = 29))
+    }
+
+    @Test
+    fun newerConstantsStartAtTheirApi() {
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, hapticConstant("selection", sdk = 33))
+        assertEquals(HapticFeedbackConstants.CONFIRM, hapticConstant("success", sdk = 30))
+        assertEquals(HapticFeedbackConstants.REJECT, hapticConstant("warning", sdk = 30))
+        assertEquals(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE, refreshHaptic(sdk = 34))
+        assertEquals(HapticFeedbackConstants.CONTEXT_CLICK, refreshHaptic(sdk = 33))
     }
 
     @Test
