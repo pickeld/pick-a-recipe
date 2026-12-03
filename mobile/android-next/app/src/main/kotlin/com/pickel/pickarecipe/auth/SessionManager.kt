@@ -66,6 +66,16 @@ class SessionManager(
     /** The attempt whose browser record was last stored. */
     private var savedAttempt = 0L
 
+    /** True while an install is committing: [abandonAttempts] then leaves it to finish, and its end fences every ticket. */
+    private var committing = false
+
+    /** What [attemptMatches] knows: [storedState] is the stored attempt's state, or null for none, once [attemptRead]. */
+    private var attemptRead = false
+    private var storedState: String? = null
+
+    /** [readAttempt] found a reset record: the next [load] reports it, as if it had read it. */
+    private var attemptRecovered = false
+
     /** The source of truth: route on a null [SessionSnapshot.session] and on the generation. */
     val state: StateFlow<SessionSnapshot> = mutableState.asStateFlow()
 
@@ -91,13 +101,16 @@ class SessionManager(
         if (lock.withLock { attemptUncleared }) clearPending()
         val stored = sessions.read()
         val attemptRecord = pending.read()
-        val recovered = stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered
+        val recovered = stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered ||
+            lock.withLock { attemptRecovered.also { attemptRecovered = false } }
         if (recovered) {
             // Recovered is reported once: until both clears succeed, the next load repeats them.
             lock.withLock { uncleared = true; attemptUncleared = true }
             clearBoth()
         } else if (attemptRecord is StoreRead.Found && attemptRecord.value.isExpiredAt(clock())) {
             clearPending()
+        } else {
+            lock.withLock { known((attemptRecord as? StoreRead.Found)?.value?.state) }
         }
         val session = (stored as? StoreRead.Found)?.value.takeUnless { recovered }
         lock.withLock {
@@ -123,18 +136,59 @@ class SessionManager(
         if (previous != null && previous != server) clearPending()
     }
 
-    /** A new attempt for [server]: the previous browser attempt ends, a retained pair stays. */
+    /**
+     * A new attempt for [server]: the previous browser attempt ends, a retained pair stays. It is fenced
+     * before its record is cleared, and the clear finishes even if the caller is cancelled.
+     */
     suspend fun beginSignIn(server: String): AuthTicket = mutation.withLock {
-        val ticket = lock.withLock { AuthTicket(server, mutableState.value.generation, ++attempt) }
-        clearPending()
+        val ticket = lock.withLock {
+            attemptUncleared = true
+            AuthTicket(server, mutableState.value.generation, ++attempt)
+        }
+        withContext(NonCancellable) { clearPending() }
         ticket
+    }
+
+    /**
+     * Ends every browser attempt and ticket at once, whether or not anything was prepared for them:
+     * none can save, claim or install after this. An install that is already committing finishes, and
+     * fences every ticket when it ends. [clearAbandoned] removes the stored record.
+     */
+    fun abandonAttempts() = lock.withLock {
+        if (!committing) attempt++
+        attemptUncleared = true
+    }
+
+    /**
+     * Whether a callback with [state] can match the stored browser attempt: null until the record has
+     * been read, by [load], [readAttempt] or a save. Matching here claims nothing.
+     */
+    fun attemptMatches(state: String): Boolean? = lock.withLock {
+        when {
+            attemptUncleared -> false
+            !attemptRead -> null
+            else -> storedState == state
+        }
+    }
+
+    /** Reads the stored attempt for [attemptMatches], claiming and clearing nothing. Throws IOException. */
+    suspend fun readAttempt() = mutation.withLock {
+        if (lock.withLock { attemptRead || attemptUncleared }) return@withLock
+        val read = pending.read()
+        lock.withLock {
+            if (read == StoreRead.Recovered) attemptRecovered = true
+            known((read as? StoreRead.Found)?.value?.takeUnless { it.isExpiredAt(clock()) }?.state)
+        }
     }
 
     /** Stores [record] only while [ticket] is current; false if it was overtaken. */
     suspend fun savePendingIfCurrent(ticket: AuthTicket, record: PendingSignIn): Boolean = mutation.withLock {
         if (!isCurrent(ticket) || record.server != ticket.server) return@withLock false
         pending.save(record)
-        lock.withLock { savedAttempt = ticket.attempt }
+        lock.withLock {
+            savedAttempt = ticket.attempt
+            known(record.state)
+        }
         isCurrent(ticket)
     }
 
@@ -160,12 +214,12 @@ class SessionManager(
     }
 
     /**
-     * Repeats the clear that a failed [abandonSignIn] or sign-out left undone,
+     * Repeats the clear that [abandonAttempts], or a failed [abandonSignIn] or sign-out, left undone,
      * so the fenced record is gone from disk too, not only fenced in memory.
      * Does nothing when no such clear is due. Throws IOException if it fails again.
      */
     suspend fun clearAbandoned() = mutation.withLock {
-        if (lock.withLock { attemptUncleared }) clearPending()
+        if (lock.withLock { attemptUncleared }) withContext(NonCancellable) { clearPending() }
     }
 
     /**
@@ -180,6 +234,7 @@ class SessionManager(
             } ?: return@withLock null
             val record = pending.takeIfMatch(server, state, nowMillis) ?: return@withLock null
             lock.withLock {
+                known(null)
                 if (attempt != before) return@withLock null
                 ClaimedCallback(record, AuthTicket(server, mutableState.value.generation, ++attempt))
             }
@@ -190,22 +245,31 @@ class SessionManager(
      * generation. A retained pair is ended on its server first. A pair that
      * can't be installed is revoked, except after a server switch, when it is
      * dropped. Runs to the end even if the caller is cancelled, so the pair is
-     * never left both unstored and unrevoked. Throws IOException if the write fails.
+     * never left both unstored and unrevoked. The commit starts once [ticket]
+     * is checked under the mutex: a ticket fenced before then never touches the
+     * retained pair, and [abandonAttempts] doesn't stop one that has started.
+     * Throws IOException if the write fails.
      */
     suspend fun install(ticket: AuthTicket, pair: TokenPair): InstallResult = withContext(NonCancellable) {
         val installed = try {
             mutation.withLock {
-                if (!isCurrent(ticket)) return@withLock null
-                lock.withLock { mutableState.value.session }?.let { transport.logout(it.server, it.pair.refreshToken) }
-                if (!isCurrent(ticket)) return@withLock null
-                val session = Session(ticket.server, pair)
-                sessions.write(session)
-                lock.withLock {
-                    // A sign-out during the write fences this; its clear removes the file.
-                    if (!isCurrentLocked(ticket)) return@withLock null
-                    attempt++
-                    uncleared = false
-                    SessionSnapshot(ticket.server, session, mutableState.value.generation + 1).also { mutableState.value = it }
+                if (!lock.withLock { isCurrentLocked(ticket).also { committing = it } }) return@withLock null
+                try {
+                    lock.withLock { mutableState.value.session }?.let { transport.logout(it.server, it.pair.refreshToken) }
+                    if (!isCurrent(ticket)) return@withLock null
+                    val session = Session(ticket.server, pair)
+                    sessions.write(session)
+                    lock.withLock {
+                        // A sign-out during the write fences this; its clear removes the file.
+                        if (!isCurrentLocked(ticket)) return@withLock null
+                        uncleared = false
+                        SessionSnapshot(ticket.server, session, mutableState.value.generation + 1).also { mutableState.value = it }
+                    }
+                } finally {
+                    lock.withLock {
+                        committing = false
+                        attempt++
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -313,7 +377,16 @@ class SessionManager(
 
     private suspend fun clearPending() {
         pending.clear()
-        lock.withLock { attemptUncleared = false }
+        lock.withLock {
+            attemptUncleared = false
+            known(null)
+        }
+    }
+
+    /** Under [lock]: the stored attempt's state is [state], or there is none. */
+    private fun known(state: String?) {
+        attemptRead = true
+        storedState = state
     }
 
     private suspend fun clearBoth() {

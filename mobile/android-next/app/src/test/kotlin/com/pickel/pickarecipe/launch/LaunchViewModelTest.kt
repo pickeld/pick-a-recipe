@@ -47,6 +47,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -76,10 +77,13 @@ private val OLD = TokenPair("SYNTHETIC-old-access", "SYNTHETIC-old-refresh")
 /** contracts/fixtures/token-pair.v1.json */
 private val NEW = TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh")
 private val TOKENS = LaunchViewModelTest::class.java.classLoader!!.getResource("token-pair.v1.json")!!.readText()
+private val PAIR_B = TokenPair("SYNTHETIC-b-access", "SYNTHETIC-b-refresh")
+private val TOKENS_B = """{"access_token":"${PAIR_B.accessToken}","refresh_token":"${PAIR_B.refreshToken}","token_type":"Bearer","expires_in":900}"""
 
 /** contracts/fixtures/login-url.v1.json */
 private val LOGIN_URL = LaunchViewModelTest::class.java.classLoader!!.getResource("login-url.v1.json")!!.readText()
 private const val STATE = "SYNTHETIC-012345678901234567890123456789012"
+private const val STATE_B = "SYNTHETIC-b-12345678901234567890123456789012"
 private const val AUTH_URL = "https://idp.example.test/authorize?response_type=code&client_id=synthetic-client" +
     "&redirect_uri=https%3A%2F%2Frecipes.example.test%2Fauth%2Fcallback&scope=openid&state=$STATE"
 
@@ -110,6 +114,9 @@ class LaunchViewModelTest {
     private var meTimeoutMillis = 10_000L
     private val now = AtomicLong(1_000_000)
 
+    /** A reply chosen from the request itself, ahead of [routes]; null leaves it to them. */
+    @Volatile private var intercept: (RecordedRequest) -> MockResponse? = { null }
+
     private val sessions = MemorySessions()
     private val pending = MemoryPending()
     private val api = AuthApi(appUserAgent(5), "Pixel 9")
@@ -127,6 +134,7 @@ class LaunchViewModelTest {
                 arrived[key]?.countDown()
                 gates[key]?.await(20, TimeUnit.SECONDS)
                 if (path.endsWith(HANDSHAKE)) return MockResponse.Builder().code(200).body(handshake).build()
+                intercept(request)?.let { return it }
                 val queue = routes[path] ?: return MockResponse(404)
                 return synchronized(queue) { if (queue.size > 1) queue.removeFirst() else queue.first() }()
             }
@@ -230,7 +238,7 @@ class LaunchViewModelTest {
         assertEquals(LaunchState.Checking(a), vm.state.value)
 
         onMain { vm.changeServer() }
-        assertEquals(LaunchState.Picker(a, canCancel = true), vm.state.value)
+        assertEquals(LaunchState.Picker(a, canCancel = true), vm.await { it is LaunchState.Picker })
         onMain { vm.submit(b) }
         vm.await { it == LaunchState.ConfirmServerChange(a, b) }
         onMain { vm.confirmServerChange() }
@@ -349,7 +357,7 @@ class LaunchViewModelTest {
         assertEquals(BlockReason.StorageRead, blocked.reason)
         assertEquals(true, blocked.reason.canChangeServer)
         onMain { vm.changeServer() }
-        assertEquals(LaunchState.Picker(), vm.state.value)
+        assertEquals(LaunchState.Picker(), vm.await { it is LaunchState.Picker })
     }
 
     @Test
@@ -764,9 +772,11 @@ class LaunchViewModelTest {
         onMain { vm.cancelServerChange() }
         vm.await { it is LaunchState.Ready }
         onMain { vm.changeServer() }
+        vm.await { it is LaunchState.Picker }
         onMain { vm.submit("$a/") }
         vm.await { it is LaunchState.Ready }
         onMain { vm.changeServer() }
+        vm.await { it is LaunchState.Picker }
         onMain { vm.submit(b) }
         vm.await { it == LaunchState.ConfirmServerChange(a, b) }
         onMain { vm.cancelServerChange() }
@@ -775,6 +785,7 @@ class LaunchViewModelTest {
         assertTrue(savedAtLogout.isEmpty())
 
         onMain { vm.changeServer() }
+        vm.await { it is LaunchState.Picker }
         onMain { vm.submit(b) }
         vm.await { it is LaunchState.ConfirmServerChange }
         onMain { vm.confirmServerChange() }
@@ -1014,8 +1025,9 @@ class LaunchViewModelTest {
         onMain { vm.changeServer() }
         hold("b")
         onMain { vm.submit(b) }
-        awaitArrival("b")
+        // Change server waits for the exchange in flight, whose code is spent.
         release("a$TOKEN_PATH")
+        awaitArrival("b")
         until("the new pair's revocation") { sent("a", LOGOUT_PATH).any { it.body!!.utf8().contains(NEW.refreshToken) } }
         settle()
 
@@ -1057,8 +1069,9 @@ class LaunchViewModelTest {
         release("a")
 
         assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        // The stray is answered once the stored attempt is read, before the valid one is claimed.
         val handled = runBlocking { withTimeout(10_000) { vm.browserEffects.take(3).toList() } }
-        assertEquals(listOf(false, true, false), handled.map { (it as BrowserEffect.Handled).claimed })
+        assertEquals(listOf(false, false, true), handled.map { (it as BrowserEffect.Handled).claimed })
         assertEquals(Session(a, NEW), sessions.value)
         assertTrue(sent("a", TOKEN_PATH).single().body!!.utf8().contains("\"code\":\"SYNTHETIC-code\""))
     }
@@ -1090,5 +1103,138 @@ class LaunchViewModelTest {
         onMain { again.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
         assertEquals(BrowserEffect.Handled(false), again.nextEffect())
         assertTrue(sent("a", TOKEN_PATH).isEmpty())
+    }
+
+    // The serialized launch model
+
+    @Test
+    fun aCancelBeforeTheNewAttemptPreparesStillEndsTheOneLeftInTheBrowser() {
+        val a = base("a")
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        waitingForBrowser(a).nextEffect()
+        // Process death while the browser is open: the stored attempt is left, with no request for it.
+        val vm = viewModel(savedStore(a), sessionManager = SessionManager(sessions, pending, api))
+        vm.awaitForm(a)
+        onMain {
+            vm.startSso()
+            vm.cancelSso()
+        }
+
+        vm.awaitForm(a)
+        assertNull(pending.value)
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        assertEquals(BrowserEffect.Handled(false), vm.nextEffect())
+        assertTrue(sent("a", TOKEN_PATH).isEmpty())
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun changeServerFencesAnInstallWaitingToCommitAndTheRetainedPairStays() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(503), reply(200, ME))
+        on("a", LOGIN_PATH, reply(200, TOKENS))
+        on("a", LOGOUT_PATH, reply(200))
+        val vm = viewModel(savedStore(a))
+        assertEquals(SignInProblem.RestoreFailed, vm.awaitForm(a).problem)
+
+        hold("a$ME_PATH")
+        onMain { vm.submitPassword("cook", "pass") }
+        awaitArrival("a$ME_PATH")
+        // A load holds the session's lock, so the vouched-for pair's install waits to start its commit.
+        val busy = Hold().also { pending.holdNextRead = it }
+        io.launch { manager.load() }
+        runBlocking { withTimeout(10_000) { busy.entered.await() } }
+        release("a$ME_PATH")
+        settle()
+        onMain { vm.changeServer() }
+        busy.release.complete(Unit)
+
+        vm.await { it is LaunchState.Picker }
+        until("the new pair's revocation") { sent("a", LOGOUT_PATH).isNotEmpty() }
+        settle()
+        assertEquals(Session(a, OLD), sessions.value)
+        assertEquals(listOf("""{"refresh_token":"${NEW.refreshToken}"}"""), sent("a", LOGOUT_PATH).map { it.body!!.utf8() })
+    }
+
+    @Test
+    fun aStaleExchangeThatReturnsAfterANewerClaimLeavesThatClaimsPair() {
+        val a = base("a")
+        val late = CountDownLatch(1)
+        intercept = { request ->
+            when {
+                !request.url.encodedPath.endsWith(TOKEN_PATH) -> null
+                request.body!!.utf8().contains("SYNTHETIC-code-b") -> reply(200, TOKENS_B)()
+                else -> reply(200, TOKENS)().also { late.await(20, TimeUnit.SECONDS) }
+            }
+        }
+        on("a", ME_PATH, reply(200, ME))
+        on("a", LOGOUT_PATH, reply(200))
+        val vm = waitingForBrowser(a)
+        vm.nextEffect()
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        until("the first exchange") { sent("a", TOKEN_PATH).isNotEmpty() }
+        // A newer attempt, begun outside this screen, and its callback, while the first exchange is out.
+        runBlocking {
+            val ticket = manager.beginSignIn(a)
+            assertTrue(manager.savePendingIfCurrent(ticket, PendingSignIn(a, STATE_B, "SYNTHETIC-verifier-b", System.currentTimeMillis())))
+        }
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code-b", STATE_B)) }
+        settle()
+        late.countDown()
+
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        settle()
+        assertEquals(LaunchState.Ready(a), vm.state.value)
+        assertEquals(Session(a, PAIR_B), sessions.value)
+        assertEquals(listOf("""{"refresh_token":"${NEW.refreshToken}"}"""), sent("a", LOGOUT_PATH).map { it.body!!.utf8() })
+    }
+
+    @Test
+    fun aCallbackWhileThePickerIsOpenIsNotClaimedWhenItsCancelRechecksTheServer() {
+        val a = base("a")
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        val vm = waitingForBrowser(a)
+        vm.nextEffect()
+        // The browser was left: the attempt waits for a late callback.
+        onMain { vm.browserReturned(BrowserOutcome.Cancelled) }
+        vm.awaitForm(a)
+        onMain { vm.changeServer() }
+        vm.await { it is LaunchState.Picker }
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        onMain { vm.cancelServerChange() }
+
+        assertEquals(BrowserEffect.Handled(false), vm.nextEffect())
+        vm.awaitForm(a)
+        settle()
+        assertTrue(sent("a", TOKEN_PATH).isEmpty())
+        assertNull(sessions.value)
+        assertNull(pending.value)
+    }
+
+    @Test
+    fun strayCallbacksBeforeTheGateOpensCannotCrowdOutTheValidOne() {
+        val a = base("a")
+        oidcHandshake()
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        pending.value = PendingSignIn(a, STATE, "SYNTHETIC-verifier", System.currentTimeMillis())
+        hold("a")
+        val vm = viewModel(savedStore(a))
+        awaitArrival("a")
+        // More strays than the unverified cap: each is checked against the stored attempt and answered.
+        repeat(9) {
+            onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-other-code", "SYNTHETIC-stray-$it")) }
+            assertEquals(BrowserEffect.Handled(false), vm.nextEffect())
+        }
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        release("a")
+
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(BrowserEffect.Handled(true), vm.nextEffect())
+        assertEquals(Session(a, NEW), sessions.value)
+        assertTrue(sent("a", TOKEN_PATH).single().body!!.utf8().contains("\"code\":\"SYNTHETIC-code\""))
     }
 }
