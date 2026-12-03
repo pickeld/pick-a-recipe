@@ -424,6 +424,10 @@ const en = {
     passwordLabel: 'Your current password',
     usernameLabel: 'Type your username ({{username}}) to confirm',
     failed: 'Could not delete your account',
+    wrongPassword: 'Password is incorrect.',
+    wrongUsername: 'Type your username exactly to confirm.',
+    tooManyAttempts: 'Too many attempts. Try again later.',
+    lastAdmin: 'The last admin cannot be deleted. Make another account an admin first.',
   },
   users: {
     deleteBody: 'Their extractions and history, favorites, ratings, notes, cook log, share links, calendar feed and app sign-ins are deleted with the account. Recipes saved to the Library are kept.',

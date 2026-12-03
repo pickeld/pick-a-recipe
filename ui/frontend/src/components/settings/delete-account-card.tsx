@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { UserXIcon } from 'lucide-react'
 
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { signOutDocument } from '@/lib/native/navigation'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -36,8 +36,16 @@ export function DeleteAccountCard({ username, localAuth }: { username: string; l
     // The account is gone; sign out the way the sidebar does, so the app's
     // shell sees /logout and signs out natively.
     onSuccess: () => signOutDocument(),
+    // The server's messages are English only; the cases a user can hit get
+    // translated text, anything else falls back to the generic failure.
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : t('deleteAccount.failed'))
+      const status = err instanceof ApiError ? err.status : 0
+      const key =
+        status === 403 ? (localAuth ? 'wrongPassword' : 'wrongUsername')
+          : status === 429 ? 'tooManyAttempts'
+            : status === 400 ? 'lastAdmin'
+              : 'failed'
+      toast.error(t(`deleteAccount.${key}`))
     },
   })
 
