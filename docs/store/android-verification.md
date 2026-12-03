@@ -102,9 +102,9 @@ From [the Android Developer Console guide](https://developer.android.com/develop
 - **Owner:** prove ownership. For a package name already in use, "sign an APK
   with your private key and upload it. The Android Developer Console provides
   a snippet to add to the APK's asset folder." Put the snippet under
-  `mobile/android-next/app/src/main/assets/` (or the Flutter app's assets),
-  build a release APK signed with the release key, and upload it. Do not
-  commit the snippet unless Google says it is public.
+  `mobile/android/app/src/main/assets/`, build a release APK signed with the
+  release key, and upload it. Do not commit the snippet unless Google says it
+  is public.
 - Status turns "Registered", with an email.
 
 On Play Console, the package is registered when the app is created, unless

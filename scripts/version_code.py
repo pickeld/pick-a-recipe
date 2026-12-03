@@ -54,15 +54,15 @@ them, and every APK shipped before calendar versions (v1.x, versionCode up to
 is refused, because v26.12.10 could be the month's eleventh release or
 10 December.
 
-The APK must stay universal. `flutter build apk --split-per-abi` adds a
-per-ABI offset to the versionCode, and those offsets can collide with
-calendar codes.
+The Gradle release lanes pass this code as -PversionCode and the tag without
+its 'v' as -PversionName. The APK must stay universal: ABI splits that add a
+per-ABI offset to the versionCode could collide with calendar codes.
 
 CFBundleShortVersionString is left to the iOS release workflow: it takes at
 most three numeric components, and a second App Store release on the same
-day needs a higher one than the first. Never pass the tag as Flutter's iOS
---build-name: Flutter strips the non-numeric characters, so 26.12.03-2
-becomes 26.12.032, which sorts above the next day's 26.12.04.
+day needs a higher one than the first. Never derive it from the tag by
+stripping the non-numeric characters: 26.12.03-2 would become 26.12.032,
+which sorts above the next day's 26.12.04.
 """
 
 import argparse

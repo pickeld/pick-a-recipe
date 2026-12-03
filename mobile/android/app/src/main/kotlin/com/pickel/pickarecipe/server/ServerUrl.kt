@@ -7,8 +7,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val HOSTNAME = Regex("^[A-Za-z0-9]([A-Za-z0-9.\\-]*[A-Za-z0-9])?$")
 private val IPV6 = Regex("^[0-9A-Fa-f:.]+$")
-// Dart's \s and trim() cover Unicode whitespace, U+0085 and U+FEFF. Android's ICU regex
-// rejects the (?U) flag at runtime (desktop Java accepts it), so test characters directly.
+// The former Flutter app's Dart \s and trim() covered Unicode whitespace, U+0085 and U+FEFF.
+// Android's ICU regex rejects the (?U) flag at runtime (desktop Java accepts it), so test
+// characters directly.
 private fun isSpace(c: Char): Boolean = c.isWhitespace() || c == '\u0085' || c == '\uFEFF'
 private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
 private val DOT_SEGMENTS = setOf(".", "..")
@@ -16,7 +17,7 @@ private val DOT_SEGMENTS = setOf(".", "..")
 /**
  * Turns what somebody types into a canonical base URL, or null if it cannot be one.
  *
- * Mirrors mobile/lib/src/core/server_store.dart; the shared vectors are in
+ * Mirrors the former Flutter app's server_store.dart (git ba44f46^); the shared vectors are in
  * docs/plans/p1-1-android-skeleton.md. No scheme means https. Userinfo, query
  * and fragment are dropped, and trailing slashes are stripped from the raw path
  * so an encoded %2F survives.

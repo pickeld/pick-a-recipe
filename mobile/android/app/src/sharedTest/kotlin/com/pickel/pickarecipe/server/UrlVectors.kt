@@ -6,7 +6,7 @@ package com.pickel.pickarecipe.server
  * the device tests both assert every row.
  */
 val URL_VECTORS = listOf(
-    // mobile/test/server_store_test.dart
+    // The former Flutter app's server_store tests (git ba44f46^, mobile/test)
     "recipes.example.com" to "https://recipes.example.com",
     "http://192.168.1.10:5006" to "http://192.168.1.10:5006",
     "  https://recipes.example.com  " to "https://recipes.example.com",

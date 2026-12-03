@@ -9,7 +9,7 @@ final class ServerURLTests: XCTestCase {
         }
     }
 
-    // Ported from mobile/test/server_store_test.dart.
+    // Ported from the former Flutter app's server_store tests (git ba44f46^, mobile/test).
     func testFlutterCases() {
         assertNormalised([
             ("recipes.example.com", "https://recipes.example.com"),
