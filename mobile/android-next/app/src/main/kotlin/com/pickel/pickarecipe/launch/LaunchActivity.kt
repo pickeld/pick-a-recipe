@@ -40,6 +40,7 @@ import com.pickel.pickarecipe.nav.feel.keepSplash
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.serverDataStore
+import com.pickel.pickarecipe.shopping.OfflineShoppingGate
 import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.BlockingScreen
 import com.pickel.pickarecipe.ui.ServerPickerScreen
@@ -67,7 +68,7 @@ class LaunchActivity : AppCompatActivity() {
                     versionCode = BuildConfig.VERSION_CODE,
                     debug = BuildConfig.DEBUG,
                     entry = entryOf(intent),
-                    onReady = graph.offlineShopping::refresh,
+                    onReady = graph.offlineShopping::ready,
                 )
             }
         }
@@ -118,7 +119,10 @@ class LaunchActivity : AppCompatActivity() {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
                 LaunchedEffect(state) { (state as? LaunchState.Ready)?.let { handOff(it.baseUrl, heldTap?.release(it)) } }
-                Surface(Modifier.fillMaxSize()) { LaunchContent(state) }
+                Surface(Modifier.fillMaxSize()) {
+                    // P2-12: an unreachable server shows the last shopping list instead, if there is one.
+                    OfflineShoppingGate(appGraph.offlineShopping, state, viewModel::retry) { LaunchContent(state) }
+                }
             }
         }
     }

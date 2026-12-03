@@ -52,3 +52,23 @@ fun parseShoppingList(text: String): ShoppingList? = try {
 } catch (e: IllegalArgumentException) {
     null
 }
+
+/**
+ * [toggles] applied, then regrouped as the web's `regroup` does: open items by
+ * aisle in [ShoppingList.aisles] order (unknown aisles last), then checked,
+ * then excluded, each keeping the reply's order.
+ */
+fun ShoppingList.withToggles(toggles: List<QueuedToggle>): ShoppingList {
+    if (toggles.isEmpty()) return this
+    val wanted = toggles.associate { it.id to it.checked }
+    val items = (groups.flatMap { it.items } + checked + excluded).map { item ->
+        wanted[item.id]?.let { item.copy(checked = it) } ?: item
+    }
+    val order = aisles.withIndex().associate { it.value to it.index }
+    val open = items.filter { !it.checked && !it.excluded }.groupBy { it.aisle }
+    return copy(
+        groups = open.entries.sortedBy { order[it.key] ?: order.size }.map { ShoppingGroup(it.key, it.value) },
+        checked = items.filter { it.checked && !it.excluded },
+        excluded = items.filter { it.excluded },
+    )
+}

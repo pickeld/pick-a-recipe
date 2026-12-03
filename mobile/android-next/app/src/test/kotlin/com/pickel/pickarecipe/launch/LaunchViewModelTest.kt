@@ -451,6 +451,14 @@ class LaunchViewModelTest {
     }
 
     @Test
+    fun anUnreachableServerIsNamedInItsBlock() {
+        // P2-12 shows that server's offline shopping list over this block.
+        val dead = "http://127.0.0.1:9"
+        val vm = viewModel(savedStore(dead))
+        assertEquals(LaunchState.Blocked(BlockReason.Unreachable, server = dead), vm.await { it is LaunchState.Blocked })
+    }
+
+    @Test
     fun aStoredPairIsCheckedWithMeAndOpensMain() {
         val a = base("a")
         sessions.value = Session(a, OLD)

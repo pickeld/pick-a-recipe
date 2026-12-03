@@ -67,7 +67,8 @@ sealed interface LaunchState {
 
     data object Saving : LaunchState
 
-    data class Blocked(val reason: BlockReason, val playFailed: Boolean = false) : LaunchState
+    /** [server]: the address whose check failed, for P2-12's offline shopping screen. */
+    data class Blocked(val reason: BlockReason, val playFailed: Boolean = false, val server: String? = null) : LaunchState
 
     /** Checking a stored session, exchanging a claimed browser callback's code, or signing out. */
     data class Working(val signingOut: Boolean = false) : LaunchState
@@ -137,8 +138,8 @@ class LaunchViewModel(
     private val subPathsSupported: Boolean = false,
     entry: LaunchEntry = LaunchEntry.Start,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
-    /** P2-12: the session for this server was just restored or signed in. */
-    private val onReady: (String) -> Unit = {},
+    /** P2-12: the session for this server was just restored or signed in; may send queued check-offs first. */
+    private val onReady: suspend (String) -> Unit = {},
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -389,10 +390,10 @@ class LaunchViewModel(
         }
     }
 
-    private fun block(reason: BlockReason, retry: () -> Unit) {
+    private fun block(reason: BlockReason, server: String? = null, retry: () -> Unit) {
         leaveForm()
         retryAction = retry
-        mutableState.value = LaunchState.Blocked(reason)
+        mutableState.value = LaunchState.Blocked(reason, server = server)
     }
 
     /** Before the form goes away: Autofill saves only on the commit after a valid 200, so anything else cancels it. */
@@ -442,7 +443,7 @@ class LaunchViewModel(
         gate = null
         mutableState.value = LaunchState.Checking(url)
         when (val verdict = StartupGate.evaluate(client.fetch(url), versionCode, debug)) {
-            is GateVerdict.Blocked -> block(verdict.reason) { start { check(url) } }
+            is GateVerdict.Blocked -> block(verdict.reason, url) { start { check(url) } }
             is GateVerdict.Compatible -> {
                 if (verdict.skippedMinBuild) Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
                 commit(url, verdict.handshake)
@@ -713,6 +714,7 @@ class LaunchViewModel(
     private suspend fun handOff(url: String) {
         if (drain() || running != intents) return
         onReady(url)
+        if (running != intents) return
         mutableState.value = LaunchState.Ready(url)
     }
 

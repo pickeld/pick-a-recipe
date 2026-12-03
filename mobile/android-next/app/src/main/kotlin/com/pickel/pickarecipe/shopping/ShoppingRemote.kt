@@ -8,14 +8,19 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
 const val SHOPPING_PATH = "/api/kitchen/shopping"
 private const val ME_PATH = "/api/mobile/me"
 private const val MAX_LIST_BYTES = 2L * 1024 * 1024
+private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
 sealed interface Remote<out T> {
     data class Ok<T>(val value: T) : Remote<T>
@@ -34,6 +39,9 @@ interface ShoppingRemote {
 
     /** `GET /api/kitchen/shopping`: the default list, as the web opens it first. */
     suspend fun list(server: String): Remote<ShoppingList>
+
+    /** `PATCH /api/kitchen/shopping/items/<id>`, as the web's check-off; the server keeps the newer edit. */
+    suspend fun setChecked(server: String, toggle: QueuedToggle): Remote<Unit>
 }
 
 /** [client] is AppGraph's authorized client: it attaches the bearer only for the selected server. */
@@ -49,6 +57,16 @@ class HttpShoppingRemote(private val client: () -> OkHttpClient, private val use
 
     override suspend fun list(server: String): Remote<ShoppingList> =
         get(server, SHOPPING_PATH, MAX_LIST_BYTES) { text -> parseShoppingList(text)?.let { Remote.Ok(it) } }
+
+    override suspend fun setChecked(server: String, toggle: QueuedToggle): Remote<Unit> {
+        val url = "$server$SHOPPING_PATH/items/${toggle.id}".toHttpUrlOrNull() ?: return Remote.Failed
+        val body = buildJsonObject {
+            put("checked", toggle.checked)
+            put("client_ts", toggle.clientTs)
+        }.toString().toRequestBody(JSON_TYPE)
+        val request = Request.Builder().url(url).header("User-Agent", userAgent).patch(body).build()
+        return call(client(), request) { response -> if (response.code == 200) Remote.Ok(Unit) else Remote.Rejected(response.code) }
+    }
 
     private suspend fun <T> get(server: String, path: String, limit: Long, parse: (String) -> Remote<T>?): Remote<T> {
         val url = "$server$path".toHttpUrlOrNull() ?: return Remote.Failed

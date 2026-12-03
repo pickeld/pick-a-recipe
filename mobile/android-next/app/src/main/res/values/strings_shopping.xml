@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P2-12: the offline shopping screen. Aisle names match the web's `aisles.*` keys. -->
+<resources>
+    <string name="shopping_offline_title">Shopping list</string>
+    <string name="shopping_offline_banner">Offline. Showing your last list from %1$s.</string>
+    <string name="shopping_offline_queued">Check-offs sync when you reconnect.</string>
+    <string name="shopping_offline_empty">Nothing to buy</string>
+    <string name="shopping_offline_in_cart">In the cart (%1$d)</string>
+    <string name="shopping_offline_already_have">Already have (%1$d)</string>
+    <string name="shopping_aisle_produce">Produce</string>
+    <string name="shopping_aisle_dairy">Dairy &amp; eggs</string>
+    <string name="shopping_aisle_meat">Meat</string>
+    <string name="shopping_aisle_fish">Fish</string>
+    <string name="shopping_aisle_bakery">Bakery</string>
+    <string name="shopping_aisle_pantry">Pantry</string>
+    <string name="shopping_aisle_spices">Spices</string>
+    <string name="shopping_aisle_canned">Canned &amp; jars</string>
+    <string name="shopping_aisle_frozen">Frozen</string>
+    <string name="shopping_aisle_drinks">Drinks</string>
+    <string name="shopping_aisle_snacks">Snacks</string>
+    <string name="shopping_aisle_household">Household</string>
+    <string name="shopping_aisle_other">Other</string>
+</resources>

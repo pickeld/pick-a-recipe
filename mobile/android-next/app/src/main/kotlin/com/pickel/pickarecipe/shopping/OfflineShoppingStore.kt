@@ -16,7 +16,7 @@ import kotlinx.serialization.SerializationException
  * without network. [accountId] is `/api/mobile/me`'s, null from a server older
  * than P2-12. [verified] is false once the session ended by expiry: whoever
  * signs in next may be another account, and until a fetch proves otherwise the
- * copy is not shown.
+ * copy is not shown. [toggles] are the check-offs made offline, not yet on the server.
  */
 @Serializable
 data class StoredShopping(
@@ -25,7 +25,18 @@ data class StoredShopping(
     val verified: Boolean = true,
     @SerialName("fetched_at") val fetchedAtMillis: Long,
     val list: ShoppingList,
-)
+    val toggles: List<QueuedToggle> = emptyList(),
+) {
+    /** The list as the user left it: the fetched copy with the queued check-offs applied. */
+    val shown: ShoppingList get() = list.withToggles(toggles)
+}
+
+/** A check-off made offline, stamped [clientTs] when it was made, for the server's last-write-wins. */
+@Serializable
+data class QueuedToggle(val id: Long, val checked: Boolean, @SerialName("client_ts") val clientTs: String)
+
+/** Last write wins per item: a newer tap replaces the queued one for the same item. */
+fun List<QueuedToggle>.with(toggle: QueuedToggle): List<QueuedToggle> = filterNot { it.id == toggle.id } + toggle
 
 /** One small app-private file; not in any backup (data_extraction_rules.xml lists what is). */
 interface ShoppingFile {
