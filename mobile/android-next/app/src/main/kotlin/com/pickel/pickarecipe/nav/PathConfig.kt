@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -46,6 +47,8 @@ class PathConfig private constructor(
     private val rules: List<Pair<List<Regex>, JsonObject>>,
     val tabs: List<TabSpec>,
     val version: String?,
+    /** `settings.bridge`, the level it was compiled for; a JSON number, so compared numerically. */
+    val bridge: Double?,
 ) {
     fun properties(location: String): Map<String, JsonPrimitive> {
         val target = location.substringBefore('#')
@@ -94,7 +97,26 @@ class PathConfig private constructor(
                 TabSpec(tab.getValue("id").jsonPrimitive.content, if (native) null else tab.getValue("root").jsonPrimitive.content)
             }
             require(tabs.isNotEmpty()) { "path configuration has no tabs" }
-            return PathConfig(rules, tabs, settings["version"]?.jsonPrimitive?.contentOrNull)
+            return PathConfig(
+                rules,
+                tabs,
+                settings["version"]?.jsonPrimitive?.contentOrNull,
+                settings["bridge"]?.jsonPrimitive?.doubleOrNull,
+            )
         }
+
+        /** No rules, so every route is a push; the tabs this build knows. */
+        val DEFAULT = PathConfig(
+            rules = emptyList(),
+            tabs = listOf(
+                TabSpec("extract", "/"),
+                TabSpec("library", "/library"),
+                TabSpec("planner", "/planner"),
+                TabSpec("shopping", "/shopping"),
+                TabSpec("more", null),
+            ),
+            version = null,
+            bridge = null,
+        )
     }
 }

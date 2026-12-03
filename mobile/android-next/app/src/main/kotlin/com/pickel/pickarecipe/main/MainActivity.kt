@@ -28,6 +28,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.snackbar.Snackbar
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.BridgeContext
 import com.pickel.pickarecipe.bridge.Envelope
@@ -39,7 +40,10 @@ import com.pickel.pickarecipe.timers.TimerState
 import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.timers.TimerWire
 import com.pickel.pickarecipe.launch.LaunchActivity
+import com.pickel.pickarecipe.more.MoreFragment
+import com.pickel.pickarecipe.nav.AuthExpiredResult
 import com.pickel.pickarecipe.nav.BackOwner
+import com.pickel.pickarecipe.nav.MoreScreenFactory
 import com.pickel.pickarecipe.nav.NavIntercept
 import com.pickel.pickarecipe.nav.PathConfig
 import com.pickel.pickarecipe.nav.PathConfigLoader
@@ -47,11 +51,11 @@ import com.pickel.pickarecipe.nav.PopStep
 import com.pickel.pickarecipe.nav.Presentation
 import com.pickel.pickarecipe.nav.Retention
 import com.pickel.pickarecipe.nav.ScreenHost
-import com.pickel.pickarecipe.nav.ShellGraph
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.nav.TabFragment
 import com.pickel.pickarecipe.nav.ToastDeduper
 import com.pickel.pickarecipe.nav.WebScreenFragment
+import com.pickel.pickarecipe.nav.WebSessionGate
 import com.pickel.pickarecipe.nav.WebSheetFragment
 import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.InsetController
@@ -92,6 +96,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private lateinit var tabs: List<String>
     private lateinit var overlayBack: OnBackPressedCallback
     private lateinit var homeBack: OnBackPressedCallback
+    private lateinit var gate: WebSessionGate
+    private val moreScreens: MoreScreenFactory = MoreFragment.Factory
 
     override val files = PageFiles(this) // P1-4e: restores its picker launches in onCreate
     private val pages = HashMap<String, WebPage>()
@@ -135,6 +141,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             return
         }
         mount = ServerMount(server)
+        gate = appGraph.sessionGate
         userAgent = webViewUserAgent(WebSettings.getDefaultUserAgent(this), BuildConfig.VERSION_CODE)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         loader = PathConfigLoader(filesDir, appUserAgent(BuildConfig.VERSION_CODE), bundled = {
@@ -257,7 +264,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         if (firstLoadPrepared) return page.load(url, scroll = scroll)
         firstLoadPrepared = true
         lifecycleScope.launch {
-            val first = ShellGraph.sessionGate.prepareFirstLoad(server, pathUnder(server, url))
+            val first = gate.prepareFirstLoad(server, pathUnder(server, url))
             if (first != null) page.load(first.url, first.headers, scroll) else page.load(url, scroll = scroll)
         }
     }
@@ -289,7 +296,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     override fun rootFor(tab: String): Fragment {
-        val root = config.root(tab) ?: return ShellGraph.moreScreens.create(this)
+        val root = config.root(tab) ?: return moreScreens.create()
         return WebScreenFragment.create(server + root, config.route(root).titleKey, root = true)
     }
 
@@ -390,11 +397,14 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         }
     }
 
-    /** A navigation the gate wants signed in again; until the gate has its own call, a fresh first load. */
+    /** A navigation the gate wants signed in again; the page stays where it was if it can't be. */
     private fun rehandoff(page: WebPage, next: String) {
         lifecycleScope.launch {
-            val load = ShellGraph.sessionGate.prepareFirstLoad(server, next)
-            if (load != null) page.load(load.url, load.headers) else page.load(server + next)
+            val load = gate.rehandoff(server, next)
+            when {
+                load == null -> nativeAuth(next)
+                idOf(page) != null -> page.load(load.url, load.headers)
+            }
         }
     }
 
@@ -406,14 +416,15 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         when (recovery.expired(id)) {
             AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
                 val attempt = recovery.attempt
-                val load = ShellGraph.sessionGate.onAuthExpired(server, path)
+                val result = gate.onAuthExpired(server, path)
                 if (!recovery.isCurrent(attempt)) return@launch
                 when {
-                    load == null -> if (recovery.gateEmpty()) nativeAuth(path)
+                    result == AuthExpiredResult.SignedOut -> signOut()
+                    result !is AuthExpiredResult.Load -> if (recovery.gateEmpty()) nativeAuth(path)
                     pages[id] === page -> {
                         // Done once the load, or the server's redirect from the handoff, lands on the content path.
                         recovery.gateLoaded(setOf(server + path, server + safeNext(path)))
-                        page.load(load.url, load.headers, page.scrollY)
+                        page.load(result.load.url, result.load.headers, page.scrollY)
                     }
                     else -> recovery.gateLoaded(emptySet()).forEach(::reload)
                 }
@@ -453,7 +464,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             if (request.hasGesture()) openExternal(url)
             return true
         }
-        return when (val decision = ShellGraph.sessionGate.classify(server, url)) {
+        return when (val decision = gate.classify(server, url)) {
             NavIntercept.Proceed -> {
                 val external = config.route(route).presentation == Presentation.EXTERNAL
                 if (external) openExternal(url)

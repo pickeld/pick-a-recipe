@@ -15,7 +15,9 @@ import okhttp3.Request
 /**
  * The server's path configuration, cached with its ETag in [dir]. Until a
  * fetch succeeds, the last cached copy for the same server is used, else the
- * one bundled with the app.
+ * one bundled with the app. A copy compiled for a bridge level above
+ * [bridgeLevel] is never used: its rules may need handlers this build lacks.
+ * Without any usable copy every route is a push ([PathConfig.DEFAULT]).
  */
 class PathConfigLoader(
     private val dir: File,
@@ -27,19 +29,24 @@ class PathConfigLoader(
         .followRedirects(false)
         .followSslRedirects(false)
         .build(),
+    private val bridgeLevel: Int = APP_BRIDGE_LEVEL,
 ) {
     @Serializable
     private data class Cached(val server: String, val etag: String?, val body: String)
 
     private val file get() = File(dir, CACHE_FILE)
 
+    /** Throws when the bundled copy is not a path configuration at all: a build error. */
     fun current(server: String): PathConfig =
-        readCache(server)?.let { runCatching { PathConfig.parse(it.body) }.getOrNull() }
-            ?: PathConfig.parse(bundled())
+        readCache(server)?.let { runCatching { PathConfig.parse(it.body) }.getOrNull()?.takeIf(::speaks) }
+            ?: PathConfig.parse(bundled()).takeIf(::speaks)
+            ?: PathConfig.DEFAULT
+
+    private fun speaks(config: PathConfig) = (config.bridge ?: 0.0) <= bridgeLevel
 
     /** A newer configuration from [server], or null when it is unchanged or could not be fetched. */
     suspend fun refresh(server: String): PathConfig? = withContext(Dispatchers.IO) {
-        val url = "$server/api/app/path-config?bridge=$APP_BRIDGE_LEVEL".toHttpUrlOrNull() ?: return@withContext null
+        val url = "$server/api/app/path-config?bridge=$bridgeLevel".toHttpUrlOrNull() ?: return@withContext null
         val cached = readCache(server)
         val request = Request.Builder().url(url).header("User-Agent", userAgent)
             .apply { cached?.etag?.let { header("If-None-Match", it) } }
@@ -48,7 +55,7 @@ class PathConfigLoader(
             client.newCall(request).execute().use { response ->
                 if (response.code != 200) return@withContext null
                 val body = response.body.string()
-                val config = runCatching { PathConfig.parse(body) }.getOrNull() ?: return@withContext null
+                val config = runCatching { PathConfig.parse(body) }.getOrNull()?.takeIf(::speaks) ?: return@withContext null
                 writeCache(Cached(server, response.header("ETag"), body))
                 config
             }

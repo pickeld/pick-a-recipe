@@ -11,6 +11,9 @@ import com.pickel.pickarecipe.auth.authorizedClient
 import com.pickel.pickarecipe.auth.deviceLabel
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.session.SessionAccess
+import com.pickel.pickarecipe.session.SessionManagerAccess
+import com.pickel.pickarecipe.session.WebSessionHandoff
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,4 +54,9 @@ class AppGraph(context: Context) {
 
     /** P1-4e: accepted downloads outlive the activity that accepted them. */
     val downloads by lazy { DownloadSaver(app) }
+
+    val session: SessionAccess = SessionManagerAccess(sessionManager, ::authorizedClient)
+
+    /** One per process, so the 30 s re-handoff limit holds across activity restarts. */
+    val sessionGate = WebSessionHandoff(session)
 }

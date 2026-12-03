@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.session
 
+import com.pickel.pickarecipe.nav.AuthExpiredResult
 import com.pickel.pickarecipe.nav.FirstLoad
 import com.pickel.pickarecipe.nav.NavIntercept
 import com.pickel.pickarecipe.nav.WebSessionGate
@@ -28,8 +29,8 @@ import okhttp3.Response
  *
  * One mint runs at a time. Every retained WebView shares the cookie store and
  * reports `auth.expired` on its own, so a caller that arrives while a mint is in
- * flight waits for it and gets a plain reload of its own path, or null if it
- * failed. Signing out wipes web storage, the Shopping offline queue included, so
+ * flight waits for it and gets a plain reload of its own path, or the same
+ * failure. Signing out wipes web storage, the Shopping offline queue included, so
  * this class never does it on a guess: only a `/logout` load or a 401 from the
  * mint, which means the native session itself is gone, signs out.
  */
@@ -40,19 +41,19 @@ class WebSessionHandoff(
 ) : WebSessionGate {
     private val lock = Any()
     private var lastContentPath = "/"
-    private var inFlight: CompletableDeferred<Boolean>? = null
+    private var inFlight: CompletableDeferred<Outcome>? = null
     private var finishedAt: Long? = null
 
     override suspend fun prepareFirstLoad(server: String, next: String): FirstLoad? {
         val target = safeNext(next)
         remember(target)
         if (session.server != server) return null
-        return fly(synchronized(lock) { board() }, server, target)
+        return (fly(synchronized(lock) { board() }, server, target) as? Outcome.Minted)?.load
     }
 
     /**
      * A `/login` answers [NavIntercept.Rehandoff], on which the navigator calls
-     * [prepareFirstLoad] with its `next`, unless a mint is in flight or finished
+     * [rehandoff] with its `next`, unless a mint is in flight or finished
      * within 30 s; then it proceeds and the web login page shows. Only `/logout`
      * answers [NavIntercept.SignOut]. Without a native session for [server]
      * everything proceeds, and the web signs in itself.
@@ -80,9 +81,24 @@ class WebSessionHandoff(
         }
     }
 
-    /** Joins or starts a mint; within 30 s of the last one finishing it answers null, and the navigator falls back to sign-in. */
-    override suspend fun onAuthExpired(server: String, currentPath: String): FirstLoad? {
-        val target = safeNext(currentPath)
+    /** As [onAuthExpired]; null unless it has a load. */
+    override suspend fun rehandoff(server: String, next: String): FirstLoad? =
+        (recover(server, next) as? Outcome.Minted)?.load
+
+    /**
+     * Joins or starts a mint; within 30 s of the last one finishing it needs
+     * sign-in. [AuthExpiredResult.SignedOut] only when the mint's 401 ended the
+     * native session.
+     */
+    override suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult =
+        when (val outcome = recover(server, currentPath)) {
+            is Outcome.Minted -> AuthExpiredResult.Load(outcome.load)
+            Outcome.SignedOut -> AuthExpiredResult.SignedOut
+            null, Outcome.Failed -> AuthExpiredResult.NeedsSignIn
+        }
+
+    private suspend fun recover(server: String, path: String): Outcome? {
+        val target = safeNext(path)
         remember(target)
         if (session.server != server) return null
         val flight = synchronized(lock) { if (inFlight == null && mintedRecently()) null else board() } ?: return null
@@ -97,53 +113,66 @@ class WebSessionHandoff(
         if (safeNext(path) == path) synchronized(lock) { lastContentPath = path }
     }
 
-    private class Flight(val done: CompletableDeferred<Boolean>, val owner: Boolean)
+    private sealed interface Outcome {
+        data class Minted(val load: FirstLoad) : Outcome
+
+        data object Failed : Outcome
+
+        data object SignedOut : Outcome
+    }
+
+    private class Flight(val done: CompletableDeferred<Outcome>, val owner: Boolean)
 
     // Call under [lock].
     private fun mintedRecently(): Boolean = finishedAt?.let { clock() - it < REHANDOFF_INTERVAL_MS } == true
 
     // Call under [lock].
     private fun board(): Flight =
-        inFlight?.let { Flight(it, owner = false) } ?: CompletableDeferred<Boolean>().let {
+        inFlight?.let { Flight(it, owner = false) } ?: CompletableDeferred<Outcome>().let {
             inFlight = it
             Flight(it, owner = true)
         }
 
-    private suspend fun fly(flight: Flight, server: String, next: String): FirstLoad? {
-        if (!flight.owner) return if (flight.done.await()) reload(server, next) else null
-        var load: FirstLoad? = null
+    /** A waiter gets a plain reload of its own [next] once the owner's cookie landed. */
+    private suspend fun fly(flight: Flight, server: String, next: String): Outcome {
+        if (!flight.owner) {
+            val outcome = flight.done.await()
+            return if (outcome is Outcome.Minted) Outcome.Minted(FirstLoad(server + next, emptyMap())) else outcome
+        }
+        var outcome: Outcome = Outcome.Failed
         var finished = false
         try {
-            load = mint(server, next)
+            outcome = mint(server, next)
             finished = true
         } finally {
             synchronized(lock) {
                 inFlight = null
                 if (finished) finishedAt = clock()
             }
-            flight.done.complete(load != null)
+            flight.done.complete(outcome)
         }
-        return load
+        return outcome
     }
 
-    private fun reload(server: String, path: String) = FirstLoad(server + path, emptyMap())
-
-    private suspend fun mint(server: String, next: String): FirstLoad? {
+    private suspend fun mint(server: String, next: String): Outcome {
         var waited = 0L
         while (true) {
             when (val reply = post(server)) {
-                is Mint.Code -> return FirstLoad(handoffUrl(server, reply.code, next) ?: return null, mapOf(HANDOFF_HEADER to "1"))
+                is Mint.Code -> {
+                    val url = handoffUrl(server, reply.code, next) ?: return Outcome.Failed
+                    return Outcome.Minted(FirstLoad(url, mapOf(HANDOFF_HEADER to "1")))
+                }
                 is Mint.Busy -> {
                     val wait = reply.retryAfterSeconds.coerceIn(1, MAX_WAIT_MS) * 1000
-                    if (waited + wait > MAX_WAIT_MS) return null
+                    if (waited + wait > MAX_WAIT_MS) return Outcome.Failed
                     sleep(wait)
                     waited += wait
                 }
                 Mint.Unauthorized -> {
                     session.signOut()
-                    return null
+                    return Outcome.SignedOut
                 }
-                Mint.Failed -> return null
+                Mint.Failed -> return Outcome.Failed
             }
         }
     }
