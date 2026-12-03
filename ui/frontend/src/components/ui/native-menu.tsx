@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from 'react'
+import { useState, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
 import { Slot } from 'radix-ui'
 
 import {
@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { hasNativeChrome, nativeMenu } from '@/lib/native/chrome'
+import { useMounted } from '@/hooks/use-mounted'
 
 export type MenuItem = {
   label: string
@@ -36,7 +37,7 @@ export type MenuEntry = MenuItem | 'separator' | false | null | undefined
 type Item = Omit<MenuItem, 'items'> & { items?: Entry[] }
 type Entry = Item | 'separator'
 
-/** Drops falsy entries and leading, trailing and repeated separators. */
+/** Drops falsy entries, submenus left with no entries, and leading, trailing and repeated separators. */
 function tidy(entries: readonly MenuEntry[]): Entry[] {
   const kept: Entry[] = []
   for (const entry of entries) {
@@ -46,8 +47,16 @@ function tidy(entries: readonly MenuEntry[]): Entry[] {
       continue
     }
     const { items, ...item } = entry
-    kept.push(items ? { ...item, items: tidy(items) } : item)
+    if (!items) {
+      kept.push(item)
+      continue
+    }
+    const sub = tidy(items)
+    if (sub.length) kept.push({ ...item, items: sub })
   }
+  // A dropped submenu can leave two separators side by side.
+  for (let i = kept.length - 1; i > 0; i--) if (kept[i] === 'separator' && kept[i - 1] === 'separator') kept.splice(i, 1)
+  if (kept[0] === 'separator') kept.shift()
   if (kept.at(-1) === 'separator') kept.pop()
   return kept
 }
@@ -96,21 +105,36 @@ type NativeMenuProps = {
   children: ReactElement
 }
 
-/** The app's own menu at bridge 2; otherwise a Radix DropdownMenu with the same entries. */
+/**
+ * The app's own menu at bridge 2; otherwise a Radix DropdownMenu with the same entries. With no entries
+ * left the trigger is disabled, so no empty menu opens.
+ */
 export function NativeMenu({ items, title, align, className, children }: NativeMenuProps) {
   const [webOpen, setWebOpen] = useState<boolean | null>(null)
+  const [nativeOpen, setNativeOpen] = useState(false)
+  const mounted = useMounted()
   const entries = tidy(items)
+  const empty = entries.length === 0
   if (webOpen === null && hasNativeChrome('menu')) {
     const open = async () => {
+      setNativeOpen(true)
       const chosen = await nativeMenu(entries, title)
+      // A reply for a screen that is gone runs nothing.
+      if (!mounted.current) return
+      setNativeOpen(false)
       if (chosen === undefined) setWebOpen(true)
       else chosen?.onSelect?.()
     }
-    return <Slot.Root onClick={() => void open()}>{children}</Slot.Root>
+    return (
+      // Slot passes `disabled` on to the trigger button; its own props type leaves it out.
+      <Slot.Root aria-haspopup="menu" aria-expanded={nativeOpen} {...({ disabled: empty } as HTMLAttributes<HTMLElement>)} onClick={() => void open()}>
+        {children}
+      </Slot.Root>
+    )
   }
   return (
     <DropdownMenu {...(webOpen === null ? {} : { open: webOpen, onOpenChange: setWebOpen })}>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild disabled={empty}>{children}</DropdownMenuTrigger>
       <DropdownMenuContent align={align} className={className}>
         {title && <DropdownMenuLabel>{title}</DropdownMenuLabel>}
         <WebEntries entries={entries} />

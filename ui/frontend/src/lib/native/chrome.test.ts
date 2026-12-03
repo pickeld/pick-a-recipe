@@ -129,6 +129,13 @@ describe('nativeMenu', () => {
     }
   })
 
+  it('posts nothing when no entry is left to choose, and counts it as dismissed', async () => {
+    const sent = stubShell({ respond: () => ({ id: '0' }) })
+    assert.equal(await nativeMenu([]), null)
+    assert.equal(await nativeMenu(['separator', 'separator']), null)
+    assert.deepEqual(sent, [])
+  })
+
   it('opens a submenu as a second menu titled with its label', async () => {
     const sent = stubShell({ respond: () => ({ id: '1' }) })
     assert.deepEqual(await nativeMenu([edit, units]), units.items[1])
@@ -166,6 +173,12 @@ describe('nativeSelect', () => {
     })
     assert.equal(await nativeSelect(options), 'original')
     assert.deepEqual(Object.keys(sent[1].data), ['options', 'metadata'])
+  })
+
+  it('posts nothing for an empty picker, and counts it as dismissed', async () => {
+    const sent = stubShell({ respond: () => ({ value: 'metric' }) })
+    assert.equal(await nativeSelect([], 'metric', 'Lists'), null)
+    assert.deepEqual(sent, [])
   })
 
   it('returns null for a dismissal, a disabled or unknown value, and a timeout', async () => {

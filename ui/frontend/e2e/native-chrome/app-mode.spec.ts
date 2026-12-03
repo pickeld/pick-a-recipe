@@ -74,7 +74,11 @@ test.describe('at bridge 2', () => {
 
   test('shows the recipe menu in the app, with sections and no web menu', async ({ page, calls }) => {
     await openRecipe(page)
-    await page.getByRole('button', { name: 'More actions' }).click()
+    const trigger = page.getByRole('button', { name: 'More actions' })
+    await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await trigger.click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
     await expect.poll(() => payloads(page, 'menu', 'show')).toEqual([{
       items: [
         { id: '0', label: 'Edit', section: 0 },
@@ -90,7 +94,8 @@ test.describe('at bridge 2', () => {
     }])
     await expect(page.getByRole('menu')).toHaveCount(0)
     await answer(page, 'menu', 'show', () => ({ id: null }))
-    await page.getByRole('button', { name: 'More actions' }).click()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await trigger.click()
     // Edit is a modal route: the app presents it as a sheet, so the page proposes the visit.
     await expectProposal(page, `${DETAIL}/edit`, () => answer(page, 'menu', 'show', itemId('Edit')))
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -99,9 +104,12 @@ test.describe('at bridge 2', () => {
 
   test('picks the library sort in the app', async ({ page }) => {
     await page.goto('/library')
-    const sort = page.getByRole('button', { name: 'Sort' })
+    // A combobox, as the web picker is, though the app shows the list.
+    const sort = page.getByRole('combobox', { name: 'Sort' })
     await expect(sort).toHaveText('Newest')
+    await expect(sort).toHaveAttribute('aria-expanded', 'false')
     await sort.click()
+    await expect(sort).toHaveAttribute('aria-expanded', 'true')
     await answer(page, 'select', 'show', () => ({ value: 'name' }))
     await expect(sort).toHaveText('Name')
     await expect(page).toHaveURL(/[?&]sort=name\b/)

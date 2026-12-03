@@ -74,23 +74,25 @@ function useWakeLock(): { supported: boolean; active: boolean; unavailable: bool
   return { supported, active, unavailable: !supported || (wanted && failed), toggle: () => setWanted((w) => !w) }
 }
 
-const WAKE_HINT_KEY = 'cook-wake-hint-dismissed'
+// One key per hint: dismissing the plain-HTTP hint must not hide the refused-lease one, or the reverse.
+const WAKE_HINT_KEYS = { http: 'cook-wake-hint-dismissed:http', refused: 'cook-wake-hint-dismissed:refused' } as const
 
-/** Says why the screen may sleep and what to do instead; dismissed once per device. */
+/** Says why the screen may sleep and what to do instead; each kind is dismissed once per device. */
 function WakeLockHint() {
   const { t } = useTranslation()
+  const insecure = !isNativeApp() && typeof window !== 'undefined' && window.isSecureContext === false
+  const key = WAKE_HINT_KEYS[insecure ? 'http' : 'refused']
   const [dismissed, setDismissed] = useState(() => {
     try {
-      return localStorage.getItem(WAKE_HINT_KEY) === '1'
+      return localStorage.getItem(key) === '1'
     } catch {
       return false
     }
   })
   if (dismissed) return null
-  const insecure = !isNativeApp() && typeof window !== 'undefined' && window.isSecureContext === false
   const dismiss = () => {
     try {
-      localStorage.setItem(WAKE_HINT_KEY, '1')
+      localStorage.setItem(key, '1')
     } catch {
       // Private mode: hide it for this visit only.
     }
@@ -160,9 +162,10 @@ export function CookModePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [dir, go, exit])
 
-  if (error && !recipe) return <p className="p-6 text-destructive">{errorText(error)}</p>
-  if (recipe === null) return <p className="p-6 text-muted-foreground">{t('recipe.notFound')}</p>
-  if (!recipe) return <div className="flex h-svh items-center justify-center text-muted-foreground">{t('common.loading')}</div>
+  // Full screen like the steps below, so clear of the notch and the system bars too.
+  if (error && !recipe) return <div className="safe-insets"><p className="p-6 text-destructive">{errorText(error)}</p></div>
+  if (recipe === null) return <div className="safe-insets"><p className="p-6 text-muted-foreground">{t('recipe.notFound')}</p></div>
+  if (!recipe) return <div className="safe-insets flex h-svh items-center justify-center text-muted-foreground">{t('common.loading')}</div>
 
   const contentDir = recipeDirection(recipe)
   const step = recipe.steps[index]
