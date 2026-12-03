@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -33,6 +34,9 @@ interface PageHost {
     fun intercept(page: WebPage, request: WebResourceRequest): Boolean
     fun onUrlChanged(page: WebPage)
     fun onRendererGone(page: WebPage)
+
+    /** onPageFinished for a main-frame document of [page], with its final URL; [ok] as [MainFrameLoad.ok] since the last [WebPage.load]. */
+    fun onPageFinished(page: WebPage, url: String, ok: Boolean) {}
 
     /**
      * A main-frame document outside the mount got past [intercept], as a POST
@@ -59,6 +63,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
 
     private val main = Handler(Looper.getMainLooper())
     private val gate = DocumentGate()
+    private val mainFrame = MainFrameLoad()
     private var shown = false
     private var restore: ScrollRestore? = null
     private val restoreStep = Runnable { restoreScroll() }
@@ -80,6 +85,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
 
     fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null) {
         url = target
+        mainFrame.loading()
         resetDocument()
         dropRestore()
         restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it, SystemClock.uptimeMillis()) }
@@ -239,8 +245,12 @@ class WebPage(private val context: Context, private val host: PageHost) {
             // A new document after the one the saved offset was for.
             if (gate.ready) dropRestore()
             resetDocument()
-            if (url == null || url.startsWith("about:") || mount.routeOf(url) != null) return committed(url)
+            if (url == null || url.startsWith("about:") || mount.routeOf(url) != null) {
+                mainFrame.committed()
+                return committed(url)
+            }
             // shouldOverrideUrlLoading stops a foreign GET; it never sees a POST, so this keeps that document out.
+            mainFrame.failed()
             view.stopLoading()
             val getable = mainFrameRequest?.let { (requested, method) -> requested == url && method == "GET" } == true
             val lastGood = this@WebPage.url
@@ -252,6 +262,15 @@ class WebPage(private val context: Context, private val host: PageHost) {
             if (view !== webView) return
             gate.finished().forEach { emit(it) }
             CookieManager.getInstance().flush()
+            url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (view === webView && request.isForMainFrame) mainFrame.failed()
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (view === webView && request.isForMainFrame) mainFrame.failed()
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

@@ -1,57 +1,635 @@
 package com.pickel.pickarecipe.main
 
+import android.content.ActivityNotFoundException
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
+import androidx.fragment.app.commitNow
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.snackbar.Snackbar
+import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.bridge.BridgeCodec
+import com.pickel.pickarecipe.bridge.Envelope
+import com.pickel.pickarecipe.bridge.webViewUserAgent
 import com.pickel.pickarecipe.launch.LaunchActivity
-import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
+import com.pickel.pickarecipe.nav.BackOwner
+import com.pickel.pickarecipe.nav.NavIntercept
+import com.pickel.pickarecipe.nav.PathConfig
+import com.pickel.pickarecipe.nav.PathConfigLoader
+import com.pickel.pickarecipe.nav.Presentation
+import com.pickel.pickarecipe.nav.Retention
+import com.pickel.pickarecipe.nav.ScreenHost
+import com.pickel.pickarecipe.nav.ShellGraph
+import com.pickel.pickarecipe.nav.ShellHost
+import com.pickel.pickarecipe.nav.TabFragment
+import com.pickel.pickarecipe.nav.ToastDeduper
+import com.pickel.pickarecipe.nav.WebScreenFragment
+import com.pickel.pickarecipe.nav.WebSheetFragment
+import com.pickel.pickarecipe.nav.backOwner
+import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.session.safeNext
+import com.pickel.pickarecipe.web.PageHost
+import com.pickel.pickarecipe.web.ServerMount
+import com.pickel.pickarecipe.web.WebPage
+import com.pickel.pickarecipe.web.WebViewPool
+import com.pickel.pickarecipe.web.pathUnder
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-/** Placeholder until P1-3 hosts the web app at the server LaunchActivity checked. */
-class MainActivity : ComponentActivity() {
+/**
+ * The navigator: a bottom tab bar, a back stack per tab, one retained WebView
+ * per web screen and one standby. The path configuration decides what each
+ * proposed visit becomes (ADR 0001, Option B).
+ */
+class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
+    override lateinit var server: String
+    override lateinit var userAgent: String
+    private lateinit var mount: ServerMount
+    private lateinit var loader: PathConfigLoader
+    private lateinit var config: PathConfig
+    private lateinit var pool: WebViewPool
+    private lateinit var tabBar: BottomNavigationView
+    private lateinit var tabs: List<String>
+    private lateinit var overlayBack: OnBackPressedCallback
+    private lateinit var homeBack: OnBackPressedCallback
+
+    private val pages = HashMap<String, WebPage>()
+    private val screens = HashMap<String, WebScreenFragment>()
+    private val retention = Retention<String>(MAX_SCREENS)
+    private val toasts = ToastDeduper { SystemClock.elapsedRealtime() }
+    private val toastQueue = ToastQueue<Toast> { it.key }
+    private var toastShown: Snackbar? = null
+    private val recovery = AuthRecovery<String> { SystemClock.elapsedRealtime() }
+    private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::signInFinished)
+    private var signInOpen = false
+    private var selected = ""
+    private var foreground = false
+    private var backgrounded = false
+
+    private val homeTab get() = tabs.first()
+    private fun tag(tab: String) = "tab:$tab"
+    private fun currentTab() = supportFragmentManager.findFragmentByTag(tag(selected)) as? TabFragment
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (intent.getStringExtra(EXTRA_BASE_URL) == null) {
+        server = intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/') ?: run {
             startActivity(Intent(this, LaunchActivity::class.java))
             finish()
             return
         }
-        setContent {
-            PickARecipeTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Box(
-                        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(R.string.main_placeholder),
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+        mount = ServerMount(server)
+        userAgent = webViewUserAgent(WebSettings.getDefaultUserAgent(this), BuildConfig.VERSION_CODE)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        loader = PathConfigLoader(filesDir, appUserAgent(BuildConfig.VERSION_CODE), bundled = {
+            assets.open(BUNDLED_PATH_CONFIG).bufferedReader().use { it.readText() }
+        })
+        config = loader.current(server)
+        lifecycleScope.launch { loader.refresh(server)?.let { config = it } }
+        pool = WebViewPool({ WebPage(this, this) }, { server + STANDBY_PATH })
+
+        setContentView(R.layout.activity_main)
+        // A sheet's dialog shows in its onStart; a toast already up moves into it then.
+        supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentStarted(fm: FragmentManager, f: Fragment) {
+                    if (f is WebSheetFragment) moveToast()
                 }
+            },
+            false,
+        )
+        tabBar = findViewById(R.id.tab_bar)
+        setUpTabs()
+        setUpInsets()
+        setUpBack()
+        selectTab(savedInstanceState?.getString(KEY_TAB)?.takeIf { it in tabs } ?: homeTab)
+    }
+
+    private fun setUpTabs() {
+        tabs = config.tabs.map { it.id }.filter { it in TAB_ITEMS }
+        tabs.forEachIndexed { order, tab ->
+            val (item, label, icon) = TAB_ITEMS.getValue(tab)
+            tabBar.menu.add(0, item, order, label).setIcon(icon)
+        }
+        tabBar.setOnItemSelectedListener { item -> tabOf(item.itemId)?.takeIf { it != selected }?.let { selectTab(it) }; true }
+        tabBar.setOnItemReselectedListener { currentTab()?.popToRoot() }
+    }
+
+    private fun tabOf(itemId: Int) = TAB_ITEMS.entries.firstOrNull { it.value.first == itemId }?.key
+
+    private fun selectTab(tab: String, popToRoot: Boolean = false) {
+        val fm = supportFragmentManager
+        if (fm.isStateSaved) return
+        var target = fm.findFragmentByTag(tag(tab)) as? TabFragment
+        fm.commitNow {
+            setReorderingAllowed(true)
+            fm.fragments.filterIsInstance<TabFragment>().filter { it.tabId != tab && !it.isHidden }.forEach { hide(it) }
+            target?.let { show(it) } ?: TabFragment.create(tab).also { target = it; add(R.id.tab_host, it, tag(tab)) }
+            setPrimaryNavigationFragment(target)
+        }
+        selected = tab
+        TAB_ITEMS[tab]?.first?.let { if (tabBar.selectedItemId != it) tabBar.selectedItemId = it }
+        if (popToRoot) target?.popToRoot()
+        visibilityChanged()
+    }
+
+    private fun setUpInsets() {
+        val root = findViewById<View>(R.id.main_root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            view.setPadding(bars.left, bars.top, bars.right, if (tabBar.isVisible) ime else maxOf(ime, bars.bottom))
+            insets
+        }
+    }
+
+    private fun setUpBack() {
+        homeBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = selectTab(homeTab)
+        }
+        onBackPressedDispatcher.addCallback(this, homeBack)
+        // Only a committed gesture closes the overlay; a cancelled one sends nothing.
+        overlayBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                visiblePage()?.emit("back")
             }
         }
     }
 
+    private fun updateBack() {
+        val tab = currentTab() ?: return
+        val owner = backOwner(visiblePage()?.overlayOpen == true, tab.depth, selected, homeTab)
+        homeBack.isEnabled = owner == BackOwner.HOME_TAB
+        val overlay = owner == BackOwner.WEB_OVERLAY
+        if (overlay && !overlayBack.isEnabled) {
+            // Re-added so it sits above the tab stacks' own callbacks.
+            overlayBack.remove()
+            onBackPressedDispatcher.addCallback(this, overlayBack)
+        }
+        overlayBack.isEnabled = overlay
+        sheet()?.overlayChanged()
+    }
+
+    private fun sheet() = (supportFragmentManager.findFragmentByTag(WebSheetFragment.TAG) as? WebSheetFragment)
+        ?.takeIf { it.isAdded && !it.isRemoving }
+
+    private fun visibleScreen(): WebScreenFragment? = sheet()?.screen ?: currentTab()?.top as? WebScreenFragment
+
+    private fun visiblePage(): WebPage? = visibleScreen()?.let { pages[it.screenId] }
+
+    private fun idOf(page: WebPage) = pages.entries.firstOrNull { it.value === page }?.key
+
+    // ScreenHost
+
+    override fun attachPage(screen: WebScreenFragment): WebPage {
+        val id = screen.screenId
+        screens[id] = screen
+        pages[id]?.let {
+            retention.shown(id)
+            return it
+        }
+        val page = WebPage(this, this)
+        pages[id] = page
+        retention.loaded(id, screen.isRoot)
+        loadScreen(page, screen.url, screen.scroll)
+        trim()
+        return page
+    }
+
+    private fun loadScreen(page: WebPage, url: String, scroll: Int) {
+        if (firstLoadPrepared) return page.load(url, scroll = scroll)
+        firstLoadPrepared = true
+        lifecycleScope.launch {
+            val first = ShellGraph.sessionGate.prepareFirstLoad(server, pathUnder(server, url))
+            if (first != null) page.load(first.url, first.headers, scroll) else page.load(url, scroll = scroll)
+        }
+    }
+
+    override fun detachPage(screen: WebScreenFragment) {
+        pages[screen.screenId]?.view?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        screens.remove(screen.screenId)
+    }
+
+    override fun screenRemoved(screenId: String) {
+        retention.removed(screenId)
+        pages.remove(screenId)?.destroy()
+        recovery.removed(screenId).forEach(::reload)
+    }
+
+    override fun visibilityChanged() {
+        if (!::tabs.isInitialized) return
+        val visible = visibleScreen()
+        val page = if (foreground) visible?.let { pages[it.screenId] } else null
+        pages.values.forEach { it.setShown(it === page) }
+        pool.standby?.setShown(false)
+        visible?.let { retention.shown(it.screenId) }
+        val fullscreen = visible?.fullscreen == true && sheet() == null
+        if (tabBar.isVisible == fullscreen) {
+            tabBar.isVisible = !fullscreen
+            ViewCompat.requestApplyInsets(findViewById(R.id.main_root))
+        }
+        updateBack()
+    }
+
+    override fun rootFor(tab: String): Fragment {
+        val root = config.root(tab) ?: return ShellGraph.moreScreens.create(this)
+        return WebScreenFragment.create(server + root, config.route(root).titleKey, root = true)
+    }
+
+    override fun titleFor(key: String?): CharSequence? = TITLES[key]?.let(::getString)
+
+    /** Unloads the least recently shown screens past the cap; they reload their URL and scroll when shown. */
+    private fun trim(all: Boolean = false) {
+        val visible = setOfNotNull(visibleScreen()?.screenId)
+        for (id in retention.trim(visible, all)) {
+            val page = pages.remove(id) ?: continue
+            screens[id]?.let {
+                it.url = page.url.ifEmpty { it.url }
+                it.scroll = page.scrollY
+            }
+            (page.view.parent as? ViewGroup)?.removeView(page.view)
+            page.destroy()
+        }
+    }
+
+    // Routing
+
+    /** [path] is the document's own, origin-relative; one outside the mount opens externally. */
+    private fun propose(page: WebPage, path: String, action: String) {
+        if (page !== visiblePage()) return
+        val route = mount.route(path)
+        if (route != null) route(route, action, page) else ServerMount.normalise(path)?.let { openExternal(mount.origin + it) }
+    }
+
+    private fun route(path: String, action: String = "advance", from: WebPage? = null) {
+        val route = config.route(path)
+        when (route.presentation) {
+            Presentation.PUSH ->
+                if (action == "replace" && from != null) navigateIn(from, path) else push(path, route.titleKey, fullscreen = false)
+            Presentation.FULLSCREEN -> push(path, route.titleKey, fullscreen = true)
+            Presentation.REPLACE_ROOT -> replaceRoot(route.tab?.takeIf { it in tabs } ?: selected, path)
+            Presentation.MODAL -> if (!supportFragmentManager.isStateSaved) {
+                sheet()?.dismiss()
+                WebSheetFragment.create(WebScreenFragment.create(server + path, route.titleKey))
+                    .show(supportFragmentManager, WebSheetFragment.TAG)
+            }
+            Presentation.EXTERNAL -> openExternal(server + path)
+            Presentation.NATIVE_AUTH -> nativeAuth(path)
+            Presentation.NONE -> Unit
+        }
+    }
+
+    /** [path] is a route; the page gets it as a bridge path, and loads it cold if `navigate` isn't confirmed. */
+    private fun navigateIn(page: WebPage, path: String) {
+        page.navigate(mount.bridgePath(path), "replace") { page.load(server + path) }
+    }
+
+    /** A push stays on the current tab; it takes the standby when its document is ready. */
+    private fun push(path: String, titleKey: String?, fullscreen: Boolean) {
+        val tab = currentTab() ?: return
+        if (supportFragmentManager.isStateSaved) return
+        sheet()?.dismiss()
+        val screen = WebScreenFragment.create(server + path, titleKey, fullscreen = fullscreen)
+        pool.take()?.let { warm ->
+            warm.title = null
+            pages[screen.screenId] = warm
+            retention.loaded(screen.screenId, root = false)
+            navigateIn(warm, path)
+            trim()
+        }
+        tab.push(screen)
+    }
+
+    private fun replaceRoot(tab: String, path: String) {
+        sheet()?.dismiss()
+        selectTab(tab, popToRoot = true)
+        val root = currentTab()?.let { it.childFragmentManager.fragments.firstOrNull() } as? WebScreenFragment ?: return
+        val page = pages[root.screenId] ?: return
+        if (page.path != path && page.url.isNotEmpty()) navigateIn(page, path)
+    }
+
+    private fun openExternal(url: String) {
+        try {
+            CustomTabsIntent.Builder().build().launchUrl(this, url.toUri())
+        } catch (e: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+            } catch (e: ActivityNotFoundException) {
+                // Nothing on the device opens web links.
+            }
+        }
+    }
+
+    /** A navigation the gate wants signed in again; until the gate has its own call, a fresh first load. */
+    private fun rehandoff(page: WebPage, next: String) {
+        lifecycleScope.launch {
+            val load = ShellGraph.sessionGate.prepareFirstLoad(server, next)
+            if (load != null) page.load(load.url, load.headers) else page.load(server + next)
+        }
+    }
+
+    /** See [AuthRecovery]: each WebView recovers in place, and one burst shares one recovery. */
+    private fun authExpired(page: WebPage) {
+        if (pool.discard(page)) return
+        val id = idOf(page) ?: return
+        val path = page.path
+        when (recovery.expired(id)) {
+            AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
+                val attempt = recovery.attempt
+                val load = ShellGraph.sessionGate.onAuthExpired(server, path)
+                if (!recovery.isCurrent(attempt)) return@launch
+                when {
+                    load == null -> if (recovery.gateEmpty()) nativeAuth(path)
+                    pages[id] === page -> {
+                        // Done once the load, or the server's redirect from the handoff, lands on the content path.
+                        recovery.gateLoaded(setOf(server + path, server + safeNext(path)))
+                        page.load(load.url, load.headers, page.scrollY)
+                    }
+                    else -> recovery.gateLoaded(emptySet()).forEach(::reload)
+                }
+            }
+            AuthRecovery.Step.SIGN_IN -> nativeAuth(path)
+            AuthRecovery.Step.WAIT -> Unit
+        }
+    }
+
+    /** The screen's own URL again, where it was scrolled to. */
+    private fun reload(id: String) {
+        val page = pages[id] ?: return
+        val url = page.url.ifEmpty { screens[id]?.url ?: return }
+        page.load(url, scroll = page.scrollY)
+    }
+
+    private fun signInFinished(result: ActivityResult) {
+        signInOpen = false
+        val picked = result.data?.getStringExtra(LaunchActivity.EXTRA_SERVER)?.trimEnd('/')
+        if (picked != null && picked != server) {
+            startActivity(intent(this, picked))
+            finish()
+            return
+        }
+        val signedIn = result.resultCode == RESULT_OK
+        recovery.signInFinished(signedIn).forEach(::reload)
+        if (!signedIn) showSignInNeeded()
+    }
+
+    // PageHost
+
+    override fun intercept(page: WebPage, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        if (request.url.scheme != "http" && request.url.scheme != "https") return true
+        // Another origin, or the same origin outside the mount: not this server's app.
+        val route = mount.routeOf(url) ?: run {
+            if (request.hasGesture()) openExternal(url)
+            return true
+        }
+        return when (val decision = ShellGraph.sessionGate.classify(server, url)) {
+            NavIntercept.Proceed -> {
+                val external = config.route(route).presentation == Presentation.EXTERNAL
+                if (external) openExternal(url)
+                external
+            }
+            is NavIntercept.Rehandoff -> true.also { rehandoff(page, decision.next) }
+            NavIntercept.SignOut -> true.also { signOut() }
+        }
+    }
+
+    override fun onUrlChanged(page: WebPage) {
+        idOf(page)?.let { screens[it]?.url = page.url }
+    }
+
+    override fun onRendererGone(page: WebPage) {
+        if (!pool.discard(page)) page.recreate()
+    }
+
+    override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
+        idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) }
+    }
+
+    override fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {
+        if (getable) openExternal(url) else offerToast(Toast(KEY_FOREIGN, getString(R.string.web_external_blocked), error = true))
+    }
+
+    override fun onMessage(page: WebPage, envelope: Envelope) {
+        if (envelope.component != BridgeCodec.APP) return component(page, envelope)
+        // A send() waits for exactly this, so it goes out before anything the event sets off.
+        page.reply(envelope, rootReply(envelope.event))
+        when (envelope.event) {
+            "visitProposed" -> envelope.string("path")?.let {
+                propose(page, it, envelope.string("action") ?: "advance")
+            }
+            "visitRendered" -> if (page !== pool.standby) {
+                if (pool.enabled) pool.refill() else pool.enable()
+            }
+            "overlayState" -> if (page === visiblePage()) updateBack()
+            "auth.expired" -> authExpired(page)
+            // P1-4's pull-to-refresh stops its spinner here.
+            "refreshDone" -> Unit
+        }
+    }
+
+    private fun component(page: WebPage, envelope: Envelope) {
+        val handled = when ("${envelope.component}.${envelope.event}") {
+            "page.title" -> true.also {
+                page.title = envelope.string("title")
+                idOf(page)?.let { id -> screens[id]?.showTitle(page.title) }
+            }
+            "toast.show" -> true.also { showToast(envelope) }
+            else -> false
+        }
+        page.reply(envelope, if (handled) JsonObject(emptyMap()) else buildJsonObject { put("error", "unsupported") })
+    }
+
+    private fun showToast(envelope: Envelope) {
+        val message = envelope.string("message") ?: return
+        val key = envelope.string("key") ?: message
+        if (!toasts.shouldShow(key)) return
+        offerToast(Toast(key, message, error = envelope.string("kind") == "error"))
+    }
+
+    private class Toast(
+        val key: String,
+        val message: String,
+        val error: Boolean,
+        val action: Int = R.string.toast_dismiss,
+        val onAction: () -> Unit = {},
+    )
+
+    private fun offerToast(toast: Toast) {
+        toastQueue.offer(toast)?.let(::present)
+    }
+
+    /**
+     * The open sheet's own window while it is up: the sheet takes every touch,
+     * so a toast behind it can't be reached without dismissing the sheet.
+     */
+    private fun toastParent(): View = sheet()?.dialog?.takeIf { it.isShowing }?.window?.decorView ?: findViewById(R.id.tab_host)
+
+    /** An error stays until dismissed; the next toast waits for it. */
+    private fun present(toast: Toast) {
+        if (isDestroyed) return
+        val parent = toastParent()
+        val bar = Snackbar.make(parent, toast.message, if (toast.error) Snackbar.LENGTH_INDEFINITE else Snackbar.LENGTH_LONG)
+        if (parent.id == R.id.tab_host && tabBar.isVisible) bar.anchorView = tabBar
+        if (toast.error) bar.setAction(toast.action) { toast.onAction() }
+        bar.addCallback(object : Snackbar.Callback() {
+            override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
+                if (toastShown !== bar) return
+                toastShown = null
+                // Nothing here dismisses it but a window coming or going: it shows again where it can be reached.
+                if (event == DISMISS_EVENT_MANUAL) present(toast) else toastQueue.dismissed()?.let(::present)
+            }
+        })
+        toastShown = bar
+        bar.show()
+    }
+
+    /** A sheet came up over the toast on screen: the toast moves into it. */
+    private fun moveToast() {
+        val bar = toastShown ?: return
+        if (bar.view.rootView !== toastParent().rootView) bar.dismiss()
+    }
+
+    /** P1-4's pull-to-refresh calls this; the page answers with `refreshDone`. */
+    fun refreshVisible(): Boolean = visiblePage()?.emit("refresh") == true
+
+    // ShellHost
+
+    override fun openPath(path: String) = route(path)
+
+    /** Stub until P1-2's SessionManager: drops the web session and starts over. */
+    override fun signOut() {
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        startActivity(Intent(this, LaunchActivity::class.java))
+        finish()
+    }
+
+    /** Stub: back to the server picker. */
+    override fun changeServer() {
+        startActivity(LaunchActivity.changeServerIntent(this))
+        finish()
+    }
+
+    /**
+     * Native sign-in screens come with P1-2, so for now this only says a
+     * sign-in is needed, and keeps saying it: nothing reloads and nothing opens
+     * by itself. [path] is where the user was; P1-2's sign-in may use it.
+     */
+    override fun nativeAuth(path: String) = showSignInNeeded()
+
+    private fun showSignInNeeded() = offerToast(
+        Toast(KEY_SIGNED_OUT, getString(R.string.auth_signed_out), error = true, action = R.string.auth_sign_in, onAction = ::openSignIn),
+    )
+
+    /** LaunchActivity over this activity: every screen stays, and the waiting ones reload only after a real sign-in. */
+    private fun openSignIn() {
+        if (signInOpen) return
+        signInOpen = true
+        signIn.launch(LaunchActivity.signInIntent(this))
+    }
+
+    // Lifecycle
+
+    override fun onStart() {
+        super.onStart()
+        foreground = true
+        if (backgrounded) {
+            (pages.values + listOfNotNull(pool.standby)).forEach { it.emitWhenReady("appResumed") }
+        }
+        visibilityChanged()
+    }
+
+    override fun onStop() {
+        foreground = false
+        backgrounded = true
+        visibilityChanged()
+        super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            pool.drop()
+            trim(all = true)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        for ((id, page) in pages) screens[id]?.scroll = page.scrollY
+        outState.putString(KEY_TAB, selected)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        pages.values.forEach { it.destroy() }
+        pages.clear()
+        if (::pool.isInitialized) pool.drop()
+        super.onDestroy()
+    }
+
     companion object {
         private const val EXTRA_BASE_URL = "com.pickel.pickarecipe.extra.BASE_URL"
+        private const val KEY_TAB = "selected_tab"
+        private const val BUNDLED_PATH_CONFIG = "json/path-configuration.json"
+        private const val KEY_SIGNED_OUT = "native:signedOut"
+        private const val KEY_FOREIGN = "native:foreignDocument"
+
+        /** ADR 0001: four tab roots and four deeper screens, plus the standby. */
+        const val MAX_SCREENS = 8
+
+        /** The SPA shell the standby preloads; never a push's target route. */
+        private const val STANDBY_PATH = "/"
+
+        /** Once per process: only the first screen of a fresh WebView store goes through the session gate. */
+        private var firstLoadPrepared = false
+
+        private val TAB_ITEMS = mapOf(
+            "extract" to Triple(R.id.tab_extract, R.string.nav_extraction, R.drawable.ic_tab_extract),
+            "library" to Triple(R.id.tab_library, R.string.nav_library, R.drawable.ic_tab_library),
+            "planner" to Triple(R.id.tab_planner, R.string.nav_planner, R.drawable.ic_tab_planner),
+            "shopping" to Triple(R.id.tab_shopping, R.string.nav_shopping, R.drawable.ic_tab_shopping),
+            "more" to Triple(R.id.tab_more, R.string.nav_more, R.drawable.ic_tab_more),
+        )
+
+        /** `title_key` values in contracts/parity.yaml. */
+        private val TITLES = mapOf(
+            "nav.extract" to R.string.nav_extract,
+            "nav.library" to R.string.nav_library,
+            "nav.planner" to R.string.nav_planner,
+            "nav.shopping" to R.string.nav_shopping,
+            "nav.import" to R.string.nav_import,
+            "nav.cookLog" to R.string.nav_cook_log,
+            "nav.tasks" to R.string.nav_tasks,
+            "nav.settings" to R.string.nav_settings,
+            "nav.jobProgress" to R.string.nav_job_progress,
+            "cook.title" to R.string.cook_title,
+            "share.sharedWithYou" to R.string.share_shared_with_you,
+        )
 
         fun intent(context: Context, baseUrl: String): Intent =
             Intent(context, MainActivity::class.java).putExtra(EXTRA_BASE_URL, baseUrl)

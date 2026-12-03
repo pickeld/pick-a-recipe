@@ -45,6 +45,21 @@ class PageStateTest {
     }
 
     @Test
+    fun aMainFrameLoadIsOkOnlyWhenItCommitsWithoutAnError() {
+        val load = MainFrameLoad()
+        load.loading()
+        assertFalse("aborted before it committed", load.ok)
+        load.failed()
+        load.committed()
+        assertFalse("a 503 commits its error page", load.ok)
+        load.committed()
+        assertFalse("nothing after an error counts", load.ok)
+        load.loading()
+        load.committed()
+        assertTrue(load.ok)
+    }
+
+    @Test
     fun scrollRestoreOutlastsASlowLoadUntilThePageReachesTheOffset() {
         val restore = ScrollRestore(y = 1_200, startedAt = 1_000)
         assertFalse(restore.tick(current = 0, now = 1_100))

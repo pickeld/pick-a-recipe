@@ -1,0 +1,123 @@
+package com.pickel.pickarecipe.main
+
+import com.pickel.pickarecipe.main.AuthRecovery.Step
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShellPoliciesTest {
+    private var now = 0L
+    private val recovery = AuthRecovery<String>(timeoutMs = 10_000) { now }
+    private val landing = "https://r.example/recipe/1"
+
+    @Test
+    fun aBurstEndsWhenTheOriginLandsNotWhenItPaints() {
+        assertEquals(Step.RECOVER, recovery.expired("recipe"))
+        assertEquals(Step.WAIT, recovery.expired("library"))
+        assertEquals(Step.WAIT, recovery.expired("recipe"))
+        assertEquals(Step.WAIT, recovery.expired("shopping"))
+        assertEquals(emptySet<String>(), recovery.gateLoaded(setOf(landing)))
+        assertEquals(emptySet<String>(), recovery.finished("library", landing, ok = true))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", "https://r.example/login", ok = true))
+        assertEquals(setOf("library", "shopping"), recovery.finished("recipe", landing, ok = true))
+        assertEquals(Step.RECOVER, recovery.expired("library"))
+    }
+
+    @Test
+    fun anAbortedOrFailedLoadIsNoLanding() {
+        recovery.expired("recipe")
+        recovery.expired("library")
+        recovery.gateLoaded(setOf(landing))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = false))
+        assertEquals(Step.WAIT, recovery.expired("shopping"))
+        assertEquals(setOf("library", "shopping"), recovery.finished("recipe", landing, ok = true))
+    }
+
+    @Test
+    fun aTimedOutAttemptsGateResultIsStale() {
+        recovery.expired("recipe")
+        val first = recovery.attempt
+        assertTrue(recovery.isCurrent(first))
+        now = 10_000
+        assertEquals(Step.RECOVER, recovery.expired("library"))
+        val second = recovery.attempt
+        assertFalse(recovery.isCurrent(first))
+        assertTrue(recovery.isCurrent(second))
+        recovery.gateLoaded(setOf(landing))
+        assertFalse(recovery.isCurrent(second))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = true))
+        assertEquals(Step.WAIT, recovery.expired("recipe"))
+        assertEquals(setOf("recipe"), recovery.finished("library", landing, ok = true))
+    }
+
+    @Test
+    fun aBurstThatNeverLandsTimesOut() {
+        recovery.expired("recipe")
+        recovery.expired("library")
+        recovery.gateLoaded(setOf(landing))
+        now = 9_999
+        assertEquals(Step.WAIT, recovery.expired("shopping"))
+        now = 10_000
+        assertEquals(Step.RECOVER, recovery.expired("shopping"))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = true))
+    }
+
+    @Test
+    fun anEmptyGateNeedsASignInAndReloadsNothingUntilOne() {
+        assertEquals(Step.RECOVER, recovery.expired("recipe"))
+        assertTrue(recovery.gateEmpty())
+        assertFalse(recovery.gateEmpty())
+        assertEquals(Step.WAIT, recovery.expired("library"))
+        assertEquals(emptySet<String>(), recovery.signInFinished(signedIn = false))
+        now = 60_000
+        assertEquals(Step.WAIT, recovery.expired("recipe"))
+        assertEquals(setOf("recipe", "library"), recovery.signInFinished(signedIn = true))
+        assertEquals(Step.RECOVER, recovery.expired("recipe"))
+    }
+
+    @Test
+    fun aGateLoadThatExpiresAgainNeedsASignIn() {
+        recovery.expired("recipe")
+        recovery.gateLoaded(setOf(landing))
+        assertEquals(Step.SIGN_IN, recovery.expired("recipe"))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing, ok = true))
+        assertEquals(setOf("recipe"), recovery.signInFinished(signedIn = true))
+    }
+
+    @Test
+    fun aRemovedOriginReleasesTheScreensWaitingForIt() {
+        recovery.expired("recipe")
+        recovery.expired("library")
+        assertEquals(emptySet<String>(), recovery.removed("recipe"))
+        assertEquals(setOf("library"), recovery.gateLoaded(setOf(landing)))
+
+        recovery.expired("cook")
+        recovery.expired("shopping")
+        recovery.gateLoaded(setOf(landing))
+        assertEquals(setOf("shopping"), recovery.removed("cook"))
+        assertEquals(Step.RECOVER, recovery.expired("library"))
+    }
+
+    @Test
+    fun toastsWaitForTheOneOnScreen() {
+        val queue = ToastQueue<String> { it.substringBefore(':') }
+        assertEquals("error:job failed", queue.offer("error:job failed"))
+        assertNull(queue.offer("saved:recipe saved"))
+        assertNull(queue.offer("error:job failed again"))
+        assertNull(queue.offer("saved:recipe saved again"))
+        assertEquals("saved:recipe saved", queue.dismissed())
+        assertNull(queue.dismissed())
+        assertEquals("error:later", queue.offer("error:later"))
+    }
+
+    @Test
+    fun everyRootMessageGetsOneReply() {
+        for (event in ROOT_EVENTS) assertEquals(JsonObject(emptyMap()), rootReply(event))
+        assertEquals(JsonPrimitive("unsupported"), rootReply("language")["error"])
+        assertEquals(JsonPrimitive("unsupported"), rootReply("nope")["error"])
+    }
+}

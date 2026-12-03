@@ -1,6 +1,8 @@
 package com.pickel.pickarecipe.launch
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -56,6 +58,7 @@ class LaunchActivity : ComponentActivity() {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CHANGE_SERVER, false)) viewModel.changeServer()
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -95,7 +98,32 @@ class LaunchActivity : ComponentActivity() {
     private fun handOff(baseUrl: String) {
         if (handedOff) return
         handedOff = true
-        startActivity(MainActivity.intent(this, baseUrl))
+        if (intent.getBooleanExtra(EXTRA_SIGN_IN, false)) {
+            // A compatible server is not a session: success waits for P1-2's native sign-in.
+            setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_SERVER, baseUrl))
+        } else {
+            startActivity(MainActivity.intent(this, baseUrl))
+        }
         finish()
+    }
+
+    companion object {
+        private const val EXTRA_CHANGE_SERVER = "com.pickel.pickarecipe.extra.CHANGE_SERVER"
+        private const val EXTRA_SIGN_IN = "com.pickel.pickarecipe.extra.SIGN_IN"
+
+        /** The server picked in a flow started by [signInIntent]. */
+        const val EXTRA_SERVER = "com.pickel.pickarecipe.extra.SERVER"
+
+        /**
+         * Sign-in over a running MainActivity; until P1-2's screens, the server
+         * picker. RESULT_OK only once a web session really exists, so for now
+         * always RESULT_CANCELED, with [EXTRA_SERVER] when a server was picked.
+         */
+        fun signInIntent(context: Context): Intent =
+            changeServerIntent(context).putExtra(EXTRA_SIGN_IN, true)
+
+        /** Opens the server picker instead of rechecking the saved server. */
+        fun changeServerIntent(context: Context): Intent =
+            Intent(context, LaunchActivity::class.java).putExtra(EXTRA_CHANGE_SERVER, true)
     }
 }
