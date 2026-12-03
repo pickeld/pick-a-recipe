@@ -108,10 +108,25 @@ struct AuthAPI: Sendable {
     func me(server: String, accessToken: String) async throws -> AuthResult<MobileIdentity> {
         var request = ServerURL.url(Self.mePath, under: server).map(get)
         request?.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        return try await send(request) { reply in
-            guard reply.status == 200 else { return .failure(.rejected(status: reply.status)) }
-            return Self.decode(MobileIdentity.self, reply).flatMap { $0.username.isEmpty ? .failure(.malformed) : .success($0) }
+        return try await send(request, read: Self.identityReply)
+    }
+
+    /// `/me` through `client`, which adds the selected session's bearer and refreshes
+    /// it on a 401, as Android's `me(server, client)`. A session that changed, a failed
+    /// refresh or no answer all come back as `.transport`: the caller compares the
+    /// generation to tell an ended session apart.
+    func me(server: String, through client: AuthorizedClient) async throws -> AuthResult<MobileIdentity> {
+        guard let request = ServerURL.url(Self.mePath, under: server).map(get) else { return .failure(.transport) }
+        do {
+            return Self.identityReply(try await client.send(request, maxBodyBytes: Self.maxBodyBytes))
+        } catch is SessionError {
+            return .failure(.transport)
         }
+    }
+
+    private static func identityReply(_ reply: AuthReply) -> AuthResult<MobileIdentity> {
+        guard reply.status == 200 else { return .failure(.rejected(status: reply.status)) }
+        return decode(MobileIdentity.self, reply).flatMap { $0.username.isEmpty ? .failure(.malformed) : .success($0) }
     }
 
     // MARK: - Requests

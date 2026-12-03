@@ -28,8 +28,8 @@ On first launch the app asks for a server address, normalised by the rules in
 before connecting to a plain-`http://` one. The address is saved only once the
 server passes the handshake; a saved address is checked again on every launch.
 A server that redirects the handshake is not followed: enter its final address.
-**Change server** clears the saved address. This build stops at **Server
-connected**; sign-in is P1-6. Copy is in English and Hebrew, in
+**Change server** clears the saved address; a stored pair is ended on its own
+server once another one passes. Copy is in English and Hebrew, in
 `PickARecipe/Resources/*.xcstrings`.
 
 ## Sign-in core (P1-6a)
@@ -64,6 +64,17 @@ the Keychain inside it, so the Share Extension (P2-5) and the app never spend th
 token twice. A stored session carries a random sign-in id, kept across rotations: a
 pair is adopted only when its id matches, and a session that changed while the
 refresh waited for the lock is not refreshed at all.
+
+## Sign-in (P1-6c)
+
+After the handshake, `SignInFlow` follows Android's startup
+(`docs/plans/p1-2-android-sign-in.md`, "Startup and sign-in state machine"). The
+handshake's `mobile_auth` must be a JSON `true`, and `local_auth` or `oidc` too, or
+startup stops before any auth call. A stored pair for another server is ended on that
+server; a stored pair for this one is checked with `/api/mobile/me` through
+`AuthorizedClient`. If `/me` can't answer, the pair stays and the sign-in screen offers
+Try again. Signed in, a placeholder offers **Sign out** and **Change server** until
+the tabs arrive (P1-7).
 
 ## Server handshake
 
