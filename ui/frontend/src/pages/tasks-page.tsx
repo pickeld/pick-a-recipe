@@ -617,7 +617,7 @@ function TaskRowItem({
 
         {(isActive || (row.kind === 'job' && row.progress > 0)) && (
           <div className="flex items-center gap-2">
-            <Progress value={row.progress} className="h-1.5 flex-1" />
+            <Progress value={row.progress} className="h-1.5 flex-1" aria-label={t('nav.jobProgress')} />
             <span className="font-mono text-xs tabular-nums text-muted-foreground shrink-0">
               {row.progress}%
             </span>

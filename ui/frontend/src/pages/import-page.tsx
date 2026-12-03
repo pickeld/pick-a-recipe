@@ -180,7 +180,7 @@ function RemoteImport({ kind }: { kind: 'mealie' | 'tandoor' }) {
             <span className="font-medium">{t(`import.jobStatus.${j.status}`)}</span>
             <span className="ms-auto tabular-nums text-muted-foreground">{j.done}/{j.total}</span>
           </div>
-          <Progress value={j.total ? (j.done / j.total) * 100 : 0} />
+          <Progress value={j.total ? (j.done / j.total) * 100 : 0} aria-label={t('import.progress')} />
           <p className="text-xs text-muted-foreground">
             {t('import.imported', { count: j.imported })} · {t('import.skipped', { count: j.skipped })}
             {j.failed.length > 0 && ` · ${t('import.someFailed', { count: j.failed.length })}`}

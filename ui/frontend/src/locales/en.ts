@@ -250,6 +250,7 @@ const en = {
     wakeHint: "The screen can't be kept on here. Turn off auto-lock while you cook.",
     wakeHintHttp: 'Browsers keep the screen on only over HTTPS or in the app. Turn off auto-lock while you cook.',
     dismissHint: 'Dismiss',
+    progress: 'Progress through the recipe',
   },
   plan: {
     title: 'Meal planner',
@@ -382,6 +383,7 @@ const en = {
     tabs: { url: 'Link', file: 'File', photos: 'Photos', json: 'JSON' },
     urlHint: 'A recipe page is read directly. A video link goes through the extraction pipeline.',
     fetch: 'Import',
+    progress: 'Import progress',
     fileHint: 'Paprika export (.paprikarecipes), a PDF with text, or Schema.org JSON.',
     photosHint: 'Photos of a cookbook page or a handwritten card, up to 8. Sous Chef reads them.',
     jsonHint: 'Paste Schema.org Recipe JSON, a single recipe or a list.',
