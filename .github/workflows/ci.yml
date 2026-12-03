@@ -411,20 +411,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  mobile-ios:
-    name: iOS app (simulator)
-    # Runner, Xcode and simulator are pinned together. Hosted images rotate, so
-    # move all three deliberately when GitHub drops one.
-    runs-on: macos-26
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-        working-directory: mobile/ios
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      # Fixed, to exercise build stamping: release.yml tags only after CI passes.
-      VERSION_TAG: v26.12.03-2
+  ios-changes:
+    name: iOS inputs changed
+    # Runs on Linux so that a macOS runner outage or slow queue cannot block a
+    # server release (release.yml waits for CI on main): when no iOS input
+    # changed, the macOS job below is skipped, which counts as passing.
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.required }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -432,11 +426,7 @@ jobs:
           persist-credentials: false
 
       - name: Changed paths
-        # Same rule as the Android job above: the job always runs and
-        # succeeds, and only the build steps skip when no iOS input changed,
-        # so a macOS runner flake cannot block a server release.
         id: changes
-        working-directory: .
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -479,8 +469,29 @@ jobs:
           fi
           echo "required=$required" >> "$GITHUB_OUTPUT"
 
+
+  mobile-ios:
+    name: iOS app (simulator)
+    # Runner, Xcode and simulator are pinned together. Hosted images rotate, so
+    # move all three deliberately when GitHub drops one.
+    needs: ios-changes
+    if: needs.ios-changes.outputs.required == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: mobile/ios
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # Fixed, to exercise build stamping: release.yml tags only after CI passes.
+      VERSION_TAG: v26.12.03-2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Install XcodeGen 2.49.0
-        if: steps.changes.outputs.required == 'true'
         # Only the download is retried. The digest is the one GitHub publishes
         # for this release asset.
         run: |
@@ -495,7 +506,6 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP"
 
       - name: Generate and test unsigned simulator app
-        if: steps.changes.outputs.required == 'true'
         run: |
           xcodebuild -version
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
@@ -509,7 +519,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO "CURRENT_PROJECT_VERSION=$build_number"
 
       - name: Upload failed test results
-        if: failure() && steps.changes.outputs.required == 'true'
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ios-test-results

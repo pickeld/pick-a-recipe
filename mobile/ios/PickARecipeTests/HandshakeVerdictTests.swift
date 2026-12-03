@@ -45,7 +45,7 @@ final class HandshakeVerdictTests: XCTestCase {
             Data(), Data("<html>Sign in</html>".utf8), Data("[]".utf8),
             body { $0["schema"] = 0 }, body { $0["schema"] = nil }, body { $0["schema"] = "1" },
             body { $0["web_build"] = "" }, body { $0["web_build"] = 7 }, body { $0["path_config_version"] = nil },
-            body { $0["bridge_api"] = ["min": 0, "max": 1] }, body { $0["bridge_api"] = ["min": 2, "max": 1] },
+            body { $0["bridge_api"] = ["min": -1, "max": 1] }, body { $0["bridge_api"] = ["min": 2, "max": 1] },
             body { $0["bridge_api"] = ["min": 1] }, body { $0["min_app_build"] = ["ios": -1, "android": 0] },
             body { $0["min_app_build"] = ["ios": 1.5, "android": 0] }, body { $0["features"] = [true] },
         ]
@@ -87,6 +87,15 @@ final class HandshakeVerdictTests: XCTestCase {
         XCTAssertEqual(HandshakeCheck.bridgeLevel(server: .init(min: 1, max: 5)), 1)
         XCTAssertNil(HandshakeCheck.bridgeLevel(server: .init(min: 2, max: 3)))
         XCTAssertEqual(verdict(body { $0["bridge_api"] = ["min": 2, "max": 3] }), .appTooOld)
+    }
+
+    func testServerBelowOurBridgeIsTooOld() {
+        // As on Android: a valid reply whose highest level is below ours.
+        XCTAssertEqual(verdict(body { $0["bridge_api"] = ["min": 0, "max": 0] }), .serverTooOld)
+        guard case let .ready(connection) = verdict(body { $0["bridge_api"] = ["min": 0, "max": 1] }) else {
+            return XCTFail("not ready")
+        }
+        XCTAssertEqual(connection.bridgeLevel, 1)
     }
 
     func testOversizedBodyIsNotRecognized() {
