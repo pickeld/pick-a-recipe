@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.launch
 
 import com.pickel.pickarecipe.server.APP_BRIDGE_LEVEL
+import com.pickel.pickarecipe.server.APP_MIN_BRIDGE_LEVEL
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeResponse
 import com.pickel.pickarecipe.server.ParsedHandshake
@@ -45,7 +46,7 @@ object StartupGate {
         val belowMinBuild = handshake.minAppBuild.android > versionCode
         return when {
             belowMinBuild && !debug -> blocked(BlockReason.UpdateApp)
-            handshake.bridgeApi.max < APP_BRIDGE_LEVEL -> blocked(BlockReason.UpdateServer)
+            handshake.bridgeApi.max < APP_MIN_BRIDGE_LEVEL -> blocked(BlockReason.UpdateServer)
             handshake.bridgeApi.min > APP_BRIDGE_LEVEL -> blocked(BlockReason.UpdateApp)
             else -> GateVerdict.Compatible(handshake, skippedMinBuild = belowMinBuild)
         }

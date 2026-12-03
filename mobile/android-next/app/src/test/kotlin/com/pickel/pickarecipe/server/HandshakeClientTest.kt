@@ -38,7 +38,7 @@ class HandshakeClientTest {
         val request = server.takeRequest()
         assertEquals("GET", request.method)
         assertEquals("/recipes/api/app/handshake", request.url.encodedPath)
-        assertEquals("PickARecipeApp/7 (android; bridge 1)", request.headers["User-Agent"])
+        assertEquals("PickARecipeApp/7 (android; bridge 2)", request.headers["User-Agent"])
         assertNull(request.headers["Cookie"])
         assertNull(request.headers["Authorization"])
     }
