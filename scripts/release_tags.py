@@ -9,7 +9,9 @@ Tags are compared by meaning, never as strings: mixed with the old monthly
 tags, sort -V and git's v:refname put v26.12.5 above v26.12.03. The order is
 SemVer v1.x.y by number, then the legacy monthly and daily tags by their
 version_code.py code. Anything else (recovered-wip-*, v26.12.3x, v26.12.03-02)
-is not a release tag and is ignored.
+is not a release tag and is ignored. So is a release candidate such as
+v26.12.04-rc1: it has a build code but is never a release, so it is never the
+highest or containing tag and never takes a number from the day.
 
 `next` uses the UTC day, or RELEASE_DATE=YY.MM.DD (tests only). It refuses to
 go backwards when a daily tag is dated after today, and stops at 99 releases
@@ -30,6 +32,8 @@ _RELEASE_DATE = re.compile(r"[0-9]{2}\.[0-9]{2}\.[0-9]{2}", re.ASCII)
 
 def order_key(tag):
     """Return a sort key for a release tag, or None for any other tag."""
+    if vc.split_rc(tag)[1] is not None:
+        return None
     try:
         return (2, vc.version_code(tag))
     except ValueError:

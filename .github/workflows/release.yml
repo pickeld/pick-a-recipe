@@ -11,6 +11,11 @@
 # which runs scripts/release_tags.py). The number says when a release shipped,
 # not how big it is. A day takes at most 99 releases; the hundredth is refused.
 #
+# This workflow never cuts a release candidate. An rc (v26.12.04-rc1) is a
+# GitHub prerelease created by hand (docs/mobile-test-plan.md, section 4);
+# every step below ignores rc tags, so an rc is never the previous release,
+# never counts as releasing its commit and never takes a number from the day.
+#
 # Most commit subjects here are plain English rather than Conventional
 # Commits, so they are only used to decide whether to release, and to group
 # the notes:
@@ -134,9 +139,11 @@ jobs:
           fi
 
           # Re-running this workflow on a commit that already has a version
-          # tag would otherwise publish the same code twice.
-          if git tag --points-at "$SHA" | grep -qE '^v[0-9]'; then
-            echo "::notice::$SHA is already released as $(git tag --points-at "$SHA" | grep -E '^v[0-9]' | head -1)"
+          # tag would otherwise publish the same code twice. An rc tag on it
+          # does not count: the commit still needs its final release.
+          TAGGED=$(git tag --points-at "$SHA" | grep -E '^v[0-9]' | grep -vE -- '-rc[0-9]+$' | head -1 || true)
+          if [[ -n $TAGGED ]]; then
+            echo "::notice::$SHA is already released as $TAGGED"
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -153,11 +160,13 @@ jobs:
             exit 0
           fi
 
-          # --match keeps non-version tags such as recovered-wip-* out of it.
+          # --match keeps non-version tags such as recovered-wip-* out of it,
+          # and --exclude keeps rc tags out, so the notes run from the last
+          # final release.
           # The describe can miss a tag that is not an ancestor of HEAD (a
           # release cut on a side branch, say), so fall back to the highest
           # version tag in the repo rather than restarting from zero.
-          LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SHA" 2>/dev/null || true)
+          LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc[0-9]*' "$SHA" 2>/dev/null || true)
           if [[ -z "$LAST_TAG" ]]; then
             LAST_TAG=$(python3 scripts/release_tags.py highest)
           fi
@@ -230,6 +239,11 @@ jobs:
 
           if ! TAG=$(bash scripts/next-version.sh); then
             echo "::error::No release: scripts/next-version.sh refused to pick a tag (the reason is in the log)"
+            exit 1
+          fi
+          # Release candidates are cut by hand as prereleases, never here.
+          if [[ $TAG == *-rc* ]]; then
+            echo "::error::No release: the next tag $TAG is a release candidate"
             exit 1
           fi
           # release-apk.yml needs a versionCode for the tag; fail before publishing.

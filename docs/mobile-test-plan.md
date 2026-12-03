@@ -141,7 +141,8 @@ in the phone.
 
 Check that `versionName` is the tag without the `v` and that `versionCode`
 is higher than the previous build's. `scripts/version_code.py` computes it:
-`v26.12.03` is `26120300`, `v26.12.03-2` is `26120302`.
+`v26.12.03` is `261203009`, `v26.12.03-2` is `261203029`, and
+`v26.12.04-rc1` is `261204001` (section 4).
 
 Installing by tapping the APK file on the phone also works: allow "Install
 unknown apps" for the browser or file manager when asked.
@@ -168,36 +169,61 @@ release process (P3-6), and finish the run by installing with `adb`.
 
 ## 4. Distribution: rc prereleases
 
-The card asks for APK prereleases tagged `-rc` on the GitHub release. **The
-workflows do not support that yet.** This plan does not change them; it is a
-follow-up for G-2's "Add the APK rc prerelease channel" task.
+An rc is a GitHub **prerelease** with its own APK. It is never Latest, never
+deploys the server and never publishes the Docker image.
 
-What exists today:
+**Naming.** An rc is tagged `<the final it precedes>-rc<K>`, K from 1 to 8
+with no leading zero: `v26.12.04-rc1`, `v26.12.04-2-rc3`. The final is the
+tag `release.yml` will give the next release, so take it from a clone with
+every tag fetched:
 
-- `release.yml` tags every releasable push to main with the next daily tag:
-  `vYY.MM.DD`, then `vYY.MM.DD-2`, `-3` the same UTC day
-  (`scripts/release_tags.py`, `docs/plans/daily-release-tags.md`). It
-  publishes with `--latest` and dispatches `release-apk.yml` for the tag.
-- `release-apk.yml` runs `scripts/version_code.py` on the tag. That script
-  accepts only `vYY.MM.DD` and `vYY.MM.DD-N` (N 2 to 99), so a tag such as
-  `v26.12.04-rc1` fails at "Resolve release tag", before any build.
-- `release_tags.py` ignores tags it does not recognise, so an rc tag would
-  not break the daily numbering.
+```bash
+git fetch --tags origin && bash scripts/next-version.sh   # e.g. v26.12.04-2
+```
 
-Proposed naming, for the follow-up to decide:
+**Cutting one.** Push the commit to test (usually the PR's head commit, before
+it merges: once it is on main, `release.yml` releases it within minutes), then:
 
-- An rc is tagged `<release tag it is a candidate for>-rc<K>`, K from 1, e.g.
-  `v26.12.04-rc1`, `v26.12.04-2-rc1`. The GitHub release is marked
-  **prerelease** and never Latest. The asset keeps the existing name pattern:
-  `pick-a-recipe-v26.12.04-rc1.apk`.
-- `versionName` is the tag without the `v` (`26.12.04-rc1`).
-- `versionCode` must be higher than the last normal release, so the rc installs
-  over it, and no higher than the final release, so the final installs over
-  the rc. One option is the code of the base tag (`v26.12.04-rc1` gets
-  `26120400`). An rc whose final then ships earlier the same day under a
-  lower number (`v26.12.03-3`) could not be installed over the rc. The
-  follow-up must choose a rule and update `version_code.py`, its tests and
-  the `release-apk.yml` header.
+```bash
+gh release create v26.12.04-2-rc1 --prerelease --target <full sha> \
+  --title v26.12.04-2-rc1 --notes "Release candidate for v26.12.04-2"
+```
+
+Created by a person, the prerelease fires `release: published`, and
+`release-apk.yml` builds from the tag and uploads
+`pick-a-recipe-v26.12.04-2-rc1.apk` to it. It refuses an rc whose GitHub
+release is not a prerelease, and an rc that does not name the next release
+(`bash scripts/next-version.sh`, so cut an rc on the UTC day of its final). The
+commit must contain this workflow version: older commits do not know rc tags.
+For a fix, cut `-rc2` on the new commit; the next rc always installs over the
+previous one.
+
+**What it is not.** `release.yml` never cuts an rc, and ignores rc tags: an
+rc is never the previous release in the notes, does not count as releasing
+its commit, and takes no number from the day (`scripts/release_tags.py`).
+`deploy.yml`, which deploys production and tags the image `:latest`, runs
+only after CI on a push to main, and CI never runs for a tag.
+
+**Version codes.** `versionName` is the tag without the `v` (`26.12.04-rc1`).
+`versionCode` is `(YYMMDD * 100 + N) * 10 + R`, with N the day's release
+number (0 for the plain tag) and R = K for `-rcK`, 9 for the final:
+
+| Tag | versionCode |
+| --- | --- |
+| `v26.12.04` (previous final) | `261204009` |
+| `v26.12.04-2-rc1` | `261204021` |
+| `v26.12.04-2-rc2` | `261204022` |
+| `v26.12.04-2` (its final) | `261204029` |
+
+So an rc installs over every earlier release, a later rc of the same release
+installs over an earlier one, and the final installs over all its rcs. If
+other releases ship first, the final gets a later tag and a higher code still.
+An rc named after any other final (a stale clone's, a skipped number or a
+later day) would sort below the installed release or above finals that ship
+after it, so the workflow refuses an rc that does not name the next release,
+and the rc is cut again under the right name. The x10 scale started with this
+channel: every daily code jumped once from `26120300`-style codes to
+`261203009`-style ones, all above every build shipped before.
 
 ## 5. Test cases
 
@@ -565,8 +591,6 @@ note.
 
 ## 8. Open questions
 
-- The `-rc` tag scheme and its `versionCode` rule (section 4) need a decision
-  and a workflow change before the first rc.
 - Whether the first Kotlin build installed over the Flutter app keeps the
   sign-in (T02). The Kotlin app keeps its own encrypted session store (P1-2),
   so it may not read the Flutter app's session.
