@@ -16,7 +16,7 @@ import com.pickel.pickarecipe.R
 
 /**
  * P2-7: a timer's notifications, tagged with its id. The ring sounds as an alarm and repeats
- * until it is tapped or dismissed. The countdown shows only without an exact alarm, grouped
+ * until it is tapped or dismissed; where allowed, it also wakes the screen with [TimerRingActivity]. The countdown shows only without an exact alarm, grouped
  * under [TimerService]'s notification while the service runs.
  */
 object TimerNotices {
@@ -39,6 +39,7 @@ object TimerNotices {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(TimerTap.pending(context, timer))
+            .apply { if (canFullScreen(context)) setFullScreenIntent(TimerRingActivity.pending(context, timer), true) }
             .build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
         post(context, timer.id, RING_ID, notification)
@@ -63,16 +64,28 @@ object TimerNotices {
     }
 
     /**
-     * The foreground service's notification: the summary of the countdowns, counting down to
-     * the timer that ends first ([next]). Shown by `startForeground`, which needs no
+     * The foreground service's notification: the summary of the countdowns ([serviceSummary]),
+     * counting down to the timer that ends first. Shown by `startForeground`, which needs no
      * POST_NOTIFICATIONS; without that grant it only appears in the task manager.
      */
-    fun service(context: Context, next: KitchenTimer?): Notification {
+    fun service(context: Context, state: TimerState): Notification {
         channels(context)
+        val summary = serviceSummary(state)
+        val next = when (summary) {
+            ServiceSummary.Idle -> null
+            is ServiceSummary.One -> summary.timer
+            is ServiceSummary.Many -> summary.next
+        }
+        val (title, text) = when (summary) {
+            ServiceSummary.Idle -> context.getString(R.string.timers_service_title) to null
+            is ServiceSummary.One -> summary.timer.label to summary.timer.recipe.takeIf { it.isNotEmpty() }
+            is ServiceSummary.Many -> context.resources.getQuantityString(R.plurals.timers_service_running, summary.count, summary.count) to
+                context.getString(R.string.timers_service_next, summary.next.label)
+        }
         return NotificationCompat.Builder(context, COUNTDOWN_CHANNEL)
             .setSmallIcon(R.drawable.ic_timer)
-            .setContentTitle(context.getString(R.string.timers_service_title))
-            .setContentText(next?.label)
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
@@ -89,9 +102,22 @@ object TimerNotices {
             .build()
     }
 
+    /**
+     * Whether the ring may open [TimerRingActivity] over the lock screen. From API 34 Play grants
+     * USE_FULL_SCREEN_INTENT only to alarm and calling apps, and the user can turn it off; without
+     * it the ring stays a heads-up alarm notification, which is what it was before.
+     */
+    private fun canFullScreen(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
     fun hideCountdown(context: Context, id: String) = NotificationManagerCompat.from(context).cancel(id, COUNTDOWN_ID)
 
     fun silence(context: Context, id: String) = NotificationManagerCompat.from(context).cancel(id, RING_ID)
+
+    /** The ids of the timers whose ring notification is still up. */
+    fun ringing(context: Context): Set<String> = context.getSystemService(NotificationManager::class.java)
+        .activeNotifications.filter { it.id == RING_ID && it.tag != null }.mapTo(mutableSetOf()) { it.tag }
 
     private fun post(context: Context, tag: String, id: Int, notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
