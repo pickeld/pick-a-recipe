@@ -3130,7 +3130,11 @@ def push_subscribe():
         return jsonify({'error': 'push_endpoint_not_allowed'}), 400
     # _current_username() rather than session['user']: api_login_required also
     # accepts a Bearer token, and the Android app has no session cookie to read.
-    if not save_push_subscription(_current_username(), endpoint, p256dh, auth):
+    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth)
+    if saved is None:
+        # Another user's row, and the caller could not show the same keys.
+        return jsonify({'error': 'push_endpoint_taken'}), 409
+    if not saved:
         return jsonify({'error': 'push_store_failed'}), 500
     return jsonify({'status': 'subscribed'})
 

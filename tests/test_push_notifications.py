@@ -125,6 +125,42 @@ class TestSubscriptionOwnership(unittest.TestCase):
         self.assertEqual(get_push_subscriptions('alice'), [])
 
 
+    def test_another_user_cannot_take_over_an_endpoint_without_its_keys(self):
+        # Regression: ON CONFLICT(endpoint) moved the row to whoever posted it,
+        # so quoting a victim's endpoint silently stopped their notifications.
+        from database import get_push_subscriptions, save_push_subscription
+        endpoint = 'https://push.example/alice'
+        self.assertTrue(save_push_subscription('alice', endpoint, 'p', 'a'))
+
+        self.assertIsNone(save_push_subscription('mallory', endpoint, 'other-p', 'other-a'))
+        self.assertIsNone(save_push_subscription('mallory', endpoint, 'p', 'other-a'))
+
+        self.assertEqual(get_push_subscriptions('alice'),
+                         [{'endpoint': endpoint, 'p256dh': 'p', 'auth': 'a'}])
+        self.assertEqual(get_push_subscriptions('mallory'), [])
+
+    def test_the_same_browser_subscription_moves_to_the_new_user(self):
+        # A shared browser keeps its subscription across sign-ins: the same
+        # keys prove the caller holds it.
+        from database import get_push_subscriptions, save_push_subscription
+        endpoint = 'https://push.example/shared'
+        save_push_subscription('alice', endpoint, 'p', 'a')
+
+        self.assertTrue(save_push_subscription('bob', endpoint, 'p', 'a'))
+
+        self.assertEqual(get_push_subscriptions('alice'), [])
+        self.assertEqual(len(get_push_subscriptions('bob')), 1)
+
+    def test_the_owner_can_refresh_their_own_keys(self):
+        from database import get_push_subscriptions, save_push_subscription
+        endpoint = 'https://push.example/alice'
+        save_push_subscription('alice', endpoint, 'p', 'a')
+
+        self.assertTrue(save_push_subscription('alice', endpoint, 'p2', 'a2'))
+
+        self.assertEqual(get_push_subscriptions('alice'),
+                         [{'endpoint': endpoint, 'p256dh': 'p2', 'auth': 'a2'}])
+
 class TestDelivery(unittest.TestCase):
     """Fan-out, pruning, and the guarantee that a push never breaks a recipe."""
 
@@ -360,6 +396,7 @@ def _run_app(script: str, **env) -> dict:
     return _result(_run(textwrap.dedent(_PRELUDE) + textwrap.dedent(script), **env))
 
 
+
 class TestPushEndpoints(unittest.TestCase):
     """HTTP surface, in a forked interpreter so the Flask app imports cleanly."""
 
@@ -391,6 +428,38 @@ class TestPushEndpoints(unittest.TestCase):
                  alice_still_subscribed=len(database.get_push_subscriptions('alice')))
         """)
         self.assertEqual(out['alice_still_subscribed'], 1)
+
+    def test_subscribe_answers_409_for_another_users_endpoint(self):
+        out = _run_app("""
+            client = app.test_client()
+            client.post('/api/push/subscribe', json={'subscription': SUB},
+                        headers=bearer('alice'))
+            forged = {**SUB, 'keys': {'p256dh': 'mallory-p', 'auth': 'mallory-a'}}
+            resp = client.post('/api/push/subscribe', json={'subscription': forged},
+                               headers=bearer('mallory'))
+            emit(status=resp.status_code, body=resp.get_json(),
+                 alice=len(database.get_push_subscriptions('alice')),
+                 mallory=len(database.get_push_subscriptions('mallory')))
+        """)
+        self.assertEqual(out['status'], 409)
+        self.assertEqual(out['body'], {'error': 'push_endpoint_taken'})
+        self.assertEqual((out['alice'], out['mallory']), (1, 0))
+
+    def test_subscribe_moves_a_row_only_when_both_keys_match(self):
+        out = _run_app("""
+            client = app.test_client()
+            client.post('/api/push/subscribe', json={'subscription': SUB},
+                        headers=bearer('alice'))
+            codes = []
+            for keys in ({**SUB['keys'], 'auth': 'other'}, {**SUB['keys'], 'p256dh': 'other'}, SUB['keys']):
+                resp = client.post('/api/push/subscribe', json={'subscription': {**SUB, 'keys': keys}},
+                                   headers=bearer('bob'))
+                codes.append(resp.status_code)
+            emit(codes=codes, alice=len(database.get_push_subscriptions('alice')),
+                 bob=len(database.get_push_subscriptions('bob')))
+        """)
+        self.assertEqual(out['codes'], [409, 409, 200])
+        self.assertEqual((out['alice'], out['bob']), (0, 1))
 
     def test_subscribe_accepts_a_flat_subscription_from_the_session_cookie(self):
         out = _run_app("""
