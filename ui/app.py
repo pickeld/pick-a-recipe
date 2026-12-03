@@ -48,6 +48,7 @@ from database import (
     get_pending_upload, get_pending_upload_by_job, get_pending_uploads,
     cleanup_expired_pending_uploads, cleanup_old_jobs,
     save_push_subscription, get_push_subscriptions, delete_push_subscription,
+    set_push_subscription_language,
     save_mobile_nonce, consume_mobile_nonce, delete_expired_mobile_nonces,
     mobile_nonce_exists, delete_expired_mobile_refresh_tokens,
 )
@@ -3130,13 +3131,34 @@ def push_subscribe():
         return jsonify({'error': 'push_endpoint_not_allowed'}), 400
     # _current_username() rather than session['user']: api_login_required also
     # accepts a Bearer token, and the Android app has no session cookie to read.
-    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth)
+    lang = data.get('lang') if isinstance(data, dict) else None
+    lang = lang if lang in push.PUSH_LANGUAGES else None
+    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth, lang)
     if saved is None:
         # Another user's row, and the caller could not show the same keys.
         return jsonify({'error': 'push_endpoint_taken'}), 409
     if not saved:
         return jsonify({'error': 'push_store_failed'}), 500
     return jsonify({'status': 'subscribed'})
+
+
+@app.route('/api/push/language', methods=['POST'])
+@api_login_required
+def push_language():
+    """Change the language of the caller's own subscription.
+
+    Separate from subscribe on purpose: re-posting the browser's subscription
+    would move another account's row on a shared browser (same keys), and a
+    language switch must never do that.
+    """
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    endpoint, lang = data.get('endpoint'), data.get('lang')
+    if not isinstance(endpoint, str) or not endpoint or lang not in push.PUSH_LANGUAGES:
+        return jsonify({'error': 'invalid_request'}), 400
+    if not set_push_subscription_language(_current_username(), endpoint, lang):
+        return jsonify({'error': 'push_subscription_not_found'}), 404
+    return jsonify({'status': 'updated'})
 
 
 @app.route('/api/push/unsubscribe', methods=['POST'])

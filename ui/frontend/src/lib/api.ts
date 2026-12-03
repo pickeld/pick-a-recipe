@@ -284,10 +284,19 @@ export const api = {
   // ===== Push notifications =====
   pushVapidKey: () => request<{ key: string }>('/api/push/vapid-key'),
 
-  pushSubscribe: (subscription: PushSubscriptionJSON) =>
+  /** `lang` picks the language this device's notifications arrive in. */
+  pushSubscribe: (subscription: PushSubscriptionJSON, lang?: string) =>
     request<{ status: string }>('/api/push/subscribe', {
       method: 'POST',
-      json: { subscription },
+      json: { subscription, lang },
+    }),
+
+  /** Owner-only, and never a sign-in redirect: a language switch is best effort. */
+  pushLanguage: (endpoint: string, lang: string) =>
+    request<{ status: string }>('/api/push/language', {
+      method: 'POST',
+      json: { endpoint, lang },
+      handle401: true,
     }),
 
   pushUnsubscribe: (endpoint: string) =>

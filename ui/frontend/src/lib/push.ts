@@ -52,6 +52,38 @@ async function registration(): Promise<ServiceWorkerRegistration> {
   return existing
 }
 
+let wantedLanguage: string | null = null
+let syncing: Promise<void> | null = null
+
+/**
+ * Tell the server this browser's notifications should now arrive in `lang`.
+ *
+ * Owner-only on the server, so on a shared browser it can never move another
+ * account's subscription. One request at a time, always the latest choice, so
+ * a quick he → en switch cannot end on he. Best effort: a failure only leaves
+ * notifications in the old language.
+ */
+export function syncPushLanguage(lang: string): Promise<void> {
+  wantedLanguage = lang
+  syncing ??= (async () => {
+    try {
+      while (wantedLanguage !== null) {
+        const next = wantedLanguage
+        wantedLanguage = null
+        try {
+          const subscription = await currentSubscription()
+          if (subscription) await api.pushLanguage(subscription.endpoint, next)
+        } catch {
+          // Signed out, offline, someone else's row or no worker.
+        }
+      }
+    } finally {
+      syncing = null
+    }
+  })()
+  return syncing
+}
+
 /** The active subscription for this browser, if it has one. */
 export async function currentSubscription(): Promise<PushSubscription | null> {
   if (!isPushSupported()) return null
@@ -61,7 +93,7 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Ask permission, subscribe, and register the endpoint with the server. */
-export async function enablePush(): Promise<void> {
+export async function enablePush(lang?: string): Promise<void> {
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
     throw new Error(
@@ -94,7 +126,7 @@ export async function enablePush(): Promise<void> {
   })
 
   try {
-    await api.pushSubscribe(subscription.toJSON())
+    await api.pushSubscribe(subscription.toJSON(), lang)
   } catch (err) {
     // Left in place, the browser would report a subscription the server never
     // stored, and the toggle would show notifications on.
