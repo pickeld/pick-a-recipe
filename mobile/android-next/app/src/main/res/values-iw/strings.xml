@@ -100,4 +100,7 @@
     <string name="auth_confirm_server_title">לעבור לשרת אחר?</string>
     <string name="auth_confirm_server_body">מעבר לשרת אחר יוציא אותך מהחשבון בשרת הנוכחי.</string>
     <string name="auth_cancel">ביטול</string>
+    <string name="download_saved">נשמר בהורדות: %1$s</string>
+    <string name="download_open">פתיחה</string>
+    <string name="download_failed">ההורדה נכשלה</string>
 </resources>
