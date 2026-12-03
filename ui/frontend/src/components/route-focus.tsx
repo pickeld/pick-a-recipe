@@ -12,7 +12,7 @@ let lastPath: string | null = null
 
 /** The one polite live region for screen titles. Mounted once, outside the routes. */
 export function RouteAnnouncer() {
-  return <div id={ANNOUNCER_ID} role="status" aria-live="polite" aria-atomic="true" className="sr-only" />
+  return <div id={ANNOUNCER_ID} aria-live="polite" aria-atomic="true" className="sr-only" />
 }
 
 function focusTarget(): HTMLElement | null {
