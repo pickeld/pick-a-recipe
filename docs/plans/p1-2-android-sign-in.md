@@ -1,0 +1,269 @@
+# P1-2 implementation plan: Android native sign-in
+
+**Build native password and OIDC sign-in in `mobile/android-next`, with one process-wide owner for the stored session.** Keep `LaunchActivity` as the startup gate and make `MainActivity` reachable only after `/api/mobile/me` confirms the session. Use Auth Tab when the selected browser supports it, Custom Tabs otherwise, and PKCE on both paths. No production server, bridge, Flutter, or iOS source changes are needed. Every PR should say **“iOS: deferred by owner decision 2026-12-02.”**
+
+Plan basis: `origin/main` at `78fd21b`, including [AGENTS.md](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/AGENTS.md), the [Android skeleton plan](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/docs/plans/p1-1-android-skeleton.md:156), the [session contract](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/README.md:130), and the [navigator ADR, §6](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/docs/adr/0001-mobile-navigator.md). No files were edited.
+
+## Approach and invariants
+
+- **One session writer.** `PickARecipeApplication` owns an `AppGraph` and one `SessionManager`. Activities and the future P2-5 share activity use this graph in the same process, with no `android:process` override. Treat tokens as opaque. Publish a rotated pair only after its durable write succeeds. A request from a previous sign-in or server must never borrow the new account’s bearer or refresh token.
+- **Two encrypted records.** Store the complete session in `files/datastore/session.pb` and the browser attempt in `files/datastore/pending-sign-in.pb`. Use `AndroidKeyStore` AES-256-GCM, with randomized IVs, a versioned ciphertext envelope, and the exact filename as AAD. Use an alias per record so recovery of one file cannot invalidate the other file’s newly generated key. No StrongBox, user-authentication requirement, or `security-crypto`. A private serialized JSON payload inside the ciphertext is sufficient; `.pb` is the required filename, not a wire format. Missing files are normal; lost/invalid keys, tampering, or malformed plaintext trigger silent credential reset and key regeneration. Ordinary disk I/O failures remain visible and retryable; never hand off with unpersisted credentials.
+- **Pin the server, not just the host.** Store the canonical base URL, including any deployment subpath. No credential-bearing API call follows redirects; attach a bearer only to the same scheme, host, port **and selected base path**. Keep the existing HTTP warning and trust policy. Never transmit a password, token, or verifier to the IdP, WebView, logs, or analytics. The IdP receives the server-generated authorization URL; only the app’s selected server receives the PKCE verifier.
+- **Separate restore from new sign-in.** A transient failure validating a **stored** pair retains it and offers Retry. A **newly issued** pair that cannot be confirmed by `/me` is revoked best-effort and discarded, matching Flutter. A rejected sign-in that never issued a pair leaves any previously retained pair alone.
+- **No WebView session work in P1-2.** P1-3 gets `authorizedClient()`, `server`, `generation`, `signedOut`, and `suspend signOut()`. It owns code minting, `429 Retry-After`, and the one-time main-frame cookie handoff using `X-PAR-Handoff: 1` only on a just-minted URL. It also owns `/login`/`auth.expired` recovery and `/logout` interception. No JWT goes into page JavaScript or a WebView URL.
+
+## PRs, files, and parallel work
+
+Android paths below are relative to `mobile/android-next/`. Kotlin files are under `app/src/main/kotlin/com/pickel/pickarecipe/` unless a test source set is named. Estimates include tests, resources, and doc changes.
+
+| PR | Files and ownership | Estimate |
+|---|---|---:|
+| **1. Auth core** | `auth/AuthContracts.kt`: `TokenPair`, `Session`, `PendingSignIn`, `MobileIdentity`, `LoginUrl`, typed `AuthResult`, `SessionPersistence`, `PendingPersistence`, `AuthTransport`. `auth/AndroidKeyCipher.kt`: `encrypt`, `decrypt`, `resetAlias`. `auth/EncryptedRecordSerializer.kt`: versioned envelope and corruption handling. `auth/SessionStore.kt`: `read`, `write`, `clear`. `auth/PendingSignInStore.kt`: `read`, `save`, `takeIfMatch`, `clearIf`, `clear`, `isExpiredAt`. `auth/Pkce.kt`: `generateVerifier`, `s256Challenge`. `auth/AuthCallback.kt`: `AUTH_CALLBACK_URI`, `parseAuthCallback`. `auth/AuthApi.kt`: `login`, `loginUrl`, `exchange`, `refresh`, `logout`, `me`, `providerName`, `deviceLabel`. Add the three `contracts/fixtures` files and `tests/test_mobile_auth_contract.py`; update `app/build.gradle.kts` and `README.md`; delete `app/src/sharedTest/resources/handshake.v1.json`. Add JVM `AuthApiTest`, `AuthCallbackTest`, `PkceTest`, `PendingSignInStoreTest`, `SessionStoreTest` and device `AuthStorageDeviceTest`. | **550–620** |
+| **2. Process session and refresh** | `auth/SessionManager.kt`: `load`, `selectServer`, `beginSignIn`, `savePendingIfCurrent`, `claimCallback`, `install`, `replace`, `clearIf`, `signOut`, and the session snapshot/flow. `auth/SessionHttp.kt`: `SessionTag`, `BearerInterceptor`, `SessionReplayGuard`, `RefreshAuthenticator`, `SessionChangedException`, `RefreshFailedException`. `PickARecipeApplication.kt`, `AppGraph.kt`, and `android:name` in `app/src/main/AndroidManifest.xml`. Add JVM `RefreshAuthenticatorTest` and `SessionManagerTest`. | **470–570** |
+| **3. Startup, local sign-in and logout** | `server/Handshake.kt`: `Handshake.authOptions()` for the three exact boolean flags; keep unknown features tolerated. `launch/LaunchViewModel.kt`: carry `verdict.handshake` through `commit` and `checkWebView`; add `restoreSession`, `submitPassword`, `acceptPair`, `retry`, `requestServerChange`, `confirmServerChange`, `cancelServerChange`. `launch/StartupGate.kt` and `ui/BlockingScreen.kt`: new block reasons and resource mapping. `launch/LaunchActivity.kt`: graph, state rendering, one-shot Autofill result and handoff. `ui/SignInScreen.kt`: password form, setup action, retry affordance and OIDC slot. `ui/ServerPickerScreen.kt`: cancel when a saved server exists. `main/MainActivity.kt`: **Sign out**, **Change server**, active-generation guard. Update both `strings.xml` files, Android `README.md`, and JVM `LaunchViewModelTest`/`HandshakeTest`. Until PR 4, don't expose a dead SSO button: OIDC-only instances stay blocked on native startup, never bypass it. | **510–600** |
+| **4. OIDC and lifecycle** | `auth/OidcSignIn.kt`: `begin`, `completeSignIn`, `browserReturned`, `browserLaunchFailed`; test the coordinator against the approved PR 2/3 interfaces. `auth/BrowserSignInLauncher.kt`: `launch`, browser resolution and `AuthTabIntent` result mapping. `auth/AuthRedirectActivity.kt`: forward callback only. Wire the browser events in `LaunchActivity.kt` and the sign-in actions in `LaunchViewModel.kt`/`SignInScreen.kt`. Update `app/src/main/AndroidManifest.xml`, `res/values/themes.xml`, both `strings.xml` files, `gradle/libs.versions.toml` and `app/build.gradle.kts` for `androidx.browser:browser:1.10.0`; document both browser paths in `README.md`. Add JVM `OidcSignInTest` and device `AuthRedirectDeviceTest`. | **510–610** |
+
+**Order and parallelism.** Land the `AuthContracts.kt` seam as the first compiling commit of PR 1. PR 1’s cipher, API, fixtures and server tests can then proceed in parallel with PR 2’s session core and tests against fakes. Stack and validate PR 2 on finished PR 1 for real graph wiring. PR 3 is based on both. PR 4’s tab adapter, callback activity, and coordinator tests can start against the agreed seams while PR 3 is in flight; stack its startup/UI wiring on PR 3. Do not edit the manifest, Gradle files or launch files concurrently in the same checkout. If a slice is materially over 600 lines, extract its independently passing portion rather than dropping tests: PR 1’s core vs fixtures/server assertions, or PR 4’s browser adapter/manifest and routing tests vs startup integration.
+
+### Interfaces between slices
+
+- **PR 1 → PR 2.** `SessionPersistence` provides suspending `read(): StoreRead<Session>`, `write(Session)` and `clear()`; `PendingPersistence` provides the equivalent read/save/clear plus atomic `takeIfMatch(server, state, now)` and `clearIf(state)`. `StoreRead` distinguishes empty from a recovered credential record, so `load()` can reset both records and invalidate the in-memory session without displaying a crypto error. `AuthTransport` takes the canonical `server` explicitly on every call. `refresh(server, refreshToken)` is synchronous on the separate bare client; `logout(server, refreshToken)`, login, exchange, status and `/me` are cancellable suspending calls. `me(server, client)` takes the authorized client explicitly. Results distinguish HTTP status, transport and malformed-body errors; only a password `429` exposes bounded server text for UI. Sensitive models must not print credential fields through `toString()`.
+- **PR 2 → PR 3/4.** The manager exposes `StateFlow<SessionSnapshot>` as the atomic source of truth for `Session?`, the selected base and `generation`, plus `SharedFlow<SignedOut>` for transitions. `beginSignIn(server): AuthTicket` makes a new attempt without changing the generation or dropping a retained pair; it invalidates a previous browser attempt. `savePendingIfCurrent(ticket, pending)` and `claimCallback(server, state, now)` share the manager’s mutation boundary with sign-out; claim returns the removed record and its current ticket. `install(ticket, pair)` returns the installed snapshot or `Superseded`. `signOut(remote = true, expected = …)` supports generation-guarded cleanup; `remote = false` is for terminal local expiry. `selectServer` invalidates tickets when the selected base changes. The UI also checks the ticket/generation before accepting a `/me` result or handing off.
+- **PR 3 → PR 4.** Both sign-in modes use the same `acceptPair(ticket, pair)` install-and-verify path. `OidcSignIn.begin(server)` produces a one-shot `BrowserRequest` after storing the attempt. Its completion result is `Ignored`, `Ended(problem)`, or `Issued(ticket, pair)`; only `Issued` calls `acceptPair`. `LaunchActivity` owns Android intents and activity-result registration; the ViewModel owns the flow and queues an incoming callback until startup gates pass. No browser objects or password state go into the process graph.
+
+### Wire handling and races
+
+**HTTP and storage.** Build endpoint URLs from the saved canonical base without dropping subpaths. Use the existing `HandshakeClient` cancellation pattern (`suspendCancellableCoroutine`, cancel the OkHttp `Call`, close every response), bounded bodies, and typed decoding with additive JSON fields allowed. Require nonempty access and refresh strings, `token_type == "Bearer"`, and positive integer `expires_in`; never decode a JWT. Clean `Build.MANUFACTURER + " " + Build.MODEL` the way the server does: remove control/format/surrogate characters, trim, cap at 64 Unicode code points, trim again. Use `platform: "android"` on password login and code exchange. The bare client sends no bearer or cookies, has no authenticator, disables redirects and automatic connection retries, and uses a five-second logout deadline. Mark credential POST bodies one-shot so OkHttp cannot transparently resend a code or password on a follow-up. Verify the [API 31+ rules](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/android-next/app/src/main/res/xml/data_extraction_rules.xml) and [API 29–30 rules](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/android-next/app/src/main/res/xml/full_backup_content.xml): both allowlist only `datastore/server.preferences_pb`. No backup-rule edit is expected.
+
+**Refresh.** Port the behavior of Flutter’s [AuthInterceptor](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/lib/src/core/api_client.dart), not its Dio mechanics:
+
+1. Attach the bearer and a `SessionTag(generation)` only for the checked base. Exclude login, login-url, token, refresh and logout. Anonymous/unrelated requests cannot trigger refresh. A network interceptor rechecks the tag immediately before a replay, because OkHttp doesn’t rerun application interceptors for authenticator follow-ups.
+2. On eligible `401`, refuse a second replay (`priorResponse != null`). If that is the failed **protected replay** for the current pair, clear it locally as the session contract requires. A mismatched generation fails with `SessionChangedException`; it must not clear, refresh or replay the new session.
+3. If the stored bearer already differs from the one sent, replay with the current bearer in the same generation. Otherwise claim/join one refresh flight for the expected session under a `ReentrantLock`. **Do not hold the lock across HTTP.** A sign-out or replacement must be able to fence a held response. Serialize the suspendable DataStore mutations separately, and recheck the expected snapshot at `replace`/`clearIf`. Bridge persistence from OkHttp threads using `runBlocking(Dispatchers.IO)`, never the UI thread.
+4. On `200`, persist the new pair before releasing replaying callers. On `400/401`, `clearIf`, emit `SignedOut(Expired)` once and return no retry. A timeout, malformed `200`, unexpected status or `5xx` keeps the pair and raises `RefreshFailedException`; a subsequent user retry can use the same refresh token in the 60-second grace window. Do not parse `Retry-After` here.
+
+**Logout and replacement.** Fence the old generation and pending work immediately, suppress its bearer while closing, then POST the captured refresh token to the issuing server **before** durably clearing. Offline or unsupported logout still clears the device after the bounded attempt. Disk-clear failure blocks handoff and offers retry; it is not reported as successful logout. When replacing a retained pair, best-effort end the old family before overwriting it. If work finishes late, never install it; best-effort revoke an observed late pair on a same-server sign-out, but after a server switch drop it and never send it to the new host. The `/me` cleanup for a failed fresh sign-in likewise compares the installed generation before clearing anything.
+
+**Browser flow.** Generate 32 random bytes, unpadded base64url, and SHA-256 the ASCII verifier for `S256`. `GET /api/mobile/auth/login-url` sends `redirect=par://auth/callback`, the challenge and method, and opens nothing without the exact `S256` acknowledgment. Validate an absolute HTTP(S) browser URL without userinfo or a fragment and a nonempty nonce; save `{server, state, verifier, createdAt}` **before** launching. Choose a visible Custom Tabs provider, preferring Chrome when it supports Auth Tab. Query HTTPS handlers and `android.support.customtabs.action.CustomTabsService`; probe `CustomTabsClient.isAuthTabSupported(context, packageName)` and pin the launch to the package probed. Register the [Auth Tab result launcher](https://developer.android.com/reference/androidx/browser/auth/AuthTabIntent) unconditionally; launch with redirect scheme `par`, use `AuthResult.resultUri` for `RESULT_OK`, and handle `RESULT_CANCELED` without exchanging.
+
+On fallback, `AuthRedirectActivity` is translucent, exported, `noHistory`, and `excludeFromRecents`; its `VIEW`/`DEFAULT`/`BROWSABLE` filter is `par`, `auth`, `/callback` in both variants. It forwards only the callback to `LaunchActivity` via an explicit intent with `CLEAR_TOP|SINGLE_TOP`, then finishes. Keep the filter off `LaunchActivity`. The fallback detects a no-callback return on resume **only after the browser was launched and the app left the foreground**. A browser cancel re-enables sign-in but keeps the pending record for a late matching callback. If the user explicitly cancels the attempt in-app, signs out, switches server, or starts a new attempt, clear the old pending record. Recreation does not relaunch the browser.
+
+Both ingress paths use the same parser. Require the exact callback path/authority, no fragment, exactly one nonempty state, and either one code or one error. A malformed response *with* a matching state can end that attempt; a missing/duplicate state, fragment, unrelated URI or mismatched state cannot. Claim and clear the pending record before any exchange; reject future timestamps and ages `>= 10 min`. Send the code and verifier exactly once to `pending.server`, never to the browser’s URL or a newly selected server. Refusal, timeout, or malformed response ends that attempt and lets the user start over. On `78fd21b` the server still accepts the legacy no-PKCE flow; A3/#99 removes it. Neither version changes this plan.
+
+## Startup and sign-in state machine
+
+`local_auth` and `oidc` select the controls, and `mobile_auth` gates both. Read `sso_provider_name` from `GET /api/auth/status` for display only. Missing, invalid or unavailable provider name uses the localized generic SSO label; that endpoint cannot enable a method. For password input use [Compose Autofill semantics](https://developer.android.com/develop/ui/compose/text/autofill) (`ContentType.Username` / `Password`), `SecureTextField` with `KeyboardType.Password`, and non-saveable password state. Commit the Autofill context on a valid password `200`, before leaving the form; cancel on failure or server change. Do not trim the password.
+
+| Input or result | Resulting state / screen | Buttons and behavior |
+|---|---|---|
+| Launch, no saved server; invalid input or invalid stored value | `Reading → Picker`; inline invalid address where applicable | **Connect**; keep the existing HTTP warning; never echo invalid stored credentials. |
+| Saved address or valid picker submission | `Checking` | **Change server** cancels the check; ignore double submit. |
+| Address storage failure; DNS, TLS, timeout, redirect or other handshake failure; `404`; malformed/oversize reply; unsupported schema/build/bridge | Existing `Blocked(reason)` | **Try again**, **Change server**. Preserve existing reason-specific copy, debug min-build exception and no TLS bypass. |
+| Valid handshake for different server, existing saved server | `ConfirmServerChange` after checking the new candidate | **Change server** fences/signs out against the old server before `ServerStore.save(new)`; **Cancel** retains the old choice and pair. An equivalent canonical address never revokes. |
+| Valid handshake for first/confirmed server | `Saving` if changed → existing WebView gate | On write failure retry the write without repeating logout. WebView block: **Open Google Play**, **Try again**, no auth traffic. |
+| WebView passes; `mobile_auth=false` or neither method enabled | `Blocked(MobileAuthUnavailable/NoAuthMethods)` | **Try again** rechecks handshake; **Change server**. Retain any saved pair; no `/me`, login, or browser traffic. |
+| Auth gate passes; cold callback present | Evaluate pending callback before ordinary restore; `Exchanging` only for a valid claim | No duplicate action during exchange. If no claim, continue startup with the existing session unchanged. |
+| Gate passes; persisted pair belongs to another base | `SigningOut` against the issuing server, then normal startup at the chosen base | No controls while clearing. Do not try `/me` with the old pair at the new host. |
+| No pair, or successful silent crypto recovery | `SignIn(options)` | **Sign in** for local, named/generic SSO for OIDC, both if both advertised; **Change server**. |
+| Stored pair present | `Verifying`; `/me` `200` → `Ready` → placeholder `MainActivity` | No second restore while running. Successful silent rotation is indistinguishable from ordinary restore. Main offers **Sign out** and **Change server**. |
+| Stored pair rejected after refresh policy | `SignIn` after local clear | Normal sign-in controls; no remote logout on authenticator expiry. |
+| Stored pair, `/me` or refresh unavailable/malformed | `SignIn` with restore problem and retained pair | **Try again** retries `/me` once per tap; can deliberately start a new sign-in or change server. No handoff. |
+| Password submit / valid `200` | `SubmittingPassword → VerifyingNew`; successful `/me` → `Ready` | Disable repeat submit. Commit Autofill on valid `200`. Any failed fresh verification revokes/discards only the new pair and returns to sign-in. |
+| Password `401`, `400`, `409`, `429`, `503`, or transport/protocol failure | `SignIn` with inline problem; cancel Autofill | `401` localized credentials error; `400` SSO-only copy with **Try again** to recheck flags; `409 setup_required` **Open setup in browser** at the checked base’s `/setup`; `429` show the server body verbatim and disable password submit for valid `Retry-After`; `503` mobile auth unavailable; other failures use localized retry copy. Never show arbitrary server bodies for other statuses. |
+| SSO tap → login-url request | `PreparingBrowser → WaitingForBrowser` | Ignore a second tap. If no browser, missing S256, or request fails, return to sign-in with the corresponding error. Clear only a pending record created for the failed launch. |
+| Browser closes/backs out; no callback, including server-side expired-state page | `SignIn` with cancellation copy | SSO can start again; keep live pending until matching return, supersession, or expiry. **Cancel** on the app’s waiting screen explicitly abandons it. |
+| Valid matching OIDC error or malformed callback with matching state | `SignIn` with localized callback problem | Clear only the matched pending attempt. Wrong/missing state, duplicate delivery, or another server cannot change the active attempt or session. |
+| Valid matching OIDC code | `Exchanging → VerifyingNew → Ready` on success; otherwise `SignIn` with error | One exchange. Exchange refusal or timeout does not erase a retained pair. A pair that arrives after sign-out/switch cannot open Main. |
+| Main **Sign out**, local expiry while Main is active, or **Change server** | Sign-out progress → native sign-in; expiry routes straight through startup; change opens picker | Picker **Cancel** rechecks the saved instance without revoking it. Offline sign-out still clears locally. No stale Main screen on Back. |
+| Credential storage cannot safely complete read, reset, install or clear | `Blocked(AuthStorage)` | **Try again** repeats the failed storage work; **Change server** cannot commit until old credential state is safely fenced/cleared. |
+
+### New localized strings
+
+Add every row to `app/src/main/res/values/strings.xml` and `values-iw/strings.xml`. Reuse `startup_retry`, `startup_change_server`, and `server_http_warning`. `%1$s` is the provider label, rendered as plain text with bidi isolation. The server’s verbatim `429` is intentionally not translated.
+
+| Resource key | en | iw |
+|---|---|---|
+| `auth_sign_in_title` | Sign in to your server | כניסה לשרת שלך |
+| `auth_username` | Username | שם משתמש |
+| `auth_password` | Password | סיסמה |
+| `auth_sign_in` | Sign in | כניסה |
+| `auth_sso_provider` | Sign in with %1$s | כניסה באמצעות %1$s |
+| `auth_sso_generic` | Sign in with single sign-on | כניסה באמצעות הזדהות אחודה |
+| `auth_signing_in` | Signing in… | מתבצעת כניסה… |
+| `auth_verifying_session` | Checking your session… | החיבור לחשבון נבדק… |
+| `auth_restore_failed` | Could not check your session. Your sign-in is still saved. | לא ניתן לבדוק את החיבור לחשבון. פרטי ההתחברות עדיין שמורים. |
+| `auth_invalid_credentials` | Invalid username or password. | שם המשתמש או הסיסמה שגויים. |
+| `auth_sso_only` | This server uses single sign-on. Check the server’s sign-in options and try again. | השרת משתמש בהזדהות אחודה. יש לבדוק את אפשרויות הכניסה לשרת ולנסות שוב. |
+| `auth_setup_required` | This server has no account yet. Finish setup in a browser first. | עדיין אין חשבון בשרת הזה. יש להשלים תחילה את ההגדרה בדפדפן. |
+| `auth_open_setup` | Open setup in browser | פתיחת ההגדרה בדפדפן |
+| `auth_setup_open_failed` | Could not open server setup in a browser. | לא ניתן לפתוח את הגדרת השרת בדפדפן. |
+| `auth_rate_limited` | Too many attempts. Try again later. | יותר מדי ניסיונות. אפשר לנסות שוב מאוחר יותר. |
+| `auth_unavailable_title` | Mobile sign-in unavailable | הכניסה מהאפליקציה אינה זמינה |
+| `auth_unavailable_body` | Mobile sign-in is not configured on this server. Contact your server administrator. | הכניסה מהאפליקציה לא הוגדרה בשרת הזה. יש לפנות למנהל השרת. |
+| `auth_no_methods` | This server does not offer a sign-in method the app can use. | השרת אינו מציע שיטת כניסה שהאפליקציה יכולה להשתמש בה. |
+| `auth_storage_title` | Could not access saved sign-in | לא ניתן לגשת לפרטי ההתחברות השמורים |
+| `auth_storage_body` | The app could not read or update its saved sign-in. Try again. | האפליקציה לא הצליחה לקרוא או לעדכן את פרטי ההתחברות השמורים. אפשר לנסות שוב. |
+| `auth_sign_out` | Sign out | יציאה מהחשבון |
+| `auth_signing_out` | Signing out… | מתבצעת יציאה מהחשבון… |
+| `auth_confirm_server_title` | Change servers? | לעבור לשרת אחר? |
+| `auth_confirm_server_body` | Changing servers signs you out of the current server. | מעבר לשרת אחר יוציא אותך מהחשבון בשרת הנוכחי. |
+| `auth_cancel` | Cancel | ביטול |
+| `auth_browser_preparing` | Preparing browser sign-in… | הכניסה בדפדפן בהכנה… |
+| `auth_browser_waiting` | Complete sign-in in your browser. | יש להשלים את הכניסה בדפדפן. |
+| `auth_browser_cancelled` | Browser sign-in was cancelled. | הכניסה בדפדפן בוטלה. |
+| `auth_browser_unavailable` | No compatible browser is available to complete sign-in. | אין דפדפן תואם להשלמת הכניסה. |
+| `auth_sign_in_failed` | Sign-in failed. Please try again. | הכניסה נכשלה. אפשר לנסות שוב. |
+| `auth_sign_in_incomplete` | Sign-in did not complete. Please start again. | הכניסה לא הושלמה. יש להתחיל מחדש. |
+| `auth_not_authorized` | Your account is not authorized to use Pick-a-Recipe. Contact your administrator. | לחשבון שלך אין הרשאה להשתמש ב־Pick-a-Recipe. יש לפנות למנהל המערכת. |
+| `auth_provider_unreachable` | Could not reach the identity provider. Please try again. | לא ניתן להתחבר לספק הזהות. אפשר לנסות שוב. |
+
+Map `not_authorized` to `auth_not_authorized`; `server_misconfigured` or missing S256 to `auth_unavailable_body`; `token_exchange_failed` and `temporarily_unavailable` to `auth_provider_unreachable`; `invalid_request` and `invalid_grant` to `auth_sign_in_incomplete`; `access_denied` to `auth_browser_cancelled`. Map `invalid_identity`, `server_error`, the other RFC errors, unknown codes, and unexpected Auth Tab result codes to `auth_sign_in_failed`. Never interpolate provider error codes or descriptions.
+
+## Shared fixtures and server assertions
+
+Point both `test` and `androidTest` Java resource source sets at `rootProject.file("../../contracts/fixtures").absolutePath`. Keep shared Kotlin helpers, but delete the copied handshake JSON. JVM tests consume these files via the classloader, as the handshake tests already do.
+
+`contracts/fixtures/token-pair.v1.json`:
+
+```json
+{
+  "access_token": "SYNTHETIC-access",
+  "refresh_token": "SYNTHETIC-refresh",
+  "token_type": "Bearer",
+  "expires_in": 900
+}
+```
+
+`contracts/fixtures/login-url.v1.json`:
+
+```json
+{
+  "auth_url": "https://idp.example.test/authorize?response_type=code&client_id=synthetic-client&redirect_uri=https%3A%2F%2Frecipes.example.test%2Fauth%2Fcallback&scope=openid&state=SYNTHETIC-012345678901234567890123456789012",
+  "state": "SYNTHETIC-012345678901234567890123456789012",
+  "code_challenge_method": "S256"
+}
+```
+
+`contracts/fixtures/auth-callback.v1.json`:
+
+```json
+[
+  {"uri":"par://auth/callback?code=SYNTHETIC-code&state=s","expect":{"kind":"code","code":"SYNTHETIC-code","state":"s"}},
+  {"uri":"par://auth/callback?code=a%2Bb%2Fc%3D&state=s%2Bt","expect":{"kind":"code","code":"a+b/c=","state":"s+t"}},
+  {"uri":"par://auth/callback?error=not_authorized&state=s","expect":{"kind":"error","error":"not_authorized","state":"s"}},
+  {"uri":"par://auth/callback?error=something_new&state=s","expect":{"kind":"error","error":"something_new","state":"s"}},
+  {"uri":"par://auth/callback?state=s","expect":{"kind":"error","error":"invalid_request","state":"s"}},
+  {"uri":"par://auth/callback?code=c&error=access_denied&state=s","expect":{"kind":"error","error":"invalid_request","state":"s"}},
+  {"uri":"par://auth/callback?code=c1&code=c2&state=s","expect":{"kind":"error","error":"invalid_request","state":"s"}},
+  {"uri":"par://auth/callback?code=&state=s","expect":{"kind":"error","error":"invalid_request","state":"s"}},
+  {"uri":"par://auth/callback?error=a&error=b&state=s","expect":{"kind":"error","error":"invalid_request","state":"s"}},
+  {"uri":"par://auth/callback?error=&state=s","expect":{"kind":"error","error":"invalid_request","state":"s"}},
+  {"uri":"par://auth/callback?code=c","expect":{"kind":"error","error":"invalid_request","state":null}},
+  {"uri":"par://auth/callback?code=c&state=","expect":{"kind":"error","error":"invalid_request","state":null}},
+  {"uri":"par://auth/callback?code=c&state=s1&state=s2","expect":{"kind":"error","error":"invalid_request","state":null}},
+  {"uri":"par://auth/callback?error=not_authorized","expect":{"kind":"error","error":"not_authorized","state":null}},
+  {"uri":"par://auth/callback#access_token=SYNTHETIC-access&refresh_token=SYNTHETIC-refresh","expect":{"kind":"error","error":"invalid_request","state":null}},
+  {"uri":"par://auth/callback?code=c&state=s#x","expect":{"kind":"error","error":"invalid_request","state":null}},
+  {"uri":"par://auth/callback?code=c&state=s#","expect":{"kind":"error","error":"invalid_request","state":null}},
+  {"uri":"par://recipes/42","expect":null},
+  {"uri":"https://auth/callback?code=c&state=s","expect":null},
+  {"uri":"par://auth/other?code=c&state=s","expect":null},
+  {"uri":"par://user@auth/callback?code=c&state=s","expect":null},
+  {"uri":"par://auth:443/callback?code=c&state=s","expect":null},
+  {"uri":"PAR://AUTH/callback?code=c&state=s","expect":{"kind":"code","code":"c","state":"s"}}
+]
+```
+
+**`tests/test_mobile_auth_contract.py`:** use fresh local and OIDC interpreters via [app_harness](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/tests/app_harness.py), following [WebView fixture tests](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/tests/test_mobile_web_session.py) and the existing [OIDC mocks](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/tests/test_mobile_auth.py:438).
+
+1. Compare exact keys and value types on successful password login, PKCE exchange and refresh against the token fixture. Assert nonempty strings, `"Bearer"`, integer `900`, and `Cache-Control: no-store`; replace dynamic token values with synthetic placeholders **before** emitting anything to the parent test.
+2. Mock discovery; fetch `login-url` using the RFC S256 vector. Compare the key/type shape, assert `"S256"` and that the URL has exactly one `state` matching the response. Assert the browser URL contains no app verifier/tokens and doesn’t receive the app’s PKCE challenge.
+3. Drive real `/auth/callback` success and out-of-group error branches through mocked IdP calls. Assert `302`/`no-store`, `par://auth/callback`, exact `{code,state}` / `{error,state}` queries, and no fragment or tokens. Normalize the random code and nonce to compare against the two matching fixture rows. Exchange with the RFC verifier, assert that a second exchange is refused, and verify that replayed state stays an HTTP error rather than another app redirect. The other callback rows are consumer tests, not outputs the server is expected to generate.
+
+PR 1’s `contracts/**` diff triggers Mobile impact; explain fixture/test-only runtime impact on both platforms and use `mobile-impact:none`. No bridge level or path config changes.
+
+## Test ports and additional acceptance cases
+
+| Flutter source → Kotlin target | Cases to port |
+|---|---|
+| [auth_callback_test](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_callback_test.dart) → `AuthCallbackTest` (PR 1) | **12:** code/state; percent encoding; known error with state and localized copy; unknown error gets generic copy; neither code nor error; both; duplicate/empty code/error; missing/empty/duplicate state and error without state; fragment with tokens or with query; unrelated scheme/host/path; case-insensitive scheme/host; exported callback constant round-trips. Run the fixture rows as vectors; add the constant test separately. |
+| [auth_interceptor_test](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_interceptor_test.dart) → `RefreshAuthenticatorTest` (PR 2) | **15 groups, 19 inputs:** bearer attached; no session no header; 401 rotates and replays after write; refresh has no bearer; refusal **400/401** clears/emits/no replay; **timeout/503/malformed 200** keeps pair and propagates refresh failure; lost response retries the same refresh token; logout 401 neither bearer nor retry; password 401 never refreshes; held refresh after sign-out cannot restore; held refresh **401/200** after replacement neither clears nor borrows the new pair; delayed original 401 after replacement/switch never spends the new token; replay at most once; parallel 401s spend once; non-401 passes unchanged. |
+| [token_store_test](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/token_store_test.dart) → `SessionStoreTest`, `SessionManagerTest` (PRs 1/2) | **7:** full pair round-trip; no record; partial pair rejected; clear both halves; conditional replace/clear only for expected pair; generation changes on sign-in and sign-out, including empty clear, not rotation or failed CAS; no plaintext credential storage. The last replaces Flutter’s namespaced key assertion with raw ciphertext inspection and filename-AAD verification. |
+| [pkce_test](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/pkce_test.dart) → `PkceTest` (PR 1) | **2:** fresh 43-character unpadded base64url verifier; RFC 7636 Appendix B exact verifier/challenge. |
+| [pending_sign_in_test](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/pending_sign_in_test.dart) → `PendingSignInStoreTest` (PR 1) | **4:** complete record round-trip; invalid serialized payload reads empty after recovery; each missing required field reads empty; future-dated record expires. Add exact ten-minute boundary. |
+| [auth_controller_test: signIn](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_controller_test.dart:126) → `OidcSignInTest` (PR 4) | **6:** persist then launch exact URL; challenge derived from stored verifier; missing S256 opens nothing; mobile auth disabled explained; no browser reports error and drops that attempt; duplicate tap spends one nonce. |
+| [auth_controller_test: signInWithPassword](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_controller_test.dart:215) → `LaunchViewModelTest` (PR 3) | **11:** persist pair and adopt identity; platform/device label; rejection stores nothing; throttle text verbatim; SSO-only rejection; discard new pair `/me` won’t vouch for; failed fresh `/me` revokes remotely; replacement revokes retained pair; missing logout endpoint does not stop new sign-in; failed login preserves retained pair/resume; duplicate submit sends one request. |
+| [auth_controller_test: completeSignIn](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_controller_test.dart:467) → `OidcSignInTest` (PR 4) | **18:** exchange with stored verifier and adopt identity; no bearer on exchange replacing retained pair, then revoke old; rejected code leaves retained pair; exchange 401 never refreshes; timeout never retries and new attempt works; matching provider error ends attempt; wrong-state code/error, missing state, fragment and unrelated link leave live attempt; never redeem at another server; matching callback without code ends; exchange 503 explains disabled mobile auth; sign-out wins during claim; expired attempt dropped; double delivery exchanges once; cold-start callback loads storage; late pair after sign-out revoked, not stored; late pair after switch dropped; failed stale `/me` cannot clear newer account; fresh unverified pair discarded. |
+| [auth_controller_test: restore](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_controller_test.dart:855) → `LaunchViewModelTest` (PR 3), pending expiry in `OidcSignInTest` (PR 4) | **8:** prune expired pending on startup; no pair goes to sign-in; stored pair checks `/me`; rejected pair clears; silent rotation keeps session; outage retains pair and Retry restores; double Retry sends one `/me`; unreachable server retains pair. |
+| [auth_controller_test: signOut](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/test/auth_controller_test.dart:995) → `SessionManagerTest`, `LaunchViewModelTest`, `OidcSignInTest` (PRs 2–4) | **4:** remote logout before clear, with refresh body/no bearer; sign-out clears pending attempt and later callback can’t exchange; failed remote logout still clears device; refresh expiry stays local. |
+
+Use `mockwebserver3` and barriers for concurrency rather than sleeps. Add focused Android-specific assertions: off-origin and same-origin/different-base bearer isolation; no redirects or automatic code replay; final protected replay 401 clears current only; a failed disk write cannot release a replay; real Keystore round-trip across a fresh store, tamper/wrong AAD/deleted alias recovery, and both backup allowlists. Add startup tests for gate order, boolean flags, generic provider-name fallback, same-base picker cancellation, and old-server logout before saving a different base. Exercise fallback resume before/after callback, both Auth Tab result paths, rotation without relaunch, and one exchange if both callback paths deliver.
+
+## Verification for the implementer and coordinator
+
+From the repository root, using the [Android toolchain configuration](/home/node/.t3/worktrees/repo/t3-65da8959-3c7339dd874a12ea/mobile/android-next/README.md):
+
+```bash
+export JAVA_HOME="$HOME/.local/jdk-17"
+export ANDROID_HOME="$HOME/android-sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+# Only if SDK packages are missing:
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+  "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+
+(cd mobile/android-next && ./gradlew --no-daemon \
+  :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lint)
+
+# In the project's Python environment; install requirements-dev.txt if missing.
+python -m pytest -q tests/test_mobile_auth_contract.py tests/test_mobile_auth.py \
+  tests/test_mobile_password_login.py tests/test_mobile_refresh_families.py \
+  tests/test_mobile_web_session.py tests/test_parity_contract.py
+```
+
+On the owner’s Mac, use the actual SDK path if it’s `$HOME/Library/Android/sdk`. With only the intended test emulator connected, run `(cd mobile/android-next && ./gradlew --no-daemon :app:connectedDebugAndroidTest)`. If other devices are connected, target the owner’s emulator without closing other sessions:
+
+```bash
+adb devices -l
+export ANDROID_SERIAL=emulator-5554  # replace with the owner's actual serial
+adb -s "$ANDROID_SERIAL" install -r \
+  mobile/android-next/app/build/outputs/apk/debug/app-debug.apk
+adb -s "$ANDROID_SERIAL" install -r -t \
+  mobile/android-next/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w \
+  com.pickel.pickarecipe.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+**Local Flask end-to-end.** No spike `serve.py` or frontend build is required for password sign-in. Run this from the repo root on the Mac that hosts the emulator, in the Python environment above:
+
+```bash
+export DATA_DIR="$(mktemp -d)"
+export AUTH_MODE=local HOST=127.0.0.1 PORT=5006 FLASK_DEBUG=false
+export SESSION_COOKIE_SECURE=false TRUST_PROXY=false
+export FLASK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+export JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python ui/app.py
+```
+
+In a second terminal:
+
+```bash
+curl -fsS http://127.0.0.1:5006/api/app/handshake
+adb -s "$ANDROID_SERIAL" reverse tcp:5006 tcp:5006
+```
+
+1. On the owner’s emulator, open `com.pickel.pickarecipe.debug` using T3 `device_list` → `device_open` → the returned `agent-device` command. Use it for app/browser interactions and `device_screenshot` for inspection. Select `http://127.0.0.1:5006` in the app, or use `http://10.0.2.2:5006` instead of reverse. Confirm the HTTP warning, password-only form, and `409` setup action. Open `http://127.0.0.1:5006/setup` in the Mac browser to create a disposable account.
+2. Try a wrong password, then a correct one. Confirm a password manager can fill both fields and is prompted to save only after a successful password response. Verify `/me` leads to Main, then relaunch and confirm no password prompt. Switch the app to Hebrew and check layout, keyboard, and provider/address text direction.
+3. Stop Flask and relaunch: the handshake can block, but must not clear the pair. Restart in the same shell with the same data and keys; Retry should restore. The JVM test covers the narrower outage *after* handshake succeeds, during `/me`. To exercise real rotation, let the access token expire (900 s plus server leeway), then relaunch; `/me` should succeed through refresh without prompting. Revoke that device from server administration and verify the next `/me` returns to sign-in. Test offline **Sign out** independently.
+4. Run a second disposable Flask instance on `5007` with distinct data and keys; reverse that port too if needed. Verify cancelled server change preserves the first session; confirmed change revokes on the first instance before saving the second address and shows the second server’s sign-in.
+5. On a disposable OIDC-enabled instance with an emulator-reachable HTTPS issuer and registered Flask callback, verify named SSO, Auth Tab success/cancel, and fallback with a Custom Tabs browser without Auth Tab support. Cover rotation while the browser is open, process recreation before return, a late fallback callback, and double delivery. With Flutter installed alongside debug Kotlin, verify the fallback chooser: wrong-app delivery must not sign in either app. The local-only Flask instance does not validate these browser paths.
+
+## Risks and open questions
+
+- **Browser behavior needs real-device evidence.** The documented APIs are available on AndroidX Browser; capability depends on the selected browser. Get an approved disposable OIDC instance and a fallback browser on the owner’s emulator before calling PR 4 device-verified. Keep the mandated `par` scheme; the fallback can be intercepted by another installed handler, but the code is unusable without the stored verifier.
+- **Browser cancel is best-effort on fallback.** A replayed/expired state may leave a Flask JSON page in the browser with no app result. Returning to the app must let the user restart, not infer successful sign-in. Keep only the live pending record; never retry the exchange.
+- **Rotation can succeed on the server while the response or disk write fails.** Preserve the pair, surface a retryable failure, and rely on the server’s 60-second grace window. Do not simulate success or replay with a pair that never reached disk. Verify key invalidation and recovery on real Android, not just JVM JCE.
+- **Offline logout is local only.** An unreachable issuing server cannot revoke the family immediately; changing servers must still never send an old credential to the replacement. P2-5 must use this same process and graph; a separate process would need a different single-writer design.
+
+**סיכום בעברית:** התוכנית מחלקת את הכניסה ל־Android לארבעה PR-ים: תשתית אימות, ניהול חיבור ורענון, כניסה בסיסמה, ולבסוף כניסה דרך הדפדפן.  
+היא כוללת את מצבי המסך, המחרוזות בעברית ובאנגלית, מקרי הבדיקה ותרחישי האימות באמולטור. לא נדרשים שינויי שרת או iOS.

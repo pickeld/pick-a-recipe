@@ -3,6 +3,7 @@ package com.pickel.pickarecipe
 import android.webkit.WebSettings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.pickel.pickarecipe.auth.wrongCallbackVectors
 import com.pickel.pickarecipe.server.ParsedHandshake
 import com.pickel.pickarecipe.server.URL_VECTORS
 import com.pickel.pickarecipe.server.fixture
@@ -50,5 +51,11 @@ class DeviceRuntimeTest {
         assertTrue(parseHandshake(fixture()) is ParsedHandshake.Valid)
         val html = fixture().replace("\"local_auth\":true", "\"local_auth\":<html>")
         assertEquals(ParsedHandshake.Malformed, parseHandshake(html))
+    }
+
+    /** Android's java.net.URI and URLDecoder are not the JVM's. */
+    @Test
+    fun parsesTheCallbackVectors() {
+        assertEquals(emptyList<String>(), wrongCallbackVectors())
     }
 }

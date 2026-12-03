@@ -85,10 +85,11 @@ Only an address that passes is saved. Then the WebView must be major 111 or
 later, or the app sends the user to Google Play. An address without a scheme
 means HTTPS; the picker warns, with an open padlock, when an address is HTTP.
 
-The handshake tests read a copy of P0-6's `contracts/fixtures/handshake.v1.json`
-in `app/src/sharedTest/resources`, shared by the JVM tests and the device tests
-in `app/src/androidTest`. Once that file is on main, read it from `contracts/`
-and delete the copy. With an emulator or device attached,
+The JVM tests read their contract fixtures straight from `contracts/fixtures`,
+the same files the server's tests check, so there are no copies to keep in
+step. The device tests in `app/src/androidTest` read the handshake fixture and
+the callback vectors from there too, to run them on Android's own parser
+classes. With an emulator or device attached,
 `./gradlew connectedDebugAndroidTest` runs the device tests.
 
 ## Network trust

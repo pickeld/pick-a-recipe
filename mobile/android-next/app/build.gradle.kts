@@ -143,16 +143,19 @@ android {
         localeFilters += listOf("en", "iw")
     }
 
-    // URL vectors and the handshake fixture run on the JVM and on a device, whose
-    // regex engine and URI classes differ from the JVM's.
+    // URL vectors, the handshake fixture and the callback vectors run on the JVM
+    // and on a device, whose regex engine and URI classes differ from the JVM's;
+    // other contract fixtures only on the JVM. They are read where the server's
+    // tests read them, never copied.
+    val contractFixtures = rootProject.file("../../contracts/fixtures").absolutePath
     sourceSets {
         named("test") {
             kotlin.directories.add("src/sharedTest/kotlin")
-            resources.directories.add("src/sharedTest/resources")
+            resources.directories.add(contractFixtures)
         }
         named("androidTest") {
             kotlin.directories.add("src/sharedTest/kotlin")
-            resources.directories.add("src/sharedTest/resources")
+            resources.directories.add(contractFixtures)
         }
     }
 
