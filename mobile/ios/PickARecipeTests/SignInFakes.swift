@@ -7,12 +7,25 @@ let alice = MobileIdentity(username: "alice", isAdmin: false)
 /// Server answers from queues; an empty queue answers `.transport`. `beforeMe` runs
 /// while `/me` is out: what a refresh or another screen did meanwhile.
 actor FakeSignInAPI: SignInAPI {
+    private var loginReplies: [AuthResult<TokenPair>] = []
     private var meReplies: [AuthResult<MobileIdentity>] = []
     private var beforeMe: (@Sendable () async -> Void)?
+    private var beforeLogin: (@Sendable () async -> Void)?
+    private(set) var logins: [String] = []
     private(set) var meCalls = 0
 
+    func enqueueLogin(_ reply: AuthResult<TokenPair>) { loginReplies.append(reply) }
     func enqueueMe(_ reply: AuthResult<MobileIdentity>) { meReplies.append(reply) }
     func setBeforeMe(_ action: (@Sendable () async -> Void)?) { beforeMe = action }
+    func setBeforeLogin(_ action: (@Sendable () async -> Void)?) { beforeLogin = action }
+
+    /// Throws once cancelled, as URLSession does, so a cancelled caller loses the reply.
+    func login(server: String, username: String, password: String) async throws -> AuthResult<TokenPair> {
+        logins.append("\(server) [\(username)] [\(password)]")
+        if let beforeLogin { await beforeLogin() }
+        try Task.checkCancellation()
+        return loginReplies.isEmpty ? .failure(.transport) : loginReplies.removeFirst()
+    }
 
     func me(server: String) async throws -> AuthResult<MobileIdentity> {
         meCalls += 1
@@ -28,12 +41,13 @@ final class FlowHarness {
     let items = LockedItems()
     let sessionAuth = FakeSessionAuth()
     let api = FakeSignInAPI()
+    let opener = URLOpener()
     let manager: SessionManager
     let flow: SignInFlow
 
     init() {
         manager = SessionManager(store: KeychainCredentialStore(items: items), auth: sessionAuth)
-        flow = SignInFlow(manager: manager, api: api)
+        flow = SignInFlow(manager: manager, api: api, openURL: { [opener] in opener.open($0) })
     }
 
     /// A session stored by an earlier launch, through another manager's public path.
@@ -46,6 +60,17 @@ final class FlowHarness {
 
     var session: Session? {
         get async { await manager.snapshot.session }
+    }
+}
+
+@MainActor
+final class URLOpener {
+    var opened: [URL] = []
+    var succeeds = true
+
+    func open(_ url: URL) -> Bool {
+        opened.append(url)
+        return succeeds
     }
 }
 

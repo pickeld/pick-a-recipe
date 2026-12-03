@@ -72,9 +72,12 @@ After the handshake, `SignInFlow` follows Android's startup
 handshake's `mobile_auth` must be a JSON `true`, and `local_auth` or `oidc` too, or
 startup stops before any auth call. A stored pair for another server is ended on that
 server; a stored pair for this one is checked with `/api/mobile/me` through
-`AuthorizedClient`. If `/me` can't answer, the pair stays and the sign-in screen offers
-Try again. Signed in, a placeholder offers **Sign out** and **Change server** until
-the tabs arrive (P1-7).
+`AuthorizedClient`. If `/me` can't answer, the pair stays and the form offers Try
+again; a newly issued pair `/me` won't vouch for is revoked and dropped. The password
+form uses `textContentType` `.username` and `.password` for AutoFill and sends the
+password as typed. A 429 shows the server's own text and locks the form for its
+Retry-After; a 409 `setup_required` offers `/setup` in Safari. Signed in, a placeholder
+offers **Sign out** and **Change server** until the tabs arrive (P1-7).
 
 ## Server handshake
 

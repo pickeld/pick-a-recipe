@@ -142,7 +142,9 @@ final class AppCoordinator {
     /// What the sign-in screens report. Internal for the tests.
     func handle(_ action: SessionAction) {
         switch action {
+        case let .submit(username, password): flow.submitPassword(username: username, password: password)
         case .retry: flow.retry()
+        case .openSetup: flow.openSetup()
         case .signOut: flow.signOut()
         case .change: changeServer()
         }

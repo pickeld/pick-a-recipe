@@ -121,6 +121,16 @@
         }
       }
     },
+    "Could not open server setup in a browser." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא ניתן לפתוח את הגדרת השרת בדפדפן."
+          }
+        }
+      }
+    },
     "Couldn't open Settings. Open it manually, then try again." : {
       "localizations" : {
         "he" : {
@@ -181,6 +191,16 @@
         }
       }
     },
+    "Invalid username or password." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שם המשתמש או הסיסמה שגויים."
+          }
+        }
+      }
+    },
     "Local network access is off" : {
       "localizations" : {
         "he" : {
@@ -217,6 +237,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "פתיחת ההגדרות"
+          }
+        }
+      }
+    },
+    "Open setup in browser" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "פתיחת ההגדרה בדפדפן"
+          }
+        }
+      }
+    },
+    "Password" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "סיסמה"
           }
         }
       }
@@ -271,6 +311,16 @@
         }
       }
     },
+    "Sign in" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כניסה"
+          }
+        }
+      }
+    },
     "Sign in to your server" : {
       "localizations" : {
         "he" : {
@@ -287,6 +337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "יציאה מהחשבון"
+          }
+        }
+      }
+    },
+    "Sign-in failed. Please try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הכניסה נכשלה. אפשר לנסות שוב."
           }
         }
       }
@@ -351,12 +411,42 @@
         }
       }
     },
+    "This server has no account yet. Finish setup in a browser first." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "עדיין אין חשבון בשרת הזה. יש להשלים תחילה את ההגדרה בדפדפן."
+          }
+        }
+      }
+    },
     "This server needs a newer build of Pick-a-Recipe." : {
       "localizations" : {
         "he" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "השרת דורש גרסה חדשה יותר של Pick-a-Recipe."
+          }
+        }
+      }
+    },
+    "This server uses single sign-on. Check the server’s sign-in options and try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "השרת משתמש בהזדהות אחודה. יש לבדוק את אפשרויות הכניסה לשרת ולנסות שוב."
+          }
+        }
+      }
+    },
+    "Too many attempts. Try again later." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יותר מדי ניסיונות. אפשר לנסות שוב מאוחר יותר."
           }
         }
       }
@@ -377,6 +467,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "יש לעדכן את שרת Pick-a-Recipe ולנסות שוב."
+          }
+        }
+      }
+    },
+    "Username" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שם משתמש"
+          }
+        }
+      }
+    },
+    "You can try again in %@." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשר לנסות שוב בעוד %@."
           }
         }
       }
