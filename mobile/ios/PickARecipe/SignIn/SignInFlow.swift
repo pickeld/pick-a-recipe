@@ -3,6 +3,8 @@ import UIKit
 /// The server calls sign-in makes. `LiveSignInAPI` is the real one; tests fake it.
 /// Every call throws only `CancellationError`.
 protocol SignInAPI: Sendable {
+    /// The password goes as typed.
+    func login(server: String, username: String, password: String) async throws -> AuthResult<TokenPair>
     /// `/me` with the selected session's bearer, refreshed on a 401.
     func me(server: String) async throws -> AuthResult<MobileIdentity>
 }
@@ -11,23 +13,32 @@ struct LiveSignInAPI: SignInAPI {
     let api: AuthAPI
     let client: AuthorizedClient
 
+    func login(server: String, username: String, password: String) async throws -> AuthResult<TokenPair> {
+        try await api.login(server: server, username: username, password: password)
+    }
+
     func me(server: String) async throws -> AuthResult<MobileIdentity> {
         try await api.me(server: server, through: client)
     }
 }
 
-/// Why the sign-in screen shows a message. Never the server's own text.
+/// Why the form shows a message. Only a 429's own text is ever shown from the server.
 enum SignInProblem: Sendable, Equatable {
-    case restoreFailed
+    case restoreFailed, invalidCredentials, ssoOnly, setupRequired, setupOpenFailed, rateLimited, unavailable, failed
 }
 
-/// The sign-in screen. The password form arrives in the next change; until then the
-/// screen offers only Try again and Change server.
 struct SignInForm: Sendable, Equatable {
     var password: Bool
     var sso: Bool
     var problem: SignInProblem?
+    /// A 429's text, shown as it is, and its Retry-After in seconds.
+    var serverText: String?
+    var retryAfter: Int?
     var canRetry = false
+    /// A submit and its `/me` are running.
+    var busy = false
+    /// Submit is off until a 429's Retry-After has passed.
+    var locked = false
 }
 
 enum SignInBlock: Sendable, Equatable { case mobileAuthUnavailable, noMethods, storage }
@@ -59,6 +70,7 @@ final class SignInFlow {
 
     private let manager: SessionManager
     private let api: any SignInAPI
+    private let openURL: @MainActor (URL) async -> Bool
 
     var onChange: (@MainActor (SignInState) -> Void)?
     var onRecheck: (@MainActor () -> Void)?
@@ -72,11 +84,17 @@ final class SignInFlow {
     private(set) var options = AuthOptions(mobileAuth: false, localAuth: false, oidc: false)
     private var epoch = 0
     private var task: Task<Void, Never>?
+    private var unlock: Task<Void, Never>?
+    /// Each server's 429 deadline. It outlives the form: a new handshake, Try again or
+    /// a browser attempt redraws the form, and the wait still holds.
+    private var cooldowns: [String: ContinuousClock.Instant] = [:]
     private var retryAction = Retry.none
 
-    init(manager: SessionManager, api: any SignInAPI) {
+    init(manager: SessionManager, api: any SignInAPI,
+         openURL: @escaping @MainActor (URL) async -> Bool = { await UIApplication.shared.open($0) }) {
         self.manager = manager
         self.api = api
+        self.openURL = openURL
     }
 
     /// No auth traffic, and a retained pair stays, until the flags offer a method.
@@ -96,15 +114,40 @@ final class SignInFlow {
     func stop() {
         task?.cancel()
         task = nil
+        unlock?.cancel()
+        unlock = nil
         epoch += 1
     }
 
-    /// Ignored while a restore runs: the screen showing it has no Try again.
+    /// Ignored while a submit runs, so a double tap sends one request.
     func retry() {
+        if case let .form(form) = state, form.busy { return }
         switch retryAction {
         case .none: break
         case .recheck: onRecheck?()
         case let .work(work): run(work)
+        }
+    }
+
+    /// The password is never trimmed, stored or logged.
+    func submitPassword(username: String, password: String) {
+        guard case var .form(form) = state, form.password, !form.busy, !form.locked, cooldown == nil else { return }
+        form.problem = nil
+        form.serverText = nil
+        form.retryAfter = nil
+        form.canRetry = false
+        form.busy = true
+        state = .form(form)
+        run { [weak self] in await self?.signIn($0, username: username, password: password) }
+    }
+
+    /// A 409 `setup_required`: the first account is made in the web app, in Safari.
+    func openSetup() {
+        guard let server, let url = ServerURL.url("/setup", under: server) else { return }
+        Task { [weak self] in
+            guard let self, !(await self.openURL(url)), case var .form(form) = self.state else { return }
+            form.problem = .setupOpenFailed
+            self.state = .form(form)
         }
     }
 
@@ -154,25 +197,88 @@ final class SignInFlow {
         if snapshot.session == nil {
             showForm()
         } else {
-            await verify(id, generation: snapshot.generation)
+            await verify(id, generation: snapshot.generation, fresh: false)
         }
     }
 
-    /// `/me` for the stored session of `generation`. A pair that can't be checked stays,
-    /// with Try again.
-    private func verify(_ id: Int, generation: Int) async {
+    /// `/me` for the session of `generation`. A stored pair that can't be checked stays,
+    /// with Try again. A `fresh` one `/me` won't vouch for is revoked and dropped, and
+    /// only that one: the expected generation spares a newer sign-in.
+    private func verify(_ id: Int, generation: Int, fresh: Bool) async {
         guard let server else { return }
-        state = .verifying
+        if !fresh { state = .verifying }
         let result = (try? await api.me(server: server)) ?? .failure(.transport)
         let now = await manager.snapshot
         guard live(id) else { return }
-        // A refused refresh ended it during the check, or something else did meanwhile.
-        if now.generation != generation || now.session == nil { return showForm() }
+        if now.generation != generation || now.session == nil {
+            // A refused refresh ended it during the check, or something else did meanwhile.
+            return showForm(fresh ? .failed : nil)
+        }
         switch result {
         case let .success(identity):
             state = .signedIn(username: identity.username)
+        case .failure where fresh:
+            do {
+                try await manager.signOut(expected: generation)
+            } catch {
+                return storageFailed(id) { [weak self] in await self?.restore($0) }
+            }
+            if live(id) { showForm(.failed) }
         case .failure:
-            showForm(.restoreFailed, retry: .work { [weak self] in await self?.verify($0, generation: generation) })
+            showForm(.restoreFailed, retry: .work { [weak self] in
+                await self?.verify($0, generation: generation, fresh: false)
+            })
+        }
+    }
+
+    private func signIn(_ id: Int, username: String, password: String) async {
+        guard let server else { return }
+        let ticket: AuthTicket
+        do {
+            ticket = try await manager.beginSignIn(server: server)
+        } catch {
+            return storageFailed(id) { [weak self] in await self?.restore($0) }
+        }
+        // The request runs on its own, so leaving the screen can't cancel a login the
+        // server has already answered. An issued pair is installed even if this work was
+        // replaced: the ticket decides, and the manager revokes a pair it can't install.
+        let api = self.api
+        let result = await Task {
+            (try? await api.login(server: server, username: username, password: password)) ?? .failure(.transport)
+        }.value
+        if case let .success(pair) = result { return await acceptPair(id, ticket, pair) }
+        guard live(id) else { return }
+        guard case let .failure(.rejected(status, serverText, retryAfter, setupRequired)) = result else {
+            return showForm(.failed)
+        }
+        switch status {
+        case 401: showForm(.invalidCredentials)
+        // Password sign-in is off: Try again rechecks the server's flags.
+        case 400: showForm(.ssoOnly, retry: .recheck)
+        case 409: showForm(setupRequired ? .setupRequired : .failed)
+        case 429: showForm(.rateLimited, serverText: serverText, retryAfter: retryAfter)
+        case 503: showForm(.unavailable)
+        default: showForm(.failed)
+        }
+    }
+
+    /// Installs a newly issued pair, then checks it with `/me`: the one path for every
+    /// sign-in method.
+    private func acceptPair(_ id: Int, _ ticket: AuthTicket, _ pair: TokenPair) async {
+        let manager = self.manager
+        // Also on its own: a pair the ticket can't take is revoked over the network, and
+        // a cancelled task would cancel that request.
+        let installed: InstallResult
+        do {
+            installed = try await Task { try await manager.install(ticket, pair) }.value
+        } catch {
+            // The manager revoked the pair it could not store; Try again restores.
+            return storageFailed(id) { [weak self] in await self?.restore($0) }
+        }
+        guard live(id) else { return }
+        switch installed {
+        case .superseded: showForm(.failed)
+        case let .installed(snapshot): await verify(id, generation: snapshot.generation, fresh: true)
         }
     }
 
@@ -195,7 +301,8 @@ final class SignInFlow {
         state = .blocked(.storage)
     }
 
-    private func showForm(_ problem: SignInProblem? = nil, retry: Retry = .none) {
+    private func showForm(_ problem: SignInProblem? = nil, serverText: String? = nil, retryAfter: Int? = nil,
+                          retry: Retry = .none) {
         // Until browser sign-in lands, an OIDC-only server has nothing to offer here.
         guard options.localAuth else {
             retryAction = .recheck
@@ -205,6 +312,32 @@ final class SignInFlow {
         retryAction = retry
         var canRetry = true
         if case .none = retry { canRetry = false }
-        state = .form(SignInForm(password: options.localAuth, sso: false, problem: problem, canRetry: canRetry))
+        if let server, problem == .rateLimited, let retryAfter, retryAfter > 0 {
+            cooldowns[server] = ContinuousClock.now.advanced(by: .seconds(retryAfter))
+        }
+        var shown = problem
+        var wait: Int?
+        if let remaining = cooldown {
+            // Whole seconds, rounded up, so the text never says 0 while still locked.
+            wait = Int(remaining.components.seconds) + (remaining.components.attoseconds > 0 ? 1 : 0)
+            if shown == nil { shown = .rateLimited }
+        }
+        state = .form(SignInForm(password: options.localAuth, sso: false, problem: shown, serverText: serverText,
+                                 retryAfter: wait, canRetry: canRetry, locked: wait != nil))
+        unlock?.cancel()
+        guard let server, let deadline = cooldowns[server], wait != nil else { return }
+        unlock = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled, let self, case var .form(form) = self.state else { return }
+            form.locked = false
+            self.state = .form(form)
+        }
+    }
+
+    /// What is left of this server's 429 wait; nil once it has passed.
+    private var cooldown: Duration? {
+        guard let server, let deadline = cooldowns[server] else { return nil }
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        return remaining > .zero ? remaining : nil
     }
 }
