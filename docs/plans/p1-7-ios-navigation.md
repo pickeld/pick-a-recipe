@@ -222,7 +222,7 @@ All paths are under `mobile/ios/PickARecipe/`.
 ## 7. Coordinator decisions (2026-12-03)
 
 1. **ADR 0001:** proceed with pool capacity 0, fullscreen as a push, and the presenter refreshed after a sheet. The iOS addendum to ADR 0001 comes later.
-2. **Bridge level:** iOS stays at level 1 until the coordinator freezes level 2. Level 2 is still collecting `pop`, P2-2's components, and P1-9's `language` and `localeChanged`. Until then, `pop` lands tested but disabled, and slice 9 turns it on.
+2. **Bridge level:** level 2 was frozen on 2026-12-03, when Android #221 raised the app to 2. It holds `alert.confirm`, `menu.show`, `select.show`, `theme.set`, share, clipboard and haptics (the P2-1 contract), `visitProposed` action `pop`, and `language` and `localeChanged`. Any later addition is level 3. iOS stays at level 1 and `pop` lands tested but disabled. Slice 9 raises the pin to 2 only once the iOS handlers for all of level 2 are on main, which includes the iOS halves of P2-2 and P1-9.
 3. **Visit-failure event:** ship without it.
 4. **Standby route:** none while the pool is 0.
 5. **Account data:** `token-pair` and `web-session` carry `account_id` (#204; iOS reads it in #217). A later decision replaced the purge with per-account profiles, to match Android: one `WKWebsiteDataStore` per server and account, reused by the same account, and deleted best-effort when left. A server without `account_id` gets a store per sign-in.
