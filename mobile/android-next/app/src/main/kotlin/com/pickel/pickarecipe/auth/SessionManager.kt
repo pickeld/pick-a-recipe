@@ -57,11 +57,14 @@ class SessionManager(
     private var attempt = 0L
     private var closing = 0
 
-    /** True when memory dropped a session the disk may still hold. */
+    /** True when the disk may still hold a session that memory dropped or a recovery reset. */
     private var uncleared = false
 
-    /** True when a sign-out couldn't clear its browser attempt from disk: no callback may claim that record. */
+    /** True when the disk may still hold a browser attempt a sign-out or recovery ended: no callback may claim it. */
     private var attemptUncleared = false
+
+    /** The attempt whose browser record was last stored. */
+    private var savedAttempt = 0L
 
     /** The source of truth: route on a null [SessionSnapshot.session] and on the generation. */
     val state: StateFlow<SessionSnapshot> = mutableState.asStateFlow()
@@ -78,15 +81,20 @@ class SessionManager(
      * records and publishes no session, even one that read intact; an expired
      * browser attempt is dropped. A session or browser attempt a failed
      * sign-out left on disk is removed first, without touching a browser
-     * attempt started since. Throws IOException on a disk failure.
+     * attempt started since; so is a reset whose clear failed. A read that a
+     * sign-out or expiry fenced meanwhile is discarded. Throws IOException on
+     * a disk failure.
      */
     suspend fun load(): SessionSnapshot = mutation.withLock {
+        val before = lock.withLock { mutableState.value.generation }
         if (lock.withLock { uncleared }) clearSession()
         if (lock.withLock { attemptUncleared }) clearPending()
         val stored = sessions.read()
         val attemptRecord = pending.read()
         val recovered = stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered
         if (recovered) {
+            // Recovered is reported once: until both clears succeed, the next load repeats them.
+            lock.withLock { uncleared = true; attemptUncleared = true }
             clearBoth()
         } else if (attemptRecord is StoreRead.Found && attemptRecord.value.isExpiredAt(clock())) {
             clearPending()
@@ -94,8 +102,8 @@ class SessionManager(
         val session = (stored as? StoreRead.Found)?.value.takeUnless { recovered }
         lock.withLock {
             val current = mutableState.value
-            // A sign-out that started while this read is still clearing the disk.
-            if (closing == 0 && (recovered || current.session != session)) {
+            // A sign-out still clearing the disk, or a sign-out or expiry that fenced since this load began.
+            if (closing == 0 && current.generation == before && (recovered || current.session != session)) {
                 mutableState.value = current.copy(session = session, generation = current.generation + 1)
             }
             mutableState.value
@@ -126,6 +134,7 @@ class SessionManager(
     suspend fun savePendingIfCurrent(ticket: AuthTicket, record: PendingSignIn): Boolean = mutation.withLock {
         if (!isCurrent(ticket) || record.server != ticket.server) return@withLock false
         pending.save(record)
+        lock.withLock { savedAttempt = ticket.attempt }
         isCurrent(ticket)
     }
 
@@ -226,7 +235,8 @@ class SessionManager(
                 if (remote && captured != null) transport.logout(captured.server, captured.pair.refreshToken)
                 mutation.withLock {
                     val attemptFailure = try {
-                        if (lock.withLock { attempt == fencedAttempt }) clearPending()
+                        // Spare only a record stored since the fence, not one a newer attempt failed to clear.
+                        if (lock.withLock { savedAttempt <= fencedAttempt }) clearPending()
                         null
                     } catch (e: IOException) {
                         lock.withLock { attemptUncleared = true }

@@ -45,8 +45,13 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
     /** Holds the next [takeIfMatch], before it takes the record. */
     @Volatile var holdNextTake: Hold? = null
 
-    override suspend fun read(): StoreRead<PendingSignIn> =
-        nextRead?.also { nextRead = null } ?: value?.let { StoreRead.Found(it) } ?: StoreRead.Empty
+    /** Holds the next [read], before it reads. */
+    @Volatile var holdNextRead: Hold? = null
+
+    override suspend fun read(): StoreRead<PendingSignIn> {
+        holdNextRead?.also { holdNextRead = null }?.pass()
+        return nextRead?.also { nextRead = null } ?: value?.let { StoreRead.Found(it) } ?: StoreRead.Empty
+    }
 
     override suspend fun save(pending: PendingSignIn) {
         value = pending

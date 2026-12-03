@@ -140,6 +140,23 @@ class SessionManagerTest {
     }
 
     @Test
+    fun aSignInWhoseClearFailsDuringASignOutLeavesNoClaimableRecord() = runBlocking {
+        signIn(FIRST)
+        assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
+        val hold = Hold()
+        transport.onLogout = { hold.pass(); AuthResult.Ok(Unit) }
+        val signingOut = async(start = CoroutineStart.UNDISPATCHED) { manager.signOut() }
+        hold.entered.await()
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { manager.beginSignIn(A) } }
+        pending.failClears = false
+        hold.release.complete(Unit)
+        assertTrue(signingOut.await())
+        assertNull(pending.value)
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+    }
+
+    @Test
     fun aFailedAttemptClearStillClearsTheSessionAndKeepsTheAttemptUnclaimable() = runBlocking {
         signIn(FIRST)
         assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
@@ -320,6 +337,31 @@ class SessionManagerTest {
         sessions.value = Session(A, FIRST)
         pending.nextRead = StoreRead.Recovered
         assertNull(manager.load().session)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun aRecoveryWhoseSessionClearFailsIsFinishedByTheNextLoad() = runBlocking {
+        sessions.value = Session(A, FIRST)
+        pending.nextRead = StoreRead.Recovered
+        sessions.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { manager.load() } }
+        sessions.failClears = false
+        assertNull(manager.load().session)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun anExpiryDuringALoadKeepsTheSessionEnded() = runBlocking {
+        val signedIn = signIn(FIRST)
+        val hold = Hold().also { pending.holdNextRead = it }
+        val loading = async(start = CoroutineStart.UNDISPATCHED) { manager.load() }
+        hold.entered.await()
+        val clearing = async(start = CoroutineStart.UNDISPATCHED) { manager.clearIf(signedIn) }
+        hold.release.complete(Unit)
+        assertNull(loading.await().session)
+        assertTrue(clearing.await())
+        assertNull(manager.state.value.session)
         assertNull(sessions.value)
     }
 
