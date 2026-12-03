@@ -588,19 +588,41 @@ jobs:
         with:
           persist-credentials: false
 
+      # The XcodeGen archive is cached under its version and digest, so a run
+      # does not depend on reaching github.com once one download has passed
+      # the digest check. The digest is the one GitHub publishes for this
+      # release asset, and it is checked on every run, cache hit included.
+      - name: Restore XcodeGen archive
+        id: xcodegen-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/xcodegen-archive
+          key: xcodegen-2.49.0-ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+
       - name: Install XcodeGen 2.49.0
-        # Only the download is retried. The digest is the one GitHub publishes
-        # for this release asset.
+        # On a cache miss only the download is retried, with curl's backoff.
         run: |
-          archive="$RUNNER_TEMP/xcodegen.zip"
-          curl --fail --silent --show-error --location \
-            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors \
-            --output "$archive" \
-            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          archive="$RUNNER_TEMP/xcodegen-archive/xcodegen.zip"
+          if [[ ! -f "$archive" ]]; then
+            mkdir -p "$(dirname "$archive")"
+            curl --fail --silent --show-error --location \
+              --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors \
+              --output "$archive" \
+              https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          fi
           printf '%s  %s\n' \
             ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53 \
             "$archive" | shasum -a 256 -c -
           unzip -q "$archive" -d "$RUNNER_TEMP"
+
+      - name: Save XcodeGen archive
+        # Saved right after the digest check, so a failing test run still
+        # fills the cache.
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/xcodegen-archive
+          key: xcodegen-2.49.0-ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
 
       - name: Generate and test unsigned simulator app
         run: |
