@@ -323,14 +323,14 @@ class ExporterTests(unittest.TestCase):
             self.assertEqual(golden['settings']['bridge'], API_LEVEL)
             self.assertIn(cook_log, _patterns(golden))
 
-    def test_the_bundled_android_copy_is_pinned_at_1(self):
+    def test_the_bundled_android_copy_is_pinned_at_2(self):
         android_app, android_copy = export_path_config.APP_COPIES[0]
-        self.assertEqual(export_path_config.pinned_level(Path(ROOT), android_app, API_LEVEL), 1)
+        self.assertEqual(export_path_config.pinned_level(Path(ROOT), android_app, API_LEVEL), 2)
         bundled = Path(ROOT, android_copy).read_bytes()
-        self.assertEqual(bundled, export_path_config.expected_body(1))
-        self.assertEqual(json.loads(bundled)['settings']['bridge'], 1)
+        self.assertEqual(bundled, export_path_config.expected_body(2))
+        self.assertEqual(json.loads(bundled)['settings']['bridge'], 2)
         parity = app_contract.load_parity_yaml(Path(app_contract.PARITY_YAML).read_text(encoding='utf-8'))
-        later = {app_contract.path_regex(r['pattern']) for r in parity['rules'] if r['since'] > 1}
+        later = {app_contract.path_regex(r['pattern']) for r in parity['rules'] if r['since'] > 2}
         self.assertFalse(later & set(_patterns(json.loads(bundled))))
         self.assertEqual(GOLDEN.read_bytes(), export_path_config.expected_body())
 
