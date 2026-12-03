@@ -20,6 +20,8 @@ type Media = Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventL
 export interface ThemeEnv {
   store?: Store
   matchMedia?: (query: string) => Media
+  /** Where `storage` events arrive: a choice made in another tab or WebView of this origin. */
+  events?: Pick<Window, 'addEventListener' | 'removeEventListener'>
 }
 
 export function readStoredTheme(store: Store | undefined): Theme | null {
@@ -50,6 +52,15 @@ export function createThemeStore(env: ThemeEnv) {
   const onSystemChange = () => {
     if (stored === null) notify()
   }
+  // Each app tab is its own WebView: a pick in one must reach the others without a reload.
+  const onStorage = (event: Event) => {
+    const key = (event as StorageEvent).key
+    if (key !== THEME_STORAGE_KEY && key !== null) return
+    const next = readStoredTheme(env.store)
+    if (next === stored) return
+    stored = next
+    notify()
+  }
 
   return {
     getTheme: (): Theme => stored ?? systemTheme(media),
@@ -63,11 +74,17 @@ export function createThemeStore(env: ThemeEnv) {
       notify()
     },
     subscribe(listener: () => void) {
-      if (listeners.size === 0) media?.addEventListener('change', onSystemChange)
+      if (listeners.size === 0) {
+        media?.addEventListener('change', onSystemChange)
+        env.events?.addEventListener('storage', onStorage)
+      }
       listeners.add(listener)
       return () => {
         listeners.delete(listener)
-        if (listeners.size === 0) media?.removeEventListener('change', onSystemChange)
+        if (listeners.size === 0) {
+          media?.removeEventListener('change', onSystemChange)
+          env.events?.removeEventListener('storage', onStorage)
+        }
       }
     },
   }

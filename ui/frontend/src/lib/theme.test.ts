@@ -49,6 +49,37 @@ describe('createThemeStore', () => {
     assert.equal(sys.listeners.size, 0)
   })
 
+  it('takes a choice made in another tab, and stops following the system', () => {
+    const sys = system(false)
+    const mem = memory()
+    const handlers = new Set<(e: Event) => void>()
+    const events = {
+      addEventListener: (_: string, h: (e: Event) => void) => void handlers.add(h),
+      removeEventListener: (_: string, h: (e: Event) => void) => void handlers.delete(h),
+    } as unknown as Window
+    const store = createThemeStore({ store: mem, matchMedia: sys.matchMedia, events })
+    let notified = 0
+    const unsubscribe = store.subscribe(() => notified++)
+    const fire = (key: string | null) => handlers.forEach((h) => h({ key } as unknown as Event))
+
+    fire('unrelated')
+    assert.equal(notified, 0)
+    mem.data[THEME_STORAGE_KEY] = 'dark'
+    fire(THEME_STORAGE_KEY)
+    assert.equal(store.getTheme(), 'dark')
+    assert.equal(notified, 1)
+    sys.set(false)
+    assert.equal(store.getTheme(), 'dark')
+    assert.equal(notified, 1)
+
+    delete mem.data[THEME_STORAGE_KEY]
+    fire(null)
+    assert.equal(store.getTheme(), 'light')
+
+    unsubscribe()
+    assert.equal(handlers.size, 0)
+  })
+
   it('lets a stored choice override the system setting', () => {
     const sys = system(true)
     const store = createThemeStore({ store: memory({ [THEME_STORAGE_KEY]: 'light' }), matchMedia: sys.matchMedia })

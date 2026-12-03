@@ -32,6 +32,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     createThemeStore({
       store: browserStorage(),
       matchMedia: typeof window.matchMedia === 'function' ? (q) => window.matchMedia(q) : undefined,
+      events: window,
     }),
   )
   const theme = useSyncExternalStore(store.subscribe, store.getTheme)
