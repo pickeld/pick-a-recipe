@@ -117,10 +117,55 @@ def test_access_token_is_cached_until_a_minute_before_expiry(fcm):
 def test_a_401_drops_the_cached_token(fcm):
     fcm.send()
     fcm.sends.append(httpx.Response(401, json=fcm_error(401, 'THIRD_PARTY_AUTH_ERROR', rpc_status='UNAUTHENTICATED')))
-    with pytest.raises(Permanent):
+    with pytest.raises(Transient):
         fcm.send()
     fcm.send()
     assert len(fcm.token_requests()) == 2
+
+
+def test_a_late_401_keeps_the_token_that_replaced_it(fcm):
+    issued = iter([ACCESS, ACCESS[:-1] + 'Z'])
+    fcm.token_reply = lambda: httpx.Response(200, json={'access_token': next(issued), 'expires_in': 3599})
+    fcm.send()
+    old_auth = fcm.requests[-1].headers['Authorization']
+    fcm.sends.append(httpx.Response(401))
+    with pytest.raises(Transient):
+        fcm.send()  # drops the first token
+    fcm.send()  # fetches the second
+    fcm.sender._token.invalidate(old_auth.removeprefix('Bearer '))  # a late 401 for the first token
+    fcm.send()
+    assert len(fcm.token_requests()) == 2
+    assert fcm.requests[-1].headers['Authorization'] != old_auth
+
+
+def test_a_failed_token_exchange_spends_no_quota(tmp_path):
+    fcm = Fcm(tmp_path, RATE_FCM_PER_MINUTE='1', RATE_FCM_BURST='1')
+    fcm.token_reply = lambda: httpx.Response(503)
+    with pytest.raises(Transient):
+        fcm.send()
+    fcm.token_reply = lambda: httpx.Response(200, json={'access_token': ACCESS, 'expires_in': 3599})
+    fcm.send()
+    assert len(fcm.token_requests()) == 2
+
+
+def test_gunicorn_error_log_redacts_endpoint_ids():
+    from gunicorn.config import Config
+
+    from gunicorn_logging import RedactingLogger
+
+    log = RedactingLogger(Config())
+    records = []
+    handler = logging.Handler()
+    handler.emit = lambda record: records.append(handler.format(record))
+    log.error_log.addHandler(handler)
+    sealed = '1k1.' + 'A' * 40
+    log.warning('Invalid request from ip=1.2.3.4: Invalid Request Line %r', f'POST /push/{sealed} HTTP/9')
+    try:
+        raise ValueError(f'/push/{sealed}?x')
+    except ValueError:
+        log.exception('Error handling request %s', f'/push/{sealed}')
+    assert records and all(sealed not in r for r in records)
+    assert '/push/<redacted>' in records[0] and 'ValueError' in records[1]
 
 
 def test_data_limit_counts_the_key_and_the_base64url_value(fcm):
@@ -140,7 +185,7 @@ def test_data_limit_counts_the_key_and_the_base64url_value(fcm):
     (httpx.Response(404, json=fcm_error(404, rpc_status='NOT_FOUND')), Permanent),
     (httpx.Response(403, json=fcm_error(403, 'SENDER_ID_MISMATCH', rpc_status='PERMISSION_DENIED')), Permanent),
     (httpx.Response(403, json=fcm_error(403, rpc_status='PERMISSION_DENIED')), Permanent),
-    (httpx.Response(401, text='<html>no</html>'), Permanent),
+    (httpx.Response(401, text='<html>no</html>'), Transient),
     (httpx.Response(400, json={'error': {'details': [{'@type': 7}, 'x', {'@type': '.FcmError', 'errorCode': []}]}}),
      Permanent),
     (httpx.Response(302, headers={'Location': 'https://elsewhere.example/'}), Permanent),

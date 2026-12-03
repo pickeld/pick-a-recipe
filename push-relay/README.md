@@ -20,6 +20,11 @@ docker run --env-file relay.env -v /run/secrets/fcm_service_account.json:/run/se
   -p 127.0.0.1:8080:8080 pick-a-recipe-push-relay
 ```
 
+The container runs as UID 10001, so give the key file to that user and to no
+one else: `sudo chown 10001:10001 /run/secrets/fcm_service_account.json &&
+sudo chmod 0400 /run/secrets/fcm_service_account.json`. Never make it
+world-readable to get the container started; `:ro` stops writes, not reads.
+
 The image runs as a non-root user: one gunicorn worker with 8 threads on port
 8080, access log off, healthcheck on `GET /healthz`. Dependencies install from
 `requirements.lock` with `--require-hashes`. After changing
@@ -43,7 +48,7 @@ The image runs as a non-root user: one gunicorn worker with 8 threads on port
 | `RATE_PUSH_DEVICE_PER_MINUTE`, `RATE_PUSH_DEVICE_BURST` | 30, 10 | Per device. |
 | `RATE_FCM_PER_MINUTE`, `RATE_FCM_BURST` | 6000, 600 | FCM quota breaker, shared by every send. |
 
-Keep secrets in 1Password and put only `op://` references in compose files or
+Keep secrets in OpenBao (through `op`) and put only `op://` references in compose files or
 `relay.env` templates, never values. A missing, partial or invalid setting
 stops the relay at startup with a message that names the setting, not its
 value.

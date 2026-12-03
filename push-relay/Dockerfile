@@ -13,7 +13,7 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
 
-COPY relay.py security.py limits.py providers.py wsgi.py ./
+COPY relay.py security.py limits.py providers.py wsgi.py gunicorn_logging.py ./
 
 USER relay
 EXPOSE 8080
@@ -22,6 +22,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
 
 # One worker: the limits live in process memory. The access log stays off
-# because request paths are the sealed endpoint IDs.
+# because request paths are the sealed endpoint IDs, and the error log goes
+# through a logger that redacts them from gunicorn's own diagnostics.
 CMD ["gunicorn", "-w", "1", "--threads", "8", "--bind", "0.0.0.0:8080", \
-     "--worker-tmp-dir", "/dev/shm", "--no-control-socket", "--access-logfile", "/dev/null", "wsgi:app"]
+     "--worker-tmp-dir", "/dev/shm", "--no-control-socket", "--access-logfile", "/dev/null", \
+     "--logger-class", "gunicorn_logging.RedactingLogger", "wsgi:app"]

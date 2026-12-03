@@ -106,9 +106,11 @@ class AccessToken:
                 self._refresh_at = now + lifetime - TOKEN_REFRESH_EARLY_S
             return self._token
 
-    def invalidate(self) -> None:
+    def invalidate(self, token: str) -> None:
+        """Drop `token` if it is still the cached one; a late 401 must not drop its replacement."""
         with self._lock:
-            self._token = None
+            if self._token == token:
+                self._token = None
 
     def _exchange(self, now: int) -> tuple[str, int]:
         form = {'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': self._account.assertion(now)}
@@ -172,11 +174,13 @@ class FcmSender:
 
     def send(self, device: Registration, ciphertext: bytes, options: PushOptions) -> None:
         body = self.message(device, ciphertext, options)
+        # The token first: a failed OAuth exchange sends nothing, so it spends no quota.
+        access = self._token.get()
         wait = self._quota.take('fcm')
         if wait:
             logger.warning('fcm quota breaker refused a send')
             raise Throttled(wait)
-        headers = {'Authorization': f'Bearer {self._token.get()}'}
+        headers = {'Authorization': f'Bearer {access}'}
         try:
             resp = self._client.post(self._url, json=body, headers=headers)
         except httpx.HTTPError as exc:
@@ -192,7 +196,9 @@ class FcmSender:
         if status == 400 and code == 'INVALID_ARGUMENT' and token_field:
             raise DeadToken()
         if status == 401:
-            self._token.invalidate()
+            # Expired or revoked access token: the next send fetches a new one, so retry later.
+            self._token.invalidate(access)
+            raise Transient()
         if status == 429:
             raise Throttled(_retry_after(resp))
         if status >= 500:
