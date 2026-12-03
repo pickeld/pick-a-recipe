@@ -5,12 +5,13 @@ Uses SQLite to store configuration, user data, jobs, and recipe history.
 
 import os
 import json
+import logging
 import sqlite3
 import time
 import uuid
 from datetime import datetime
 from contextlib import contextmanager
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Callable, Iterable
 
 # Import defaults from config module to avoid duplication
 from config import DEFAULT_CONFIG
@@ -597,10 +598,12 @@ def set_user_password(username: str, password_hash: str, *,
             (password_hash, username),
         )
         changed = cursor.rowcount > 0
+        revoked: list[str] = []
         if changed and revoke_app_sessions:
-            revoke_user_families(username, except_family=keep_family, conn=conn)
+            revoked = revoke_user_families(username, except_family=keep_family, conn=conn)
         conn.commit()
-        return changed
+    families_revoked(revoked)
+    return changed
 
 
 def get_user(username: str) -> Optional[Dict[str, Any]]:
@@ -1917,12 +1920,42 @@ def consume_mobile_nonce(nonce: str) -> Dict[str, Any] | None:
 GRACE_SECONDS = 60
 
 
+_family_revoked_hooks: list[Callable[[list[str]], None]] = []
+
+
+def on_families_revoked(hook: Callable[[list[str]], None]) -> None:
+    """Register `hook(family_ids)`, called after a revocation has committed.
+
+    The app uses it to close the Socket.IO connections of the WebView sessions
+    handed off from those families; this layer cannot import the socket server.
+    """
+    _family_revoked_hooks.append(hook)
+
+
+def families_revoked(family_ids: Iterable[str]) -> None:
+    """Run the revocation hooks for `family_ids`. Call only after the commit.
+
+    A failing hook is logged, never raised: the revocation itself has happened.
+    """
+    ids = sorted({fid for fid in family_ids if fid})
+    if not ids:
+        return
+    for hook in list(_family_revoked_hooks):
+        try:
+            hook(ids)
+        except Exception:
+            logging.getLogger('pick-a-recipe.auth').exception(
+                'family revocation hook failed')
+
+
 def revoke_user_families(username: str, *, except_family: Optional[str] = None,
-                         conn: Optional[sqlite3.Connection] = None) -> int:
+                         conn: Optional[sqlite3.Connection] = None) -> list[str]:
     """Revoke every app sign-in of `username`, apart from `except_family`.
 
-    Pass `conn` to run inside the caller's open transaction; it is then left to
-    the caller to commit. Rows already revoked keep their original time.
+    Returns the ids of the families that had a row revoked. Pass `conn` to run
+    inside the caller's open transaction; it is then left to the caller to
+    commit and then call families_revoked() with the result. Without `conn`
+    this does both. Rows already revoked keep their original time.
     """
     sql = ('UPDATE mobile_refresh_tokens SET revoked_at = ? '
            'WHERE username = ? AND revoked_at IS NULL')
@@ -1930,12 +1963,14 @@ def revoke_user_families(username: str, *, except_family: Optional[str] = None,
     if except_family is not None:
         sql += ' AND family_id != ?'
         params.append(except_family)
+    sql += ' RETURNING family_id'
     if conn is not None:
-        return conn.execute(sql, params).rowcount
+        return sorted({row[0] for row in conn.execute(sql, params).fetchall()})
     with get_db() as own:
-        count = own.execute(sql, params).rowcount
+        ids = sorted({row[0] for row in own.execute(sql, params).fetchall()})
         own.commit()
-        return count
+    families_revoked(ids)
+    return ids
 
 
 def delete_expired_mobile_refresh_tokens() -> int:

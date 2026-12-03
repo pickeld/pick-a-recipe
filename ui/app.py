@@ -39,6 +39,7 @@ from database import (
     init_db, load_config, save_config,
     get_user, upsert_oidc_user,
     local_account_exists, claim_first_local_admin, set_user_password,
+    on_families_revoked,
     sole_passwordless_username,
     list_users, count_admins, create_local_user, set_user_admin, delete_user,
     LastAdminError,
@@ -2746,21 +2747,48 @@ def api_update_user(username: str):
     return jsonify({'user': _public_user(get_user(username))})
 
 
-def _disconnect_user_sockets(username: str) -> None:
-    """Close the deleted account's live Socket.IO connections, best effort.
+def _disconnect_room(room: str) -> None:
+    """Close every live Socket.IO connection in `room`, best effort.
 
-    Each socket joins user_<name> on connect. A socket missed here is still
-    dropped at its next event (_socket_event_allowed), but could receive that
-    room's broadcasts until then.
+    Each socket joins user_<name> on connect, and family_<id> too when its
+    session was handed off from an app sign-in. A socket missed here is still
+    dropped at its next event (_socket_event_allowed), but could receive its
+    rooms' broadcasts until then.
+
+    Rooms are those of this process. The server runs as one process
+    (`python ui/app.py`, threading mode, no message queue); with several
+    workers, a socket held by another worker would be missed.
     """
     try:
-        participants = list(socketio.server.manager.get_participants(
-            '/', f'user_{username}'))
+        participants = list(socketio.server.manager.get_participants('/', room))
         for participant in participants:
             sid = participant[0] if isinstance(participant, tuple) else participant
             socketio.server.disconnect(sid, namespace='/')
-    except Exception as exc:  # never fail the deletion over a socket
-        auth_log.warning('could not disconnect sockets of deleted %s: %s', username, exc)
+    except Exception as exc:  # never fail the caller over a socket
+        auth_log.warning('could not disconnect sockets in %s: %s', room, exc)
+
+
+def _disconnect_user_sockets(username: str) -> None:
+    """Close the deleted account's live Socket.IO connections."""
+    _disconnect_room(f'user_{username}')
+
+
+def _family_room(family_id: str) -> str:
+    return f'family_{family_id}'
+
+
+def _disconnect_family_sockets(family_ids) -> None:
+    """Close the sockets of WebView sessions handed off from these families.
+
+    Registered with database.on_families_revoked, so it runs after every
+    revocation commits: app logout, refresh-token reuse, a password change or
+    admin reset, and an admin ending a device's sign-in.
+    """
+    for family_id in family_ids:
+        _disconnect_room(_family_room(family_id))
+
+
+on_families_revoked(_disconnect_family_sockets)
 
 
 def _delete_account(username: str):
@@ -3490,7 +3518,17 @@ def _socket_job_id(data):
 def handle_connect():
     if not _socketio_authenticated():
         return False
-    join_room(f"user_{_current_username()}")
+    identity = _current_identity()
+    join_room(f"user_{identity['username']}")
+    # A handed-off WebView session, or a Bearer token, belongs to an app
+    # sign-in family; revoking it closes the socket (_disconnect_family_sockets).
+    family_id = identity.get('family_id')
+    if family_id is not None:
+        join_room(_family_room(family_id))
+        # A revocation that committed after the check above may have looked for
+        # this socket before it joined the room, so look again, uncached.
+        if mobile_auth.family_account(identity['username'], family_id) is None:
+            return False
     emit('connected', {'status': 'Connected to server'})
 
 

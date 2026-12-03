@@ -501,12 +501,17 @@ class TestLiveness(unittest.TestCase):
             mobile_auth.logout(K['refresh_token'])
             keep_dead = keep.get('/api/me').status_code
 
-            # A socket opened before its family ended is dropped at its next event.
+            # A socket the revocation missed (say, held by another worker) is
+            # dropped at its next event. Revoked in SQL, so no hook closes it.
             S = login('boss').get_json()
             sweb = handed_off(S['access_token'])
             sock = socketio.test_client(app, flask_test_client=sweb)
             sock_live = sock.is_connected()
-            mobile_auth.logout(S['refresh_token'])
+            with database.get_db() as conn:
+                conn.execute('UPDATE mobile_refresh_tokens SET revoked_at = ? '
+                             'WHERE family_id = ?', (T, claims(S['access_token'])['fam']))
+                conn.commit()
+            sock_missed = sock.is_connected()
             sock.emit('subscribe_job', {'job_id': 'x'})
             sock_after = sock.is_connected()
 
@@ -526,7 +531,7 @@ class TestLiveness(unittest.TestCase):
                  changed=changed, after_change=after_change,
                  role_before=role_before, role_after=role_after, demoted=demoted,
                  keep=[keep_refused, keep_alive, keep_dead],
-                 sock=[sock_live, sock_after], jwt_off=jwt_off)
+                 sock=[sock_live, sock_missed, sock_after], jwt_off=jwt_off)
         """)
 
     def test_the_cookie_reaches_the_api_and_the_socket(self):
@@ -566,7 +571,7 @@ class TestLiveness(unittest.TestCase):
         self.assertEqual(self.res['keep'], ['/login', 200, 401])
 
     def test_an_open_socket_is_dropped_once_its_family_ends(self):
-        self.assertEqual(self.res['sock'], [True, False])
+        self.assertEqual(self.res['sock'], [True, True, False])
 
     def test_turning_mobile_auth_off_ends_handed_off_sessions(self):
         self.assertEqual(self.res['jwt_off'], [401, 200])
