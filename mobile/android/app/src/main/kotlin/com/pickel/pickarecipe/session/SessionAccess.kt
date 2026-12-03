@@ -9,7 +9,7 @@ interface SessionAccess {
     val server: String?
 
     /** Changes on every sign-in and sign-out, so a web session is scoped to one native session. */
-    val generation: Long get() = 0
+    val generation: Long
 
     /** The WebView profile of the signed-in session (see [ProfileJanitor.profileFor]), or null when nobody is signed in. */
     val profile: String? get() = null
