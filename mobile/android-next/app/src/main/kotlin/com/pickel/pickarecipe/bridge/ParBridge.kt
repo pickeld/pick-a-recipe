@@ -6,6 +6,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -18,11 +19,12 @@ object ParBridge {
     private const val TAG = "ParBridge"
 
     /**
-     * Components this build implements, set on `<html data-bridge-components>` before any page script.
-     * `badges`, `button` and `theme` have no events in the contract yet; listing them would tell a
+     * Components this build implements, set on `<html data-bridge-components>` before any page script:
+     * the ones the shell answers itself, then every component in the P2-2 handler registry.
+     * `badges` and `button` have no events in the contract yet; listing them would tell a
      * later web feature this build supports events it has never seen.
      */
-    val COMPONENTS = listOf("page", "toast", "download")
+    val COMPONENTS = listOf("page", "toast", "download") + BridgeHandlers(ChromeHandlers.ALL).components
 
     /** Both features are required; LaunchActivity's WebView check refuses a WebView without them. */
     fun isSupported(): Boolean =
