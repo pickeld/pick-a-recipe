@@ -1,11 +1,14 @@
 package com.pickel.pickarecipe.nav
 
+import android.app.Dialog
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import androidx.activity.ComponentDialog
+import androidx.activity.addCallback
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
@@ -22,7 +25,10 @@ interface ScreenHost {
     /** The screen's page, loading its URL again if it was trimmed or the screen was restored. */
     fun attachPage(screen: WebScreenFragment): WebPage
     fun detachPage(screen: WebScreenFragment)
-    fun screenRemoved(screen: WebScreenFragment)
+    fun screenRemoved(screen: WebScreenFragment) = screenRemoved(screen.screenId)
+
+    /** Releases the screen's page and retention entry; by id, so it works after the fragment is gone. */
+    fun screenRemoved(screenId: String)
     fun visibilityChanged()
     fun rootFor(tab: String): Fragment
     fun titleFor(key: String?): CharSequence?
@@ -49,6 +55,10 @@ class WebScreenFragment : Fragment() {
     private var toolbar: MaterialToolbar? = null
     private var content: FrameLayout? = null
 
+    /** The page on screen here, while the view exists. */
+    var page: WebPage? = null
+        private set
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val context = inflater.context
         val toolbar = MaterialToolbar(context).apply {
@@ -56,7 +66,11 @@ class WebScreenFragment : Fragment() {
             if (!isRoot) {
                 setNavigationIcon(R.drawable.ic_arrow_back)
                 setNavigationContentDescription(R.string.nav_back)
-                setNavigationOnClickListener { requireActivity().onBackPressedDispatcher.onBackPressed() }
+                setNavigationOnClickListener {
+                    // In a sheet, back belongs to the sheet, never to the tab stack beneath it.
+                    val sheet = parentFragment as? WebSheetFragment
+                    if (sheet != null) sheet.back() else requireActivity().onBackPressedDispatcher.onBackPressed()
+                }
             }
         }
         val content = FrameLayout(context)
@@ -82,6 +96,7 @@ class WebScreenFragment : Fragment() {
     fun showPage() {
         val content = content ?: return
         val page = host.attachPage(this)
+        this.page = page
         if (page.view.parent !== content) {
             (page.view.parent as? ViewGroup)?.removeView(page.view)
             content.addView(page.view)
@@ -97,6 +112,7 @@ class WebScreenFragment : Fragment() {
         host.detachPage(this)
         toolbar = null
         content = null
+        page = null
         super.onDestroyView()
     }
 
@@ -112,6 +128,8 @@ class WebScreenFragment : Fragment() {
         private const val ARG_TITLE_KEY = "title_key"
         private const val ARG_ROOT = "root"
         private const val ARG_FULLSCREEN = "fullscreen"
+
+        fun idIn(arguments: Bundle): String? = arguments.getString(ARG_ID)
 
         fun create(url: String, titleKey: String?, root: Boolean = false, fullscreen: Boolean = false) =
             WebScreenFragment().apply {
@@ -174,11 +192,37 @@ class TabFragment : Fragment() {
     }
 }
 
+enum class SheetBack { CLOSE_OVERLAY, DISMISS }
+
+fun sheetBack(overlayOpen: Boolean): SheetBack = if (overlayOpen) SheetBack.CLOSE_OVERLAY else SheetBack.DISMISS
+
 /** The `modal` presentation: one web screen in a bottom sheet over the current screen. */
 class WebSheetFragment : BottomSheetDialogFragment() {
     private val host get() = requireActivity() as ScreenHost
 
     val screen: WebScreenFragment? get() = childFragmentManager.findFragmentById(R.id.sheet_stack) as? WebScreenFragment
+
+    /** The child's id, from this sheet's own arguments: still there after the child is destroyed. */
+    private val screenId: String? get() = requireArguments().getBundle(ARG_SCREEN)?.let(WebScreenFragment::idIn)
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog = super.onCreateDialog(savedInstanceState).also { dialog ->
+        (dialog as ComponentDialog).onBackPressedDispatcher.addCallback(this) { back() }
+    }
+
+    /** Back in the sheet: closes the page's open overlay first, else dismisses the sheet; the tab stack never moves. */
+    fun back() {
+        val page = screen?.page
+        if (sheetBack(page?.overlayOpen == true) == SheetBack.CLOSE_OVERLAY && page?.emit("back") == true) return
+        dismiss()
+    }
+
+    /**
+     * Material's own predictive back on the sheet window outranks the dialog's
+     * dispatcher and always dismisses, so it is off while an overlay is open.
+     */
+    fun overlayChanged() {
+        isCancelable = screen?.page?.overlayOpen != true
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         FrameLayout(inflater.context).apply {
@@ -200,8 +244,8 @@ class WebSheetFragment : BottomSheetDialogFragment() {
     }
 
     override fun onDestroy() {
-        // A child is not itself removing when its parent is, so the sheet releases its page.
-        if (isRemoving) screen?.let { host.screenRemoved(it) }
+        // A child is not itself removing when its parent is, and it is destroyed first, so the sheet releases its page by id.
+        if (isRemoving) screenId?.let { host.screenRemoved(it) }
         super.onDestroy()
     }
 
