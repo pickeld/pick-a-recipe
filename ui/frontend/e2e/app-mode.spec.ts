@@ -31,7 +31,7 @@ test('renders the content without web chrome and sends the page title', async ({
   await expect(page.locator('a[href="/logout"]')).toHaveCount(0)
 
   await expect.poll(() => sent(page, 'page', 'title')).toContainEqual(
-    expect.objectContaining({ data: { title: 'Extract a recipe', metadata: { url: expect.stringMatching(/\/$/), v: BRIDGE_API_LEVEL } } }),
+    expect.objectContaining({ data: { title: 'Extraction', metadata: { url: expect.stringMatching(/\/$/), v: BRIDGE_API_LEVEL } } }),
   )
 })
 
