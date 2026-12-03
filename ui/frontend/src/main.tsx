@@ -7,6 +7,7 @@ import i18n from './i18n'
 import App from './App.tsx'
 import { isNativeApp } from './lib/native/app-mode.ts'
 import { installNativeBridge } from './lib/native/bridge.ts'
+import { listenForLanguage } from './lib/native/locale.ts'
 import { claimReload as claimReloadIn } from './lib/reload-guard.ts'
 import { createUpdateController } from './lib/pwa-update.ts'
 import { timerBackend } from './lib/timer-backend.ts'
@@ -105,6 +106,8 @@ if (isNativeApp()) {
 }
 
 installNativeBridge()
+// Before the first render: the app may send its language as soon as the page has loaded.
+listenForLanguage(i18n)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
 import { emit, supportsAppEvent } from './bridge.ts'
-import { resetLocaleBridge, startLocaleBridge, type LocaleTarget } from './locale.ts'
+import { listenForLanguage, resetLocaleBridge, startLocaleBridge, type LocaleTarget } from './locale.ts'
 
 const globals = globalThis as Record<string, unknown>
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -34,7 +34,7 @@ function fakeI18n(language = 'en'): LocaleTarget & { changes: string[] } {
 }
 
 const stops: Array<() => void> = []
-const start = (target: LocaleTarget) => stops.push(startLocaleBridge(target))
+const start = (target: LocaleTarget) => stops.push(listenForLanguage(target), startLocaleBridge(target))
 
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop())
@@ -72,11 +72,25 @@ describe('startLocaleBridge', () => {
     const reported = stubApp('X PickARecipeApp/1 (android; bridge 2)')
     const i18n = fakeI18n('he')
     startLocaleBridge(i18n)()
-    start(i18n)
+    stops.push(startLocaleBridge(i18n))
     assert.deepEqual(reported(), [{ lang: 'he', dir: 'rtl' }])
     stops.pop()?.()
-    emit('language', { lang: 'en' })
-    assert.deepEqual(i18n.changes, [])
+    i18n.changeLanguage('en')
+    assert.deepEqual(reported(), [{ lang: 'he', dir: 'rtl' }])
+    const stop = listenForLanguage(i18n)
+    stop()
+    emit('language', { lang: 'he' })
+    assert.deepEqual(i18n.changes, ['en'])
+  })
+
+  it('follows a language event sent before the first render, then announces the new locale', () => {
+    const reported = stubApp('X PickARecipeApp/1 (android; bridge 2)')
+    const i18n = fakeI18n('en')
+    stops.push(listenForLanguage(i18n))
+    emit('language', { lang: 'he' })
+    assert.deepEqual([i18n.language, reported()], ['he', []])
+    stops.push(startLocaleBridge(i18n))
+    assert.deepEqual(reported(), [{ lang: 'he', dir: 'rtl' }])
   })
 
   it('ignores a language event with an unknown or missing lang', () => {

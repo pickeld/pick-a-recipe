@@ -20,25 +20,30 @@ function report(lang: string): void {
 }
 
 /**
- * In the app, the app's settings own the language: the `language` event switches the page live, and from
- * bridge 2 the page reports its locale with `localeChanged` once when this first runs (after the first
- * render) and after every change. A browser gets neither. Returns the cleanup.
+ * In the app, the app's settings own the language: the `language` event switches the page live. Installed at
+ * startup, before the first render, so an emit sent as soon as the page has loaded is not lost. A browser gets
+ * nothing. Returns the cleanup.
  */
-export function startLocaleBridge(target: LocaleTarget): () => void {
+export function listenForLanguage(target: Pick<LocaleTarget, 'changeLanguage'>): () => void {
   if (!isNativeApp()) return () => {}
-  const stop = on('language', (data) => {
+  return on('language', (data) => {
     const lang = parseLanguage((data as Record<string, unknown>).lang)
     if (lang) void target.changeLanguage(lang)
   })
+}
+
+/**
+ * From bridge 2, the page reports its locale with `localeChanged` once when this first runs (after the first
+ * render) and after every change. A browser and an older app get nothing. Returns the cleanup.
+ */
+export function startLocaleBridge(target: LocaleTarget): () => void {
+  if (!isNativeApp()) return () => {}
   target.on('languageChanged', report)
   if (!announced) {
     announced = true
     report(target.language)
   }
-  return () => {
-    stop()
-    target.off('languageChanged', report)
-  }
+  return () => target.off('languageChanged', report)
 }
 
 /** Tests only: lets the next start announce again. */
