@@ -30,20 +30,51 @@ From [Understanding Google Play's app account deletion requirements](https://sup
   3. **Single sign-on.** With `AUTH_MODE=oidc`, the server creates an account
      the first time someone signs in through the provider, including from the
      app (`upsert_oidc_user` in `ui/app.py`).
-- Only an admin can delete an account, and only with `AUTH_MODE=local`:
-  `DELETE /api/users/<username>` (`ui/app.py`, `api_delete_user`) refuses
-  "You cannot delete your own account." and refuses to delete the last admin.
-  Under `AUTH_MODE=oidc` the API refuses every user change (`_LOCAL_ONLY`),
-  so an SSO account cannot be deleted at all today, even by an admin.
-- Deletion (`delete_user` in `ui/database.py`) removes the account, its jobs,
-  pending uploads, extraction history and push subscriptions. It revokes the
-  account's app sign-ins; the revoked records (username, device label,
-  platform, times) stay in `mobile_refresh_tokens` until they expire and are
-  pruned.
-  Recipes saved to the shared library stay, because the library belongs to
-  every user on the server. Per-user library rows (favorites, ratings, notes,
-  cook log, share links, calendar feed token) are keyed by username and are
-  **not** removed today: nothing in `kitchen/` hooks into `delete_user`.
+- **Self-service.** Every signed-in user can delete their own account in
+  Settings ("Delete my account"), which the app shows in its WebView, so it is
+  the in-app path. It calls `DELETE /api/me` (`ui/app.py`,
+  `api_delete_own_account`), by cookie session or by the app's Bearer token.
+  - A local account confirms with its current password. Wrong passwords are
+    throttled like sign-in (`ui/login_throttle.py`).
+  - A single sign-on account confirms by typing its username exactly: the
+    server cannot re-check the identity provider's password.
+  - The last admin cannot delete their account. The message says to make
+    another account an admin first.
+- **Admin.** An admin can delete any other account with
+  `DELETE /api/users/<username>`, in both `AUTH_MODE=local` and
+  `AUTH_MODE=oidc`. It refuses the admin's own account (it points to "Delete
+  my account") and the last admin. With local accounts the accounts list in
+  Settings has the button; under `AUTH_MODE=oidc` Settings has no accounts
+  list yet, so an admin uses the API.
+- **What is deleted** (`delete_user` in `ui/database.py`), in one database
+  transaction:
+  - the account row;
+  - its queued and finished jobs, pending uploads and extraction history;
+  - its app sign-ins: the refresh-token records (deleted, not just revoked)
+    and any unspent one-time sign-in or WebView-session codes;
+  - its push notification subscriptions;
+  - its per-user library data: favorites, ratings, private notes, cook log,
+    the share links it created and its calendar feed token. Those public links
+    stop working at once.
+- **What stays:** recipes saved to the shared library, collections and meal
+  plan entries, because the library belongs to every user on the server. The
+  ones the account created are kept with no author. Older history entries
+  that were never traced to an account stay too, as before.
+- **Sessions end at once.** Every request re-reads the account, so a browser
+  session, a WebView session handed off from the app, an access token and a
+  refresh token of the deleted account stop working on their next use. A
+  browser cookie is also bound to the account's row id, so it does not come
+  back to life if a new account later takes the same name. Live Socket.IO
+  connections of the account are closed.
+- **If it fails part-way** (disk full, database locked), the transaction rolls
+  back and nothing is deleted; the user sees an error and can try again. The
+  kitchen tables live in the same SQLite file as the accounts, so there is no
+  second database to get out of step.
+- **Single sign-on.** Deleting removes this server's account and data. The
+  account at the identity provider is separate and is not touched; the
+  Settings dialog says so. Signing in again through the provider creates a
+  fresh, empty account here (`upsert_oidc_user`). That is expected. To keep
+  someone out for good, remove them in the provider or from its group.
 
 ## Does it apply?
 
@@ -53,43 +84,50 @@ match the policy's wording. The "permanently private" exemption is for apps
 not offered to the public; a Play listing anyone can install does not fit.
 
 The developer holds no account data, so the developer cannot delete anything
-itself. The web resource therefore has to explain that deletion is done by
-the server's admin, and how to ask.
+itself. The public page below therefore tells users to delete the account on
+their server, or to ask the server's admin.
 
-## The gap
+## Public page: "Delete your Pick-a-Recipe account"
 
-1. No user can delete their own account, in the app or on the web.
-2. There is no public page explaining how to request deletion.
-3. Deleting an account leaves the user's per-user library data behind
-   (favorites, ratings, private notes, cook log, share links, calendar feed
-   token), and keeps the revoked app sign-in records until they expire.
-4. On OIDC servers no account can be deleted, even by an admin.
+**Owner:** host this section as its own page (next to the privacy policy), put
+its URL in the Data safety form ("Delete account URL"), and link it from the
+privacy policy. Fill the `<...>` placeholders.
 
-## Recommended follow-up (one card, no code in this PR)
-
-**Card: "Delete my account" (Play account deletion)**
-
-- Server: `DELETE /api/me` that deletes the signed-in account through the same
-  `delete_user` path, after the current password (local accounts) or a fresh
-  sign-in (SSO). Refuse for the last admin, with a message saying to make
-  another admin first. Also remove the user's per-user `kitchen/` rows and
-  revoke their share links and calendar feed token. Make `delete_user` delete
-  the user's `mobile_refresh_tokens` rows instead of only revoking them.
-- OIDC: `DELETE /api/me` and admin deletion must also work with
-  `AUTH_MODE=oidc`. They delete the local record and its data; the identity
-  provider's account stays.
-- Web: a "Delete my account" button in the account part of Settings, with a confirm
-  dialog stating what is deleted and that shared library recipes stay. Shown
-  in the app's WebView as well, so it is the in-app path. English and Hebrew
-  strings.
-- SSO: say that the sign-on provider's account is separate and not deleted.
-- Public page: a static page (next to the privacy policy) titled
-  "Delete your Pick-a-Recipe account". It says: the developer holds no
-  account data; your account lives on your server; sign in and use "Delete my account" in Settings, or ask your server
-  admin; admins delete accounts in the users part of Settings; what is deleted and what stays. Link it from
-  the app's About screen and the privacy policy.
-- Contracts and tests: no new web route if the button lives in `/settings`;
-  otherwise add a `parity.yaml` rule. Android needs no native change.
-
-**Owner:** host the public page and put its URL in the Data safety form
-("Delete account URL") once the card ships.
+> # Delete your Pick-a-Recipe account
+>
+> Pick-a-Recipe for Android, published by <developer name>.
+>
+> Your Pick-a-Recipe account lives on the Pick-a-Recipe server you sign in
+> to, which you or your server admin runs. The developer of the app holds no
+> account data, so the deletion happens on that server.
+>
+> **Delete it yourself**
+>
+> 1. Open the app, or your server's address in a browser, and sign in.
+> 2. Open **Settings** and find **Delete my account**.
+> 3. Confirm with your password. If you sign in with single sign-on, type your
+>    username instead.
+>
+> If you are your server's only admin, make another account an admin first.
+>
+> **Or ask your admin.** Your server's admin can delete your account for you.
+>
+> **What is deleted:** your account, your extraction history and queued
+> jobs, your favorites, ratings, private notes and cook log, the share links
+> and calendar feed you created, your notification subscriptions and your
+> signed-in devices. It happens at once and cannot be undone.
+>
+> **What stays:** recipes saved to the server's shared library, and shared
+> meal plans and collections, because other people on the server use them.
+> They no longer show you as their author. Ask your admin if you want them
+> removed too.
+>
+> **Single sign-on:** your account at the sign-on provider (for example your
+> company or home identity server) is separate and is not deleted. If you sign
+> in again, the server starts a new, empty account.
+>
+> **On your phone:** uninstall the app, or clear its storage, to remove the
+> server address and sign-in it keeps.
+>
+> Can't reach your admin? Contact us at <contact email> and we will explain
+> your options.
