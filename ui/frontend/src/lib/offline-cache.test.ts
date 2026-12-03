@@ -35,7 +35,7 @@ class MemoryKv implements KeyValueStore {
     return true
   }
   async purge(what: { keys: string[]; prefixes: string[]; keep?: (key: string) => boolean }, marker?: string, token?: string) {
-    what.keys.forEach((key) => this.data.delete(key))
+    what.keys.filter((key) => !what.keep?.(key)).forEach((key) => this.data.delete(key))
     for (const key of [...this.data.keys()]) {
       if (what.prefixes.some((prefix) => key.startsWith(prefix)) && !what.keep?.(key)) this.data.delete(key)
     }
@@ -274,6 +274,13 @@ describe('purgeOffline', () => {
     const { kv, storage, caches } = seed()
     await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', keep: keepOthersQueues(ORIGIN, undefined) })
     assert.equal(scopeKeys(kv).filter((key) => key.endsWith('|shopping:queue')).length, 3)
+    assert.ok(kv.data.has('shopping:queue'), 'the unscoped queue from an older version has no known owner')
+  })
+
+  it('drops the unscoped queue on sign-out of a confirmed user', async () => {
+    const { kv, storage, caches } = seed()
+    await purgeOffline({ kv, storage, caches, origin: ORIGIN, token: 't', keep: keepOthersQueues(ORIGIN, 'ann') })
+    assert.ok(!kv.data.has('shopping:queue'))
   })
 
   it('still clears storage when the caches refuse', async () => {
