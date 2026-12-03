@@ -2,10 +2,15 @@ package com.pickel.pickarecipe.auth
 
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,12 +26,13 @@ private const val NOW = 1_796_212_800_000L
 private val FIRST = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1")
 private val SECOND = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2")
 
-/** Records logouts; [onLogout] runs inside each, before it answers. */
+/** Records logouts; [onLogout] runs inside each, before it answers. Like AuthApi, a cancelled caller sends nothing. */
 private class FakeTransport : AuthTransport {
     val logouts = mutableListOf<Pair<String, String>>()
     var onLogout: suspend () -> AuthResult<Unit> = { AuthResult.Ok(Unit) }
 
     override suspend fun logout(server: String, refreshToken: String): AuthResult<Unit> {
+        if (!currentCoroutineContext().isActive) return AuthResult.Transport
         logouts += server to refreshToken
         return onLogout()
     }
@@ -134,8 +140,118 @@ class SessionManagerTest {
         assertNull(manager.state.value.session)
         assertEquals(FIRST, sessions.value?.pair)
         sessions.failClears = false
+        assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
         assertNull(manager.load().session)
         assertNull(sessions.value)
+        assertEquals(attempt(), pending.value)
+    }
+
+    @Test
+    fun signOutSignalsOncePerSessionAndNotWithoutOne() = runBlocking {
+        signIn(FIRST)
+        val events = mutableListOf<SignedOut>()
+        val collecting = launch(start = CoroutineStart.UNDISPATCHED) { manager.signedOut.collect { events += it } }
+        val hold = Hold()
+        transport.onLogout = { hold.pass(); AuthResult.Ok(Unit) }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { manager.signOut() }
+        hold.entered.await()
+        assertTrue(manager.signOut())
+        hold.release.complete(Unit)
+        assertTrue(first.await())
+        assertTrue(manager.signOut())
+        yield()
+        collecting.cancel()
+        assertEquals(listOf(SignedOut.Reason.User), events.map { it.reason })
+    }
+
+    @Test
+    fun aCancelledSignOutStillClearsTheDevice() = runBlocking {
+        signIn(FIRST)
+        val hold = Hold()
+        transport.onLogout = { hold.pass(); AuthResult.Ok(Unit) }
+        val signingOut = launch(start = CoroutineStart.UNDISPATCHED) { manager.signOut() }
+        hold.entered.await()
+        signingOut.cancel()
+        hold.release.complete(Unit)
+        signingOut.join()
+        assertNull(sessions.value)
+        val nextLaunch = SessionManager(sessions, MemoryPending(), transport).apply { selectServer(A) }
+        assertNull(nextLaunch.load().session)
+    }
+
+    /** Replaces a retained FIRST with SECOND, and cancels the caller while FIRST's family is being ended. */
+    private suspend fun CoroutineScope.cancelReplacementDuringTheRetainedLogout() {
+        sessions.value = Session(A, FIRST)
+        manager.selectServer(A)
+        manager.load()
+        val hold = Hold()
+        transport.onLogout = { hold.pass(); AuthResult.Ok(Unit) }
+        val installing = launch(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { manager.install(manager.beginSignIn(A), SECOND) }
+        }
+        hold.entered.await()
+        installing.cancel()
+        hold.release.complete(Unit)
+        installing.join()
+    }
+
+    @Test
+    fun aCancelledInstallStillStoresThePair() = runBlocking {
+        cancelReplacementDuringTheRetainedLogout()
+        assertEquals(Session(A, SECOND), sessions.value)
+        assertEquals(SECOND, manager.state.value.session?.pair)
+    }
+
+    @Test
+    fun aCancelledInstallWhoseWriteFailsStillRevokesThePair() = runBlocking {
+        sessions.failWrites = true
+        cancelReplacementDuringTheRetainedLogout()
+        assertEquals(listOf(A to FIRST.refreshToken, A to SECOND.refreshToken), transport.logouts)
+        assertEquals(Session(A, FIRST), sessions.value)
+    }
+
+    @Test
+    fun aSignOutDuringARotationsWriteKeepsTheSessionEnded() = runBlocking {
+        val signedIn = signIn(FIRST)
+        val hold = Hold().also { sessions.holdNextWrite = it }
+        val replacing = async(start = CoroutineStart.UNDISPATCHED) { manager.replace(signedIn, SECOND) }
+        hold.entered.await()
+        val signingOut = async(start = CoroutineStart.UNDISPATCHED) { manager.signOut(remote = false) }
+        hold.release.complete(Unit)
+        assertNull(replacing.await())
+        assertTrue(signingOut.await())
+        assertNull(manager.state.value.session)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun aSignOutsLateClearLeavesTheNextAccountOnDisk() = runBlocking {
+        signIn(FIRST)
+        val hold = Hold()
+        transport.onLogout = { hold.pass(); AuthResult.Ok(Unit) }
+        val signingOut = async(start = CoroutineStart.UNDISPATCHED) { manager.signOut() }
+        hold.entered.await()
+        val next = manager.install(manager.beginSignIn(A), SECOND) as InstallResult.Installed
+        hold.release.complete(Unit)
+        assertTrue(signingOut.await())
+        assertEquals(Session(A, SECOND), sessions.value)
+        assertEquals(next.snapshot, manager.state.value)
+    }
+
+    @Test
+    fun aSignOutDuringAnInstallsWriteSupersedesIt() = runBlocking {
+        manager.selectServer(A)
+        val ticket = manager.beginSignIn(A)
+        val hold = Hold().also { sessions.holdNextWrite = it }
+        val installing = async(start = CoroutineStart.UNDISPATCHED) { manager.install(ticket, FIRST) }
+        hold.entered.await()
+        val signingOut = async(start = CoroutineStart.UNDISPATCHED) { manager.signOut(remote = false) }
+        hold.release.complete(Unit)
+        assertEquals(InstallResult.Superseded, installing.await())
+        assertTrue(signingOut.await())
+        assertEquals(listOf(A to FIRST.refreshToken), transport.logouts)
+        assertNull(sessions.value)
+        assertNull(manager.state.value.session)
     }
 
     @Test

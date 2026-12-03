@@ -1,6 +1,18 @@
 package com.pickel.pickarecipe.auth
 
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+
+/** Holds one call: it completes [entered], then waits for [release]. */
+class Hold {
+    val entered = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+
+    suspend fun pass() {
+        entered.complete(Unit)
+        release.await()
+    }
+}
 
 /** In-memory stores with switchable disk failures. */
 class MemorySessions(@Volatile var value: Session? = null) : SessionPersistence {
@@ -8,10 +20,14 @@ class MemorySessions(@Volatile var value: Session? = null) : SessionPersistence 
     @Volatile var failWrites = false
     @Volatile var failClears = false
 
+    /** Holds the next write, before it fails or lands. */
+    @Volatile var holdNextWrite: Hold? = null
+
     override suspend fun read(): StoreRead<Session> =
         nextRead?.also { nextRead = null } ?: value?.let { StoreRead.Found(it) } ?: StoreRead.Empty
 
     override suspend fun write(session: Session) {
+        holdNextWrite?.also { holdNextWrite = null }?.pass()
         if (failWrites) throw IOException("disk full")
         value = session
     }

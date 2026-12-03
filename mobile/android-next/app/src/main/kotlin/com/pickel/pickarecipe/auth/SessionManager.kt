@@ -2,6 +2,7 @@ package com.pickel.pickarecipe.auth
 
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The selected server, its signed-in session and the generation, which
@@ -57,16 +59,25 @@ class SessionManager(
     /** True when memory dropped a session the disk may still hold. */
     private var uncleared = false
 
+    /** The source of truth: route on a null [SessionSnapshot.session] and on the generation. */
     val state: StateFlow<SessionSnapshot> = mutableState.asStateFlow()
+
+    /**
+     * Why a session ended, once per fenced session; a sign-out with no session
+     * emits nothing. Not replayed: an event emitted while nobody collects is
+     * dropped, so routing reads [state] and this flow only adds the reason.
+     */
     val signedOut: SharedFlow<SignedOut> = mutableSignedOut.asSharedFlow()
 
     /**
      * Reads the stored session. A record that had to be reset clears both
      * records and invalidates the session in memory; an expired browser
-     * attempt is dropped. Throws IOException on a disk failure.
+     * attempt is dropped. A session a failed clear left on disk is removed
+     * first, without touching a browser attempt started since. Throws
+     * IOException on a disk failure.
      */
     suspend fun load(): SessionSnapshot = mutation.withLock {
-        if (lock.withLock { uncleared }) clearBoth()
+        if (lock.withLock { uncleared }) clearSession()
         val stored = sessions.read()
         val attemptRecord = pending.read()
         val recovered = stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered
@@ -125,9 +136,10 @@ class SessionManager(
      * Stores [pair] as the session for [ticket] and publishes it under a new
      * generation. A retained pair is ended on its server first. A pair that
      * can't be installed is revoked, except after a server switch, when it is
-     * dropped. Throws IOException if the write fails.
+     * dropped. Runs to the end even if the caller is cancelled, so the pair is
+     * never left both unstored and unrevoked. Throws IOException if the write fails.
      */
-    suspend fun install(ticket: AuthTicket, pair: TokenPair): InstallResult {
+    suspend fun install(ticket: AuthTicket, pair: TokenPair): InstallResult = withContext(NonCancellable) {
         val installed = try {
             mutation.withLock {
                 if (!isCurrent(ticket)) return@withLock null
@@ -147,9 +159,9 @@ class SessionManager(
             revokeUnless(ticket, pair)
             throw e
         }
-        if (installed != null) return InstallResult.Installed(installed)
+        if (installed != null) return@withContext InstallResult.Installed(installed)
         revokeUnless(ticket, pair)
-        return InstallResult.Superseded
+        InstallResult.Superseded
     }
 
     /**
@@ -175,15 +187,16 @@ class SessionManager(
             fence(expected)
         }
         mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.Expired, fenced))
-        mutation.withLock { clearSessionIf(fenced) }
+        withContext(NonCancellable) { mutation.withLock { clearSessionIf(fenced) } }
         return true
     }
 
     /**
      * Fences the session and any attempt at once, then ends the session on its
      * server ([remote]) before clearing the device, which happens even if that
-     * fails. False when [expected] is no longer the generation. Throws
-     * IOException if the device can't be cleared; calling again retries.
+     * fails. Once fenced, both finish even if the caller is cancelled. False
+     * when [expected] is no longer the generation. Throws IOException if the
+     * device can't be cleared; calling again retries.
      */
     suspend fun signOut(remote: Boolean = true, expected: Long? = null): Boolean {
         val (captured, fenced, fencedAttempt) = lock.withLock {
@@ -192,12 +205,14 @@ class SessionManager(
             closing++
             Triple(current.session, fence(current), ++attempt)
         }
-        mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.User, fenced))
+        if (captured != null) mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.User, fenced))
         try {
-            if (remote && captured != null) transport.logout(captured.server, captured.pair.refreshToken)
-            mutation.withLock {
-                if (lock.withLock { attempt == fencedAttempt }) pending.clear()
-                clearSessionIf(fenced)
+            withContext(NonCancellable) {
+                if (remote && captured != null) transport.logout(captured.server, captured.pair.refreshToken)
+                mutation.withLock {
+                    if (lock.withLock { attempt == fencedAttempt }) pending.clear()
+                    clearSessionIf(fenced)
+                }
             }
         } finally {
             lock.withLock { closing-- }
@@ -223,10 +238,14 @@ class SessionManager(
         lock.withLock { if (mutableState.value.generation == fenced) uncleared = false }
     }
 
-    private suspend fun clearBoth() {
+    private suspend fun clearSession() {
         sessions.clear()
-        pending.clear()
         lock.withLock { uncleared = false }
+    }
+
+    private suspend fun clearBoth() {
+        clearSession()
+        pending.clear()
     }
 
     private suspend fun revokeUnless(ticket: AuthTicket, pair: TokenPair) {
