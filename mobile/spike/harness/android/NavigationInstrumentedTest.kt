@@ -531,11 +531,51 @@ class NavigationInstrumentedTest {
 
     /** A web element in the visible WebView, by `data-par-id` (ready markers) or accessible name; centre in screen pixels. */
     private inner class WebHit(val id: String, val x: Int, val y: Int, val onScreen: Boolean) {
+        /**
+         * Taps once no native view covers the element: the DOM is read under
+         * Hotwire's opaque progress view and its screenshot, which take the touch.
+         */
         fun click() {
-            if (!onScreen) error("web element $id is off screen at ($x, $y) on ${path()}")
-            device.click(x, y)
+            val started = SystemClock.uptimeMillis()
+            var hit = this
+            while (true) {
+                val cover = onMain { coverAt(hit.x, hit.y)?.let(::describeView) } ?: break
+                if (SystemClock.uptimeMillis() - started > LONG_WAIT) error("web element $id is covered by $cover on ${path()}")
+                SystemClock.sleep(POLL_MS)
+                hit = findWeb(id) ?: hit
+            }
+            val waited = SystemClock.uptimeMillis() - started
+            if (waited > POLL_MS) Log.i(DRIVER_TAG, "waited $waited ms for $id to be uncovered")
+            if (!hit.onScreen) error("web element $id is off screen at (${hit.x}, ${hit.y}) on ${path()}")
+            device.click(hit.x, hit.y)
         }
     }
+
+    /** Main thread only. A shown, clickable view drawn above the visible WebView at (x, y). */
+    private fun coverAt(x: Int, y: Int): View? {
+        var child: View = visibleWebView() ?: return null
+        var parent = child.parent as? ViewGroup
+        while (parent != null) {
+            for (index in parent.indexOfChild(child) + 1 until parent.childCount) {
+                clickableAt(parent.getChildAt(index), x, y)?.let { return it }
+            }
+            child = parent
+            parent = parent.parent as? ViewGroup
+        }
+        return null
+    }
+
+    private fun clickableAt(view: View, x: Int, y: Int): View? {
+        val rect = Rect()
+        if (!view.isShown || view.alpha == 0f || !view.getGlobalVisibleRect(rect) || !rect.contains(x, y)) return null
+        if (view.isClickable) return view
+        if (view is ViewGroup) for (index in view.childCount - 1 downTo 0) clickableAt(view.getChildAt(index), x, y)?.let { return it }
+        return null
+    }
+
+    private fun describeView(view: View): String =
+        if (view.id == View.NO_ID) view.javaClass.simpleName
+        else runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault(view.javaClass.simpleName)
 
     private fun findWeb(id: String): WebHit? {
         val location = IntArray(2)
@@ -826,6 +866,7 @@ class NavigationInstrumentedTest {
 
     companion object {
         const val LOG_TAG = "PAR_SAMPLE"
+        const val DRIVER_TAG = "PAR_DRIVER"
         const val SPIKE_USER = "spike"
         const val SPIKE_PASSWORD = "spike-password-0001"
         const val HANDOFF_HEADER = "X-PAR-Handoff"

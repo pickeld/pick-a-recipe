@@ -184,6 +184,16 @@ describe('restore', () => {
     })
   })
 
+  it('restores to a tab root that Hotwire still knows by its first URL, with the harness locale', async () => {
+    const t = await libraryThenRecipe()
+    const handle = t.lifecycle.start({ location: `${ORIGIN}/library?par_locale=en`, action: 'restore', restorationId: t.libraryRid, source: 'turbo' })
+    assert.equal(t.browser.log.at(-1), 'go -1')
+    await t.settle()
+    const outcome = await handle.outcome
+    assert.equal(outcome.kind === 'rendered' && outcome.restore?.outcome, 'restored')
+    assert.equal(t.view.scroll.top, 420)
+  })
+
   it('restores forward after a cancelled back, as an abandoned iOS swipe does', async () => {
     const t = await libraryThenRecipe()
     t.browser.held.add('/library')

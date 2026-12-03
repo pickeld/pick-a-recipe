@@ -459,7 +459,11 @@ export class SpikeLifecycle {
     if (entry) entry.scroll = this.view.readScroll()
   }
 
-  /** A same-origin path with search and hash, or null for another origin. */
+  /**
+   * A same-origin path with search and hash, or null for another origin.
+   * Without the harness's par_locale, which main.tsx strips from the first
+   * load: Hotwire keeps a tab's first URL as its destination and restores to it.
+   */
   private samePath(location: string): string | null {
     let url: URL
     try {
@@ -467,6 +471,7 @@ export class SpikeLifecycle {
     } catch {
       return null
     }
+    url.searchParams.delete('par_locale')
     return url.origin === this.view.origin ? url.pathname + url.search + url.hash : null
   }
 

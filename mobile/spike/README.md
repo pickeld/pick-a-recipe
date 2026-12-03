@@ -161,7 +161,9 @@ The driver finds web elements in the visible WebView with `evaluateJavascript`
 (`[data-par-id]` for ready markers, else `[aria-label]`), not through the
 accessibility tree: UiAutomator skips Chromium nodes that are not visible to
 the user, which includes the `sr-only` ready markers. It still taps with
-UiAutomator at the element's on-screen centre, so the app sees a real touch.
+UiAutomator at the element's on-screen centre, so the app sees a real touch,
+and only once no shown, clickable native view above the WebView (Hotwire's
+progress view or screenshot) covers that point.
 The fixture bar is fixed to the bottom of the viewport so its links stay on
 screen after a scroll. It reads `par_harness_status` from the view itself
 (the driver runs in the app's process) and the scroll from

@@ -241,6 +241,10 @@ HTTPS for the app, accept a missing header when the request also carries the
 app user agent and no `Origin`/`Referer` (weaker), or move the code into a
 POST the page cannot forge.
 
+*Fixed on main by #120 (`d50e3bf`):* the app adds `X-PAR-Handoff: 1` to the
+load, and `Sec-Fetch-Site`, when present, must still be `none` or
+`same-origin`. The spike uses it from run 5 on (below).
+
 The spike therefore keeps recording the handoff as its own scenario,
 `web_session_handoff`, expected to fail on this origin, and `signin` falls back
 to the real form in the app's WebView (Option A): native value setter and
@@ -308,6 +312,118 @@ What still failed, and what changed after the run (not yet run in CI):
   API 35 its `rendered_posted` delta was also non-zero; not investigated.
 - **Videos:** only the first 170 s segment was ever pulled, because `adb shell
   rm` inside the pull loop read the rest of the file list from stdin. Fixed.
+
+### Smoke run 4 ([47019487357](https://github.com/pickeld/pick-a-recipe/actions/runs/47019487357), `a277225`)
+
+Every job green. Sign-in passed everywhere through the form; the handoff
+failed as expected ("/auth/app-session landed on /login, not /").
+
+| API | Variant | Methods passed | Failed |
+|---|---|---|---|
+| 35 | A | 11/16 | `pushToPaint`, `predictiveBack` ×2, `cookPresentation`, `rendererDeath` |
+| 35 | B | 17/18 | `predictiveBack` (Hebrew) |
+| 36 | A | 10/16 | the same five, plus `missingRoute` |
+| 36 | B | 17/18 | `predictiveBack` (Hebrew) |
+
+Push-to-paint, smoke (one block, 3 repeat samples; not decision evidence):
+
+| API | Variant | Pool | first (ms) | repeat p50 (ms) | repeat p90 (ms) |
+|---|---|---|---|---|---|
+| 35 | A | n/a | 3807 | – | – |
+| 35 | B | off | 1568 | 2015 | 2163 |
+| 35 | B | standby | 3236 | 1022 | 1313 |
+| 36 | A | n/a | 3068 | – | – |
+| 36 | B | off | 2437 | 2232 | 2284 |
+| 36 | B | standby | 2289 | 562 | 592 |
+
+Smoke pool gate: **pool size one** on both levels (standby memory delta
++1.5 MiB on API 35, +13.2 MiB on API 36, app plus renderer).
+
+**A produced push-to-paint samples for the first time**, one first visit
+per API level: the tap held before the adapter registers was proposed 0.3 s
+after `pageLoaded`. Every repeat sample, and every other A method that taps a
+recipe, still failed with "par.ready.recipe did not appear; at /library".
+Hotwire logged no proposal for those taps, because they never reached the
+WebView:
+
+- **Hotwire covers the WebView until `visitRendered`.** Its progress view
+  (opaque, `?android:colorBackground`) and its screenshot of the previous
+  screen are both `android:clickable="true"`, and only `visitRendered`
+  removes them. The driver reads the DOM underneath through JavaScript, so it
+  saw the ready marker and tapped the overlay. On a cold boot that window is
+  short (the marker to Hotwire's `visitRendered`, about 150 ms).
+- **After a back, `visitRendered` never came, in English.** Hotwire restores a
+  tab root to its destination's first URL, `/library?par_locale=en`, but the
+  history entry with that restoration ID is `/library` (main.tsx strips the
+  harness parameter). The shim reported `path-mismatch` and replaced with the
+  query URL, then Library's query sync replaced it back to `/library`, which
+  cancelled the Turbo visit (`navigated-away`). Hotwire got
+  `visitRequestStarted` and nothing more, so the screenshot stayed over the
+  WebView for the rest of the method. In Hebrew the same race went the other
+  way. Reproduced in headless Chromium with the real 1.4.1 `turbo.js`.
+
+The other failures: A's `error_offline` on API 35 (no error view); B's Hebrew
+`predictiveBack`, where on API 36 neither right-edge gesture registered any
+back callback and on API 35 `par.overlay.close` was not found after the
+cancel; `missing_route` for B, as designed.
+
+## The P0-9 header, and run 5 (2026-12-03)
+
+### Rebased onto `d50e3bf`
+
+`spike/p1-0-navigator` was rebased onto `origin/main` `d50e3bf` without
+conflicts, so `serve.py` runs #120's server. Main's new `ci.yml` Android job,
+`deploy.yml` and `release.yml` still cannot fire on a spike push (CI runs only
+for main and pull requests; the other two follow CI's `workflow_run`). The
+flag-off build again differs from main's only by the shared `app-link` chunk
+(+1.6 KB), with no spike strings.
+
+### Handoff with the header
+
+Neither variant loads `/auth/*`. The shared driver performs the handoff in a
+throwaway `android.webkit.WebView` of the app's process, with a plain
+`WebViewClient` and no Hotwire session or Turbo attached. In A the load
+therefore goes through `WebView.loadUrl(url, headers)` itself, never through a
+Turbo visit. The driver mints one code and loads its URL twice: first
+`loadUrl(url)`, which must be refused (redirect to `/login`) and leave the
+code unspent, then `loadUrl(url, mapOf("X-PAR-Handoff" to "1"))`, which must
+land on `/` signed in with that same code. Only that one load carries the
+header, built from the code minted just before it. `web_session_handoff` now
+has three pass/fail samples (`refused_without_header`,
+`code_unspent_after_refusal`, `web_session_handoff`). Their reasons quote
+`serve.py`'s log of each request, which now records `X-PAR-Handoff`,
+`Sec-Fetch-Site` and the redirect's path. `signin`'s case names the path that
+signed in, and `run-android.sh` warns when it was the form.
+
+For production A: Hotwire 1.4.1's `Session.visit` cold-boots with
+`webView.loadUrl(location)` and no headers. Once the session is ready, it
+visits through Turbo's JavaScript, which makes no document request. Its
+`shouldOverrideUrlLoading` also turns a cold-boot redirect into a new REPLACE
+visit. So the handoff must not go through `Session.visit`: load it with
+`loadUrl(url, headers)` in a WebView that shares the cookie store, as the
+driver does, before the session's first visit.
+
+Local checks with `serve.py` and curl against #120's server. Without the
+header, the server answered 302 to `/login`. The same code with the header
+and no `Sec-Fetch-Site` then answered 302 to `/` with a cookie. With the
+header and `Sec-Fetch-Site: cross-site`, it answered 302 to `/login`. The
+spent code was refused, and a new code with the header and
+`Sec-Fetch-Site: none` was accepted. The code never reaches `requests.jsonl`.
+
+### A's covered taps
+
+- The shim ignores `par_locale` when it matches a location, so the RESTORE
+  above goes back in history (`restored`) instead of replacing. A unit test
+  covers it; the headless probe now renders the restore in both locales.
+- The driver taps a web element only once no shown, clickable native view
+  drawn above the visible WebView covers its centre. It waits up to 20 s and
+  logs the wait under `PAR_DRIVER`. A user cannot tap content under Hotwire's
+  opaque progress view either. The cold-boot wait counts toward the touch,
+  not toward push-to-paint, which starts at the `ACTION_UP` that activates the
+  link.
+
+Local: frontend build, lint and 214 tests; both variants' `assembleDebug
+assembleDebugAndroidTest testDebugUnitTest lint`; server tests, 979 passed.
 
 ### Contract issues from the lanes
 
