@@ -44,6 +44,29 @@ class DocumentGate {
 }
 
 /**
+ * Whether the document's own overlay is open, as its last `overlayState` said.
+ * Whatever clears the document (a renderer death, a parked screen, a new load)
+ * closes it too, and [closed] runs so the shell takes Back back: the overlay's
+ * callback must not keep eating Back for a document that is gone.
+ */
+class OverlayState(private val closed: () -> Unit) {
+    var open = false
+        private set
+
+    /** `overlayState`; the host recomputes Back from that message itself. */
+    fun reported(value: Boolean) {
+        open = value
+    }
+
+    /** The document is gone. */
+    fun reset() {
+        if (!open) return
+        open = false
+        closed()
+    }
+}
+
+/**
  * How the main-frame load since [loading] went. WebView finishes aborted
  * requests and error pages too, so it went well only when a document
  * committed after it and no main-frame error came for it.

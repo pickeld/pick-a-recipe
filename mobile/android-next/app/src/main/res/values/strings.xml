@@ -82,4 +82,15 @@
     <string name="auth_provider_unreachable">Could not reach the identity provider. Please try again.</string>
     <!-- P1-4c: the accessibility action that stands in for the pull. -->
     <string name="pull_refresh_action">Refresh</string>
+    <!-- P1-4d: errors and offline. -->
+    <string name="error_title">Couldn\'t load this page</string>
+    <string name="error_message_network">Check your connection and try again.</string>
+    <string name="error_message_server">The server had a problem. Try again in a moment.</string>
+    <string name="error_message_ssl">The server\'s security certificate isn\'t trusted, so the page was not opened.</string>
+    <string name="error_message_renderer">This page stopped working.</string>
+    <string name="error_retry">Retry</string>
+    <string name="error_change_server">Change server</string>
+    <string name="error_details">Details</string>
+    <string name="error_details_text" translatable="false">%1$s\n%2$s</string>
+    <string name="offline_banner">You\'re offline</string>
 </resources>

@@ -1,5 +1,7 @@
 package com.pickel.pickarecipe.web
 
+import com.pickel.pickarecipe.nav.BackOwner
+import com.pickel.pickarecipe.nav.backOwner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,6 +44,31 @@ class PageStateTest {
         gate.reset()
         gate.finished()
         assertEquals(emptyList<String>(), gate.rendered())
+    }
+
+    @Test
+    fun aDocumentGoingAwayWithItsOverlayOpenHandsBackToTheShell() {
+        var closed = 0
+        val overlay = OverlayState { closed++ }
+        overlay.reported(true)
+        assertEquals(BackOwner.WEB_OVERLAY, backOwner(overlay.open, depth = 0, tab = "extract", homeTab = "extract"))
+
+        overlay.reset()
+        assertEquals("the host recomputes Back once", 1, closed)
+        assertEquals(BackOwner.SYSTEM, backOwner(overlay.open, depth = 0, tab = "extract", homeTab = "extract"))
+        overlay.reset()
+        assertEquals("nothing was open the second time", 1, closed)
+    }
+
+    @Test
+    fun theOverlayClosingInThePageLeavesBackToItsOwnMessage() {
+        var closed = 0
+        val overlay = OverlayState { closed++ }
+        overlay.reported(true)
+        overlay.reported(false)
+        overlay.reset()
+        assertFalse(overlay.open)
+        assertEquals(0, closed)
     }
 
     @Test
