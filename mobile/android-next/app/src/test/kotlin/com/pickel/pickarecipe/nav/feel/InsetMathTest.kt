@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.nav.feel
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +46,41 @@ class InsetMathTest {
         assertEquals(bars.copy(bottom = 0), open.page)
         // Mid-animation: the keyboard covers part of the navigation bar.
         assertEquals(bars.copy(bottom = 18), insetLayout(bars, ime = 30, fullscreen = true).page)
+    }
+
+    @Test
+    fun compactHeightWindowHidesTheTabBarWhileTheKeyboardIsOpen() {
+        // Phone landscape or a short split-screen window: toolbar + tabs + IME leave no page.
+        assertFalse(showTabBar(fullscreen = false, imeOpen = true, windowHeightDp = 360))
+        assertFalse(showTabBar(fullscreen = false, imeOpen = true, windowHeightDp = COMPACT_HEIGHT_DP - 1))
+        assertTrue(showTabBar(fullscreen = false, imeOpen = false, windowHeightDp = 360))
+    }
+
+    @Test
+    fun tallWindowKeepsTheTabBarAboveTheKeyboard() {
+        assertTrue(showTabBar(fullscreen = false, imeOpen = true, windowHeightDp = COMPACT_HEIGHT_DP))
+        assertTrue(showTabBar(fullscreen = false, imeOpen = true, windowHeightDp = 800))
+        // Unknown height counts as tall.
+        assertTrue(showTabBar(fullscreen = false, imeOpen = true, windowHeightDp = 0))
+    }
+
+    @Test
+    fun fullscreenNeverShowsTheTabBar() {
+        for (imeOpen in listOf(false, true)) for (height in listOf(0, 360, 800)) {
+            assertFalse(showTabBar(fullscreen = true, imeOpen = imeOpen, windowHeightDp = height))
+        }
+    }
+
+    @Test
+    fun tabScreenWithTheTabBarHiddenForTheKeyboardPadsTheWholeKeyboard() {
+        val open = insetLayout(bars, ime = 500, fullscreen = false, tabBar = false)
+        assertEquals(Edges(10, 60, 20, 500), open.padding)
+        assertEquals(bars, open.consumed)
+        assertEquals(Edges.ZERO, open.page)
+        // Not fullscreen: the page is not handed the bars, unlike cook mode.
+        assertEquals(bars.copy(bottom = 0), insetLayout(bars, ime = 500, fullscreen = true, tabBar = false).page)
+        // Mid-animation below the navigation bar: the root still pads the bar.
+        assertEquals(48, insetLayout(bars, ime = 30, fullscreen = false, tabBar = false).padding.bottom)
     }
 
     @Test

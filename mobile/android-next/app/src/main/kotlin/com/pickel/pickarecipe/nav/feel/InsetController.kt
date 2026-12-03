@@ -11,9 +11,10 @@ import com.pickel.pickarecipe.web.WebPage
 /**
  * Applies [insetLayout] to the navigator [root] and follows the keyboard
  * frame by frame, so a bottom-fixed field (the shopping add-item input)
- * rides above it. Fullscreen is "the tab bar is hidden": MainActivity hides
- * it for fullscreen screens only. The visible page gets the bars it must
- * avoid as CSS variables ([insetScript]).
+ * rides above it. MainActivity sets [fullscreen] for the visible screen;
+ * the controller owns the tab bar's visibility ([showTabBar]), which also
+ * hides it while the keyboard is open in a compact-height window. The
+ * visible page gets the bars it must avoid as CSS variables ([insetScript]).
  */
 class InsetController(
     private val root: View,
@@ -26,6 +27,15 @@ class InsetController(
     private var animatedIme = 0
     private var appliedIme = 0
     private var exported: Pair<WebPage, Edges>? = null
+
+    /** The visible screen's mode (cook mode), apart from the tab bar's visibility. */
+    var fullscreen = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateTabBar(last?.let { imeOpen(it, appliedIme) } ?: false)
+            ViewCompat.requestApplyInsets(root)
+        }
 
     init {
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -70,10 +80,24 @@ class InsetController(
     }
 
     private fun layout(insets: WindowInsetsCompat, ime: Int) =
-        insetLayout(barsOf(insets), ime, fullscreen = !tabBar.isVisible)
+        insetLayout(barsOf(insets), ime, fullscreen, tabBar = tabBar.isVisible)
+
+    /**
+     * The keyboard counts as open from the start of its show animation (the
+     * target insets) to the end of its hide animation, so the tab bar does
+     * not come back while the keyboard still covers the bottom.
+     */
+    private fun imeOpen(insets: WindowInsetsCompat, ime: Int) =
+        insets.isVisible(WindowInsetsCompat.Type.ime()) || (animating && ime > 0)
+
+    private fun updateTabBar(imeOpen: Boolean) {
+        val show = showTabBar(fullscreen, imeOpen, root.resources.configuration.screenHeightDp)
+        if (tabBar.isVisible != show) tabBar.isVisible = show
+    }
 
     private fun apply(insets: WindowInsetsCompat, ime: Int): WindowInsetsCompat {
         appliedIme = ime
+        updateTabBar(imeOpen(insets, ime))
         val layout = layout(insets, ime)
         with(layout.padding) { root.setPadding(left, top, right, bottom) }
         export()

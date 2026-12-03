@@ -153,6 +153,13 @@ root pads the bars at left, top and right; the bottom navigation bar pads its
 own bottom inset, and the keyboard pads only what is above it. A fullscreen
 screen (cook mode) gets no bar padding, only the keyboard.
 
+Fullscreen is the screen's mode, kept apart from the tab bar's visibility:
+`InsetController` owns the tab bar and also hides it while the keyboard is
+open in a compact-height window (`COMPACT_HEIGHT_DP`, under 480dp: phone
+landscape or a short split-screen window), where the toolbar, the tabs and the
+keyboard would leave Shopping no page height. The root then pads the whole
+keyboard, and the page still avoids nothing.
+
 The visible page gets what it must still avoid, in CSS pixels on `<html>`:
 `--native-inset-top`, `--native-inset-right`, `--native-inset-bottom` and
 `--native-inset-left`. They are 0 on tab screens and the system bars in

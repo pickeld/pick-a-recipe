@@ -18,7 +18,6 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
-import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
@@ -246,11 +245,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         pages.values.forEach { it.setShown(it === page) }
         pool.standby?.setShown(false)
         visible?.let { retention.shown(it.screenId) }
-        val fullscreen = visible?.fullscreen == true && sheet() == null
-        if (tabBar.isVisible == fullscreen) {
-            tabBar.isVisible = !fullscreen
-            ViewCompat.requestApplyInsets(findViewById(R.id.main_root))
-        }
+        // P1-4 insets: the controller derives the tab bar from fullscreen and the keyboard.
+        insets?.fullscreen = visible?.fullscreen == true && sheet() == null
         insets?.export(force = true) // P1-4 insets
         updateBack()
     }
