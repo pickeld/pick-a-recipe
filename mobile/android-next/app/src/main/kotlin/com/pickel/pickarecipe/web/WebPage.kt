@@ -63,7 +63,8 @@ interface PageHost {
 class WebPage(
     private val context: Context,
     private val host: PageHost,
-    now: () -> Long = { SystemClock.elapsedRealtime() },
+    /** P1-4d: the screen's renderer budget; the host keeps it per screen, so it outlives this page. */
+    var budget: RendererBudget = RendererBudget({ SystemClock.elapsedRealtime() }),
 ) {
     val view = FrameLayout(context).also(WebFeel::container) // P1-4
     val mount = ServerMount(host.server)
@@ -89,12 +90,11 @@ class WebPage(
     /** The last main-frame request's URL and method, from the network thread. */
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
     // P1-4d: null only while renderer deaths spent the budget; Retry builds the next one.
-    private var webView: WebView? = build()
+    private var webView: WebView? = if (budget.parked) null else build()
 
     // P1-4d errors: the native error view over this page.
     private val errors = ErrorOverlay(view, { retry(it.url) }, { (host as? ShellHost)?.changeServer() })
     private var lastScroll = 0
-    private val budget = RendererBudget(now)
 
     /** The path and query under the server, for routing. */
     val path: String get() = pathUnder(host.server, url)
@@ -111,7 +111,12 @@ class WebPage(
         dropRestore()
         restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it, SystemClock.uptimeMillis()) }
         // P1-4d: out of renderer budget, a navigation only moves the error view's Retry target.
-        val web = webView ?: return errors.show(LoadErrorPolicy.renderer(target))
+        // A page built for a screen that was unloaded while parked starts parked too.
+        if (budget.parked) webView?.let { webView = null; discard(it) }
+        val web = webView ?: run {
+            scroll?.takeIf { it > 0 }?.let { lastScroll = it }
+            return errors.show(LoadErrorPolicy.renderer(target))
+        }
         errors.hide() // P1-4d
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
         web.loadUrl(target, headers)

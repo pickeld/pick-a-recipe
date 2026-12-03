@@ -59,10 +59,17 @@ class RendererBudget(
 ) {
     private val deaths = ArrayDeque<Long>()
 
+    /**
+     * Set by the death that spends the budget and kept, however much time
+     * passes, until [reset]: a parked screen waits for Retry.
+     */
+    var parked = false
+        private set
+
     /** Records one death; true when the WebView may be rebuilt and reloaded. */
     fun onDeath(): Boolean {
         deaths.addLast(now())
-        return allowed
+        return allowed.also { if (!it) parked = true }
     }
 
     /** False while the last [windowMs] hold more than [limit] deaths. */
@@ -74,5 +81,24 @@ class RendererBudget(
         }
 
     /** The user tapped Retry: a fresh budget. */
-    fun reset() = deaths.clear()
+    fun reset() {
+        deaths.clear()
+        parked = false
+    }
+}
+
+/**
+ * One [RendererBudget] per screen, held by the activity rather than the
+ * screen's page: unloading a hidden screen destroys its page, and the page
+ * built when it comes back must still be parked.
+ */
+class RendererBudgets<K>(private val now: () -> Long) {
+    private val budgets = HashMap<K, RendererBudget>()
+
+    fun of(key: K): RendererBudget = budgets.getOrPut(key) { RendererBudget(now) }
+
+    /** The screen left its stack for good. */
+    fun removed(key: K) {
+        budgets.remove(key)
+    }
 }

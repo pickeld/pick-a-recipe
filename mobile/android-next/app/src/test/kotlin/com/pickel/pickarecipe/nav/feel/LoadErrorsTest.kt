@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.nav.feel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -113,5 +114,42 @@ class LoadErrorsTest {
         assertFalse(budget.onDeath())
         now += 60_000
         assertTrue(budget.allowed)
+    }
+
+    @Test
+    fun aSpentBudgetStaysParkedUntilRetry() {
+        var now = 0L
+        val budget = RendererBudget({ now })
+        repeat(2) { assertTrue(budget.onDeath()) }
+        assertFalse(budget.parked)
+        assertFalse(budget.onDeath())
+        assertTrue(budget.parked)
+        now += 10 * 60_000
+        assertTrue(budget.allowed)
+        assertTrue(budget.parked)
+        budget.reset()
+        assertFalse(budget.parked)
+    }
+
+    @Test
+    fun aParkedScreenIsStillParkedWhenItsPageIsRebuilt() {
+        var now = 0L
+        val budgets = RendererBudgets<String> { now }
+        val first = budgets.of("screen-1")
+        repeat(3) { first.onDeath() }
+        // Unloaded while hidden, then shown again much later: the new page asks by screen id.
+        now += 10 * 60_000
+        assertSame(first, budgets.of("screen-1"))
+        assertTrue(budgets.of("screen-1").parked)
+        assertFalse(budgets.of("screen-2").parked)
+    }
+
+    @Test
+    fun aRemovedScreenForgetsItsBudget() {
+        val budgets = RendererBudgets<String> { 0L }
+        repeat(3) { budgets.of("screen-1").onDeath() }
+        budgets.removed("screen-1")
+        assertFalse(budgets.of("screen-1").parked)
+        assertTrue(budgets.of("screen-1").onDeath())
     }
 }

@@ -52,6 +52,7 @@ import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.OfflineBanner
 import com.pickel.pickarecipe.nav.feel.RendererBudget
+import com.pickel.pickarecipe.nav.feel.RendererBudgets
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.PageHost
@@ -91,6 +92,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::signInFinished)
     private var signInOpen = false
     private val standbyBudget = RendererBudget({ SystemClock.elapsedRealtime() }) // P1-4d
+    private val screenBudgets = RendererBudgets<String> { SystemClock.elapsedRealtime() } // P1-4d
     private var selected = ""
     private var foreground = false
     private var backgrounded = false
@@ -219,7 +221,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             retention.shown(id)
             return it
         }
-        val page = WebPage(this, this)
+        val page = WebPage(this, this, screenBudgets.of(id))
         pages[id] = page
         retention.loaded(id, screen.isRoot)
         loadScreen(page, screen.url, screen.scroll)
@@ -244,6 +246,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     override fun screenRemoved(screenId: String) {
         retention.removed(screenId)
         pages.remove(screenId)?.destroy()
+        screenBudgets.removed(screenId) // P1-4d
         recovery.removed(screenId).forEach(::reload)
     }
 
@@ -321,6 +324,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         val screen = WebScreenFragment.create(server + path, titleKey, fullscreen = fullscreen)
         pool.take()?.let { warm ->
             warm.title = null
+            warm.budget = screenBudgets.of(screen.screenId) // P1-4d
             pages[screen.screenId] = warm
             retention.loaded(screen.screenId, root = false)
             navigateIn(warm, path)
