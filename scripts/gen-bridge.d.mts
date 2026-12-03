@@ -8,7 +8,7 @@ export type BridgeEvent = { name: string; schema: Schema }
 
 export type BridgeIR = {
   apiLevel: number
-  components: Array<{ name: string; events: BridgeEvent[] }>
+  components: Array<{ name: string; since: number; events: BridgeEvent[] }>
   events: BridgeEvent[]
 }
 

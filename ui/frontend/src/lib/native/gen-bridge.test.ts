@@ -17,7 +17,7 @@ const withEvents = (events: Record<string, unknown>) => ({ api_level: 1, compone
 describe('gen-bridge output', () => {
   it('is byte-identical for reordered input and uses LF with one trailing newline', () => {
     const output = generate(contract)
-    const shuffled = { events: reversed(contract.events), components: reversed(contract.components), api_level: 1 }
+    const shuffled = { events: reversed(contract.events), components: reversed(contract.components), api_level: contract.api_level }
     assert.equal(generate(shuffled), output)
     assert.equal(output.includes('\r'), false)
     assert.match(output, /[^\n]\n$/)
@@ -31,7 +31,7 @@ describe('gen-bridge output', () => {
     const output = generate(contract)
     assert.match(output, /export type AuthExpiredPayload = Record<string, unknown>\n/)
     assert.match(output, /\n {4}'auth\.expired': AuthExpiredPayload\n/)
-    assert.match(output, /\n {2}'theme': Record<never, never>\n/)
+    assert.match(output, /\n {2}'badges': Record<never, never>\n/)
     assert.doesNotMatch(output, /\benum\b/)
     assert.throws(() => normalize({ ...contract, components: { app: {} } }), /\/components\/app: "app" is reserved/)
   })
@@ -78,6 +78,14 @@ describe('gen-bridge output', () => {
     assert.match(output, /\n {2}'page': \['title'\],\n/)
     const empty = normalize({ ...contract, components: { toast: {}, badges: { events: {} } } })
     assert.ok(empty.components.filter((c) => c.name !== 'app').every((c) => c.events.length === 0))
+  })
+
+  it('emits each component\'s since level, 1 when absent, and rejects one outside 1..api_level', () => {
+    const output = generate({ api_level: 3, components: { menu: { since: 3, events: { show: {} } }, toast: {} }, events: {} })
+    assert.match(output, /export const COMPONENT_SINCE = \{\n {2}'app': 1,\n {2}'menu': 3,\n {2}'toast': 1,\n\} as const satisfies Record<ComponentName, number>\n/)
+    for (const since of [0, 4, 1.5, '2']) {
+      assert.throws(() => normalize({ api_level: 3, components: { menu: { since } }, events: {} }), /\/components\/menu\/since: must be an integer from 1 to api_level 3/)
+    }
   })
 
   it('rejects malformed component events with the contract path', () => {

@@ -103,10 +103,12 @@ export function normalize(contract) {
   const components = componentEntries.map(([name, schema]) => {
     const path = at('/components', name)
     if (!isRecord(schema)) fail(path, 'component must be an object')
-    checkKeys(schema, ['events'], path)
-    return { name, events: schema.events === undefined ? [] : eventsAt(schema.events, at(path, 'events')) }
+    checkKeys(schema, ['since', 'events'], path)
+    const since = schema.since ?? 1
+    if (!Number.isSafeInteger(since) || since < 1 || since > apiLevel) fail(at(path, 'since'), `must be an integer from 1 to api_level ${apiLevel}`)
+    return { name, since, events: schema.events === undefined ? [] : eventsAt(schema.events, at(path, 'events')) }
   })
-  components.push({ name: APP, events })
+  components.push({ name: APP, since: 1, events })
   const typeNames = new Map()
   for (const component of components) {
     for (const event of component.events) {
@@ -135,7 +137,7 @@ function renderType(schema) {
 }
 
 export function emitTypeScript(ir) {
-  const components = [...ir.components].sort(byName).map((c) => ({ name: c.name, events: [...c.events].sort(byName) }))
+  const components = [...ir.components].sort(byName).map((c) => ({ name: c.name, since: c.since, events: [...c.events].sort(byName) }))
   const eventNames = [...new Set(components.flatMap((c) => c.events.map((e) => e.name)))].sort(compare)
   const list = (names) => `[${names.map(quote).join(', ')}]`
   const lines = [
@@ -154,6 +156,11 @@ export function emitTypeScript(ir) {
     'export const COMPONENT_EVENTS = {',
     ...components.map((c) => `  ${quote(c.name)}: ${list(c.events.map((e) => e.name))},`),
     '} as const satisfies Record<ComponentName, readonly EventName[]>',
+    '',
+    '// The lowest bridge level whose apps can handle each component.',
+    'export const COMPONENT_SINCE = {',
+    ...components.map((c) => `  ${quote(c.name)}: ${c.since},`),
+    '} as const satisfies Record<ComponentName, number>',
     '',
     ...components.flatMap((c) => c.events.map((e) => `export type ${payloadName(c.name, e.name)} = ${renderType(e.schema)}`)),
     '',

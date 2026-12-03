@@ -40,7 +40,9 @@ The server compiles `parity.yaml` into the path configuration it serves at
 compiler in `ui/app_contract.py`, run `python scripts/export_path_config.py`
 from the repository root and commit `contracts/generated/path-config.json`
 and any app copies it updates (the bundled offline fallback in
-`mobile/android-next` and `mobile/ios`). The Server tests job fails when a
+`mobile/android-next` and `mobile/ios`). Each copy is compiled at the level
+its app pins in `<app root>/.bridge-level`, as `?bridge=<N>` would serve it;
+the exporter fails when the pin is missing. The Server tests job fails when a
 copy is stale; `--check` reports the same without writing. Native readers get
 `settings.bridge` and `settings.schema` as JSON numbers (Gson reads them as
 doubles on Android), so compare them numerically. A `parity.yaml` that fails
@@ -79,7 +81,11 @@ Once the base level has shipped, any bridge contract change requires exactly
 `+1`. The level never decreases or advances by more than one per PR. Anything
 that needs a new capability (a `parity.yaml` rule, a web feature) is gated on
 its level with `since`. The test fails if a rule's `since` is above
-`api_level`.
+`api_level`. A bridge component added after level 1 carries `since` in
+`contracts/bridge-contract.json`; the web uses it only when the app's UA
+`bridge <N>` reaches that level, and keeps its own UI otherwise. An app's
+`.bridge-level` pin is raised in the same PR that ships its handlers for the
+newer level (for Android, the P2-2 handlers).
 
 `SHIPPED_API_LEVEL` in `scripts/mobile_impact.py` tracks the highest level
 spoken by a released native build. Level 1 stays open until the first native
@@ -128,7 +134,8 @@ Bridge wire rules, the same for both shells:
   the integer build code (Android versionCode, iOS CFBundleVersion), never the
   release tag.
 - Every message is `{id, component, event, data}`, with `data.metadata.{url,v}`.
-  Ids are opaque strings. A reply echoes the request's `id`, `component` and
+  `v` is the page's bridge level; native must not reject a message whose `v`
+  is higher than its own. Ids are opaque strings. A reply echoes the request's `id`, `component` and
   `event`.
 - Native calls `window.__par.receive(json|object)` with replies and
   `window.__par.emit(name, object)` with app events, never before the page has
@@ -140,10 +147,15 @@ Bridge wire rules, the same for both shells:
   `WebViewCompat.addWebMessageListener`, never `addJavascriptInterface`; iOS
   checks `frameInfo.isMainFrame` and `securityOrigin`. UA detection is not
   authentication.
-- `send()` takes exactly one reply and times out after 5 s. Multi-reply
-  components and per-call timeouts come later (P0-12, P2-1).
+- `send()` takes exactly one reply and times out after 5 s, or after the
+  call's own `timeoutMs`. `alert.confirm`, `menu.show` and `select.show`
+  reply with the user's choice and wait 10 minutes; after that the page
+  treats the dialog as dismissed and drops a late reply. Multi-reply
+  components come later.
 - Native replies within 5 s and acknowledges before any picker or permission
-  prompt.
+  prompt. `alert.confirm`, `menu.show` and `select.show` are the exception:
+  show the dialog at once over the WebView that asked, and reply when it
+  closes, dismissal included.
 - Each tab is its own WebView. An off-screen tab reports
   `document.visibilityState === 'hidden'` and fires `visibilitychange` when it
   changes. On foreground, emit `appResumed` to every loaded WebView.

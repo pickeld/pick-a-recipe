@@ -15,6 +15,7 @@ import {
   supportsComponent,
   type BridgeEnvelope,
 } from './bridge.ts'
+import { BRIDGE_API_LEVEL } from './bridge-types.ts'
 
 const HREF = 'https://recipes.example/recipe/7'
 const ENVELOPE_KEYS = ['id', 'component', 'event', 'data']
@@ -69,7 +70,7 @@ describe('outgoing messages', () => {
     assert.equal(post('app', 'refresh', data), true)
     assert.deepEqual(data, { scope: 'list', metadata: 'caller value' })
     assert.deepEqual(Object.keys(ios[0]), ENVELOPE_KEYS)
-    assert.deepEqual(ios[0].data, { scope: 'list', metadata: { url: HREF, v: 1 } })
+    assert.deepEqual(ios[0].data, { scope: 'list', metadata: { url: HREF, v: BRIDGE_API_LEVEL } })
 
     const android = stubAndroid()
     assert.equal(post('app', 'auth.expired', {}), true)
@@ -204,6 +205,19 @@ describe('supportsComponent', () => {
       assert.equal(supportsComponent('nope'), false)
     }
   })
+
+  it("needs the component's since level, even when the app declares it", () => {
+    stubBridgeAttribute(null)
+    stubIos()
+    stubUserAgent('X PickARecipeApp/1 (android; bridge 1)')
+    assert.deepEqual(['toast', 'alert', 'menu', 'select', 'theme'].map(supportsComponent), [true, false, false, false, false])
+    stubBridgeAttribute('toast alert')
+    assert.deepEqual(['toast', 'alert'].map(supportsComponent), [true, false])
+    stubUserAgent('X PickARecipeApp/1 (android; bridge 2)')
+    assert.deepEqual(['toast', 'alert', 'menu'].map(supportsComponent), [true, true, false])
+    stubUserAgent('Mozilla/5.0')
+    assert.equal(supportsComponent('toast'), false)
+  })
 })
 
 describe('replies', () => {
@@ -231,6 +245,25 @@ describe('replies', () => {
     mock.timers.tick(1)
     await assert.rejects(late, NativeBridgeTimeoutError)
     receive(reply(ios[0]))
+  })
+
+  it('takes a per-call timeout and rejects an invalid one without posting', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    const ios = stubIos()
+    const patient = send('alert', 'confirm', { title: 't', confirmLabel: 'y', cancelLabel: 'n', destructive: false }, { timeoutMs: 60_000 })
+    const usual = send('app', 'refresh', {}, {})
+    mock.timers.tick(5000)
+    await assert.rejects(usual, NativeBridgeTimeoutError)
+    receive(reply(ios[0], { confirmed: true }))
+    assert.deepEqual(await patient, { confirmed: true })
+
+    const late = send('app', 'refresh', {}, { timeoutMs: 60_000 })
+    mock.timers.tick(60_000)
+    await assert.rejects(late, /within 60000 ms/)
+    for (const timeoutMs of [0, -1, 1.5, Number.NaN, Infinity, 2 ** 31]) {
+      await assert.rejects(send('app', 'refresh', {}, { timeoutMs }), RangeError)
+    }
+    assert.equal(ios.length, 3)
   })
 
   it('cleans up after a synchronous send failure, and post schedules no timer', async () => {
