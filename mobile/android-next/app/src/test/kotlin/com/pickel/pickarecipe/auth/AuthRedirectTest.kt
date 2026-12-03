@@ -53,4 +53,23 @@ class AuthRedirectTest {
         assertFalse(wait.awaiting)
         assertFalse(wait.resumed())
     }
+
+    @Test
+    fun aRotationMidCheckKeepsTheCallbacksInCheckSoNoCancelIsReported() {
+        val wait = BrowserWait().apply { launched(); stopped() }
+        wait.callbackArrived()
+        wait.callbackArrived()
+
+        // A rotation: the sign-in that answers them lives on.
+        val rotated = BrowserWait.restore(wait.save("p1"), "p1")
+        assertFalse(rotated.resumed())
+        assertFalse(rotated.callbackHandled(claimed = false, inForeground = true))
+        assertTrue(rotated.awaiting)
+        assertFalse(rotated.callbackHandled(claimed = true, inForeground = true))
+        assertFalse(rotated.awaiting)
+
+        // Process death: nothing will answer them, so the cancel is due.
+        assertTrue(BrowserWait.restore(wait.save("p1"), "p2").resumed())
+        assertFalse(BrowserWait.restore(null, "p1").awaiting)
+    }
 }

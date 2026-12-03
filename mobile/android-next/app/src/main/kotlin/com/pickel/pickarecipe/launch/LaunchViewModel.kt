@@ -63,7 +63,7 @@ sealed interface LaunchState {
 
     data class Blocked(val reason: BlockReason, val playFailed: Boolean = false) : LaunchState
 
-    /** Checking a stored session, or signing out. */
+    /** Checking a stored session, exchanging a claimed browser callback's code, or signing out. */
     data class Working(val signingOut: Boolean = false) : LaunchState
 
     /** [to] passed its checks; switching signs out of [from] first. */
@@ -161,8 +161,18 @@ class LaunchViewModel(
     private var gate: String? = null
     private var gateOptions: AuthOptions? = null
 
-    /** A callback that arrived before [gate] was set: answered before the ordinary restore. */
-    private var queued: AuthCallback? = null
+    /** Callbacks that arrived before [gate] was set, in order, one per state: answered before the ordinary restore. */
+    private val queued = ArrayList<AuthCallback>()
+
+    /**
+     * The launch flow: every [start] and Change server begins a new one. A
+     * browser completion belongs to the flow it began in; once another has
+     * begun it touches neither the screen nor the session.
+     */
+    private var flow = 0L
+
+    /** A claimed callback's ticket and its flow, while its code is exchanged and its pair checked. */
+    private var exchange: Pair<AuthTicket, Long>? = null
 
     /** Per server, the provider name for the SSO button; null while unknown. */
     private val ssoNames = mutableMapOf<String, String?>()
@@ -202,6 +212,7 @@ class LaunchViewModel(
 
     /** Back to the picker with the last address tried; the saved one and its session stay until another passes. */
     fun changeServer() {
+        flow++
         job?.cancel()
         leaveForm()
         gate = null
@@ -237,38 +248,57 @@ class LaunchViewModel(
         start { sso(form.baseUrl, form.options) }
     }
 
-    /** The waiting screen's Cancel: a late callback for the attempt can't sign in. */
+    /**
+     * The waiting screen's Cancel: a late callback for the attempt can't sign
+     * in. A new flow, so a callback claimed meanwhile is refused before its
+     * code is sent.
+     */
     fun cancelSso() {
         val browsing = mutableState.value as? LaunchState.Browser ?: return
         val current = request
         request = null
         start {
-            if (current != null) storage({ showSignIn(browsing.baseUrl, browsing.options) }) { oidc.cancel(current) } ?: return@start
+            if (current != null) {
+                storage({ finishCancel(browsing.baseUrl, browsing.options) }) { oidc.cancel(current) } ?: return@start
+            }
             showSignIn(browsing.baseUrl, browsing.options)
         }
     }
 
     /** No browser could open [failed]. */
     fun browserLaunchFailed(failed: BrowserRequest) {
-        if (request === failed) browserDone(failed) { oidc.browserLaunchFailed(failed) }
+        if (request === failed) browserDone(failed, flow) { oidc.browserLaunchFailed(failed) }
     }
 
     /** An Auth Tab result, or the fallback browser left without a callback. */
     fun browserReturned(outcome: BrowserOutcome) {
         val current = request
-        if (current != null) return browserDone(current) { oidc.browserReturned(current, outcome) }
+        if (current != null) {
+            val owner = flow
+            return browserDone(current, owner) { oidc.browserReturned(current, outcome) { exchangeFor(it, owner) } }
+        }
         // After process death the attempt is only on disk: its callback can still finish it.
         (outcome as? BrowserOutcome.Callback)?.let { parseAuthCallback(it.uri) }?.let(::callbackArrived)
     }
 
-    /** A callback AuthRedirectActivity forwarded; held until startup has loaded and selected the server. */
+    /**
+     * A callback AuthRedirectActivity forwarded; held until startup has loaded
+     * and selected the server. One without a state matches no attempt and is
+     * answered at once; the others queue in order, so a later stray can't
+     * displace the one that matches.
+     */
     fun callbackArrived(callback: AuthCallback) {
         val url = gate
         val options = gateOptions
-        if (url == null || options == null) {
-            queued = callback
-        } else {
-            viewModelScope.launch { answer(callback, url, options) }
+        val state = callback.state
+        when {
+            state == null -> handled(false)
+            url == null || options == null ->
+                if (queued.size < MAX_QUEUED && queued.none { it.state == state }) queued += callback else handled(false)
+            else -> {
+                val owner = flow
+                viewModelScope.launch { answer(callback, url, options, owner) }
+            }
         }
     }
 
@@ -283,6 +313,7 @@ class LaunchViewModel(
     private fun refused(url: String) = !subPathsSupported && hasServerSubPath(url)
 
     private fun start(work: suspend () -> Unit) {
+        flow++
         job?.cancel()
         job = viewModelScope.launch { work() }
     }
@@ -396,10 +427,16 @@ class LaunchViewModel(
         } ?: return
         gate = url
         gateOptions = options
-        // A cold-start callback goes first; one that claims nothing leaves the session as it was.
-        queued?.let { callback ->
-            queued = null
-            if (answer(callback, url, options)) return
+        // Cold-start callbacks go first, each checked against the loaded attempt; one that claims nothing leaves the session as it was.
+        val waiting = ArrayDeque(queued)
+        queued.clear()
+        try {
+            while (waiting.isNotEmpty()) {
+                if (answer(waiting.removeFirst(), url, options, flow)) return
+            }
+        } finally {
+            // The rest, after one routed: the attempt they could answer is gone.
+            waiting.forEach { _ -> handled(false) }
         }
         if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation)
     }
@@ -417,51 +454,87 @@ class LaunchViewModel(
         }
     }
 
-    private fun browserDone(current: BrowserRequest, work: suspend () -> SignInCompletion) {
+    /** A browser outcome for [current], begun in flow [owner]. Ignored leaves the screen as it is: whatever overtook the attempt owns it. */
+    private fun browserDone(current: BrowserRequest, owner: Long, work: suspend () -> SignInCompletion) {
         val url = current.ticket.server
         val options = gateOptions ?: return
-        viewModelScope.launch {
-            if (!complete(url, options, work) && request === current && mutableState.value is LaunchState.Browser) {
-                request = null
-                showSignIn(url, options)
-            }
-        }
+        viewModelScope.launch { complete(url, options, owner, work) }
     }
 
-    /** Answers a forwarded callback, then tells the activity whether it was claimed. True if it routed. */
-    private suspend fun answer(callback: AuthCallback, url: String, options: AuthOptions): Boolean {
+    /** Answers a forwarded callback for flow [owner], then tells the activity whether it was claimed. True if it routed. */
+    private suspend fun answer(callback: AuthCallback, url: String, options: AuthOptions, owner: Long): Boolean {
         var claimed = false
         try {
-            return complete(url, options) { oidc.completeSignIn(callback).also { claimed = it != SignInCompletion.Ignored } }
+            return complete(url, options, owner) {
+                oidc.completeSignIn(callback) { exchangeFor(it, owner) }.also { claimed = it != SignInCompletion.Ignored }
+            }
         } finally {
-            browserEvents.trySend(BrowserEffect.Handled(claimed))
+            handled(claimed)
         }
     }
 
-    /** Runs a completion; true when it routed the screen, false when it was ignored. */
-    private suspend fun complete(url: String, options: AuthOptions, work: suspend () -> SignInCompletion): Boolean =
-        when (val completion = storage({ restore(url, options) }) { work() }) {
-            null -> true
+    private fun handled(claimed: Boolean) {
+        browserEvents.trySend(BrowserEffect.Handled(claimed))
+    }
+
+    /**
+     * A callback claimed the stored attempt: the exchange belongs to flow
+     * [owner], or is refused before its code is sent if another flow began
+     * since. The screen becomes the exchange's, with nothing to cancel.
+     */
+    private suspend fun exchangeFor(ticket: AuthTicket, owner: Long): Boolean {
+        if (owner != flow) return false
+        stopOtherWork()
+        request = null
+        exchange = ticket to owner
+        leaveForm()
+        mutableState.value = LaunchState.Working()
+        return true
+    }
+
+    /**
+     * Runs a completion begun in flow [owner]; true when it routed the screen
+     * or another flow owns it, false when it was ignored.
+     */
+    private suspend fun complete(url: String, options: AuthOptions, owner: Long, work: suspend () -> SignInCompletion): Boolean {
+        val result = attempt(work)
+        // Stale: acceptBrowserPair has dropped any pair; the newer flow keeps the screen.
+        if (owner != flow) return true
+        return when (val completion = result.getOrElse { block(BlockReason.AuthStorage) { start { restore(url, options) } }; return true }) {
             SignInCompletion.Ignored -> false
             is SignInCompletion.Ended -> {
                 stopOtherWork()
                 request = null
+                exchange = null
                 showSignIn(url, options, ssoProblem = completion.problem)
                 true
             }
             // acceptBrowserPair has routed.
             is SignInCompletion.Issued -> true
         }
+    }
 
-    /** A claimed callback's pair: the screen is this sign-in's now, checked and installed like a password pair. */
+    /** A claimed callback's pair: checked and installed like a password pair, while its flow is current. */
     private suspend fun acceptBrowserPair(ticket: AuthTicket, pair: TokenPair) {
-        stopOtherWork()
-        request = null
+        val owner = exchange?.takeIf { it.first === ticket }?.second
+        exchange = null
+        if (owner == null || owner != flow) return discard(ticket, pair)
         // Claims need a selected server, so the gate's options are this server's.
         val options = gateOptions ?: AuthOptions(mobileAuth = true, localAuth = false, oidc = true)
-        leaveForm()
-        mutableState.value = LaunchState.Working()
-        acceptPair(ticket, pair, options)
+        acceptPair(ticket, pair, options) { owner == flow }
+    }
+
+    /** A pair a stale flow produced: revoked on its server and its attempt ended; the screen and the session stay. */
+    private suspend fun discard(ticket: AuthTicket, pair: TokenPair) = withContext(NonCancellable) {
+        auth.logout(ticket.server, pair.refreshToken)
+        attempt { sessions.abandonSignIn(ticket) }
+        Unit
+    }
+
+    /** Try again after a failed Cancel: the abandoned record must leave the disk before the form returns. */
+    private suspend fun finishCancel(url: String, options: AuthOptions) {
+        storage({ finishCancel(url, options) }) { sessions.clearAbandoned() } ?: return
+        showSignIn(url, options)
     }
 
     /** Cancels the startup or sign-in work, unless that is the caller. */
@@ -509,9 +582,10 @@ class LaunchViewModel(
      * Checks a newly issued pair with `/me` under its own bearer, then installs
      * it: the one path for every sign-in mode. A retained pair is untouched
      * until the new one is vouched for; a pair that isn't, or whose check is
-     * cancelled, is revoked on its own.
+     * cancelled, is revoked on its own. Once [live] is false the pair is
+     * discarded before install, and nothing routes after it.
      */
-    private suspend fun acceptPair(ticket: AuthTicket, pair: TokenPair, options: AuthOptions) {
+    private suspend fun acceptPair(ticket: AuthTicket, pair: TokenPair, options: AuthOptions, live: () -> Boolean = { true }) {
         val url = ticket.server
         val checked = try {
             auth.me(url, pairClient(authorized, pair))
@@ -519,11 +593,14 @@ class LaunchViewModel(
             withContext(NonCancellable) { auth.logout(url, pair.refreshToken) }
             throw e
         }
+        if (!live()) return discard(ticket, pair)
         if (checked !is AuthResult.Ok) {
             auth.logout(url, pair.refreshToken)
             return showSignIn(url, options, SignInProblem.Failed)
         }
-        when (val installed = storage({ restore(url, options) }) { sessions.install(ticket, pair) } ?: return) {
+        val result = attempt { sessions.install(ticket, pair) }
+        if (!live()) return
+        when (val installed = result.getOrElse { return block(BlockReason.AuthStorage) { start { restore(url, options) } } }) {
             InstallResult.Superseded -> showSignIn(url, options, SignInProblem.Failed)
             is InstallResult.Installed ->
                 if (sessions.state.value.generation == installed.snapshot.generation) {
@@ -588,6 +665,9 @@ class LaunchViewModel(
 
     private companion object {
         const val TAG = "LaunchViewModel"
+
+        /** Distinct states queued before the gate opens; more are answered as unclaimed at once. */
+        const val MAX_QUEUED = 8
     }
 }
 

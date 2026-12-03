@@ -26,8 +26,9 @@ sealed interface BeginResult {
 
 sealed interface SignInCompletion {
     /**
-     * Not this app's attempt, already handled, or an exchange a newer attempt
-     * overtook: the session and any live attempt are unchanged.
+     * Not this app's attempt, already handled, a claim `onClaimed` refused, or
+     * an exchange a newer attempt overtook: the session and any live attempt
+     * are unchanged.
      */
     data object Ignored : SignInCompletion
 
@@ -55,10 +56,14 @@ sealed interface BrowserOutcome {
  * The browser sign-in, PKCE S256 only. It holds no Android objects: the
  * activity opens the browser and reports back, the ViewModel calls these.
  *
- * [acceptPair] is the install-and-verify path password sign-in uses too:
- * `SessionManager.install(ticket, pair)`, then `/me`, revoking only the new
- * pair if `/me` won't vouch for it. Every call throws IOException when the
- * browser attempt can't be stored or cleared.
+ * [acceptPair] is the verify-and-install path password sign-in uses too:
+ * `/me` under the new pair first, then `SessionManager.install(ticket, pair)`,
+ * revoking only the new pair if `/me` won't vouch for it. Every call throws
+ * IOException when the browser attempt can't be stored or cleared.
+ *
+ * `onClaimed` runs once a callback has claimed the stored attempt, before
+ * anything is sent: false refuses the claim, so the code is never exchanged
+ * and the completion is [SignInCompletion.Ignored].
  */
 class OidcSignIn(
     private val manager: SessionManager,
@@ -112,8 +117,12 @@ class OidcSignIn(
      * for a late callback; any outcome for an attempt that was overtaken, by a
      * claimed callback among others, is ignored.
      */
-    suspend fun browserReturned(request: BrowserRequest, outcome: BrowserOutcome): SignInCompletion {
-        val completion = (outcome as? BrowserOutcome.Callback)?.let { completeSignIn(it.uri) }
+    suspend fun browserReturned(
+        request: BrowserRequest,
+        outcome: BrowserOutcome,
+        onClaimed: suspend (AuthTicket) -> Boolean = { true },
+    ): SignInCompletion {
+        val completion = (outcome as? BrowserOutcome.Callback)?.let { completeSignIn(it.uri, onClaimed) }
         if (completion != null && completion != SignInCompletion.Ignored) return completion
         if (!manager.isCurrent(request.ticket)) return SignInCompletion.Ignored
         return SignInCompletion.Ended(
@@ -132,14 +141,18 @@ class OidcSignIn(
      * the server that started it. Call after `SessionManager.load()` and
      * `selectServer`, so a cold-start callback finds its record.
      */
-    suspend fun completeSignIn(uri: String): SignInCompletion =
-        parseAuthCallback(uri)?.let { completeSignIn(it) } ?: SignInCompletion.Ignored
+    suspend fun completeSignIn(uri: String, onClaimed: suspend (AuthTicket) -> Boolean = { true }): SignInCompletion =
+        parseAuthCallback(uri)?.let { completeSignIn(it, onClaimed) } ?: SignInCompletion.Ignored
 
     /** [completeSignIn] for a callback already parsed: the fields [AuthRedirectActivity] forwards. */
-    suspend fun completeSignIn(callback: AuthCallback): SignInCompletion {
+    suspend fun completeSignIn(
+        callback: AuthCallback,
+        onClaimed: suspend (AuthTicket) -> Boolean = { true },
+    ): SignInCompletion {
         val state = callback.state ?: return SignInCompletion.Ignored
         val server = manager.state.value.server ?: return SignInCompletion.Ignored
         val claim = manager.claimCallback(server, state, clock()) ?: return SignInCompletion.Ignored
+        if (!onClaimed(claim.ticket)) return SignInCompletion.Ignored
         val code = when (callback) {
             is AuthCallback.Error -> return SignInCompletion.Ended(callbackProblem(callback.error))
             is AuthCallback.Code -> callback.code

@@ -160,6 +160,15 @@ class SessionManager(
     }
 
     /**
+     * Repeats the clear that a failed [abandonSignIn] or sign-out left undone,
+     * so the fenced record is gone from disk too, not only fenced in memory.
+     * Does nothing when no such clear is due. Throws IOException if it fails again.
+     */
+    suspend fun clearAbandoned() = mutation.withLock {
+        if (lock.withLock { attemptUncleared }) clearPending()
+    }
+
+    /**
      * Takes the matching live record for the selected [server], with a ticket
      * to finish it under. A sign-out that fences while the record is being
      * taken wins: the record stays taken and no ticket is issued.
