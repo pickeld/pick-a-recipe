@@ -64,7 +64,7 @@ function AddToPlanForm({ recipeId, recipeName, defaultServings, onDone }: {
         </div>
       </div>
       <FormFooter>
-        <Button variant="outline" onClick={onDone}>{t('common.cancel')}</Button>
+        <Button variant="outline" onClick={onDone} disabled={busy}>{t('common.cancel')}</Button>
         <Button onClick={save} disabled={busy || !date}>{busy && <Loader2 className="size-4 animate-spin" />}{t('common.add')}</Button>
       </FormFooter>
     </>
@@ -87,8 +87,8 @@ export function AddToPlanPage() {
   return (
     <RouteDialog title={t('plan.addTitle')}>
       {(close) =>
-        error ? <p className="text-sm text-destructive">{errorText(error)}</p>
-        : !recipe ? <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        // A failed refetch keeps the data, so it must not replace a half-filled form.
+        !recipe ? (error ? <p className="text-sm text-destructive">{errorText(error)}</p> : <Loader2 className="size-5 animate-spin text-muted-foreground" />)
         : (
           <AddToPlanForm
             recipeId={recipe.id}
