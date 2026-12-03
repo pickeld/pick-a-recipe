@@ -32,7 +32,11 @@ targets:
   PickARecipeTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [PickARecipeTests]
+    sources:
+      - PickARecipeTests
+      # The shared contract fixtures, so a schema change fails these tests too.
+      - path: ../../contracts/fixtures/handshake.v1.json
+        buildPhase: resources
     dependencies:
       - target: PickARecipe
     settings:
