@@ -20,9 +20,11 @@ test('enters cook mode with the chosen servings and exits back to the recipe', a
   await page.getByRole('link', { name: 'Cook mode' }).click()
   await expect(page).toHaveURL(`${DETAIL}/cook?servings=5`)
   await expect(page.getByText('Simmer the tomatoes.')).toBeVisible()
-  const cook = callsTo(calls, 'GET', `/api/kitchen/recipes/${RECIPE_ID}`).slice(before).map((r) => new URL(r.url()).search)
-  expect(cook.length).toBeGreaterThan(0)
-  expect(new Set(cook)).toEqual(new Set(['?servings=5']))
+  // Cook mode shares the detail page's ?servings=5 query, so it can render from the cache before
+  // its own refetch reaches the route handler: wait for that request instead of reading it at once.
+  const cook = () => callsTo(calls, 'GET', `/api/kitchen/recipes/${RECIPE_ID}`).slice(before).map((r) => new URL(r.url()).search)
+  await expect.poll(() => cook().length).toBeGreaterThan(0)
+  expect(new Set(cook())).toEqual(new Set(['?servings=5']))
 
   // Exit goes back to the recipe below instead of pushing another copy of it.
   const entries = () => page.evaluate(() => history.length)
