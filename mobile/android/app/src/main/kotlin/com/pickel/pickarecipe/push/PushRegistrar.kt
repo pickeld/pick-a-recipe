@@ -2,10 +2,11 @@ package com.pickel.pickarecipe.push
 
 import android.app.Activity
 import java.security.GeneralSecurityException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** FCM, when this build carries a Firebase project ([FirebaseSetup]). */
 interface FcmTokens {
@@ -30,8 +31,8 @@ interface Distributors {
     fun unregister()
 }
 
-/** The signed-in server and WebView profile (the account), or nulls when nobody is. */
-data class PushOwner(val server: String?, val profile: String?)
+/** The signed-in server, WebView profile and server account id, or nulls when nobody is signed in. */
+data class PushOwner(val server: String?, val profile: String?, val account: String? = null)
 
 /**
  * P2-9: this device's one push subscription, for the session signed in now. A UnifiedPush
@@ -39,8 +40,10 @@ data class PushOwner(val server: String?, val profile: String?)
  * still gets pushes; otherwise FCM through the relay this build pairs with ([relayOrigin]), if
  * the server lists it. Either way the server sends ordinary RFC 8291 Web Push.
  *
- * Every change runs one at a time. The server row goes first and the device's copy after,
- * so a failure never leaves the server pushing to keys this device dropped.
+ * Every change runs one at a time. An endpoint is stored before the server hears of it, and
+ * a server row this device gives up on stays in [PushState.pending] until a session of its
+ * account deletes it: a lost answer, an offline sign-out or a failed delete never leaves the
+ * server pushing to keys this device dropped without a record of it.
  */
 class PushRegistrar(
     private val store: PushStore,
@@ -54,28 +57,21 @@ class PushRegistrar(
 ) {
     private val changes = Mutex()
 
-    @Volatile private var cached: PushRecord? = null
-
-    @Volatile private var loaded = false
+    @Volatile private var cached: PushState? = null
 
     /** Whether this build and device have any way to receive a push. */
     fun supported(): Boolean = fcm.configured || distributors.available()
 
-    suspend fun record(): PushRecord? {
-        if (!loaded) {
-            cached = store.read()
-            loaded = true
-        }
-        return cached
-    }
+    suspend fun record(): PushRecord? = state().record
 
     /** True when the session signed in now has a working subscription on this device. */
-    suspend fun enabled(): Boolean = record()?.takeIf { it.endpoint != null }?.belongs() == true
+    suspend fun enabled(): Boolean = record()?.takeIf { it.endpoint != null && it.confirmed }?.belongs() == true
 
     /** Subscribes this device for the signed-in session, replacing any older subscription. */
     suspend fun enable(lang: String, activity: Activity?) = changes.withLock {
-        val (server, profile) = owner()
-        if (server == null) throw PushFailure(PushFailure.FAILED)
+        val owner = owner()
+        val server = owner.server ?: throw PushFailure(PushFailure.FAILED)
+        retryPending()
         val options = api.options(server)
         val vapidKey = api.vapidKey(server).ifEmpty { throw PushFailure(PushFailure.UNAVAILABLE) }
         val transports = buildList {
@@ -83,24 +79,29 @@ class PushRegistrar(
             if (fcm.configured && relayOrigin.isNotEmpty() && relayOrigin in options.relayOrigins) add(PushTransport.Fcm)
         }
         if (transports.isEmpty()) throw PushFailure(PushFailure.UNAVAILABLE)
-        // Another account's or server's row can't be removed with this session: its keys just go.
-        record()?.let { drop(it, remote = it.belongs()) }
+        // Another account's or server's row can't be removed with this session: it waits in pending.
+        record()?.let { old ->
+            forget(old, owed = true)
+            if (old.belongs()) retryPending()
+        }
         var failure = PushFailure(PushFailure.UNAVAILABLE)
         for (transport in transports) {
             val keys = PushKeys.generate()
-            val draft = PushRecord.of(server, profile, transport, keys, lang)
             // UnifiedPush reads the keys from the store while it registers.
+            var draft = PushRecord.of(owner, server, transport, keys, lang)
             save(draft)
             try {
-                val endpoint = endpoint(transport, activity, vapidKey)
-                api.subscribe(server, endpoint, keys, lang)
-                save(draft.copy(endpoint = endpoint))
+                draft = draft.copy(endpoint = endpoint(transport, activity, vapidKey))
+                save(draft)
+                subscribe(draft)
                 return@withLock
-            } catch (e: PushFailure) {
-                drop(record(), remote = false)
-                failure = e
+            } catch (e: Throwable) {
+                // Only a refusal the server explained proves it holds no row; anything else may have reached it.
+                val refused = e is PushFailure && e.code != PushFailure.NETWORK && e.code != PushFailure.FAILED
+                withContext(NonCancellable) { forget(draft, owed = !refused) }
                 // Another transport may suit this server's policy better; any other refusal is final.
-                if (e.code != PushFailure.NOT_ALLOWED) throw e
+                if (e !is PushFailure || e.code != PushFailure.NOT_ALLOWED) throw e
+                failure = e
             }
         }
         throw failure
@@ -110,25 +111,42 @@ class PushRegistrar(
     suspend fun disable() = changes.withLock {
         val record = record() ?: return@withLock
         if (record.belongs()) record.endpoint?.let { api.unsubscribe(record.server, it) }
-        drop(record, remote = false)
+        forget(record, owed = false)
     }
 
-    /** Before a sign-out or a server switch, while the session still works: best effort, then gone. */
+    /**
+     * Before a sign-out or a server switch, while the session still works: the keys go at once,
+     * and the server row is deleted now if it can be, or later by the next session of this account
+     * (the server also drops it when it ends the sign-in).
+     */
     suspend fun leaving() = changes.withLock {
-        val record = record() ?: return@withLock
-        try {
-            withTimeout(LEAVE_TIMEOUT_MILLIS) { drop(record, remote = record.belongs()) }
-        } catch (e: TimeoutCancellationException) {
-            drop(record, remote = false)
-        } catch (e: PushFailure) {
-            // Unreachable or refused: the row stays on the server, but the keys that open it go.
-            drop(record, remote = false)
+        record()?.let { withContext(NonCancellable) { forget(it, owed = true) } }
+        withTimeoutOrNull(LEAVE_TIMEOUT_MILLIS) { retryPending() }
+    }
+
+    /**
+     * After a start or a sign-in: finishes what an earlier process could not. A subscription whose
+     * server answer was lost is posted again (the server takes the same row twice), and deletes
+     * this account still owes are retried. Best effort; throws only on a disk failure.
+     */
+    suspend fun resume() = changes.withLock {
+        val record = record()
+        if (record != null && !record.confirmed) {
+            when {
+                !record.belongs() || record.endpoint == null -> forget(record, owed = true)
+                else -> try {
+                    subscribe(record)
+                } catch (e: PushFailure) {
+                    if (e.code != PushFailure.NETWORK) forget(record, owed = e.code == PushFailure.FAILED)
+                }
+            }
         }
+        retryPending()
     }
 
     /** `push.language`: the server sends this device's notifications in [lang]; best effort. */
     suspend fun language(lang: String) = changes.withLock {
-        val record = record()?.takeIf { it.belongs() && it.lang != lang } ?: return@withLock
+        val record = record()?.takeIf { it.belongs() && it.lang != lang && it.confirmed } ?: return@withLock
         val endpoint = record.endpoint ?: return@withLock
         runCatching { api.language(record.server, endpoint, lang) }.onSuccess { save(record.copy(lang = lang)) }
     }
@@ -149,8 +167,8 @@ class PushRegistrar(
     /** The distributor dropped this app, or was uninstalled: the server stops sending. */
     suspend fun unregistered() = changes.withLock {
         val record = record()?.takeIf { it.transport == PushTransport.UnifiedPush } ?: return@withLock
-        runCatching { drop(record, remote = record.belongs()) }
-        drop(record, remote = false)
+        forget(record, owed = true)
+        if (record.belongs()) runCatching { retryPending() }
     }
 
     /**
@@ -169,36 +187,77 @@ class PushRegistrar(
     }
 
     /** For [PushKeyManager], which the UnifiedPush library calls synchronously. */
-    fun current(): PushRecord? = cached
+    fun current(): PushRecord? = cached?.record
 
     private suspend fun endpoint(transport: PushTransport, activity: Activity?, vapidKey: String): String = when (transport) {
         PushTransport.UnifiedPush -> distributors.register(activity, vapidKey)
         PushTransport.Fcm -> relay.register(relayOrigin, fcm.token(), vapidKey, appId)
     }
 
+    /**
+     * The same token or endpoint again: the row is posted again and nothing is deleted, since the
+     * old endpoint is the live one. Otherwise the new endpoint is stored first, and the old row
+     * is owed a delete until the server confirms it.
+     */
     private suspend fun replaceEndpoint(record: PushRecord, endpoint: String) {
+        val old = record.endpoint
+        val moved = record.copy(endpoint = endpoint, confirmed = false)
+        val owed = old?.takeIf { it != endpoint }?.let { PendingDelete(record.server, it, record.profile, record.account) }
+        write(state().let { it.copy(record = moved, pending = it.pending.plus(listOfNotNull(owed)).takeLast(MAX_PENDING)) })
+        subscribe(moved)
+        retryPending()
+    }
+
+    /** Posts [record]'s endpoint; once the server confirms it, the row is live and owes no delete. */
+    private suspend fun subscribe(record: PushRecord) {
+        val endpoint = record.endpoint ?: return
         api.subscribe(record.server, endpoint, record.keys(), record.lang)
-        record.endpoint?.let { old -> runCatching { api.unsubscribe(record.server, old) } }
-        save(record.copy(endpoint = endpoint))
+        write(
+            state().let { s ->
+                s.copy(record = record.copy(confirmed = true), pending = s.pending.filterNot { it.server == record.server && it.endpoint == endpoint })
+            },
+        )
     }
 
-    /** Unsubscribes on the server when [remote] (throwing if that fails), then clears the device. */
-    private suspend fun drop(record: PushRecord?, remote: Boolean) {
-        if (record == null) return
-        if (remote) record.endpoint?.let { api.unsubscribe(record.server, it) }
+    /** Clears the device's copy; when [owed], its server row joins [PushState.pending] in the same write. */
+    private suspend fun forget(record: PushRecord, owed: Boolean) {
         if (record.transport == PushTransport.UnifiedPush) distributors.unregister()
-        save(null)
+        val entry = record.endpoint?.takeIf { owed }?.let { PendingDelete(record.server, it, record.profile, record.account) }
+        write(state().let { it.copy(record = null, pending = (it.pending + listOfNotNull(entry)).distinct().takeLast(MAX_PENDING)) })
     }
 
-    private suspend fun save(record: PushRecord?) {
-        store.write(record)
-        cached = record
-        loaded = true
+    /** Deletes the rows the session signed in now owes; one that fails stays for the next try. */
+    private suspend fun retryPending() {
+        val owner = owner()
+        for (entry in state().pending.filter { it.ownedBy(owner) }) {
+            // Never the live subscription's row: the same FCM token seals the same endpoint again.
+            val live = state().record?.let { it.server == entry.server && it.endpoint == entry.endpoint } == true
+            if (!live) {
+                try {
+                    api.unsubscribe(entry.server, entry.endpoint)
+                } catch (e: PushFailure) {
+                    if (e.code == PushFailure.NETWORK) return else continue
+                }
+            }
+            write(state().let { it.copy(pending = it.pending - entry) })
+        }
+    }
+
+    private suspend fun state(): PushState = cached ?: store.read().also { cached = it }
+
+    private suspend fun save(record: PushRecord?) = write(state().copy(record = record))
+
+    private suspend fun write(state: PushState) {
+        store.write(state)
+        cached = state
     }
 
     private fun PushRecord.belongs(): Boolean = owner().let { belongsTo(it.server, it.profile) }
 
     private companion object {
         const val LEAVE_TIMEOUT_MILLIS = 5_000L
+
+        /** Deletes owed to accounts that never come back are dropped, oldest first. */
+        const val MAX_PENDING = 8
     }
 }
