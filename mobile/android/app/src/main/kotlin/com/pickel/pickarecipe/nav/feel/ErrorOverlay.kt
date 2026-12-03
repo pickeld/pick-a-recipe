@@ -5,7 +5,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import com.google.android.material.button.MaterialButton
 import com.pickel.pickarecipe.R
@@ -25,22 +27,47 @@ class ErrorOverlay(
     private var root: View? = null
     private var message: TextView? = null
     private var details: TextView? = null
+    private var detailsToggle: View? = null
+    /** P3-1: the page's siblings hidden from TalkBack while the overlay covers them, with their modes before. */
+    private var hidden: List<Pair<View, Int>> = emptyList()
 
     fun show(failure: LoadFailure) {
         this.failure = failure
         val view = root ?: build().also { root = it }
         message?.setText(messageFor(failure.kind))
-        details?.apply {
-            text = context.getString(R.string.error_details_text, failure.code, failure.url)
-            isVisible = false
-        }
+        details?.text = parent.context.getString(R.string.error_details_text, failure.code, failure.url)
+        showDetails(false)
         view.isVisible = true
         view.bringToFront()
+        hidePage(view)
     }
 
     fun hide() {
         failure = null
         root?.isVisible = false
+        restorePage()
+    }
+
+    /**
+     * P3-1: the overlay is only drawn on top of the page, so TalkBack could still
+     * swipe into the stale or blank WebView underneath. Hide every sibling until
+     * [hide], as SplashCover does. A repeated [show] keeps the modes saved first.
+     */
+    private fun hidePage(overlay: View) {
+        if (hidden.isNotEmpty()) return
+        hidden = (0 until parent.childCount).map(parent::getChildAt).filter { it !== overlay }.map { it to it.importantForAccessibility }
+        hidden.forEach { (view, _) -> view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+    }
+
+    private fun restorePage() {
+        hidden.forEach { (view, mode) -> view.importantForAccessibility = mode }
+        hidden = emptyList()
+    }
+
+    /** P3-1: the Details toggle tells TalkBack whether the details are showing. */
+    private fun showDetails(open: Boolean) {
+        details?.isVisible = open
+        detailsToggle?.let { ViewCompat.setStateDescription(it, it.context.getString(if (open) R.string.a11y_expanded else R.string.a11y_collapsed)) }
     }
 
     private fun messageFor(kind: FailureKind) = when (kind) {
@@ -57,11 +84,13 @@ class ErrorOverlay(
             setText(R.string.error_title)
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
             gravity = Gravity.CENTER
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            ViewCompat.setAccessibilityHeading(this, true)
         }
         val message = TextView(context).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             gravity = Gravity.CENTER
+            // P3-1: the reason is read out when the overlay comes up, not only its title.
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(0, pad / 3, 0, pad / 2)
         }
         val details = TextView(context).apply {
@@ -82,6 +111,9 @@ class ErrorOverlay(
             // Covers the WebView entirely, touches included.
             isClickable = true
             isFocusable = true
+            // P3-1: not one TalkBack node with a dead "double-tap to activate"; the
+            // title (a heading), the reason and the buttons are read one by one.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             addView(title)
             addView(message)
             addView(button(R.string.error_retry, com.google.android.material.R.attr.materialButtonStyle) {
@@ -90,14 +122,21 @@ class ErrorOverlay(
             addView(button(R.string.error_change_server, com.google.android.material.R.attr.materialButtonOutlinedStyle) {
                 onChangeServer()
             })
-            addView(button(R.string.error_details, androidx.appcompat.R.attr.borderlessButtonStyle) {
-                details.isVisible = !details.isVisible
-            })
             addView(details)
+        }
+        val toggle = button(R.string.error_details, androidx.appcompat.R.attr.borderlessButtonStyle) { showDetails(!details.isVisible) }
+        column.addView(toggle, column.childCount - 1)
+        // P3-1: at large font sizes the column is taller than the screen, so it scrolls instead of clipping.
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            setBackgroundResource(R.color.background)
+            ViewCompat.setAccessibilityPaneTitle(this, context.getString(R.string.error_title))
+            addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         this.message = message
         this.details = details
-        parent.addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        return column
+        this.detailsToggle = toggle
+        parent.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        return scroll
     }
 }

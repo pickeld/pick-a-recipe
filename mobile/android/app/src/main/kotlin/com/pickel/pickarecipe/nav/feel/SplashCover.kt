@@ -17,15 +17,17 @@ import com.pickel.pickarecipe.R
  * centred in the window) stays over the tabs until the first screen's
  * `visitRendered` or the launch's one deadline, then fades out.
  */
-class SplashCover private constructor(private val cover: View, private val deadline: Long) {
+class SplashCover private constructor(private val cover: View, private val hidden: List<Pair<View, Int>>) {
     private var gone = false
 
     fun release() {
         if (gone) return
         gone = true
-        cover.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
-            (cover.parent as? ViewGroup)?.removeView(cover)
-        }.start()
+        // P3-1: TalkBack reaches the page again as soon as the cover lets touches through.
+        hidden.forEach { (view, mode) -> view.importantForAccessibility = mode }
+        val remove = { (cover.parent as? ViewGroup)?.removeView(cover) }
+        val fadeMs = Motion.durationMs(Motion.reduced(cover.context), FADE_MS)
+        if (fadeMs == 0L) remove() else cover.animate().alpha(0f).setDuration(fadeMs).withEndAction { remove() }.start()
     }
 
     companion object {
@@ -50,9 +52,14 @@ class SplashCover private constructor(private val cover: View, private val deadl
             val cover = FrameLayout(activity).apply {
                 setBackgroundColor(ContextCompat.getColor(activity, R.color.background))
                 addView(icon, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+                // P3-1: TalkBack reads "Loading" instead of the half-loaded page under the cover.
+                contentDescription = activity.getString(R.string.a11y_loading)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             }
+            val hidden = (0 until root.childCount).map(root::getChildAt).map { it to it.importantForAccessibility }
+            hidden.forEach { (view, _) -> view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
             root.addView(cover, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            val splash = SplashCover(cover, deadline)
+            val splash = SplashCover(cover, hidden)
             // Swallows touches meant for the half-loaded page underneath until release
             // or the deadline, whichever is first, so never during the fade. Not
             // clickable, so a refused touch falls through to the tabs.

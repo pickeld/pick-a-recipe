@@ -72,6 +72,7 @@ import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.popStep
 import com.pickel.pickarecipe.nav.feel.SplashCover
+import com.pickel.pickarecipe.nav.feel.wrapLongText
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.OfflineBanner
 import com.pickel.pickarecipe.nav.feel.PageFiles
@@ -648,7 +649,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private fun present(toast: Toast) {
         if (isDestroyed) return
         val parent = toastParent()
-        val bar = Snackbar.make(parent, toast.message, if (toast.error) Snackbar.LENGTH_INDEFINITE else Snackbar.LENGTH_LONG)
+        val bar = Snackbar.make(parent, toast.message, if (toast.error) Snackbar.LENGTH_INDEFINITE else Snackbar.LENGTH_LONG).wrapLongText()
         if (parent.id == R.id.tab_host && tabBar.isVisible) bar.anchorView = tabBar
         if (toast.error) bar.setAction(toast.action) { toast.onAction() }
         bar.addCallback(object : Snackbar.Callback() {
