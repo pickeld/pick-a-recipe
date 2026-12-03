@@ -1,0 +1,5 @@
+{
+  "auth_url": "https://idp.example.test/authorize?response_type=code&client_id=synthetic-client&redirect_uri=https%3A%2F%2Frecipes.example.test%2Fauth%2Fcallback&scope=openid&state=SYNTHETIC-012345678901234567890123456789012",
+  "state": "SYNTHETIC-012345678901234567890123456789012",
+  "code_challenge_method": "S256"
+}
