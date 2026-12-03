@@ -67,6 +67,9 @@ rules:
      title_key: nav.library, pull_to_refresh: true, since: 1}
   - {pattern: "/library/:recipeId", presentation: push, tab: library,
      title_key: nav.library, pull_to_refresh: true, since: 1}
+  # Modal routes close by proposing the screen under them as a replace.
+  - {pattern: "/library/:recipeId/edit", presentation: modal, tab: library,
+     title_key: editor.editTitle, pull_to_refresh: false, since: 1}
   - {pattern: "/planner", presentation: replace_root, tab: planner,
      title_key: nav.planner, pull_to_refresh: true, since: 1}
   - {pattern: "/shopping", presentation: replace_root, tab: shopping,

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router-dom'
+import { useLocation, useParams } from 'react-router-dom'
 import {
   ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLinkIcon, Flame, FolderPlus, Heart, ImagePlus,
   Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
+import { over } from '@/lib/modal-route'
 import { appNavigate } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
 import { PlatformError, absoluteUrl, platform } from '@/lib/platform'
@@ -32,7 +33,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
 import { AddToPlanDialog } from '@/components/kitchen/plan-dialog'
-import { RecipeEditor, valuesFromRecipe, valuesToPatch } from '@/components/kitchen/recipe-editor'
 import { IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 const UNITS_KEY = 'kitchen-units'
@@ -156,6 +156,7 @@ function StatTile({ icon, label, value, tone }: { icon: ReactNode; label: string
 
 export function RecipePage() {
   const { recipeId = '' } = useParams()
+  const location = useLocation()
   const { t } = useTranslation()
   const qc = useQueryClient()
   const minutesLabel = useMinutesLabel()
@@ -163,7 +164,6 @@ export function RecipePage() {
   const [servings, setServings] = useState<number | null>(null)
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [imageIndex, setImageIndex] = useState(0)
-  const [editing, setEditing] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
   const [cookedOpen, setCookedOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -199,7 +199,6 @@ export function RecipePage() {
   })
 
   const target = servings ?? recipe?.base_servings ?? 1
-  const initialValues = useMemo(() => (recipe ? valuesFromRecipe(recipe) : null), [recipe])
 
   if (isLoading) {
     return (
@@ -284,7 +283,9 @@ export function RecipePage() {
               <Button size="icon-sm" variant="outline" aria-label={t('common.more')}><MoreHorizontal /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onSelect={() => setEditing(true)}><Pencil />{t('common.edit')}</DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <AppLink to={`/library/${recipe.id}/edit`} state={over(location)}><Pencil />{t('common.edit')}</AppLink>
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => fileRef.current?.click()}><ImagePlus />{t('recipe.addPhoto')}</DropdownMenuItem>
               {collections && collections.collections.length > 0 && (
                 <DropdownMenuSub>
@@ -498,19 +499,6 @@ export function RecipePage() {
         </div>
       </div>
 
-      {initialValues && (
-        <RecipeEditor
-          open={editing}
-          onOpenChange={setEditing}
-          title={t('editor.editTitle')}
-          initial={initialValues}
-          onSubmit={async (v) => {
-            await kitchen.updateRecipe(recipe.id, valuesToPatch(v))
-            invalidate()
-            toast.success(t('common.saved'))
-          }}
-        />
-      )}
       <AddToPlanDialog open={planOpen} onOpenChange={setPlanOpen} recipeId={recipe.id} recipeName={recipe.name} defaultServings={target} />
       <CookedDialog recipe={recipe} servings={target} open={cookedOpen} onClose={() => setCookedOpen(false)} />
       <ReviewDialog recipeId={recipe.id} open={reviewOpen} onClose={() => setReviewOpen(false)} />

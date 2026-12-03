@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 
@@ -10,11 +10,12 @@ import {
 } from '@/lib/section-text'
 import { stepsFrom } from '@/lib/step-sections'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ChipsInput, errorText } from '@/components/kitchen/bits'
+import { FormFooter } from '@/components/route-dialog'
 
 export interface EditorValues {
   name: string
@@ -124,17 +125,38 @@ export function RecipeEditor({
   submitLabel?: string
   onSubmit: (values: EditorValues) => Promise<unknown>
 }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          {description && <DialogDescription>{description}</DialogDescription>}
+        </DialogHeader>
+        <RecipeEditorForm
+          initial={initial}
+          submitLabel={submitLabel}
+          onCancel={() => onOpenChange(false)}
+          onSubmit={async (values) => {
+            await onSubmit(values)
+            onOpenChange(false)
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The editor's fields and actions. They start from `initial` when mounted; a later `initial` is ignored. */
+export function RecipeEditorForm({ initial, submitLabel, onSubmit, onCancel }: {
+  initial: EditorValues
+  submitLabel?: string
+  onSubmit: (values: EditorValues) => Promise<unknown>
+  onCancel: () => void
+}) {
   const { t } = useTranslation()
   const [values, setValues] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (open) {
-      setValues(initial)
-      setError('')
-    }
-  }, [open, initial])
 
   const set = <K extends keyof EditorValues>(key: K, value: EditorValues[K]) => setValues((v) => ({ ...v, [key]: value }))
 
@@ -152,7 +174,6 @@ export function RecipeEditor({
     setError('')
     try {
       await onSubmit(values)
-      onOpenChange(false)
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -161,59 +182,51 @@ export function RecipeEditor({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
-        <form onSubmit={submit} className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            {description && <DialogDescription>{description}</DialogDescription>}
-          </DialogHeader>
-          <div className="grid gap-1.5">
-            <Label htmlFor="ed-name">{t('editor.name')}</Label>
-            <Input id="ed-name" dir="auto" value={values.name} onChange={(e) => set('name', e.target.value)} autoFocus />
+    <form onSubmit={submit} className="grid gap-4">
+      <div className="grid gap-1.5">
+        <Label htmlFor="ed-name">{t('editor.name')}</Label>
+        <Input id="ed-name" dir="auto" value={values.name} onChange={(e) => set('name', e.target.value)} autoFocus />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="ed-desc">{t('editor.description')}</Label>
+        <Textarea id="ed-desc" dir="auto" rows={2} value={values.description} onChange={(e) => set('description', e.target.value)} />
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid gap-1.5">
+          <Label htmlFor="ed-serv">{t('editor.servings')}</Label>
+          <Input id="ed-serv" inputMode="decimal" value={values.servings} onChange={(e) => set('servings', e.target.value)} />
+        </div>
+        {(['prep', 'cook', 'total'] as const).map((k) => (
+          <div key={k} className="grid gap-1.5">
+            <Label htmlFor={`ed-${k}`}>{t(`editor.${k}`)}</Label>
+            <Input id={`ed-${k}`} inputMode="numeric" placeholder={t('editor.minutes')} value={values[k]} onChange={(e) => set(k, e.target.value.replace(/\D/g, ''))} />
           </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="ed-desc">{t('editor.description')}</Label>
-            <Textarea id="ed-desc" dir="auto" rows={2} value={values.description} onChange={(e) => set('description', e.target.value)} />
-          </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="grid gap-1.5">
-              <Label htmlFor="ed-serv">{t('editor.servings')}</Label>
-              <Input id="ed-serv" inputMode="decimal" value={values.servings} onChange={(e) => set('servings', e.target.value)} />
-            </div>
-            {(['prep', 'cook', 'total'] as const).map((k) => (
-              <div key={k} className="grid gap-1.5">
-                <Label htmlFor={`ed-${k}`}>{t(`editor.${k}`)}</Label>
-                <Input id={`ed-${k}`} inputMode="numeric" placeholder={t('editor.minutes')} value={values[k]} onChange={(e) => set(k, e.target.value.replace(/\D/g, ''))} />
-              </div>
-            ))}
-          </div>
-          <div className="grid gap-1.5">
-            <Label>{t('editor.tags')}</Label>
-            <ChipsInput value={values.tags} onChange={(v) => set('tags', v)} placeholder={t('editor.tagsHint')} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="ed-ing">{t('editor.ingredients')}</Label>
-            <Textarea id="ed-ing" dir="auto" rows={8} value={values.ingredients} onChange={(e) => set('ingredients', e.target.value)} placeholder={t('editor.ingredientsHint')} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="ed-steps">{t('editor.steps')}</Label>
-            <Textarea id="ed-steps" dir="auto" rows={8} value={values.steps} onChange={(e) => set('steps', e.target.value)} placeholder={t('editor.stepsHint')} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="ed-url">{t('editor.source')}</Label>
-            <Input id="ed-url" dir="ltr" type="url" value={values.source_url} onChange={(e) => set('source_url', e.target.value)} placeholder="https://" />
-          </div>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-            <Button type="submit" disabled={busy}>
-              {busy && <Loader2 className="size-4 animate-spin" />}
-              {submitLabel ?? t('common.save')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        ))}
+      </div>
+      <div className="grid gap-1.5">
+        <Label>{t('editor.tags')}</Label>
+        <ChipsInput value={values.tags} onChange={(v) => set('tags', v)} placeholder={t('editor.tagsHint')} />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="ed-ing">{t('editor.ingredients')}</Label>
+        <Textarea id="ed-ing" dir="auto" rows={8} value={values.ingredients} onChange={(e) => set('ingredients', e.target.value)} placeholder={t('editor.ingredientsHint')} />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="ed-steps">{t('editor.steps')}</Label>
+        <Textarea id="ed-steps" dir="auto" rows={8} value={values.steps} onChange={(e) => set('steps', e.target.value)} placeholder={t('editor.stepsHint')} />
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="ed-url">{t('editor.source')}</Label>
+        <Input id="ed-url" dir="ltr" type="url" value={values.source_url} onChange={(e) => set('source_url', e.target.value)} placeholder="https://" />
+      </div>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <FormFooter>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>
+        <Button type="submit" disabled={busy}>
+          {busy && <Loader2 className="size-4 animate-spin" />}
+          {submitLabel ?? t('common.save')}
+        </Button>
+      </FormFooter>
+    </form>
   )
 }

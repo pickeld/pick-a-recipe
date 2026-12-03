@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import { emit, setAdapter, type BridgeEnvelope } from './bridge.ts'
-import { anchorPath, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, localPath, setBrowserNavigator, shouldIntercept } from './navigation.ts'
+import {
+  anchorPath, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, leaveModalRoute, localPath, modalRouteCloser,
+  setBrowserNavigator, shouldIntercept,
+} from './navigation.ts'
 import { pushOverlay } from './overlay-stack.ts'
 
 const ORIGIN = 'https://recipes.example'
@@ -94,6 +97,34 @@ describe('inbound navigate', () => {
     offLater()
     assert.equal(handleNativeNavigate({ path: '/tasks' }), false)
     assert.equal(later.mock.callCount(), 1)
+  })
+})
+
+describe('leaveModalRoute', () => {
+  it('proposes the parent as a replace in the app, else goes back or replaces in the browser', () => {
+    const back = mock.fn()
+    ;(globals.window as Record<string, unknown>).history = { back }
+    leaveModalRoute('/library/3', { overBackground: false })
+    stubUserAgent('Mozilla/5.0')
+    leaveModalRoute('/library/3', { overBackground: true })
+    leaveModalRoute('/library/4', { overBackground: false })
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'replace' }])
+    assert.equal(back.mock.callCount(), 1)
+    assert.deepEqual(routed, [['/library/4', { replace: true }]])
+  })
+
+  it('a modal route closer leaves only once', () => {
+    const close = modalRouteCloser('/library/3', { overBackground: false })
+    close()
+    close()
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'replace' }])
+    const back = mock.fn()
+    ;(globals.window as Record<string, unknown>).history = { back }
+    stubUserAgent('Mozilla/5.0')
+    const closeDialog = modalRouteCloser('/library/3', { overBackground: true })
+    closeDialog()
+    closeDialog()
+    assert.equal(back.mock.callCount(), 1)
   })
 })
 

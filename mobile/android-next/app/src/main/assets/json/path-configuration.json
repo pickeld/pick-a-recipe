@@ -138,6 +138,21 @@
     },
     {
       "patterns": [
+        "(?i)^/library/[^/?]+/edit/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "modal",
+        "modal_style": "large",
+        "par_presentation": "modal",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "library",
+        "title_key": "editor.editTitle",
+        "uri": "hotwire://fragment/web/modal/sheet"
+      }
+    },
+    {
+      "patterns": [
         "(?i)^/planner/*(?:\\?.*)?$"
       ],
       "properties": {
@@ -214,6 +229,6 @@
         "native_root": true
       }
     ],
-    "version": "3844e96d6b5571ce0cb9a2eb7010084ee994ad1e26dec0781e24409968ddeb9c"
+    "version": "b14baf664d1245ccd6cc15f0cf839ea89c29ff8ce2f2d9f69b2cc8ac81e30d5e"
   }
 }
