@@ -25,6 +25,7 @@ import { AccountCard } from '@/components/settings/account-card'
 import { NotificationsCard } from '@/components/settings/notifications-card'
 import { UsersCard } from '@/components/settings/users-card'
 import { DevicesCard } from '@/components/settings/devices-card'
+import { DeleteAccountCard } from '@/components/settings/delete-account-card'
 import { AiProvidersCard } from '@/components/settings/ai-providers-card'
 import { AiTasksCard } from '@/components/settings/ai-tasks-card'
 
@@ -234,6 +235,7 @@ export function SettingsPage() {
         </div>
         <NotificationsCard />
         {localAuth && session && <AccountCard username={session.user} />}
+        {session && <DeleteAccountCard username={session.user} localAuth={localAuth} />}
       </div>
     )
   }
@@ -592,6 +594,8 @@ export function SettingsPage() {
           </CardHeader>
         </Card>
       )}
+
+      {session && <DeleteAccountCard username={session.user} localAuth={localAuth} />}
 
       {authStatus.data?.mobile_auth_enabled === true && <DevicesCard />}
       {authStatus.isError && (

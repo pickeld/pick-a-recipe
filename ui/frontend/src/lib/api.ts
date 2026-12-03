@@ -360,6 +360,13 @@ export const api = {
   // ===== Own account =====
   // handle401 is off: a 401 here means the session really is gone, and the
   // usual sign-in hand-off is the right answer. A wrong current password is a 403.
+  // Local accounts confirm with their password, single sign-on ones with their username.
+  deleteOwnAccount: (confirm: { password: string } | { username: string }) =>
+    request<{ status: string; username: string }>('/api/me', {
+      method: 'DELETE',
+      json: confirm,
+    }),
+
   changeOwnPassword: (currentPassword: string, newPassword: string) =>
     request<{ status: string }>('/api/me/password', {
       method: 'POST',
