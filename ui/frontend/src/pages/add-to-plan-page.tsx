@@ -6,7 +6,7 @@ import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { kitchen, SLOTS, type Recipe, type Slot } from '@/lib/kitchen'
-import { toISODate } from '@/lib/kitchen-format'
+import { planServings, toISODate } from '@/lib/kitchen-format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -94,7 +94,7 @@ export function AddToPlanPage() {
           <AddToPlanForm
             recipeId={recipe.id}
             recipeName={recipe.name}
-            defaultServings={Number(params.get('servings')) || recipe.base_servings}
+            defaultServings={planServings(params.get('servings')) ?? recipe.base_servings}
             onDone={close}
           />
         )}

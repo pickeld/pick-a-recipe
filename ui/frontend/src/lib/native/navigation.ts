@@ -67,11 +67,12 @@ export function appNavigate(
 }
 
 /**
- * Leaves a modal route for `parent`, the screen it opens over. The app proposes `parent` as a replace, which
- * dismisses its sheet. The browser goes back when the dialog was opened over that screen, else replaces the URL.
+ * Leaves a modal route for `parent`, the screen it opens over. The app (from POP_SINCE) proposes a pop, which
+ * dismisses its sheet, or shows `parent` when nothing is below; an older app gets a replace with `parent`. The
+ * browser goes back when the dialog was opened over that screen, else replaces the URL.
  */
 export function leaveModalRoute(parent: string, { overBackground }: { overBackground: boolean }): void {
-  if (proposeVisit(parent, 'replace')) return
+  if (proposeVisit(parent, speaksPop(nativeAppInfo()?.bridge ?? null) ? 'pop' : 'replace')) return
   if (overBackground) window.history.back()
   else browserNavigator?.(parent, { replace: true })
 }
@@ -94,6 +95,8 @@ export function modalRouteCloser(parent: string, options: { overBackground: bool
  * in its place when nothing is below. A shell pins `.bridge-level` 2 only once it handles it (Android: P1-3).
  */
 export const POP_SINCE = 2
+
+const speaksPop = (bridge: number | null) => bridge !== null && Number.isSafeInteger(bridge) && bridge >= POP_SINCE
 
 // The path of each history entry this document has shown, by React Router's `history.state.idx`.
 let trail: string[] = []
@@ -135,7 +138,7 @@ export function planGoBack({ bridge, previous, accept }: {
   previous: string | null
   accept: (path: string) => boolean
 }): GoBackPlan {
-  if (bridge !== null) return Number.isSafeInteger(bridge) && bridge >= POP_SINCE ? 'pop' : 'advance'
+  if (bridge !== null) return speaksPop(bridge) ? 'pop' : 'advance'
   return previous !== null && accept(previous) ? 'back' : 'replace'
 }
 

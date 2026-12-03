@@ -419,6 +419,39 @@ false without a transport, and native is ready before the page can post.
   UUID per incarnation, mapped per account the same way, and
   `WKWebsiteDataStore.remove(forIdentifier:)` once no web view uses it.
 
+### Modal routes: closing a sheet (2026-12-03)
+
+A `modal` rule (`contracts/parity.yaml`; today `/library/:recipeId/edit` and
+`/library/:recipeId/plan`) opens as a sheet over the visible screen, on the
+current tab, whatever its rule's `tab`. Its page closes it with
+`visitProposed`, and `path` is always the modal's parent route (its path
+without the last segment, `modalParent` in `@/lib/modal-route`):
+
+- **From bridge level 2: `pop`.** The same exit as cook mode (question 1).
+  The shell dismisses the sheet and its WebView never navigates; the screen
+  it covered shows again, and refetches its queries when its
+  `visibilitychange` fires. `path` is used only when no sheet is open and
+  nothing is below the proposer, which happens only on a shell that showed
+  the modal as a plain screen: then `path` replaces it, as for any `pop`.
+- **Below level 2: `replace` with the parent.** From a sheet it means the
+  same as `pop`: dismiss the sheet; if the parent is not the screen under
+  it, navigate that screen in place to the parent. A shell must never load
+  the parent inside the sheet's WebView, and must never replace the screen
+  under a sheet with a route it did not ask for.
+- **A sheet opened with nothing of its own below** (an app link, a push
+  notification or a cold start on `/library/7/edit`) still covers whatever
+  screen is visible. Closing it dismisses it onto that screen; it does not
+  open `/library/7` first.
+- **A shell without sheets** shows a modal route as a pushed screen. Closing
+  with `pop` pops it back onto the screen that opened it. Closing with
+  `replace` would instead show the parent in its place and leave two copies
+  of the recipe on the stack, which is why level 2 uses `pop`.
+
+The web picks the action from the UA's `bridge <N>` (`leaveModalRoute` in
+`ui/frontend/src/lib/native/navigation.ts`). In the browser a modal route
+is a dialog over the background location, or a page on a direct load, and
+closes with `history.back()` or a replace; no shell sees either.
+
 ### `api_level` impact
 
 Level 1 is open (`SHIPPED_API_LEVEL = 0`). P1-3 adds the event to level 1 and
@@ -498,6 +531,9 @@ activity" for P1-3 is superseded by this ADR.
    The web sends `visitProposed` with action `pop` from bridge level 2:
    pop the top screen, or show `path` in its place when nothing is below.
    Below level 2 it keeps proposing an advance.
+   Closing a modal route uses the same `pop` from level 2 (section 5,
+   "Modal routes"), so cook mode, edit and plan share one exit. Proposed
+   2026-12-03 in PAR-063, for the owner to confirm.
 2. **Escape on cook mode's ingredients sheet** also exits cook mode, because
    the sheet and the page both handle the key. An existing bug the spike
    surfaced. **Owner, 2026-12-03: fix it** so Escape closes only the sheet

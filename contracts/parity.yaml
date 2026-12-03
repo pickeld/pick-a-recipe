@@ -67,7 +67,9 @@ rules:
      title_key: nav.library, pull_to_refresh: true, since: 1}
   - {pattern: "/library/:recipeId", presentation: push, tab: library,
      title_key: nav.library, pull_to_refresh: true, since: 1}
-  # Modal routes close by proposing the screen under them as a replace.
+  # Modal routes close with visitProposed `pop` from bridge level 2 (a
+  # `replace` with the parent below it), which dismisses the sheet; ADR 0001
+  # section 5, "Modal routes", has the full rule.
   - {pattern: "/library/:recipeId/edit", presentation: modal, tab: library,
      title_key: editor.editTitle, pull_to_refresh: false, since: 1}
   - {pattern: "/library/:recipeId/plan", presentation: modal, tab: library,

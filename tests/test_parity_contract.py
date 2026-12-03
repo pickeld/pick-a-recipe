@@ -254,11 +254,16 @@ def _parse_attrs(code, start, end):
     return attrs
 
 
+def _strip_slash(path):
+    """A path without its trailing slashes, which React Router ignores; "/" stays "/"."""
+    return path.rstrip("/") or "/"
+
+
 def _join(parent, path):
     """React Router's full path for a child path under its nearest ancestor path."""
     if path.startswith("/"):
-        return path
-    return f"{(parent or '').rstrip('/')}/{path}"
+        return _strip_slash(path)
+    return _strip_slash(f"{(parent or '').rstrip('/')}/{path}")
 
 
 def _route_path(source, attrs, parent):
@@ -273,7 +278,13 @@ def _route_path(source, attrs, parent):
     if kind != "string":
         raise ValueError(f"path={{...}} expressions are not supported at {_where(source, offset)}")
     if path == "*":
+        # Only the top-level catch-all, which redirects. Under a parent it would
+        # render a page for /parent/anything, and no rule pattern can match that.
+        if parent not in (None, "/"):
+            raise ValueError(f"A nested path=\"*\" under {parent!r} is not supported; "
+                             f"no parity rule can cover it at {_where(source, offset)}")
         return None
+    path = _strip_slash(path) if path.startswith("/") else path
     if path.startswith("/") and parent and parent != "/" and path != parent and not path.startswith(parent + "/"):
         raise ValueError(f"Absolute route path {path!r} is not under its parent {parent!r} at {_where(source, offset)}")
     return _join(parent, path)
@@ -287,16 +298,25 @@ def extract_route_patterns(source: str) -> list[tuple[str, int]]:
       - a relative path="edit" nested in a parent <Route>, joined with the
         nearest ancestor path ("/a/:id/edit"; "/edit" at the top level);
       - an index route, which is its parent's path ("/" at the top level);
-      - pathless layout routes (element only) and path="*", which add no path.
+      - pathless layout routes (element only), and path="*" at the top level
+        (no ancestor path, or "/"), which add no path. A nested path="*" raises:
+        it would render a page for any URL under its parent, and no parity
+        rule can match that.
+    A trailing slash is dropped ("tasks/" under "/x" is "/x/tasks").
     A path may appear in several <Routes> blocks, as the background-location
     modal pattern needs, but only once within a block; an index route may
-    repeat its nearest ancestor's path. Routes or <Routes> inside
+    repeat its nearest ancestor's path, but only one index route per path in
+    a block. The first <Routes> block is the main one: every path in a later
+    block (the modal block) must also be in it, so a direct load renders a
+    page instead of the catch-all redirect. Routes or <Routes> inside
     an attribute (element={...}) and <Routes> nested in <Routes> raise.
     """
     code = _mask(source)
     search = _mask(source, strings=True)
     patterns = {}
     seen = set()
+    indexes = set()  # paths an index route already took in this block
+    main = None  # the first <Routes> block's paths, once it has closed
     stack = []  # each open <Route>'s full path, or its nearest ancestor's for a layout
     in_routes = False
     found_tag = False
@@ -310,7 +330,9 @@ def extract_route_patterns(source: str) -> list[tuple[str, int]]:
             if name == "Routes":
                 if not in_routes or stack:
                     raise ValueError(f"Unbalanced </Routes> at {_where(source, m.start())}")
-                in_routes, seen = False, set()
+                if main is None:
+                    main = seen
+                in_routes, seen, indexes = False, set(), set()
             elif not stack:
                 raise ValueError(f"Unbalanced </Route> at {_where(source, m.start())}")
             else:
@@ -326,7 +348,7 @@ def extract_route_patterns(source: str) -> list[tuple[str, int]]:
         if name == "Routes":
             if in_routes or stack:
                 raise ValueError(f"Nested <Routes> are not supported at {_where(source, m.start())}")
-            in_routes, seen = not self_closing, set()
+            in_routes, seen, indexes = not self_closing, set(), set()
             continue
         found_tag = True
         attrs = _parse_attrs(code, start, body_end)
@@ -338,6 +360,13 @@ def extract_route_patterns(source: str) -> list[tuple[str, int]]:
             repeats_parent = "index" in attrs and parent is not None
             if path in seen and not repeats_parent:
                 raise ValueError(f"Duplicate route path {path!r} in one <Routes> at {_where(source, m.start())}")
+            if "index" in attrs:
+                if path in indexes:
+                    raise ValueError(f"Two index routes for {path!r} in one <Routes> at {_where(source, m.start())}")
+                indexes.add(path)
+            if in_routes and main is not None and path not in main:
+                raise ValueError(f"{path!r} is only in a later <Routes> block; declare it in the first too, "
+                                 f"or a direct load redirects at {_where(source, m.start())}")
             seen.add(path)
             patterns.setdefault(path, _line_no(source, m.start()))
         if not self_closing:
@@ -540,7 +569,8 @@ class RouteCoverageTests(unittest.TestCase):
         self.rules = load_parity_yaml(_read(PARITY_YAML))["rules"]
 
     def test_new_route_without_a_rule_fails(self):
-        opening = re.search(r"<Routes\s*>", self.app_source)
+        # The first (main) block: a path only in the modal block is rejected on its own.
+        opening = re.search(r"<Routes(?:\s[^>]*)?>", self.app_source)
         self.assertIsNotNone(opening, "App.tsx has no <Routes> element")
         source = (
             self.app_source[: opening.end()]
@@ -637,7 +667,7 @@ class RouteScannerTests(unittest.TestCase):
         """
         self.assertEqual(extract_route_patterns(source.replace('<Route path="/" element={<Root />}>', '<Route path="/x" element={<Root />}>')), [
             ("/", 3), ("/jobs/:id", 4), ("/library/:recipeId", 5), ("/library/:recipeId/edit", 8),
-            ("/library/:recipeId/plan", 9), ("/x", 12), ("/x/tasks/", 13),
+            ("/library/:recipeId/plan", 9), ("/x", 12), ("/x/tasks", 13),
         ])
         with self.assertRaisesRegex(ValueError, r"Duplicate route path '/' in one <Routes> at line 12"):
             extract_route_patterns(source)
@@ -658,6 +688,56 @@ class RouteScannerTests(unittest.TestCase):
         doubled = source.replace('<Route path="/a" element={<A />} />', '<Route path="/a/edit" element={<A />} />')
         with self.assertRaisesRegex(ValueError, r"Duplicate route path '/a/edit' in one <Routes> at line 4"):
             extract_route_patterns(doubled)
+
+    def test_trailing_slashes_are_dropped(self):
+        source = """
+          <Routes>
+            <Route path="/" element={<Root />}>
+              <Route path="tasks/" element={<Tasks />} />
+            </Route>
+            <Route path="/library/" element={<Library />}>
+              <Route path=":id//" element={<Recipe />} />
+            </Route>
+          </Routes>
+        """
+        self.assertEqual(extract_route_patterns(source), [
+            ("/", 3), ("/tasks", 4), ("/library", 6), ("/library/:id", 7),
+        ])
+        with self.assertRaisesRegex(ValueError, r"Duplicate route path '/a' in one <Routes> at line 3"):
+            extract_route_patterns('<Routes>\n<Route path="/a" />\n<Route path="/a/" />\n</Routes>')
+
+    def test_a_nested_catch_all_raises(self):
+        for parent in ('<Route element={<Shell />}>', '<Route path="/" element={<Root />}>'):
+            with self.subTest(parent):
+                source = f'<Routes>\n{parent}\n<Route path="/a" />\n<Route path="*" />\n</Route>\n</Routes>'
+                self.assertEqual([p for p, _ in extract_route_patterns(source)], ["/a"] if "Shell" in parent else ["/", "/a"])
+        source = '<Routes>\n<Route path="/library/:id">\n<Route path="*" element={<Missing />} />\n</Route>\n</Routes>'
+        with self.assertRaisesRegex(ValueError, r"nested path=\"\*\" under '/library/:id'.*line 3"):
+            extract_route_patterns(source)
+
+    def test_two_index_routes_for_one_path_raise(self):
+        cases = (
+            '<Route path="/a">\n<Route index />\n<Route index />\n</Route>',
+            '<Route path="/a">\n<Route index />\n<Route element={<Shell />}>\n<Route index />\n</Route>\n</Route>',
+        )
+        for routes in cases:
+            with self.subTest(routes):
+                with self.assertRaisesRegex(ValueError, r"Two index routes for '/a' in one <Routes>"):
+                    extract_route_patterns(f"<Routes>\n{routes}\n</Routes>")
+        across = '<Routes>\n<Route path="/a"><Route index /></Route>\n</Routes>\n<Routes>\n<Route path="/a"><Route index /></Route>\n</Routes>'
+        self.assertEqual(extract_route_patterns(across), [("/a", 2)])
+
+    def test_a_modal_block_path_must_be_in_the_main_block(self):
+        source = """
+          <Routes location={background ?? location}>
+            <Route path="/a" element={<A />} />
+          </Routes>
+          <Routes>
+            <Route path="/a/edit" element={<EditDialog />} />
+          </Routes>
+        """
+        with self.assertRaisesRegex(ValueError, r"'/a/edit' is only in a later <Routes> block.*line 6"):
+            extract_route_patterns(source)
 
     def test_unsupported_declarations_raise_with_the_line(self):
         cases = {
