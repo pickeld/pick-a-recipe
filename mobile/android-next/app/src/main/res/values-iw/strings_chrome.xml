@@ -12,4 +12,11 @@
     <string name="timers_channel_countdown_description">מציג כמה זמן נשאר לכל טיימר בישול</string>
     <string name="timers_done_title">הזמן נגמר: %1$s</string>
     <string name="timers_done_text">הקישו לפתיחת מצב בישול</string>
+
+    <!-- Kitchen timers without the exact-alarm grant: the one-time explanation and the running-timers notification. -->
+    <string name="timers_exact_title">צלצול טיימרים בזמן</string>
+    <string name="timers_exact_message">בלי הרשאה להגדיר שעונים מעוררים ותזכורות, Android עלול לצלצל בטיימר באיחור של כמה דקות. עד שתאשרו, האפליקציה תציג התראה קבועה בזמן שטיימר פועל, כדי לצלצל בזמן.</string>
+    <string name="timers_exact_open">פתיחת ההגדרות</string>
+    <string name="timers_exact_later">לא עכשיו</string>
+    <string name="timers_service_title">טיימרים פועלים</string>
 </resources>

@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pickel.pickarecipe.bridge.BridgeHandler
+import com.pickel.pickarecipe.timers.ExactAlarmPrompt
 import com.pickel.pickarecipe.timers.KitchenTimer
 import com.pickel.pickarecipe.timers.KitchenTimers
 import com.pickel.pickarecipe.timers.TimerTap
@@ -52,7 +53,8 @@ internal fun metadataUrl(data: JsonObject): String =
 /**
  * P2-7 `timers.*`: the app owns the kitchen timers. Every command is answered as [commandOutcome], and
  * the change reaches every loaded page, the sender too, as `timersChanged`; `list` answers the
- * snapshot. A start from the page on screen asks for notifications first, after the reply.
+ * snapshot. A start from the page on screen, after the reply, explains exact alarms once if they
+ * are not granted ([ExactAlarmPrompt]) and asks for notifications.
  */
 object TimerHandlers {
     val start = BridgeHandler { request, context, reply ->
@@ -65,7 +67,11 @@ object TimerHandlers {
         }
         if (!saved) return@BridgeHandler reply.send(commandOutcome(false))
         reply.send(outcome())
-        if (context.visible) askForNotifications(context.activity)
+        if (context.visible) {
+            // The explanation first: the notification prompt opens over it, and it waits beneath.
+            ExactAlarmPrompt.showIfDue(context.activity)
+            askForNotifications(context.activity)
+        }
     }
 
     val toggle = BridgeHandler { request, context, reply ->
