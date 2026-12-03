@@ -2225,11 +2225,14 @@ def api_app_handshake():
             'local_auth': LOCAL_AUTH,
             'oidc': oidc_client is not None,
             'mobile_auth': mobile_auth.mobile_auth_enabled(),
-            # Not built yet. Kept apart from push.is_available(), which only
-            # says whether this server can send web push.
-            'push_relay': False,
-            'unifiedpush': False,
+            # What this server's push policy accepts, from its environment only.
+            # Kept apart from push.is_available(), which mints VAPID keys.
+            'push_relay': bool(push.relay_origins()),
+            'unifiedpush': bool(push.unifiedpush_origins()),
         },
+        # The relays a native app may register with for this server; an app
+        # whose relay is not listed falls back to UnifiedPush or no push.
+        'push_relay_origins': list(push.relay_origins()),
     })
     response.headers['Cache-Control'] = 'no-store'
     return response

@@ -16,5 +16,6 @@
     "mobile_auth": true,
     "push_relay": false,
     "unifiedpush": false
-  }
+  },
+  "push_relay_origins": []
 }

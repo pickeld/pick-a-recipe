@@ -573,6 +573,8 @@ subscribes and again before every send:
   the UnifiedPush host directly, and the host needs a publicly trusted
   certificate. An origin listed as a relay too is used only as a relay.
 
+The native apps read the result from `GET /api/app/handshake`: `features.push_relay`, `features.unifiedpush` and the list `push_relay_origins`.
+
 Only `https://` on port 443 is accepted, and redirects are never followed.
 Invalid list entries are ignored with a warning in the log. A subscription
 whose host is no longer allowed is skipped and logged, never deleted, so a
