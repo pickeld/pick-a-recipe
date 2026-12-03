@@ -66,10 +66,15 @@ final class AuthCoreTests: XCTestCase {
         let pair = TokenPair(accessToken: "SYNTHETIC-access", refreshToken: "SYNTHETIC-refresh", expiresIn: 900)
         let pending = PendingSignIn(server: "https://example.com", state: "SYNTHETIC-state",
                                     verifier: "SYNTHETIC-verifier", createdAt: Date())
+        let callbacks: [AuthCallback] = [.code("SYNTHETIC-code", state: "SYNTHETIC-state"),
+                                         .error("access_denied", state: "SYNTHETIC-state")]
         var dumped = ""
         dump(Session(server: "https://example.com", pair: pair), to: &dumped)
+        dump(pending, to: &dumped)
+        dump(callbacks, to: &dumped)
         let printed = [String(describing: pair), String(reflecting: pair), String(describing: Session(server: "s", pair: pair)),
                        dumped, String(describing: pending), String(reflecting: pending)]
+            + callbacks.flatMap { [String(describing: $0), String(reflecting: $0)] }
         for text in printed {
             XCTAssertFalse(text.contains("SYNTHETIC"), text)
         }

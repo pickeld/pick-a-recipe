@@ -2,7 +2,7 @@ import Foundation
 
 /// The `par://auth/callback` redirect, parsed exactly as the Android app parses it
 /// (auth/AuthCallback.kt), against contracts/fixtures/auth-callback.v1.json.
-enum AuthCallback: Sendable, Equatable, CustomStringConvertible {
+enum AuthCallback: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// Must match the server's MOBILE_DEEP_LINK_SCHEMES and the app's URL type.
     static let uri = "par://auth/callback"
     static let invalidRequest = "invalid_request"
@@ -22,9 +22,13 @@ enum AuthCallback: Sendable, Equatable, CustomStringConvertible {
     var description: String {
         switch self {
         case .code: "code(***)"
-        case let .error(error, state): "error(\(error), state: \(state ?? "nil"))"
+        case let .error(error, state): "error(\(error), state: \(state == nil ? "nil" : "***"))"
         }
     }
+
+    var debugDescription: String { description }
+    /// `dump()` walks associated values, so the code and state are left out here too.
+    var customMirror: Mirror { Mirror(self, children: ["description": description]) }
 
     /// Nil unless `uri` is exactly the callback: scheme and authority compared
     /// case-insensitively, no userinfo or port, path `/callback`, and every escape valid.
