@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { backgroundLocation } from '@/lib/modal-route'
 import { installSocketLifecycle } from '@/lib/socket'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
 import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
+import { ModalRoutes } from '@/components/route-dialog'
 import { Toaster } from '@/components/ui/sonner'
 import { TimerAlerts } from '@/components/kitchen/timers'
 import { LoginPage } from '@/pages/login-page'
@@ -17,6 +19,7 @@ import { SettingsPage } from '@/pages/settings-page'
 // The kitchen pages load on first visit, so the extraction screens stay light.
 const LibraryPage = lazy(() => import('@/pages/library-page').then((m) => ({ default: m.LibraryPage })))
 const RecipePage = lazy(() => import('@/pages/recipe-page').then((m) => ({ default: m.RecipePage })))
+const RecipeEditPage = lazy(() => import('@/pages/recipe-edit-page').then((m) => ({ default: m.RecipeEditPage })))
 const CookModePage = lazy(() => import('@/pages/cook-mode-page').then((m) => ({ default: m.CookModePage })))
 const PlannerPage = lazy(() => import('@/pages/planner-page').then((m) => ({ default: m.PlannerPage })))
 const ShoppingPage = lazy(() => import('@/pages/shopping-page').then((m) => ({ default: m.ShoppingPage })))
@@ -40,6 +43,58 @@ function SocketLifecycle() {
   return null
 }
 
+function AppRoutes() {
+  const location = useLocation()
+  // A modal route opened from a screen keeps that screen rendered under its dialog (browser only).
+  const background = backgroundLocation(location.state)
+  return (
+    <>
+      <Suspense fallback={null}>
+      <Routes location={background ?? location}>
+        {/* RenderedOutlet tells the native app when a screen has painted; redirects stay outside it */}
+        <Route element={<RenderedOutlet />}>
+          {/* Login is a bare page — Flask handles the actual OIDC redirect */}
+          <Route path="/login" element={<LoginPage />} />
+          {/* Bare too: no shell, since there is no session to render one for */}
+          <Route path="/setup" element={<SetupPage />} />
+          {/* Public share links work without a session */}
+          <Route path="/s/:token" element={<SharedRecipePage />} />
+          {/* Full screen, so the kitchen display has nothing else on it */}
+          <Route path="/library/:recipeId/cook" element={<CookModePage />} />
+        </Route>
+        <Route element={<AppShell />}>
+          <Route element={<RenderedOutlet />}>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/jobs/:jobId" element={<JobPage />} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/library" element={<LibraryPage />} />
+            <Route path="/library/:recipeId" element={<RecipePage />} />
+            {/* Modal routes: a native sheet in the app, a page when loaded directly */}
+            <Route path="/library/:recipeId/edit" element={<RecipeEditPage />} />
+            <Route path="/planner" element={<PlannerPage />} />
+            <Route path="/shopping" element={<ShoppingPage />} />
+            <Route path="/import" element={<ImportPage />} />
+            <Route path="/cook-log" element={<CookLogPage />} />
+          </Route>
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      </Suspense>
+      {background && (
+        <ModalRoutes>
+          {/* Its own boundary, so loading a dialog never blanks the screen under it */}
+          <Suspense fallback={null}>
+            <Routes>
+              <Route path="/library/:recipeId/edit" element={<RecipeEditPage />} />
+            </Routes>
+          </Suspense>
+        </ModalRoutes>
+      )}
+    </>
+  )
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -47,36 +102,7 @@ export default function App() {
       <ThemeProvider>
         <BrowserRouter>
           <NativeNavigationHost />
-          <Suspense fallback={null}>
-          <Routes>
-            {/* RenderedOutlet tells the native app when a screen has painted; redirects stay outside it */}
-            <Route element={<RenderedOutlet />}>
-              {/* Login is a bare page — Flask handles the actual OIDC redirect */}
-              <Route path="/login" element={<LoginPage />} />
-              {/* Bare too: no shell, since there is no session to render one for */}
-              <Route path="/setup" element={<SetupPage />} />
-              {/* Public share links work without a session */}
-              <Route path="/s/:token" element={<SharedRecipePage />} />
-              {/* Full screen, so the kitchen display has nothing else on it */}
-              <Route path="/library/:recipeId/cook" element={<CookModePage />} />
-            </Route>
-            <Route element={<AppShell />}>
-              <Route element={<RenderedOutlet />}>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/jobs/:jobId" element={<JobPage />} />
-                <Route path="/tasks" element={<TasksPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="/library" element={<LibraryPage />} />
-                <Route path="/library/:recipeId" element={<RecipePage />} />
-                <Route path="/planner" element={<PlannerPage />} />
-                <Route path="/shopping" element={<ShoppingPage />} />
-                <Route path="/import" element={<ImportPage />} />
-                <Route path="/cook-log" element={<CookLogPage />} />
-              </Route>
-            </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-          </Suspense>
+          <AppRoutes />
           <Toaster position="bottom-center" richColors closeButton />
           <TimerAlerts />
         </BrowserRouter>

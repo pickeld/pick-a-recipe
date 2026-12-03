@@ -66,6 +66,16 @@ export function appNavigate(
   else browserNavigator?.(path, { replace })
 }
 
+/**
+ * Leaves a modal route for `parent`, the screen it opens over. The app proposes `parent` as a replace, which
+ * dismisses its sheet. The browser goes back when the dialog was opened over that screen, else replaces the URL.
+ */
+export function leaveModalRoute(parent: string, { overBackground }: { overBackground: boolean }): void {
+  if (proposeVisit(parent, 'replace')) return
+  if (overBackground) window.history.back()
+  else browserNavigator?.(parent, { replace: true })
+}
+
 /** Runs a native `navigate` in this WebView's router. Never proposes it back. */
 export function handleNativeNavigate(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false

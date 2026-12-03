@@ -1,4 +1,4 @@
-import { expectLinkProposal, expectProposal, openToastAction, visits } from '../fixtures.ts'
+import { expectLinkProposal, expectProposal, openToastAction, sent, visits } from '../fixtures.ts'
 import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test } from './fixtures.ts'
 
 test.describe('recipe', () => {
@@ -22,6 +22,12 @@ test.describe('recipe', () => {
     expect(callsTo(calls, 'POST', '/api/kitchen/shopping/generate').map((r) => r.postDataJSON())).toEqual([{ recipe_id: RECIPE_ID, servings: 4 }])
     expect(await visits(page)).toHaveLength(before)
     await expectProposal(page, '/shopping', () => openToastAction(page, 'Added 2 items', 'Shopping list', 1))
+  })
+
+  test('Edit is proposed to the shell, which presents it as a sheet', async ({ page }) => {
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await expectLinkProposal(page, page.getByRole('menuitem', { name: 'Edit' }), `${DETAIL}/edit`)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 
   test('confirmed delete', async ({ page, calls }) => {
@@ -49,6 +55,29 @@ test.describe('recipe', () => {
     expect(await visits(page)).toHaveLength(before)
     release()
     await expect.poll(async () => (await visits(page)).length).toBe(before + 1)
+  })
+})
+
+test.describe('a modal route in its sheet', () => {
+  test('edit renders as the whole screen and saving closes the sheet onto the recipe', async ({ page, calls }) => {
+    await page.goto(`${DETAIL}/edit`)
+    const name = page.getByLabel('Name', { exact: true })
+    await expect(name).toHaveValue(RECIPE.name)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect.poll(async () => (await sent(page, 'page', 'title')).map((m) => m.data.title)).toContain('Edit recipe')
+    await name.fill('Tomato soup, roasted')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => visits(page)).toEqual([{ path: DETAIL, action: 'replace' }])
+    expect(callsTo(calls, 'PATCH', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(1)
+    expect(new URL(page.url()).pathname).toBe(`${DETAIL}/edit`)
+  })
+
+  test('cancelling the edit closes the sheet without saving', async ({ page, calls }) => {
+    await page.goto(`${DETAIL}/edit`)
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue(RECIPE.name)
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => visits(page)).toEqual([{ path: DETAIL, action: 'replace' }])
+    expect(callsTo(calls, 'PATCH', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(0)
   })
 })
 
