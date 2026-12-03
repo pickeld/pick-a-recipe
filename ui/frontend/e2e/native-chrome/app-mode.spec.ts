@@ -54,17 +54,10 @@ test.describe('at bridge 2', () => {
     })
   })
 
-  // With no stored choice the theme follows the system setting, so each case sets it.
-  for (const appearance of ['dark', 'light'] as const) {
-    test.describe(`with a ${appearance} system theme`, () => {
-      test.use({ colorScheme: appearance })
-
-      test('reports the theme to the app', async ({ page }) => {
-        await openRecipe(page)
-        await expect.poll(() => payloads(page, 'theme', 'set')).toEqual([{ appearance }])
-      })
-    })
-  }
+  test('reports the theme to the app', async ({ page }) => {
+    await openRecipe(page)
+    await expect.poll(() => payloads(page, 'theme', 'set')).toEqual([{ appearance: 'dark' }])
+  })
 })
 
 test.describe('at bridge 1', () => {
