@@ -14,9 +14,10 @@ window.post = function (component, event, data) {
   window.webkit.messageHandlers.par.postMessage({ id: 'w' + Math.random(), component: component, event: event, data: data });
 };
 window.emitted = [];
+window.seen = [];
 window.__par = {
-  receive: function (m) { post('test', 'received', { id: m.id }); },
-  emit: function (n, d) { emitted.push(n); post('test', 'emitted', { name: n }); }
+  receive: function (m) { seen.push('reply'); post('test', 'received', { id: m.id }); },
+  emit: function (n, d) { emitted.push(n); seen.push(n); post('test', 'emitted', { name: n }); }
 };
 window.addEventListener('message', function (e) { if (e.data === 'framePosted') post('test', 'sentinel'); });
 </script></head><body>
@@ -135,11 +136,28 @@ final class WebPageTests: XCTestCase {
         let early = try await evaluate("return emitted.length", in: page)
         XCTAssertEqual(early as? Int, 0, "didFinish alone does not open the gate")
 
-        // The flush runs as the page reads visitRendered, so its script is ahead of this one.
+        // The flush runs as soon as the host has read visitRendered, so its script is ahead of this one.
         try await render(page, host: host)
         let sent = try await evaluate("return emitted.join(',')", in: page)
         XCTAssertEqual(sent as? String, "appResumed", "queued once, sent once")
         XCTAssertTrue(page.isReady)
+    }
+
+    @MainActor
+    func testTheVisitRenderedReplyGoesOutBeforeTheQueuedEmits() async throws {
+        let host = FakeHost()
+        let page = try await open("", host: host)
+        page.emitWhenReady("appResumed")
+        let rendered = expectation(description: "visitRendered")
+        host.onEnvelope = { envelope in
+            guard envelope.event == "visitRendered" else { return }
+            host.page?.reply(BridgeCodec.rootReply(envelope, handled: true, v: 1))
+            rendered.fulfill()
+        }
+        _ = try await evaluate("post('app', 'visitRendered', { path: '/' })", in: page)
+        await fulfillment(of: [rendered], timeout: 10)
+        let seen = try await evaluate("return seen.join(',')", in: page)
+        XCTAssertEqual(seen as? String, "reply,appResumed", "the reply first, then the flush")
     }
 
     @MainActor

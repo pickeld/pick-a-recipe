@@ -8,7 +8,9 @@ protocol ParMessageReceiver: AnyObject {
 }
 
 extension Origin {
-    /// `WKSecurityOrigin` reports port 0 for the scheme's default.
+    /// `WKSecurityOrigin` reports port 0 for the scheme's default. WebKit's types are
+    /// main-actor isolated, so this initializer is too.
+    @MainActor
     init?(securityOrigin: WKSecurityOrigin) {
         self.init(scheme: securityOrigin.`protocol`, host: securityOrigin.host, port: securityOrigin.port)
     }
