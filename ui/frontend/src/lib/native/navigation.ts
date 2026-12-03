@@ -168,3 +168,8 @@ export function installClickInterceptor(doc: Pick<Document, 'addEventListener' |
   doc.addEventListener('click', listener, true)
   return () => doc.removeEventListener('click', listener, true)
 }
+
+/** Full-page load of /logout, as the sidebar's link does. The app's shell intercepts it as native sign-out. */
+export function signOutDocument(): void {
+  window.location.assign('/logout')
+}

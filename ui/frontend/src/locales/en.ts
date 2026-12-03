@@ -413,8 +413,20 @@ const en = {
     none: 'Nothing logged yet',
     hint: 'Use "Mark cooked" on a recipe to log it.',
   },
+  deleteAccount: {
+    title: 'Delete my account',
+    description: 'Permanently delete your account and your data on this server.',
+    button: 'Delete my account',
+    deleting: 'Deleting…',
+    confirmTitle: 'Delete your account?',
+    confirmBody: 'This deletes your account, your extractions and history, favorites, ratings, private notes, cook log, share links, calendar feed and app sign-ins, now and for good. Recipes saved to the shared library stay, for everyone else on this server.',
+    ssoNote: 'Your account at your sign-on provider is separate and is not deleted. Signing in again starts a new, empty account.',
+    passwordLabel: 'Your current password',
+    usernameLabel: 'Type your username ({{username}}) to confirm',
+    failed: 'Could not delete your account',
+  },
   users: {
-    deleteBody: 'Their queued extractions, pending uploads and extraction history are deleted with the account. Recipes saved to the Library are kept.',
+    deleteBody: 'Their extractions and history, favorites, ratings, notes, cook log, share links, calendar feed and app sign-ins are deleted with the account. Recipes saved to the Library are kept.',
     resetPasswordBody: 'For {{username}}. The new password applies the next time they sign in. Browser sessions stay signed in, but app sign-ins end.',
     devices: {
       title: 'App devices',
