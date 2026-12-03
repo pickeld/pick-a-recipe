@@ -1,0 +1,255 @@
+package com.pickel.pickarecipe.auth
+
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val A = "https://a.example.test/recipes"
+private const val B = "https://b.example.test"
+private const val NOW = 1_796_212_800_000L
+private val FIRST = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1")
+private val SECOND = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2")
+
+/** Records logouts; [onLogout] runs inside each, before it answers. */
+private class FakeTransport : AuthTransport {
+    val logouts = mutableListOf<Pair<String, String>>()
+    var onLogout: suspend () -> AuthResult<Unit> = { AuthResult.Ok(Unit) }
+
+    override suspend fun logout(server: String, refreshToken: String): AuthResult<Unit> {
+        logouts += server to refreshToken
+        return onLogout()
+    }
+
+    override suspend fun login(server: String, username: String, password: String) = error("unused")
+    override suspend fun loginUrl(server: String, challenge: String) = error("unused")
+    override suspend fun exchange(server: String, code: String, verifier: String) = error("unused")
+    override fun refresh(server: String, refreshToken: String) = error("unused")
+    override suspend fun providerName(server: String) = error("unused")
+    override suspend fun me(server: String, client: OkHttpClient) = error("unused")
+}
+
+class SessionManagerTest {
+    private val sessions = MemorySessions()
+    private val pending = MemoryPending()
+    private val transport = FakeTransport()
+    private val manager = SessionManager(sessions, pending, transport) { NOW }
+
+    private suspend fun signIn(pair: TokenPair = FIRST, server: String = A): SessionSnapshot {
+        manager.selectServer(server)
+        val result = manager.install(manager.beginSignIn(server), pair)
+        return (result as InstallResult.Installed).snapshot
+    }
+
+    private fun attempt(state: String = "SYNTHETIC-state", server: String = A) =
+        PendingSignIn(server, state, "SYNTHETIC-verifier", NOW)
+
+    @Test
+    fun conditionalWritesTouchOnlyTheSnapshotTheyExpect() = runBlocking {
+        val first = signIn(FIRST)
+        manager.signOut(remote = false)
+        assertNull(manager.replace(first, SECOND))
+        assertNull(sessions.value)
+
+        val second = signIn(SECOND)
+        assertFalse(manager.clearIf(first))
+        assertEquals(SECOND, sessions.value?.pair)
+        val rotated = manager.replace(second, FIRST)!!
+        assertEquals(FIRST, sessions.value?.pair)
+        assertFalse(manager.clearIf(second))
+        assertTrue(manager.clearIf(rotated))
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun theGenerationChangesWithSignInAndSignOutNotARotation() = runBlocking {
+        manager.selectServer(A)
+        val empty = manager.state.value.generation
+        val signedIn = signIn(FIRST)
+        assertNotEquals(empty, signedIn.generation)
+        val rotated = manager.replace(signedIn, SECOND)!!
+        assertEquals(signedIn.generation, rotated.generation)
+        assertFalse(manager.clearIf(signedIn))
+        assertEquals(signedIn.generation, manager.state.value.generation)
+        assertTrue(manager.clearIf(rotated))
+        val cleared = manager.state.value.generation
+        assertNotEquals(signedIn.generation, cleared)
+        manager.signOut(remote = false)
+        assertNotEquals(cleared, manager.state.value.generation)
+    }
+
+    @Test
+    fun signOutEndsTheSessionOnItsServerBeforeClearing() = runBlocking {
+        signIn(FIRST)
+        var storedDuringLogout: Session? = null
+        transport.onLogout = { storedDuringLogout = sessions.value; AuthResult.Ok(Unit) }
+        val events = async(start = CoroutineStart.UNDISPATCHED) { manager.signedOut.first() }
+        assertTrue(manager.signOut())
+        assertEquals(listOf(A to FIRST.refreshToken), transport.logouts)
+        assertEquals(FIRST, storedDuringLogout?.pair)
+        assertNull(sessions.value)
+        assertNull(manager.state.value.session)
+        assertEquals(SignedOut.Reason.User, events.await().reason)
+    }
+
+    @Test
+    fun signOutEndsTheBrowserAttemptAndRefusesItsCallback() = runBlocking {
+        signIn(FIRST)
+        assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
+        val inLogout = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        transport.onLogout = { inLogout.complete(Unit); release.await(); AuthResult.Ok(Unit) }
+        val signingOut = async { manager.signOut() }
+        inLogout.await()
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+        release.complete(Unit)
+        assertTrue(signingOut.await())
+        assertNull(pending.value)
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+    }
+
+    @Test
+    fun aFailedRemoteLogoutStillClearsTheDevice() = runBlocking {
+        signIn(FIRST)
+        transport.onLogout = { AuthResult.Transport }
+        assertTrue(manager.signOut())
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun aDiskFailureOnSignOutIsReportedAndTheNextLoadFinishesIt() = runBlocking {
+        signIn(FIRST)
+        sessions.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { manager.signOut(remote = false) } }
+        assertNull(manager.state.value.session)
+        assertEquals(FIRST, sessions.value?.pair)
+        sessions.failClears = false
+        assertNull(manager.load().session)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun signOutForAnOldGenerationDoesNothing() = runBlocking {
+        val old = signIn(FIRST)
+        val current = signIn(SECOND)
+        assertFalse(manager.signOut(expected = old.generation))
+        assertEquals(current, manager.state.value)
+        assertTrue(transport.logouts.none { it.second == SECOND.refreshToken })
+    }
+
+    @Test
+    fun loadResetsBothRecordsAfterARecoveryAndDropsAnExpiredAttempt() = runBlocking {
+        sessions.value = Session(A, FIRST)
+        assertEquals(Session(A, FIRST), manager.load().session)
+        val before = manager.state.value.generation
+        sessions.nextRead = StoreRead.Recovered
+        pending.value = attempt()
+        val recovered = manager.load()
+        assertNull(recovered.session)
+        assertNotEquals(before, recovered.generation)
+        assertNull(sessions.value)
+        assertNull(pending.value)
+
+        pending.value = attempt().copy(createdAtMillis = NOW - PENDING_LIFETIME_MILLIS)
+        manager.load()
+        assertNull(pending.value)
+        pending.value = attempt()
+        manager.load()
+        assertEquals(attempt(), pending.value)
+    }
+
+    @Test
+    fun beginSignInKeepsTheRetainedPairAndEndsThePreviousAttempt() = runBlocking {
+        sessions.value = Session(A, FIRST)
+        manager.selectServer(A)
+        val loaded = manager.load()
+        val first = manager.beginSignIn(A)
+        assertTrue(manager.savePendingIfCurrent(first, attempt()))
+        val second = manager.beginSignIn(A)
+        assertNull(pending.value)
+        assertFalse(manager.savePendingIfCurrent(first, attempt()))
+        assertEquals(loaded, manager.state.value)
+        assertEquals(loaded.generation, second.generation)
+    }
+
+    @Test
+    fun selectingAnotherServerInvalidatesTicketsAndItsAttempt() = runBlocking {
+        manager.selectServer(A)
+        val ticket = manager.beginSignIn(A)
+        manager.selectServer(A)
+        assertTrue(manager.savePendingIfCurrent(ticket, attempt()))
+        manager.selectServer(B)
+        assertNull(pending.value)
+        assertFalse(manager.savePendingIfCurrent(ticket, attempt()))
+        assertEquals(InstallResult.Superseded, manager.install(ticket, FIRST))
+    }
+
+    @Test
+    fun aColdStartClaimsOnlyTheSelectedServersMatchingAttempt() = runBlocking {
+        pending.value = attempt()
+        manager.selectServer(A)
+        manager.load()
+        assertNull(manager.claimCallback(B, "SYNTHETIC-state"))
+        assertNull(manager.claimCallback(A, "other-state"))
+        assertEquals(attempt(), pending.value)
+        val claimed = manager.claimCallback(A, "SYNTHETIC-state")!!
+        assertEquals(attempt(), claimed.pending)
+        assertNull(pending.value)
+        assertTrue(manager.install(claimed.ticket, FIRST) is InstallResult.Installed)
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+    }
+
+    @Test
+    fun replacingARetainedPairEndsItsFamilyFirst() = runBlocking {
+        sessions.value = Session(B, FIRST)
+        manager.selectServer(A)
+        val retained = manager.load()
+        var storedDuringLogout: Session? = null
+        transport.onLogout = { storedDuringLogout = sessions.value; AuthResult.Ok(Unit) }
+        val installed = manager.install(manager.beginSignIn(A), SECOND) as InstallResult.Installed
+        assertEquals(listOf(B to FIRST.refreshToken), transport.logouts)
+        assertEquals(Session(B, FIRST), storedDuringLogout)
+        assertEquals(Session(A, SECOND), sessions.value)
+        assertEquals(retained.generation + 1, installed.snapshot.generation)
+    }
+
+    @Test
+    fun aLatePairAfterSignOutIsRevokedAndNotStored() = runBlocking {
+        manager.selectServer(A)
+        val ticket = manager.beginSignIn(A)
+        manager.signOut(remote = false)
+        assertEquals(InstallResult.Superseded, manager.install(ticket, FIRST))
+        assertEquals(listOf(A to FIRST.refreshToken), transport.logouts)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun aLatePairAfterAServerSwitchIsDroppedUnsent() = runBlocking {
+        manager.selectServer(A)
+        val ticket = manager.beginSignIn(A)
+        manager.selectServer(B)
+        assertEquals(InstallResult.Superseded, manager.install(ticket, FIRST))
+        assertEquals(emptyList<Pair<String, String>>(), transport.logouts)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun aFailedInstallWriteRevokesTheNewPairAndPublishesNothing() = runBlocking {
+        manager.selectServer(A)
+        val before = manager.state.value
+        sessions.failWrites = true
+        assertThrows(IOException::class.java) { runBlocking { manager.install(manager.beginSignIn(A), FIRST) } }
+        assertEquals(listOf(A to FIRST.refreshToken), transport.logouts)
+        assertEquals(before, manager.state.value)
+    }
+}
