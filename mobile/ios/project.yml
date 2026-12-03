@@ -1,0 +1,46 @@
+# XcodeGen spec: `xcodegen generate` writes PickARecipe.xcodeproj, which is not
+# committed. Settings live here rather than in an .xcconfig.
+name: PickARecipe
+options:
+  developmentLanguage: en
+  useBaseInternationalization: false
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+targets:
+  PickARecipe:
+    type: application
+    platform: iOS
+    sources: [PickARecipe]
+    settings:
+      base:
+        # Per target: XcodeGen's iOS preset sets iPhone and iPad at this level.
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.pickel.pickarecipe
+        INFOPLIST_FILE: Config/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        # CI overrides both from a release tag (README.md).
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.0.0"
+    scheme:
+      testTargets: [PickARecipeTests]
+  PickARecipeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - PickARecipeTests
+      # The shared contract fixtures, so a schema change fails these tests too.
+      - path: ../../contracts/fixtures/handshake.v1.json
+        buildPhase: resources
+    dependencies:
+      - target: PickARecipe
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.pickel.pickarecipe.tests
+        GENERATE_INFOPLIST_FILE: YES

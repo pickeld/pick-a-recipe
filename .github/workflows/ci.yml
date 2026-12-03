@@ -410,3 +410,118 @@ jobs:
           path: mobile/android-next/app/build/outputs/apk/debug/*.apk
           retention-days: 14
           if-no-files-found: error
+
+  ios-changes:
+    name: iOS inputs changed
+    # Runs on Linux so that a macOS runner outage or slow queue cannot block a
+    # server release (release.yml waits for CI on main): when no iOS input
+    # changed, the macOS job below is skipped, which counts as passing.
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.required }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Changed paths
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ && "$1" != 0000000000000000000000000000000000000000 ]]; }
+          have() { is_sha "$1" && git cat-file -e "$1^{commit}" 2>/dev/null; }
+          # Compare two endpoint trees. A push compares its old and new tips, so
+          # a force-push that removed an iOS file still counts. A pull
+          # request or dispatch compares against an explicit merge base.
+          from='' head=''
+          case "$EVENT" in
+            push) head="$SHA"; have "$PUSH_BEFORE" && from="$PUSH_BEFORE" ;;
+            pull_request)
+              head="$PR_HEAD"
+              have "$PR_BASE" && have "$PR_HEAD" && from="$(git merge-base "$PR_BASE" "$PR_HEAD" 2>/dev/null || true)"
+              ;;
+            workflow_dispatch)
+              head="$SHA"
+              from="$(git merge-base origin/main "$SHA" 2>/dev/null || true)"
+              [[ "$from" == "$head" ]] && from=''
+              ;;
+          esac
+          required=true
+          if have "$from" && have "$head"; then
+            if git diff --quiet --no-renames "$from" "$head" -- \
+              mobile/ios/ contracts/ ui/frontend/src/lib/native/ scripts/version_code.py .github/workflows/ci.yml; then
+              required=false
+            else
+              status=$?
+              if [[ "$status" != 1 ]]; then
+                echo "::error::Could not determine iOS job inputs (git diff: $status)"
+                exit "$status"
+              fi
+            fi
+          else
+            echo "::notice::No usable base commit for $EVENT; building the iOS app"
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+
+
+  mobile-ios:
+    name: iOS app (simulator)
+    # Runner, Xcode and simulator are pinned together. Hosted images rotate, so
+    # move all three deliberately when GitHub drops one.
+    needs: ios-changes
+    if: needs.ios-changes.outputs.required == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: mobile/ios
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      # Fixed, to exercise build stamping: release.yml tags only after CI passes.
+      VERSION_TAG: v26.12.03-2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen 2.49.0
+        # Only the download is retried. The digest is the one GitHub publishes
+        # for this release asset.
+        run: |
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --fail --silent --show-error --location \
+            --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors \
+            --output "$archive" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          printf '%s  %s\n' \
+            ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53 \
+            "$archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+
+      - name: Generate and test unsigned simulator app
+        run: |
+          xcodebuild -version
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          build_number="$(python3 ../../scripts/version_code.py -- "$VERSION_TAG")"
+          xcodebuild test -project PickARecipe.xcodeproj -scheme PickARecipe \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+            -destination-timeout 120 -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/PickARecipeDerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/PickARecipeTests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO "CURRENT_PROJECT_VERSION=$build_number"
+
+      - name: Upload failed test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: ${{ runner.temp }}/PickARecipeTests.xcresult
+          if-no-files-found: ignore

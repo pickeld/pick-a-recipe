@@ -33,7 +33,7 @@ struct HandshakeResponse: Decodable, Sendable, Equatable {
     /// Bounds JSON alone cannot express.
     var isValid: Bool {
         schema == 1 && !webBuild.isEmpty && !pathConfigVersion.isEmpty
-            && bridgeAPI.min >= 1 && bridgeAPI.min <= bridgeAPI.max
+            && bridgeAPI.min >= 0 && bridgeAPI.min <= bridgeAPI.max
             && minAppBuild.ios >= 0 && minAppBuild.android >= 0
     }
 }

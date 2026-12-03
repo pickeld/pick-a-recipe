@@ -276,3 +276,7 @@ Every case below is in `PickARecipeTests/ServerStoreTests.swift`. Inputs are JSO
 Handshake URL: `https://example.com` gives `https://example.com/api/app/handshake`, `https://example.com/recipes` gives `https://example.com/recipes/api/app/handshake`, and `http://[::1]:5006` gives `http://[::1]:5006/api/app/handshake`. `isInsecure` is true for `http://192.168.1.10:5006` and false for `https://recipes.example.com`.
 
 Checked against the Flutter `normaliseServerUrl` with Dart 3.14.2: 51 of the 58 cases agree, including dot segments, IPv6 lowercasing, empty and zero-padded ports, `%2F` and Unicode trimming. The 7 that differ are intentional. Dart returns `https://example.com:0`, `:65536` and `:-1`, percent-encodes `{x}` and `%zz` in the path, and throws on `example.com:99999999999999999999` (`FormatException`) and `http://[1:2:3:4:5:6:7::8]` (`IndexError`). Those two exceptions are bugs in the Flutter app, not covered here.
+
+### Coordinator change (2026-12-02)
+- A 2xx JSON body with an integer `schema` greater than 1 now maps to `.appTooOld` ("App update needed"), not `.notPickARecipe`, matching the Android app (P1-1b). `schema` 0, missing or non-integer still maps to `.notPickARecipe`. A 404 still wins. Test: `testNewerSchemaNeedsAppUpdate`. Not yet compiled: the Linux Swift sandbox could not link when re-run, and the owner parked iOS before CI ran.
+- 2026-12-02: the owner parked iOS (P1-5) in favour of Android. These branches stay local and unpushed until iOS resumes.

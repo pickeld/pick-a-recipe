@@ -2,17 +2,16 @@ import XCTest
 @testable import PickARecipe
 
 final class HandshakeVerdictTests: XCTestCase {
-    /// A copy of contracts/fixtures/handshake.v1.json from P0-6. Read that file instead
-    /// once P0-6 is on main.
-    private static let fixture = """
-        {"schema": 1, "web_build": "3f9a1c0e7b2d4a68", "bridge_api": {"min": 1, "max": 1},
-         "min_app_build": {"ios": 0, "android": 0},
-         "path_config_version": "9b74c9897bac770ffc029102a200c5de2f0f4c1b4a0c3e5d6f7a8b9c0d1e2f3a",
-         "features": {"local_auth": true, "oidc": false, "mobile_auth": true, "push_relay": false, "unifiedpush": false}}
-        """
+    /// contracts/fixtures/handshake.v1.json, bundled by project.yml.
+    private static let fixture: Data = {
+        let bundle = Bundle(for: HandshakeVerdictTests.self)
+        guard let url = bundle.url(forResource: "handshake.v1", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { fatalError("handshake.v1.json is not bundled") }
+        return data
+    }()
 
     private func body(_ edit: (inout [String: Any]) -> Void = { _ in }) -> Data {
-        var json = try! JSONSerialization.jsonObject(with: Data(Self.fixture.utf8)) as! [String: Any]
+        var json = try! JSONSerialization.jsonObject(with: Self.fixture) as! [String: Any]
         edit(&json)
         return try! JSONSerialization.data(withJSONObject: json)
     }
@@ -34,23 +33,31 @@ final class HandshakeVerdictTests: XCTestCase {
         XCTAssertEqual(verdict(Data(), status: 404), .serverTooOld)
         XCTAssertEqual(verdict(Data(#"{"error":"Not found"}"#.utf8), status: 404), .serverTooOld)
         XCTAssertEqual(verdict(body(), status: 404), .serverTooOld)
-        for status in [201, 204, 301, 302, 401, 403, 500, 503] {
-            XCTAssertEqual(verdict(body(), status: status), .notPickARecipe, "\(status)")
+        XCTAssertNotEqual(verdict(body(), status: 201), .notPickARecipe)
+        for status in [301, 302, 401, 403, 500, 503] {
+            XCTAssertEqual(verdict(body(), status: status), .unreachable(.network), "\(status)")
         }
+        XCTAssertEqual(verdict(Data(), status: 204), .notPickARecipe)
     }
 
     func testInvalidPayloads() {
         let invalid: [Data] = [
             Data(), Data("<html>Sign in</html>".utf8), Data("[]".utf8),
-            body { $0["schema"] = 2 }, body { $0["schema"] = nil }, body { $0["schema"] = "1" },
+            body { $0["schema"] = 0 }, body { $0["schema"] = nil }, body { $0["schema"] = "1" },
             body { $0["web_build"] = "" }, body { $0["web_build"] = 7 }, body { $0["path_config_version"] = nil },
-            body { $0["bridge_api"] = ["min": 0, "max": 1] }, body { $0["bridge_api"] = ["min": 2, "max": 1] },
+            body { $0["bridge_api"] = ["min": -1, "max": 1] }, body { $0["bridge_api"] = ["min": 2, "max": 1] },
             body { $0["bridge_api"] = ["min": 1] }, body { $0["min_app_build"] = ["ios": -1, "android": 0] },
             body { $0["min_app_build"] = ["ios": 1.5, "android": 0] }, body { $0["features"] = [true] },
         ]
         for data in invalid {
             XCTAssertEqual(verdict(data), .notPickARecipe, String(decoding: data, as: UTF8.self))
         }
+    }
+
+    func testNewerSchemaNeedsAppUpdate() {
+        XCTAssertEqual(verdict(body { $0["schema"] = 2 }), .appTooOld)
+        XCTAssertEqual(verdict(Data(#"{"schema": 3}"#.utf8)), .appTooOld)
+        XCTAssertEqual(verdict(body { $0["schema"] = 2 }, status: 404), .serverTooOld)
     }
 
     func testUnknownKeysAndFeatureValuesAreKept() throws {
@@ -79,7 +86,22 @@ final class HandshakeVerdictTests: XCTestCase {
     func testBridgeOverlap() {
         XCTAssertEqual(HandshakeCheck.bridgeLevel(server: .init(min: 1, max: 5)), 1)
         XCTAssertNil(HandshakeCheck.bridgeLevel(server: .init(min: 2, max: 3)))
-        XCTAssertEqual(verdict(body { $0["bridge_api"] = ["min": 2, "max": 3] }), .bridgeIncompatible)
+        XCTAssertEqual(verdict(body { $0["bridge_api"] = ["min": 2, "max": 3] }), .appTooOld)
+    }
+
+    func testServerBelowOurBridgeIsTooOld() {
+        // As on Android: a valid reply whose highest level is below ours.
+        XCTAssertEqual(verdict(body { $0["bridge_api"] = ["min": 0, "max": 0] }), .serverTooOld)
+        guard case let .ready(connection) = verdict(body { $0["bridge_api"] = ["min": 0, "max": 1] }) else {
+            return XCTFail("not ready")
+        }
+        XCTAssertEqual(connection.bridgeLevel, 1)
+    }
+
+    func testOversizedBodyIsNotRecognized() {
+        var padded = body()
+        padded.append(Data(repeating: 0x20, count: HandshakeCheck.maxBodyBytes))
+        XCTAssertEqual(verdict(padded), .notPickARecipe)
     }
 
     func testAppBuild() {
