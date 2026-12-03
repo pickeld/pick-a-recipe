@@ -52,6 +52,8 @@
     <!-- Each language in its own script, the same in every locale. -->
     <string name="language_english" translatable="false">English</string>
     <string name="language_hebrew" translatable="false">עברית</string>
+    <string name="more_privacy">Privacy policy</string>
+    <string name="more_privacy_unavailable">No browser to open the privacy policy.</string>
     <string name="more_sign_out">Sign out</string>
     <string name="more_sign_out_confirm_title">Sign out?</string>
     <string name="more_sign_out_confirm_body">You will need to sign in again to use this server.</string>

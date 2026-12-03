@@ -7,6 +7,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.content.edit
 import com.pickel.pickarecipe.R
+import java.net.URI
 
 sealed interface MoreAction {
     /** A web route from contracts/parity.yaml with `tab: more`. */
@@ -19,6 +20,9 @@ sealed interface MoreAction {
     /** The system's per-app language page on API 33+, else the in-app picker (P1-9). */
     data class ChooseLanguage(val perApp: Boolean) : MoreAction
 
+    /** The server's public privacy policy, opened in the browser: it is not a web-app route. */
+    data class OpenPrivacy(val url: String) : MoreAction
+
     data object SignOut : MoreAction
 }
 
@@ -30,7 +34,15 @@ data class MoreRow(
     val server: String? = null,
 )
 
-fun moreRows(server: String, sdkInt: Int): List<MoreRow> = listOf(
+/** `<origin>/privacy?lang=<language>` of [server], or null when it has no scheme and host. */
+fun privacyUrl(server: String, language: String): String? {
+    val uri = runCatching { URI(server) }.getOrNull() ?: return null
+    val scheme = uri.scheme ?: return null
+    val authority = uri.rawAuthority?.takeIf { uri.host != null } ?: return null
+    return "$scheme://$authority/privacy?lang=$language"
+}
+
+fun moreRows(server: String, sdkInt: Int, language: String = "en"): List<MoreRow> = listOfNotNull(
     MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks, MoreAction.OpenPath("/tasks")),
     MoreRow(R.string.more_import, R.drawable.ic_more_import, MoreAction.OpenPath("/import")),
     MoreRow(R.string.more_cook_log, R.drawable.ic_more_cook_log, MoreAction.OpenPath("/cook-log")),
@@ -42,6 +54,7 @@ fun moreRows(server: String, sdkInt: Int): List<MoreRow> = listOf(
         R.drawable.ic_more_language,
         MoreAction.ChooseLanguage(perApp = sdkInt >= Build.VERSION_CODES.TIRAMISU),
     ),
+    privacyUrl(server, language)?.let { MoreRow(R.string.more_privacy, R.drawable.ic_more_privacy, MoreAction.OpenPrivacy(it)) },
     MoreRow(R.string.more_sign_out, R.drawable.ic_more_sign_out, MoreAction.SignOut),
 )
 
