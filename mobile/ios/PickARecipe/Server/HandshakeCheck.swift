@@ -41,8 +41,7 @@ protocol LocalNetworkProbing: Sendable {
 }
 
 enum HandshakeCheck {
-    /// The bridge levels this build speaks: `api_level` in contracts/bridge-contract.json.
-    static let bridgeLevels = 1...1
+    static var bridgeLevels: ClosedRange<Int> { AppBridge.levels }
 
     /// A handshake is a few hundred bytes; Android refuses anything over 64 KiB too.
     static let maxBodyBytes = 64 * 1024
@@ -72,7 +71,7 @@ enum HandshakeCheck {
 
     /// The app's own product token, which the API calls send too (AGENTS.md).
     static func userAgent(build: Int) -> String {
-        "PickARecipeApp/\(build) (ios; bridge \(bridgeLevels.upperBound))"
+        AppUserAgent.token(build: build, bridge: bridgeLevels.upperBound)
     }
 
     /// `CFBundleVersion` as the integer the server's `min_app_build` is compared with.
