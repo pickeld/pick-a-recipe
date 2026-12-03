@@ -36,12 +36,21 @@ fun timerStart(data: JsonObject): TimerStart? = TimerStart(
 
 fun timerAdd(data: JsonObject): Pair<String, Double>? = (timerId(data) ?: return null) to (data.seconds("seconds") ?: return null)
 
+/**
+ * `timers.*` command replies: `{ok: true}`, or `{ok: false, error: "commandFailed"}` when the
+ * change could not be saved and so did not happen. The web posts these commands without waiting;
+ * it learns of a failed start when no `timersChanged` confirms it (its own `commandFailed`).
+ */
+const val COMMAND_FAILED = "commandFailed"
+
+fun commandOutcome(saved: Boolean): JsonObject = if (saved) outcome() else outcome(COMMAND_FAILED)
+
 /** The page URL a request's metadata carries. */
 internal fun metadataUrl(data: JsonObject): String =
     ((data["metadata"] as? JsonObject)?.get("url") as? JsonPrimitive)?.content.orEmpty()
 
 /**
- * P2-7 `timers.*`: the app owns the kitchen timers. Every command is answered `{ok: true}`, and
+ * P2-7 `timers.*`: the app owns the kitchen timers. Every command is answered as [commandOutcome], and
  * the change reaches every loaded page, the sender too, as `timersChanged`; `list` answers the
  * snapshot. A start from the page on screen asks for notifications first, after the reply.
  */
@@ -50,30 +59,31 @@ object TimerHandlers {
         val start = timerStart(request.data) ?: return@BridgeHandler reply.send(outcome("invalidPayload"))
         val server = (context.activity as? PageHost)?.server.orEmpty()
         val openPath = TimerTap.openPath(server, metadataUrl(request.data))
-        KitchenTimers.command(context.activity) { state, now ->
+        val saved = KitchenTimers.command(context.activity) { state, now ->
             val millis = (start.seconds * 1000).roundToLong()
             state.start(KitchenTimer(start.id, start.label, start.recipe, now + millis, start.seconds, openPath = openPath, server = server))
         }
+        if (!saved) return@BridgeHandler reply.send(commandOutcome(false))
         reply.send(outcome())
         if (context.visible) askForNotifications(context.activity)
     }
 
     val toggle = BridgeHandler { request, context, reply ->
         val id = timerId(request.data) ?: return@BridgeHandler reply.send(outcome("invalidPayload"))
-        KitchenTimers.command(context.activity) { state, now -> state.toggle(id, now) }
-        reply.send(outcome())
+        val saved = KitchenTimers.command(context.activity) { state, now -> state.toggle(id, now) }
+        reply.send(commandOutcome(saved))
     }
 
     val add = BridgeHandler { request, context, reply ->
         val (id, seconds) = timerAdd(request.data) ?: return@BridgeHandler reply.send(outcome("invalidPayload"))
-        KitchenTimers.command(context.activity) { state, now -> state.add(id, (seconds * 1000).roundToLong(), now) }
-        reply.send(outcome())
+        val saved = KitchenTimers.command(context.activity) { state, now -> state.add(id, (seconds * 1000).roundToLong(), now) }
+        reply.send(commandOutcome(saved))
     }
 
     val remove = BridgeHandler { request, context, reply ->
         val id = timerId(request.data) ?: return@BridgeHandler reply.send(outcome("invalidPayload"))
-        KitchenTimers.command(context.activity) { state, _ -> state.remove(id) }
-        reply.send(outcome())
+        val saved = KitchenTimers.command(context.activity) { state, _ -> state.remove(id) }
+        reply.send(commandOutcome(saved))
     }
 
     val list = BridgeHandler { _, context, reply ->

@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.timers
 
 import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
+import com.pickel.pickarecipe.bridge.handlers.commandOutcome
 import com.pickel.pickarecipe.bridge.handlers.timerAdd
 import com.pickel.pickarecipe.bridge.handlers.timerId
 import com.pickel.pickarecipe.bridge.handlers.timerStart
@@ -19,6 +20,12 @@ class TimerHandlersTest {
     fun everyContractEventIsRegistered() {
         val events = listOf("start", "toggle", "add", "remove", "list").map { "timers.$it" }
         assertTrue(ChromeHandlers.ALL.keys.containsAll(events))
+    }
+
+    @Test
+    fun anUnsavedCommandAnswersCommandFailed() {
+        assertEquals(json("""{"ok":true}"""), commandOutcome(true))
+        assertEquals(json("""{"ok":false,"error":"commandFailed"}"""), commandOutcome(false))
     }
 
     @Test
