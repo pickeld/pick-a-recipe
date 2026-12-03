@@ -21,8 +21,8 @@ SAMPLE = """# Listing
 
 **Full description**:
 
-> First paragraph is wrapped
-> over two lines.
+> The first paragraph is hard-wrapped the way the listing is, at around seventy
+> characters.
 >
 > What you can do
 > • A bullet that is
@@ -47,7 +47,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(en["short_description"], "Short one")
         self.assertEqual(
             en["full_description"],
-            "First paragraph is wrapped over two lines.\n\n"
+            "The first paragraph is hard-wrapped the way the listing is, at around seventy characters.\n\n"
             "What you can do\n• A bullet that is wrapped\n• Second bullet\n\n"
             "IMPORTANT: a long first line with no final punctuation and no heading continues here.",
         )
