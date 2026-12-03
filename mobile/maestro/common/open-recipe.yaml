@@ -1,0 +1,17 @@
+# From any tab: open the seeded recipe from the Library tab root.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+---
+- tapOn:
+    id: tab_library # VERIFY after P1-3: tab testTag
+- extendedWaitUntil:
+    visible: ${output.cfg.recipe}
+    timeout: 20000
+- tapOn: ${output.cfg.recipe}
+# /library/:recipeId is a push on the Library stack: tab bar stays.
+- extendedWaitUntil:
+    visible: ${output.s.ingredients}
+    timeout: 20000
+- assertVisible: ${output.s.cookMode}
+- assertVisible:
+    id: tab_library
+    selected: true

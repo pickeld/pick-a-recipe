@@ -1,0 +1,18 @@
+# The seeded recipe opens from the Library, shows its ingredients, and the
+# recipe page's own Back returns to the Library root.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 04 open recipe
+tags: [smoke]
+---
+- runFlow: common/signed-in.yaml
+- runFlow: common/open-recipe.yaml
+- assertVisible: ${output.cfg.recipe}
+- assertVisible: ".*onion.*" # seeded ingredient "1 onion"
+- assertVisible: ${output.s.addToPlan}
+# VERIFY after P1-3: the native top bar's up button testTag nav_up.
+- tapOn:
+    id: nav_up
+- extendedWaitUntil:
+    visible: ${output.cfg.recipe}
+    timeout: 10000
+- assertNotVisible: ${output.s.ingredients}

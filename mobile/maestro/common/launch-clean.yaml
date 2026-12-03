@@ -1,0 +1,9 @@
+# A fresh install: no saved server, no session, picker on screen.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+---
+- runFlow: setup.yaml
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: ${output.s.pickerTitle}
+    timeout: 15000

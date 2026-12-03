@@ -1,0 +1,5 @@
+# Loads output.s (strings for LOCALE) and output.cfg (server, account, seed
+# names). Every top-level flow runs this first.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+---
+- runScript: strings.js
