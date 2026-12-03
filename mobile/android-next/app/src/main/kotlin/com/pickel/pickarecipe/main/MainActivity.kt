@@ -205,7 +205,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     private fun setUpTabs() {
-        tabs = config.tabs.map { it.id }.filter { it in TAB_ITEMS }
+        tabs = shownTabs(config).ifEmpty { shownTabs(PathConfig.DEFAULT) }
         tabs.forEachIndexed { order, tab ->
             val (item, label, icon) = TAB_ITEMS.getValue(tab)
             tabBar.menu.add(0, item, order, label).setIcon(icon)
@@ -213,6 +213,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         tabBar.setOnItemSelectedListener { item -> tabOf(item.itemId)?.takeIf { it != selected }?.let { selectTab(it) }; true }
         tabBar.setOnItemReselectedListener { currentTab()?.popToRoot() }
     }
+
+    private fun shownTabs(config: PathConfig) = config.tabs.map { it.id }.filter { it in TAB_ITEMS }
 
     private fun tabOf(itemId: Int) = TAB_ITEMS.entries.firstOrNull { it.value.first == itemId }?.key
 

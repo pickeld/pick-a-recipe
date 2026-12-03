@@ -68,9 +68,22 @@ class PathConfigTest {
         val custom = PathConfig.parse(
             """{"rules":[{"patterns":[".*"],"properties":{"par_presentation":"push","tab":"a"}},
                {"patterns":["^/x"],"properties":{"par_presentation":"modal"}}],
-               "settings":{"tabs":[{"id":"a","root":"/"}]}}""",
+               "settings":{"tabs":[{"id":"library","root":"/"}]}}""",
         )
         assertEquals(Presentation.MODAL to "a", custom.route("/x").let { it.presentation to it.tab })
+    }
+
+    private val unknownTabs = bundled.replace(Regex(""""id":\s*"(\w+)""""), """"id": "future_$1"""")
+
+    @Test
+    fun aCopyWithNoTabThisBuildKnowsFallsBackToTheBundledOne() {
+        assertTrue(runCatching { PathConfig.parse(unknownTabs) }.isFailure)
+        server.start()
+        val base = server.url("/").toString().trimEnd('/')
+        val loader = PathConfigLoader(temp.root, "ua", { bundled })
+        server.enqueue(MockResponse.Builder().code(200).body(unknownTabs.replace(config.version!!, "v2")).build())
+        assertNull(runBlocking { loader.refresh(base) })
+        assertEquals(config.tabs, loader.current(base).tabs)
     }
 
     @Test

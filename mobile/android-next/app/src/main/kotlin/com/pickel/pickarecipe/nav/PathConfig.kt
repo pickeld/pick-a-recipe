@@ -82,7 +82,10 @@ class PathConfig private constructor(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Throws on anything that is not a path configuration with rules and tabs. */
+        /** The tabs this build can show; the bar shows only these. */
+        val KNOWN_TABS = setOf("extract", "library", "planner", "shopping", "more")
+
+        /** Throws on anything that is not a path configuration with rules and at least one tab in [KNOWN_TABS]. */
         fun parse(text: String): PathConfig {
             val root = json.parseToJsonElement(text).jsonObject
             val rules = root.getValue("rules").jsonArray.map { element ->
@@ -96,7 +99,7 @@ class PathConfig private constructor(
                 val native = tab["native_root"]?.jsonPrimitive?.booleanOrNull == true
                 TabSpec(tab.getValue("id").jsonPrimitive.content, if (native) null else tab.getValue("root").jsonPrimitive.content)
             }
-            require(tabs.isNotEmpty()) { "path configuration has no tabs" }
+            require(tabs.any { it.id in KNOWN_TABS }) { "path configuration has no tab this build knows" }
             return PathConfig(
                 rules,
                 tabs,
