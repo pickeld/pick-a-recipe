@@ -17,6 +17,8 @@ import androidx.fragment.app.commitNow
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.nav.feel.PullRefreshLayout
+import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.web.WebPage
 import java.util.UUID
 
@@ -54,6 +56,7 @@ class WebScreenFragment : Fragment() {
     private val host get() = requireActivity() as ScreenHost
     private var toolbar: MaterialToolbar? = null
     private var content: FrameLayout? = null
+    private var pullRefresh: PullRefreshLayout? = null // P1-4c
 
     /** The page on screen here, while the view exists. */
     var page: WebPage? = null
@@ -73,13 +76,16 @@ class WebScreenFragment : Fragment() {
                 }
             }
         }
-        val content = FrameLayout(context)
+        // P1-4c: the page sits in the pull-to-refresh frame.
+        val pull = PullRefreshLayout(context).apply { routeAllows = { path -> (activity as? RefreshHost)?.pullToRefresh(path) == true } }
+        val content = pull.frame
+        pullRefresh = pull
         this.toolbar = toolbar
         this.content = content
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(toolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(pull, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
     }
 
@@ -101,6 +107,7 @@ class WebScreenFragment : Fragment() {
             (page.view.parent as? ViewGroup)?.removeView(page.view)
             content.addView(page.view)
         }
+        pullRefresh?.page = page // P1-4c
         showTitle(page.title)
     }
 
@@ -108,7 +115,12 @@ class WebScreenFragment : Fragment() {
         toolbar?.title = title ?: host.titleFor(args.getString(ARG_TITLE_KEY))
     }
 
+    /** P1-4c: the page answered `refresh`. */
+    fun refreshDone() = pullRefresh?.done()
+
     override fun onDestroyView() {
+        pullRefresh?.release() // P1-4c
+        pullRefresh = null
         host.detachPage(this)
         toolbar = null
         content = null
