@@ -12,10 +12,17 @@ final class LockedItems: KeychainItems, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
     private var failing = false
+    private var failingDeletes = false
 
     func failWrites(_ fail: Bool) { lock.withLock { failing = fail } }
+    func failDeletes(_ fail: Bool) { lock.withLock { failingDeletes = fail } }
     func read(_ account: String) throws -> Data? { lock.withLock { values[account] } }
-    func delete(_ account: String) throws { lock.withLock { values[account] = nil } }
+    func delete(_ account: String) throws {
+        try lock.withLock {
+            if failingDeletes { throw KeychainError(status: errSecInteractionNotAllowed) }
+            values[account] = nil
+        }
+    }
     func write(_ data: Data, _ account: String) throws {
         try lock.withLock {
             if failing { throw KeychainError(status: errSecInteractionNotAllowed) }
@@ -25,17 +32,26 @@ final class LockedItems: KeychainItems, @unchecked Sendable {
 }
 
 /// Refresh answers from a queue, optionally held until `release()`; logouts recorded
-/// as "server token".
+/// as "server token" on arrival, optionally held until `releaseLogout()`.
 actor FakeSessionAuth: SessionAuth {
     private var replies: [AuthResult<TokenPair>] = []
     private(set) var refreshed: [String] = []
     private(set) var loggedOut: [String] = []
     private var holding = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var holdingLogout = false
+    private var logoutWaiters: [CheckedContinuation<Void, Never>] = []
     var logoutAnswer: AuthError?
 
     func enqueue(_ reply: AuthResult<TokenPair>) { replies.append(reply) }
     func hold() { holding = true }
+    func holdLogout() { holdingLogout = true }
+
+    func releaseLogout() {
+        holdingLogout = false
+        logoutWaiters.forEach { $0.resume() }
+        logoutWaiters = []
+    }
     func setLogoutAnswer(_ answer: AuthError?) { logoutAnswer = answer }
 
     func release() {
@@ -52,6 +68,7 @@ actor FakeSessionAuth: SessionAuth {
 
     func logout(server: String, refreshToken: String) async throws -> AuthError? {
         loggedOut.append("\(server) \(refreshToken)")
+        if holdingLogout { await withCheckedContinuation { logoutWaiters.append($0) } }
         return logoutAnswer
     }
 }

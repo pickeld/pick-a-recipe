@@ -140,4 +140,99 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertTrue(cleared)
         XCTAssertEqual(try store.readSession(), .empty)
     }
+
+    // MARK: - Review interleavings
+
+    /// A new attempt whose clear of the old record fails leaves that record unclaimable
+    /// until a clear or a current attempt's save succeeds.
+    func testAFailedClearLeavesTheEndedAttemptUnclaimable() async throws {
+        try await manager.selectServer(serverA)
+        let old = try await manager.beginSignIn(server: serverA)
+        _ = try await manager.savePendingIfCurrent(old, pending(state: "old"))
+        items.failDeletes(true)
+        do {
+            _ = try await manager.beginSignIn(server: serverA)
+            XCTFail("the clear failed")
+        } catch {}
+        items.failDeletes(false)
+        let stale = try await manager.claimCallback(server: serverA, state: "old", now: now)
+        XCTAssertNil(stale, "the ended attempt can't mint a ticket")
+        let ticket = try await manager.beginSignIn(server: serverA)
+        _ = try await manager.savePendingIfCurrent(ticket, pending(state: "new"))
+        let claimed = try await manager.claimCallback(server: serverA, state: "new", now: now)
+        XCTAssertEqual(claimed?.pending.state, "new")
+    }
+
+    /// While a sign-out waits for its remote logout, a load keeps the stored session and
+    /// a second sign-out joins rather than clears.
+    func testASignOutOwnsItsClearAgainstALoadAndASecondSignOut() async throws {
+        _ = try await signIn()
+        let (manager, auth) = (self.manager, self.auth)
+        await auth.holdLogout()
+        async let first = manager.signOut()
+        await eventually { await auth.loggedOut.count == 1 }
+        try await manager.load()
+        async let second = manager.signOut()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair1)),
+                       "still stored until its logout has been sent")
+        await auth.releaseLogout()
+        let (ended, joined) = try await (first, second)
+        XCTAssertTrue(ended)
+        XCTAssertTrue(joined)
+        let loggedOut = await auth.loggedOut
+        XCTAssertEqual(loggedOut, ["\(serverA) SYNTHETIC-r1"])
+        XCTAssertEqual(try store.readSession(), .empty)
+        let snapshot = await manager.snapshot
+        XCTAssertNil(snapshot.session)
+    }
+
+    /// A new attempt started while an install ends the retained family waits for the
+    /// commit, so the ended pair is never left published.
+    func testATicketChangeWaitsForTheInstallThatEndedTheRetainedFamily() async throws {
+        _ = try await signIn()
+        let (manager, auth) = (self.manager, self.auth)
+        let ticket = try await manager.beginSignIn(server: serverA)
+        await auth.holdLogout()
+        async let installed = manager.install(ticket, pair2)
+        await eventually { await auth.loggedOut.count == 1 }
+        async let newer = manager.beginSignIn(server: serverA)
+        try await Task.sleep(for: .milliseconds(50))
+        await auth.releaseLogout()
+        let result = try await installed
+        _ = try await newer
+        guard case let .installed(snapshot) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(snapshot.session?.pair, pair2)
+        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair2)))
+    }
+
+    func testAFailedWriteAfterEndingTheRetainedFamilySignsItOut() async throws {
+        _ = try await signIn()
+        let ticket = try await manager.beginSignIn(server: serverA)
+        items.failWrites(true)
+        do {
+            _ = try await manager.install(ticket, pair2)
+            XCTFail("the write failed")
+        } catch {}
+        let snapshot = await manager.snapshot
+        XCTAssertNil(snapshot.session, "its family was ended on the server")
+        XCTAssertEqual(try store.readSession(), .empty)
+        let loggedOut = await auth.loggedOut
+        XCTAssertEqual(loggedOut, ["\(serverA) SYNTHETIC-r1", "\(serverA) SYNTHETIC-r2"])
+    }
+
+    /// A → B → A keeps the generation but not the snapshot.
+    func testSwitchingAwayAndBackLeavesAnOldSnapshotStale() async throws {
+        let signedIn = try await signIn()
+        try await manager.selectServer(serverB)
+        try await manager.selectServer(serverA)
+        let current = await manager.snapshot
+        XCTAssertEqual(current.generation, signedIn.generation)
+        XCTAssertNotEqual(current, signedIn)
+        let replaced = try await manager.replace(signedIn, with: pair2)
+        XCTAssertNil(replaced)
+        let cleared = try await manager.clearIf(signedIn)
+        XCTAssertFalse(cleared)
+        XCTAssertEqual(try store.readSession(), .found(Session(server: serverA, pair: pair1)))
+    }
 }
