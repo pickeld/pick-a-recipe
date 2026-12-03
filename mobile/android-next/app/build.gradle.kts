@@ -1,4 +1,6 @@
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.Certificate
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -33,38 +35,59 @@ if (versionNameProp != null && versionNameProp.isBlank()) {
     throw GradleException("versionName must not be blank")
 }
 
-/** The encoded public key of [alias] in [file], or null if it cannot be read. */
-fun signerPublicKey(file: File, password: String, alias: String): ByteArray? = runCatching {
-    // The default (PKCS12) keystore type also opens JKS files.
+
+/** The certificate of [alias] in [file], or null if it cannot be read. */
+fun signerCertificate(file: File, password: String, alias: String): Certificate? = runCatching {
     val store = KeyStore.getInstance(KeyStore.getDefaultType())
     file.inputStream().use { store.load(it, password.toCharArray()) }
-    store.getCertificate(alias)?.publicKey?.encoded
+    store.getCertificate(alias)
 }.getOrNull()
 
+fun sha256(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(":") { "%02X".format(it) }
+
+// The Play upload key's certificate (public). The AAB must be signed with it,
+// never with the app signing key that signs the GitHub APK.
+val uploadCertSha256 = "F3:80:A3:D1:25:43:01:0F:37:9A:40:16:56:A6:DD:20:92:B4:22:D3:86:38:1F:7C:14:BB:00:6A:1E:41:3A:C3"
+
+// P1-11: -Ppar.signingKey picks the key set in key.properties: `apk` (the
+// GitHub APK, ANDROID_KEYSTORE_*) or `upload` (the Play AAB, PLAY_UPLOAD_*).
+// No default, so a lane can never get the other lane's key.
+val signingKey = providers.gradleProperty("par.signingKey").orNull?.takeIf { it == "apk" || it == "upload" }
 val keyPropertiesFile = rootProject.file("key.properties")
 val keyProperties = Properties().apply {
     if (keyPropertiesFile.isFile) keyPropertiesFile.inputStream().use { load(it) }
 }
-val keystoreFile = keyProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }?.let { file(it) }
+
+/** [name] of the chosen key set; the upload key is PKCS12 with one password. */
+fun keyProperty(name: String): String? {
+    val value = signingKey?.let { keyProperties.getProperty("$it.$name") }?.takeIf { it.isNotBlank() }
+    return if (value == null && signingKey == "upload" && name == "keyPassword") keyProperty("storePassword") else value
+}
+val keystoreFile = keyProperty("storeFile")?.let { file(it) }
 val debugKeystore = file("debug.keystore")
 val missingReleaseInputs = buildList {
     if (parsedVersionCode == null) addAll(listOf("versionCode", "versionName"))
-    if (!keyPropertiesFile.isFile) {
+    if (signingKey == null) {
+        add("par.signingKey")
+    } else if (!keyPropertiesFile.isFile) {
         add("key.properties")
     } else {
         listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
-            .filter { keyProperties.getProperty(it).isNullOrBlank() }
-            .forEach { add("key.properties:$it") }
-        if (keystoreFile != null && !keystoreFile.isFile) add("key.properties:storeFile (no such file)")
+            .filter { keyProperty(it) == null }
+            .forEach { add("key.properties:$signingKey.$it") }
+        if (keystoreFile != null && !keystoreFile.isFile) add("key.properties:$signingKey.storeFile (no such file)")
         if (keystoreFile != null && keystoreFile.isFile) {
             // Compare the signer, not the path: a renamed copy of the public
             // debug keystore must not sign a release.
-            val alias = keyProperties.getProperty("keyAlias").orEmpty()
-            val releaseKey = signerPublicKey(keystoreFile, keyProperties.getProperty("storePassword").orEmpty(), alias)
+            val cert = signerCertificate(keystoreFile, keyProperty("storePassword").orEmpty(), keyProperty("keyAlias").orEmpty())
             when {
-                releaseKey == null -> add("key.properties (keystore cannot be opened, or keyAlias not found)")
-                releaseKey.contentEquals(signerPublicKey(debugKeystore, "android", "androiddebugkey")) ->
-                    add("key.properties:storeFile (signs with the public debug key)")
+                cert == null -> add("key.properties:$signingKey (keystore cannot be opened, or keyAlias not found)")
+                cert.publicKey.encoded.contentEquals(
+                    signerCertificate(debugKeystore, "android", "androiddebugkey")?.publicKey?.encoded,
+                ) -> add("key.properties:$signingKey.storeFile (signs with the public debug key)")
+                signingKey == "upload" && sha256(cert.encoded) != uploadCertSha256 ->
+                    add("key.properties:upload.storeFile (not the Play upload key)")
             }
         }
     }
@@ -107,12 +130,12 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
-        if (missingReleaseInputs.none { it.startsWith("key.properties") }) {
+        if (signingKey != null && missingReleaseInputs.none { it.startsWith("key.properties") }) {
             create("release") {
                 storeFile = keystoreFile
-                storePassword = keyProperties.getProperty("storePassword")
-                keyAlias = keyProperties.getProperty("keyAlias")
-                keyPassword = keyProperties.getProperty("keyPassword")
+                storePassword = keyProperty("storePassword")
+                keyAlias = keyProperty("keyAlias")
+                keyPassword = keyProperty("keyPassword")
             }
         }
     }

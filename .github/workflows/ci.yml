@@ -400,7 +400,7 @@ jobs:
             echo "::error::assembleRelease succeeded without release inputs"
             exit 1
           fi
-          if ! grep -F "Release build is missing: versionCode, versionName, key.properties" release-guard.log; then
+          if ! grep -F "Release build is missing: versionCode, versionName, par.signingKey" release-guard.log; then
             cat release-guard.log
             echo "::error::assembleRelease failed for another reason"
             exit 1
