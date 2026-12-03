@@ -66,7 +66,8 @@ class AndroidFlutterStore(context: Context) : FlutterLegacyStore {
     }
 
     override fun wipe() {
-        val failures = FILES.filterNot { runCatching { app.deleteSharedPreferences(it) }.isSuccess }
+        // deleteSharedPreferences reports failure by returning false, not by throwing.
+        val failures = FILES.filterNot { runCatching { app.deleteSharedPreferences(it) }.getOrDefault(false) }
         // Nothing in this app uses Jetpack Security's default MasterKey alias.
         val keys = keyStore()
         listOf("$pkg$OAEP_SUFFIX", "$pkg$PKCS1_SUFFIX", ESP_MASTER_KEY)

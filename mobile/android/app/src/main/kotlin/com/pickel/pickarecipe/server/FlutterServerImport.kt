@@ -7,6 +7,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -66,13 +67,16 @@ class FlutterServerImport(
     override suspend fun runOnce() = lock.withLock {
         withContext(io) {
             if (safely { ledger.attempted() } != false) return@withContext
-            var imported = false
-            if (safely { store.read() == null } == true) {
-                val url = safely { legacy.readServerUrl() }?.let(::normaliseServerUrl)
-                imported = url != null && safely { store.save(url) } != null
+            // Our own store unreadable: try again next launch rather than wipe what we could not compare.
+            val empty = safely { store.read() == null } ?: return@withContext
+            val url = if (empty) safely { legacy.readServerUrl() }?.let(::normaliseServerUrl) else null
+            // Save, wipe and record as one step: a cancel in between would keep the server but lose the note.
+            val imported = withContext(NonCancellable) {
+                val saved = url != null && safely { store.save(url) } != null
+                safely { legacy.wipe() }
+                safely { ledger.markAttempted(note = saved) }
+                saved
             }
-            safely { legacy.wipe() }
-            safely { ledger.markAttempted(note = imported) }
             Log.i(TAG, if (imported) "Imported the previous app's server" else "No server imported from the previous app")
         }
     }

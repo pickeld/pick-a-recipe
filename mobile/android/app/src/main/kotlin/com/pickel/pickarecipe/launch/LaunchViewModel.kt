@@ -167,6 +167,9 @@ class LaunchViewModel(
     private var unlock: Job? = null
     private var upgradeNote = false
 
+    /** The imported server: the note is only for its sign-in form. */
+    private var noteServer: String? = null
+
     /** Per server, the [clock] time a 429's Retry-After passes; it outlives the form. */
     private val lockedUntil = mutableMapOf<String, Long>()
     private val autofillEvents = Channel<Boolean>(Channel.BUFFERED)
@@ -454,6 +457,7 @@ class LaunchViewModel(
         val value = attempt { store.read() }.getOrElse { return block(BlockReason.StorageRead) { start { readSaved(pick) } } }
         saved = value
         val url = value?.let(::normaliseServerUrl)
+        if (upgradeNote && noteServer == null) noteServer = url
         when {
             value == null -> mutableState.value = LaunchState.Picker()
             // The stored text is never shown: it might hold credentials.
@@ -785,7 +789,7 @@ class LaunchViewModel(
         unlock?.cancel()
         mutableState.value = LaunchState.SignIn(
             url, options, problem, serverText, retry != null, locked = lock > 0, ssoProblem = ssoProblem, ssoName = ssoNames[url],
-            upgraded = upgradeNote,
+            upgraded = upgradeNote && url == noteServer,
         )
         if (options.oidc && url !in ssoNames) {
             ssoNames[url] = null
