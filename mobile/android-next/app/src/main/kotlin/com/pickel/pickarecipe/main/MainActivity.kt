@@ -48,6 +48,7 @@ import com.pickel.pickarecipe.nav.ToastDeduper
 import com.pickel.pickarecipe.nav.WebScreenFragment
 import com.pickel.pickarecipe.nav.WebSheetFragment
 import com.pickel.pickarecipe.nav.backOwner
+import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.PageHost
@@ -89,6 +90,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
     private var selected = ""
     private var foreground = false
     private var backgrounded = false
+    private var splash: SplashCover? = null // P1-4
 
     private val homeTab get() = tabs.first()
     private fun tag(tab: String) = "tab:$tab"
@@ -122,6 +124,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
             },
             false,
         )
+        if (savedInstanceState == null) splash = SplashCover.attach(this) // P1-4
         tabBar = findViewById(R.id.tab_bar)
         setUpTabs()
         setUpInsets()
@@ -443,6 +446,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
                 propose(page, it, envelope.string("action") ?: "advance")
             }
             "visitRendered" -> if (page !== pool.standby) {
+                splash?.release() // P1-4
                 if (pool.enabled) pool.refill() else pool.enable()
             }
             "overlayState" -> if (page === visiblePage()) updateBack()

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +26,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.main.MainActivity
+import com.pickel.pickarecipe.nav.feel.SplashHold
+import com.pickel.pickarecipe.nav.feel.WebFeel
+import com.pickel.pickarecipe.nav.feel.keepSplash
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.appUserAgent
@@ -55,7 +59,11 @@ class LaunchActivity : ComponentActivity() {
     private var handedOff = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        // P1-4 splash: held while startup has nothing to show, 4 s at most.
+        SplashHold.launch.start(SystemClock.elapsedRealtime())
+        installSplashScreen().setKeepOnScreenCondition {
+            keepSplash(viewModel.state.value, SplashHold.launch, SystemClock.elapsedRealtime())
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CHANGE_SERVER, false)) viewModel.changeServer()
@@ -105,6 +113,7 @@ class LaunchActivity : ComponentActivity() {
             startActivity(MainActivity.intent(this, baseUrl))
         }
         finish()
+        WebFeel.noTransition(this) // P1-4: MainActivity's splash cover takes over in place.
     }
 
     companion object {
