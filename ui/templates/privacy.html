@@ -1,0 +1,50 @@
+{#- Public privacy policy page. Standalone like account_deletion.html: no
+    base.html chrome, no scripts. Every string comes from ui/privacy_page.py
+    and is autoescaped. -#}
+{%- macro para(segments) -%}
+{%- for seg in segments -%}
+{%- if seg|length > 2 %}<a href="{{ seg[2] }}">{{ seg[0] }}</a>
+{%- elif seg[1] %}<strong>{{ seg[0] }}</strong>
+{%- else %}{{ seg[0] }}{% endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ c.dir }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index">
+<title>{{ c.title }}</title>
+{% include '_public_page_style.html' %}
+</head>
+<body>
+<main>
+<nav aria-label="{{ c.language_label }}">
+  {%- for code, label in [('en', 'English'), ('he', 'עברית')] %}
+  {%- if code == lang %}
+  <span lang="{{ code }}" aria-current="page"><strong>{{ label }}</strong></span>
+  {%- else %}
+  <a href="?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}">{{ label }}</a>
+  {%- endif %}
+  {%- endfor %}
+</nav>
+<h1>{{ c.title }}</h1>
+<p>{{ c.effective }}{{ effective_date }}</p>
+<p>{{ c.intro }}</p>
+{% for heading, blocks in c.sections %}
+<h2>{{ heading }}</h2>
+{% for kind, body in blocks %}
+{% if kind == 'ul' %}
+<ul>
+{% for segments in body %}
+  <li>{{ para(segments) }}</li>
+{% endfor %}
+</ul>
+{% else %}
+<p>{{ para(body) }}</p>
+{% endif %}
+{% endfor %}
+{% endfor %}
+</main>
+</body>
+</html>

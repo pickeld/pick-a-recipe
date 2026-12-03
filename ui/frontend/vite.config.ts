@@ -76,8 +76,9 @@ export default defineConfig({
           /^\/share/,
           /^\/healthz/,
           /^\/ics\//,
-          // Server-rendered public page; the SPA shell has no such route.
+          // Server-rendered public pages; the SPA shell has no such routes.
           /^\/account-deletion/,
+          /^\/privacy(?:[/?#]|$)/,
         ],
         // No runtimeCaching: API answers, /auth and /socket.io go straight to the
         // network. Cache Storage cannot vary on the session cookie, so the worker
@@ -108,6 +109,7 @@ export default defineConfig({
       '/healthz': { target: 'http://localhost:5006', changeOrigin: true },
       '/ics': { target: 'http://localhost:5006', changeOrigin: true },
       '/account-deletion': { target: 'http://localhost:5006', changeOrigin: true },
+      '/privacy': { target: 'http://localhost:5006', changeOrigin: true },
     },
   },
   // The Playwright browser project reaches the preview as lan.test (see playwright.config.ts).
