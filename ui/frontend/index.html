@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0a0a0a" />
     <script>
       {
         const match = /\bPickARecipeApp\/(\d+(?:\.\d+)*) \((ios|android); bridge (\d+)\)/.exec(navigator.userAgent)
@@ -13,6 +14,21 @@
           const viewport = document.querySelector('meta[name="viewport"]')
           if (viewport && !/\bviewport-fit\s*=/.test(viewport.content)) viewport.content += ', viewport-fit=cover'
         }
+      }
+    </script>
+    <script>
+      {
+        // Theme before first paint, the same rule as src/lib/theme.ts: a
+        // stored choice wins, otherwise follow prefers-color-scheme.
+        let stored = null
+        try {
+          stored = localStorage.getItem('pick-a-recipe-theme')
+        } catch {}
+        const dark = stored === 'dark' || (stored !== 'light'
+          && (typeof matchMedia !== 'function' || matchMedia('(prefers-color-scheme: dark)').matches))
+        document.documentElement.classList.toggle('dark', dark)
+        document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#0a0a0a' : '#ffffff'
       }
     </script>
     <title>Pick a Recipe</title>
