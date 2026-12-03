@@ -4,6 +4,7 @@ import type { Location } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { isNativeApp } from '@/lib/native/app-mode'
+import { afterPaint } from '@/lib/native/after-paint'
 import { post } from '@/lib/native/bridge'
 import { installClickInterceptor, installNavigation, recordHistoryEntry, setBrowserNavigator } from '@/lib/native/navigation'
 import { RouteFocus } from '@/components/route-focus'
@@ -42,23 +43,26 @@ export function NativeNavigationHost() {
   return null
 }
 
-/** Reports a location once its screen has painted; a superseded location is cancelled before it reports. */
+/**
+ * Reports a location once its screen has painted; a superseded location is cancelled before it reports.
+ * A hidden page (the app's standby WebView, an off-screen tab) reports on the next task instead.
+ */
 export function RenderedMarker() {
   const location = useLocation()
   const navigationType = useNavigationType()
-  const visit = useRef<{ key: string; path: string; frame: number | null } | null>(null)
+  const visit = useRef<{ key: string; path: string; cancel: (() => void) | null } | null>(null)
 
   useLayoutEffect(() => {
     if (!isNativeApp()) return
     const current = visit.current
     if (current && sameVisit(current, location, navigationType === 'REPLACE')) {
-      current.key = location.key // keep any pending frame; report nothing new
+      current.key = location.key // keep any pending report; report nothing new
       return
     }
-    if (current?.frame != null) cancelAnimationFrame(current.frame) // superseded before it painted
-    const next = { key: location.key, path: fullPath(location), frame: null as number | null }
-    next.frame = requestAnimationFrame(() => {
-      next.frame = null
+    current?.cancel?.() // superseded before it painted
+    const next = { key: location.key, path: fullPath(location), cancel: null as (() => void) | null }
+    next.cancel = afterPaint(() => {
+      next.cancel = null
       post('app', 'visitRendered', { path: next.path })
       post('app', 'visitCompleted', { path: next.path })
     })
@@ -68,7 +72,7 @@ export function RenderedMarker() {
   // On unmount (and StrictMode's rehearsal) drop the pending report and forget the visit.
   useLayoutEffect(
     () => () => {
-      if (visit.current?.frame != null) cancelAnimationFrame(visit.current.frame)
+      visit.current?.cancel?.()
       visit.current = null
     },
     [],
