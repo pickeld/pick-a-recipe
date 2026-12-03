@@ -1,10 +1,12 @@
-"""Shared helpers for the relay tests: keys and a wrapped app."""
+"""Shared helpers for the relay tests: keys, bodies and a wrapped app."""
 
 import base64
 import io
 import json
 import os
+import time
 
+import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -21,6 +23,12 @@ ROOMY = Rate(10_000, 60, 10_000)
 
 def seal_keys(*kids: str) -> str:
     return ','.join(f'{kid}:{base64.b64encode(os.urandom(64)).decode()}' for kid in kids)
+
+
+def ece_body(size: int = 150, idlen: int = 65, record_size: int = 4096, keyid_lead: int = 0x04) -> bytes:
+    """Random bytes with a valid aes128gcm header shape."""
+    header = os.urandom(16) + record_size.to_bytes(4, 'big') + bytes([idlen, keyid_lead]) + os.urandom(64)
+    return header + os.urandom(size - len(header))
 
 
 class ShortReads(io.RawIOBase):
@@ -54,6 +62,14 @@ class VapidKey:
         )
         self.b64 = b64url_encode(self.raw)
 
+    def jwt(self, alg='ES256', key=None, **claims) -> str:
+        claims = {'aud': ORIGIN, 'exp': int(time.time()) + 3600, 'sub': 'mailto:ops@example.com', **claims}
+        claims = {k: v for k, v in claims.items() if v is not None}
+        return jwt.encode(claims, self.private if key is None else key, algorithm=alg)
+
+    def auth(self, **kwargs) -> str:
+        return f'vapid t={self.jwt(**kwargs)},k={self.b64}'
+
 
 class FakeSender:
     def __init__(self):
@@ -76,6 +92,8 @@ class Relay:
             source48_rate=ROOMY,
             register_rate=ROOMY,
             register48_rate=ROOMY,
+            device_rate=ROOMY,
+            vapid_rate=ROOMY,
         )
         settings.update(overrides)
         self.senders = {p: FakeSender() for p in platforms}
@@ -94,4 +112,23 @@ class Relay:
         return self.client.post(
             '/register', data=self.registration(vapid, platform, **fields),
             content_type='application/json', environ_base={'REMOTE_ADDR': ip},
+        )
+
+    def path(self, vapid, **fields) -> str:
+        resp = self.register(vapid, **fields)
+        assert resp.status_code == 201, resp.get_json()
+        return resp.get_json()['endpoint'][len(ORIGIN):]
+
+    @staticmethod
+    def push_headers(vapid=None, auth=None, **headers) -> dict:
+        base = {'Content-Encoding': 'aes128gcm', 'TTL': '60'}
+        if vapid is not None or auth is not None:
+            base['Authorization'] = auth if auth is not None else vapid.auth()
+        base.update(headers)
+        return {k: v for k, v in base.items() if v is not None}
+
+    def push(self, path, vapid=None, body=None, auth=None, ip='127.0.0.1', **headers):
+        return self.client.post(
+            path, data=ece_body() if body is None else body, headers=self.push_headers(vapid, auth, **headers),
+            environ_base={'REMOTE_ADDR': ip},
         )

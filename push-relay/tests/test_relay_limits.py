@@ -3,7 +3,7 @@ import logging
 import pytest
 
 from limits import Limiter, Rate, source_keys
-from relay_kit import Relay
+from relay_kit import Relay, VapidKey, seal_keys
 
 # Many callers: IPv4 addresses, many /64s inside one /48, and many /48s.
 JUNK_SOURCES = (
@@ -126,3 +126,66 @@ def test_forwarded_for_is_ignored_unless_a_proxy_is_trusted():
     proxied = Relay(register_rate=Rate(1, 60, 1), trusted_proxies=1)
     for ip in ('203.0.113.7', '203.0.113.8'):
         assert proxied.client.post('/register', data=b'{}', headers={'X-Forwarded-For': ip}).status_code == 400
+
+
+def test_pushes_from_many_sources_cannot_refuse_another_senders_push(vapid):
+    # Valid pushes, each source to its own device with its own VAPID key, then
+    # junk: none of it may spend anything the victim's server needs.
+    relay = Relay(source_rate=Rate(1, 3600, 8), source48_rate=Rate(1, 3600, 16),
+                  device_rate=Rate(1, 3600, 6))
+    victim = relay.path(vapid, ip='192.0.2.1')
+    accepted = 0
+    for i, ip in enumerate(JUNK_SOURCES):
+        key = VapidKey()
+        own = relay.path(key, token=f'{i:03d}' + 'a' * 40, ip=f'100.64.{i}.1')
+        accepted += sum(relay.push(own, key, ip=ip).status_code == 201 for _ in range(3))
+        for kwargs in (
+            {'path': '/push/junk', 'vapid': vapid},
+            {'path': victim, 'body': b'x' * 200, 'vapid': vapid},
+            {'path': victim, 'vapid': VapidKey()},
+            {'path': victim, 'auth': vapid.auth(aud='https://other.example')},
+        ):
+            relay.push(ip=ip, **kwargs)
+    # Well past any shared burst: 3 per IPv4 source and per /48, and the
+    # 20 /64s inside one /48 share its 16 requests.
+    assert accepted > 100
+    codes = [relay.push(victim, vapid, ip='203.0.113.9').status_code for _ in range(4)]
+    assert codes == [201] * 4
+
+
+def test_push_limits_per_device_and_per_vapid_key_with_retry_after():
+    vapid = VapidKey()
+    relay = Relay(device_rate=Rate(1, 60, 2))
+    path = relay.path(vapid)
+    assert [relay.push(path, vapid).status_code for _ in range(2)] == [201, 201]
+    resp = relay.push(path, vapid)
+    assert (resp.status_code, resp.get_json()) == (429, {'error': 'rate_limited'})
+    assert resp.headers['Retry-After'] == '60'
+    assert relay.push(relay.path(vapid, platform='apns'), vapid).status_code == 201
+
+    relay = Relay(vapid_rate=Rate(1, 3600, 2))
+    paths = [relay.path(vapid), relay.path(vapid, platform='apns'), relay.path(vapid, token='z' * 40)]
+    assert [relay.push(p, vapid).status_code for p in paths[:2]] == [201, 201]
+    resp = relay.push(paths[2], vapid)
+    assert (resp.status_code, resp.headers['Retry-After']) == (429, '3600')
+    other = VapidKey()
+    assert relay.push(relay.path(other), other).status_code == 201
+
+
+def test_a_vapid_key_at_its_limit_spends_nothing_from_the_device_budget(vapid):
+    relay = Relay(vapid_rate=Rate(1, 3600, 1), device_rate=Rate(1, 3600, 2))
+    other = VapidKey()
+    mine, theirs = relay.path(vapid), relay.path(other)
+    assert [relay.push(mine, vapid).status_code for _ in range(3)] == [201, 429, 429]
+    assert [relay.push(theirs, other).status_code for _ in range(2)] == [201, 429]
+
+
+def test_refused_pushes_do_not_spend_the_device_or_vapid_buckets(vapid):
+    keys = seal_keys('k1')
+    relay = Relay(keys=keys, platforms=('fcm',), device_rate=Rate(1, 60, 1), vapid_rate=Rate(1, 3600, 1))
+    path = relay.path(vapid)
+    apns_path = Relay(keys=keys).path(vapid, platform='apns')
+    for _ in range(3):
+        assert relay.push(path, VapidKey()).status_code == 403
+        assert relay.push(apns_path, vapid).get_json() == {'error': 'platform_unavailable'}
+    assert relay.push(path, vapid).status_code == 201

@@ -84,13 +84,13 @@ def test_registration_without_a_sender(vapid):
 
 
 def test_unrouted_requests_get_json_errors(relay):
-    for path in ('/push/anything', '/nope', '//register', '/register/'):
+    for path in ('/push/a/b', '/nope', '//register', '/register/'):
         resp = relay.client.post(path)
         assert (resp.status_code, resp.get_json()) == (404, {'error': 'not_found'}), path
     resp = relay.client.get('/register')
     assert (resp.status_code, resp.get_json()) == (405, {'error': 'method_not_allowed'})
     assert 'POST' in resp.headers['Allow']
-    assert [rule.endpoint for rule in relay.app.url_map.iter_rules()] == ['healthz', 'register']
+    assert [rule.endpoint for rule in relay.app.url_map.iter_rules()] == ['healthz', 'register', 'push']
 
 
 def test_unhandled_errors_are_json_and_log_frames_only(relay, vapid, caplog, monkeypatch):

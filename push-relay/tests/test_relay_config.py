@@ -36,6 +36,17 @@ def test_rate_and_proxy_defaults_and_overrides():
     assert (config.register_rate, config.register48_rate) == (Rate(10, 60, 2), Rate(20, 60, 15))
     assert config.trusted_proxies == 1
     assert not hasattr(config, 'register_global_rate')
+    assert not hasattr(config, 'push_global_rate')
+
+
+def test_push_rate_defaults_and_overrides():
+    config = RelayConfig.from_env(_env())
+    assert (config.device_rate, config.vapid_rate) == (Rate(30, 60, 10), Rate(1000, 3600, 30))
+    config = RelayConfig.from_env(_env(
+        RATE_PUSH_DEVICE_PER_MINUTE='12', RATE_PUSH_DEVICE_BURST='3',
+        RATE_PUSH_VAPID_PER_HOUR='50', RATE_PUSH_VAPID_BURST='7',
+    ))
+    assert (config.device_rate, config.vapid_rate) == (Rate(12, 60, 3), Rate(50, 3600, 7))
 
 
 @pytest.mark.parametrize('origin', [
