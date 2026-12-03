@@ -14,6 +14,7 @@ import com.pickel.pickarecipe.auth.SessionManager
 import com.pickel.pickarecipe.auth.SessionStore
 import com.pickel.pickarecipe.auth.authorizedClient
 import com.pickel.pickarecipe.auth.deviceLabel
+import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.server.appUserAgent
@@ -90,7 +91,7 @@ class AppGraph(context: Context) {
 
 
     /** One per process, so the 30 s re-handoff limit holds across activity restarts. */
-    val sessionGate = WebSessionHandoff(session)
+    val sessionGate = WebSessionHandoff(session, lang = { AppLocales.forWeb().code }) // P1-9
 
     /** P2-12: the last shopping list, for a cold start without network. */
     val offlineShopping = OfflineShopping(
