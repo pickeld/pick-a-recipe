@@ -85,26 +85,37 @@ def _encode(row, kind: str, jti: str, exp: int) -> str:
                       headers={'alg': _ALGORITHM, 'typ': 'JWT'})
 
 
-def account_id(user_id: int) -> str:
+def _account_id(cursor, user_id: int) -> str:
     """The account a session belongs to, as the apps see it: an opaque string.
 
-    It is the users row id, which AUTOINCREMENT never hands out again, so it
-    stays the same across sign-ins and never names another account, even after
-    a delete and a re-created username. The apps compare it only for equality,
-    to keep a user's offline data across a re-sign-in.
+    users.account_uid: random, so it never names another account, not even
+    after a restore to an older backup or on a fresh database at the same
+    address, where users.id would repeat. The apps compare it only for
+    equality, to keep a user's offline data across a re-sign-in.
     """
-    return str(user_id)
+    row = cursor.execute('SELECT account_uid FROM users WHERE id = ?', (user_id,)).fetchone()
+    if row is None or not row['account_uid']:
+        # Unreachable while the trigger and the boot backfill stand; refuse
+        # rather than hand out an id that could later change or collide.
+        raise RuntimeError('account has no account_uid')
+    return row['account_uid']
 
 
-def _derive_pair(row) -> dict:
-    """The token pair for a row, from its columns only: no clock, no role."""
+def account_id(user_id: int) -> str:
+    """`_account_id` on its own connection, for callers outside a transaction."""
+    with get_db() as conn:
+        return _account_id(conn.cursor(), user_id)
+
+
+def _derive_pair(cursor, row) -> dict:
+    """The token pair for a row, from its columns and its account: no clock, no role."""
     access_exp = min(row['issued_at'] + ACCESS_TTL_SECONDS, row['expires_at'])
     return {
         'access_token': _encode(row, 'access', row['jti'] + '.a', access_exp),
         'refresh_token': _encode(row, 'refresh', row['jti'], row['expires_at']),
         'token_type': 'Bearer',
         'expires_in': access_exp - row['issued_at'],
-        'account_id': account_id(row['user_id']),
+        'account_id': _account_id(cursor, row['user_id']),
     }
 
 
@@ -209,9 +220,9 @@ def start_family(username: str, *, user_id: int, device_label=None,
         row.update(created_at=now, issued_at=now,
                    expires_at=now + REFRESH_TTL_SECONDS)
         _insert_row(cursor, row)
-        return row
+        return _derive_pair(cursor, row)
 
-    return _derive_pair(row) if _locked(insert) else None
+    return _locked(insert)
 
 
 def _revoke_family_rows(cursor, family_id: str, now: int) -> None:
@@ -283,7 +294,7 @@ def rotate(refresh_token) -> tuple[RotationStatus, dict | None]:
                 (now, successor['jti'], row['jti']),
             )
             _insert_row(cursor, successor)
-            return RotationStatus.FRESH, _derive_pair(successor)
+            return RotationStatus.FRESH, _derive_pair(cursor, successor)
 
         if now < row['used_at'] + GRACE_SECONDS:
             tip = _tip_of(cursor, row, now)
@@ -291,7 +302,7 @@ def rotate(refresh_token) -> tuple[RotationStatus, dict | None]:
                 log.error('refresh family %s… for %s has no live tip; refusing',
                           row['family_id'][:8], row['username'])
                 return RotationStatus.INVALID, None
-            return RotationStatus.GRACE, _derive_pair(tip)
+            return RotationStatus.GRACE, _derive_pair(cursor, tip)
 
         _revoke_family_rows(cursor, row['family_id'], now)
         log.warning('refresh token reused after the grace window: revoked '

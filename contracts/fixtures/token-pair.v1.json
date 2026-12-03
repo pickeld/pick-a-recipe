@@ -3,5 +3,5 @@
   "refresh_token": "SYNTHETIC-refresh",
   "token_type": "Bearer",
   "expires_in": 900,
-  "account_id": "1"
+  "account_id": "SYNTHETIC-account"
 }

@@ -174,6 +174,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.OperationalError:
         pass
     _rebuild_legacy_users_table(conn)
+    _ensure_account_uids(conn)
 
     job_columns = {
         'retry_from_history_id': 'INTEGER',
@@ -422,6 +423,32 @@ def _rebuild_legacy_users_table(conn: sqlite3.Connection) -> None:
     ''')
     cursor.execute('DROP TABLE users')
     cursor.execute('ALTER TABLE users_rebuild RENAME TO users')
+    conn.commit()
+
+
+def _ensure_account_uids(conn: sqlite3.Connection) -> None:
+    """Give every account a random account_uid, now and on every insert.
+
+    The apps keep a user's offline data across a re-sign-in only while the
+    account they get back is the same one. users.id cannot say that: a
+    restore to an older backup, or a fresh database on the same address,
+    hands an id out again to someone else. A random value cannot repeat.
+    """
+    cursor = conn.cursor()
+    _add_column(cursor, 'ALTER TABLE users ADD COLUMN account_uid TEXT')
+    cursor.execute(
+        'UPDATE users SET account_uid = lower(hex(randomblob(16))) '
+        'WHERE account_uid IS NULL')
+    cursor.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_uid ON users (account_uid)')
+    # Every way of creating an account gets one, without each INSERT naming it.
+    cursor.execute('''
+        CREATE TRIGGER IF NOT EXISTS users_account_uid AFTER INSERT ON users
+        WHEN NEW.account_uid IS NULL
+        BEGIN
+            UPDATE users SET account_uid = lower(hex(randomblob(16))) WHERE id = NEW.id;
+        END
+    ''')
     conn.commit()
 
 

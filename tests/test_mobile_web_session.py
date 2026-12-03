@@ -200,11 +200,12 @@ class TestMint(unittest.TestCase):
 
 
 class TestAccountId(unittest.TestCase):
-    """account_id: one opaque value per account, the same in every token pair and code."""
+    """account_id: one random value per account, the same in every token pair and code."""
 
     @classmethod
     def setUpClass(cls):
         cls.res = _run_web("""
+            import re
             database.claim_first_local_admin('boss', hashed())
             database.create_local_user('cook', hashed())
             first = login('boss').get_json()
@@ -213,27 +214,50 @@ class TestAccountId(unittest.TestCase):
                 'refresh_token': first['refresh_token']}).get_json()
             web = mint(first['access_token']).get_json()
             cook = login('cook').get_json()
+            cook_id = database.get_user('cook')['id']
+
+            # A restore to an older backup, or a fresh database at the same
+            # address, hands cook's row id to someone else.
             database.delete_user('cook')
-            database.create_local_user('cook', hashed())
-            recreated = login('cook').get_json()
+            with database.get_db() as conn:
+                conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'users'", (cook_id - 1,))
+                conn.commit()
+            database.create_local_user('chef', hashed())
+            chef = login('chef').get_json()
+
+            # The boot migration fills in rows that predate the column, and
+            # leaves every existing value alone on the next boot.
+            with database.get_db() as conn:
+                conn.execute('UPDATE users SET account_uid = NULL WHERE username = ?', ('chef',))
+                conn.commit()
+            database.init_db()
+            backfilled = database.get_user('chef')['account_uid']
+            database.init_db()
+            boss_after_boots = database.get_user('boss')['account_uid']
             emit(first=first['account_id'], again=again['account_id'],
                  refreshed=refreshed['account_id'], web=web['account_id'],
-                 cook=cook['account_id'], recreated=recreated['account_id'],
-                 boss_id=database.get_user('boss')['id'])
+                 cook=cook['account_id'], chef=chef['account_id'],
+                 chef_reused_id=database.get_user('chef')['id'] == cook_id,
+                 backfilled=backfilled, chef_after=database.get_user('chef')['account_uid'],
+                 boss_after_boots=boss_after_boots,
+                 shape=bool(re.fullmatch(r'[0-9a-f]{32}', first['account_id'])))
         """)
 
-    def test_it_is_a_string_naming_the_account(self):
-        self.assertIsInstance(self.res['first'], str)
-        self.assertEqual(self.res['first'], str(self.res['boss_id']))
+    def test_it_is_an_opaque_random_string(self):
+        self.assertTrue(self.res['shape'])
 
-    def test_it_stays_the_same_across_sign_ins_refreshes_and_codes(self):
-        self.assertEqual({self.res['again'], self.res['refreshed'], self.res['web']},
-                         {self.res['first']})
+    def test_it_stays_the_same_across_sign_ins_refreshes_codes_and_boots(self):
+        self.assertEqual({self.res['again'], self.res['refreshed'], self.res['web'],
+                          self.res['boss_after_boots']}, {self.res['first']})
 
-    def test_another_account_never_shares_it(self):
+    def test_another_account_never_shares_it_even_on_a_reused_row_id(self):
         self.assertNotEqual(self.res['cook'], self.res['first'])
-        # A deleted and re-created username is another account to the apps.
-        self.assertNotEqual(self.res['recreated'], self.res['cook'])
+        self.assertTrue(self.res['chef_reused_id'])
+        self.assertNotEqual(self.res['chef'], self.res['cook'])
+
+    def test_rows_without_one_get_one_at_boot(self):
+        self.assertRegex(self.res['backfilled'], r'^[0-9a-f]{32}$')
+        self.assertEqual(self.res['chef_after'], self.res['backfilled'])
 
 
 class TestRedeem(unittest.TestCase):

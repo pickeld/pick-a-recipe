@@ -34,7 +34,7 @@ def _fixture(name):
 _SHAPE = """
     def shape(resp):
         body = resp.get_json() or {}
-        tokens = ('access_token', 'refresh_token')
+        tokens = ('access_token', 'refresh_token', 'account_id')
         return {
             'status': resp.status_code,
             'cache': resp.headers.get('Cache-Control'),

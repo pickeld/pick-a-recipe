@@ -258,7 +258,8 @@ class TestExpiryAndRejection(unittest.TestCase):
                              'WHERE jti = ?',
                              (T - 10, T - 1000, claims(fam['refresh_token'])['jti']))
                 conn.commit()
-            stale = mobile_auth._derive_pair(row(fam['refresh_token']))['refresh_token']
+            with database.get_db() as conn:
+                stale = mobile_auth._derive_pair(conn.cursor(), row(fam['refresh_token']))['refresh_token']
             stale_rotate = mobile_auth.rotate(stale)
             mobile_auth.logout(stale)
             successor_alive = me(successor['access_token'])
