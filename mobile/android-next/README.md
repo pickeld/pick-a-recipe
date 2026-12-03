@@ -121,6 +121,7 @@ server's scheme, host, port and base path, refreshes once on a 401 (concurrent
 401s share one refresh), and persists the rotated pair before replaying. A
 refused refresh, or a replay refused again, signs out locally; a timeout or
 server error keeps the pair so the same refresh token can be tried again.
+Derive any other client from it with `newBuilder()` so it shares that refresh.
 
 ## Network trust
 

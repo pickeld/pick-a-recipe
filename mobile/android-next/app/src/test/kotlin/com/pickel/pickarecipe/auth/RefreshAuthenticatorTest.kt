@@ -5,12 +5,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -53,6 +58,7 @@ private fun held(arrived: CountDownLatch, release: CountDownLatch, then: MockRep
 /** Flutter's auth_interceptor_test, one test per group, plus the Android-only cases. */
 class RefreshAuthenticatorTest {
     private val harnesses = mutableListOf<Harness>()
+    private val seen = CopyOnWriteArrayList<String?>()
 
     @After
     fun tearDown() = harnesses.forEach(Harness::close)
@@ -70,7 +76,8 @@ class RefreshAuthenticatorTest {
         val api = AuthApi("PickARecipeApp/7 (android; bridge 1)", null, bare)
         val manager = SessionManager(sessions, MemoryPending(), api)
         private val scope = CoroutineScope(Dispatchers.Unconfined)
-        val client = authorizedClient(OkHttpClient.Builder().apply { extra(this@Harness) }.build(), manager, api)
+        val revokes = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val client = authorizedClient(OkHttpClient.Builder().apply { extra(this@Harness) }.build(), manager, api, revokes)
         val base: String
 
         init {
@@ -96,13 +103,16 @@ class RefreshAuthenticatorTest {
         }
 
         /** The status, or the exception the call failed with. */
-        fun call(path: String = ME_PATH, post: Boolean = false, url: String = "$base$path"): Any = try {
+        fun call(path: String = ME_PATH, post: Boolean = false, url: String = "$base$path", via: OkHttpClient = client): Any = try {
             val builder = Request.Builder().url(url)
             if (post) builder.post("{}".toRequestBody())
-            client.newCall(builder.build()).execute().use { it.code }
+            via.newCall(builder.build()).execute().use { it.code }
         } catch (e: IOException) {
             e
         }
+
+        /** Waits for the background revokes of late pairs. */
+        fun settle() = runBlocking { revokes.coroutineContext.job.children.toList().joinAll() }
 
         fun calls(path: String) = requests.count { it.url.encodedPath == "/recipes$path" }
 
@@ -117,6 +127,7 @@ class RefreshAuthenticatorTest {
 
         fun close() {
             scope.cancel()
+            revokes.cancel()
             server.close()
         }
     }
@@ -227,11 +238,89 @@ class RefreshAuthenticatorTest {
         runBlocking { h.manager.signOut(remote = false) }
         release.countDown()
         request.join()
+        h.settle()
         assertTrue(result is SessionChangedException)
         assertNull(h.sessions.value)
         assertNull(h.manager.state.value.session)
         assertEquals(1, h.calls(ME_PATH))
         assertTrue(h.requests.any { it.url.encodedPath.endsWith(LOGOUT_PATH) && LATE.refreshToken in it.body!!.utf8() })
+    }
+
+    @Test
+    fun aLateRotationAfterASwitchAndSignOutIsDroppedUnsent() {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val h = harness().apply { seed(); on(ME_PATH, status(401)); on(REFRESH_PATH, held(arrived, release, pair(LATE))); on(LOGOUT_PATH, status(204)) }
+        var result: Any? = null
+        val request = thread { result = h.call() }
+        assertTrue(arrived.await(10, TimeUnit.SECONDS))
+        runBlocking { h.manager.selectServer(h.server.url("/other").toString()); h.manager.signOut(remote = false) }
+        release.countDown()
+        request.join()
+        h.settle()
+        assertTrue(result is SessionChangedException)
+        assertEquals(0, h.calls(LOGOUT_PATH))
+    }
+
+    /** Stops [held] at the flight lock, after it read the snapshot, until [go] opens. */
+    private class GateLock : ReentrantLock() {
+        @Volatile var held: Thread? = null
+        val arrived = CountDownLatch(1)
+        val go = CountDownLatch(1)
+
+        override fun lock() {
+            if (Thread.currentThread() === held) {
+                arrived.countDown()
+                assertTrue(go.await(10, TimeUnit.SECONDS))
+            }
+            super.lock()
+        }
+    }
+
+    @Test
+    fun aCallerThatSawThePairBeforeARotationReplaysWithoutASecondRefresh() {
+        val h = harness().apply { seed(); on(REFRESH_PATH, pair(NEW)); on(LOGOUT_PATH, status(204)) }
+        h.on(ME_PATH, { MockResponse(if (it.headers["Authorization"] == "Bearer ${OLD.accessToken}") 401 else 200) })
+        val gate = GateLock()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(BearerInterceptor { h.manager.state.value })
+            .addNetworkInterceptor(SessionReplayGuard { h.manager.state.value })
+            .authenticator(RefreshAuthenticator(h.manager, h.api, h.revokes, gate))
+            .build()
+        val write = Hold().also { h.sessions.holdNextWrite = it }
+        val results = CopyOnWriteArrayList<Any>()
+        val a = thread { results += h.call(via = client) }
+        runBlocking { withTimeout(10_000) { write.entered.await() } }
+        val b = thread(start = false) { results += h.call(via = client) }
+        gate.held = b
+        b.start()
+        assertTrue(gate.arrived.await(10, TimeUnit.SECONDS))
+        write.release.complete(Unit)
+        a.join()
+        gate.go.countDown()
+        b.join()
+        h.settle()
+        assertEquals(listOf(200, 200), results)
+        assertEquals(1, h.calls(REFRESH_PATH))
+        assertEquals(0, h.calls(LOGOUT_PATH))
+        assertEquals(NEW, h.sessions.value?.pair)
+    }
+
+    @Test
+    fun twoFlightsForOneSessionNeverRevokeItsRotatedFamily() {
+        val replies = CyclicBarrier(2)
+        val h = harness().apply { seed(); on(LOGOUT_PATH, status(204)) }
+        h.on(ME_PATH, { MockResponse(if (it.headers["Authorization"] == "Bearer ${OLD.accessToken}") 401 else 200) })
+        // Both spend the same token; the server's grace window gives both the same new pair.
+        h.on(REFRESH_PATH, { replies.await(10, TimeUnit.SECONDS); pair(NEW)(it) })
+        val separate = authorizedClient(OkHttpClient(), h.manager, h.api, h.revokes)
+        val results = CopyOnWriteArrayList<Any>()
+        listOf(h.client, separate).map { thread { results += h.call(via = it) } }.forEach(Thread::join)
+        h.settle()
+        assertEquals(listOf(200, 200), results)
+        assertEquals(2, h.calls(REFRESH_PATH))
+        assertEquals(0, h.calls(LOGOUT_PATH))
+        assertEquals(NEW, h.sessions.value?.pair)
     }
 
     @Test
@@ -255,21 +344,93 @@ class RefreshAuthenticatorTest {
         }
     }
 
-    @Test
-    fun aDelayed401AfterReplacementSpendsNoneOfTheNewTokens() {
+    /** Answers the first call 401 only after [between] ran; [seen] records every bearer that reached the network. */
+    private fun delayed401(between: (Harness) -> Unit): Harness {
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val h = harness().apply { seed(); on(ME_PATH, held(arrived, release, status(401))); on(REFRESH_PATH, pair(LATE)) }
+        val h = harness(extra = { addNetworkInterceptor { chain -> seen += chain.request().header("Authorization"); chain.proceed(chain.request()) } })
+        h.seed()
+        h.on(ME_PATH, held(arrived, release, status(401)))
+        h.on(REFRESH_PATH, pair(LATE))
         var result: Any? = null
         val request = thread { result = h.call() }
         assertTrue(arrived.await(10, TimeUnit.SECONDS))
-        h.signInAs(ACCOUNT_B)
+        between(h)
         release.countDown()
         request.join()
         assertTrue(result is SessionChangedException)
         assertEquals(0, h.calls(REFRESH_PATH))
+        return h
+    }
+
+    @Test
+    fun aDelayed401AfterReplacementSpendsNoneOfTheNewTokens() {
+        val h = delayed401 { it.signInAs(ACCOUNT_B) }
+        assertTrue(seen.none { it == "Bearer ${ACCOUNT_B.accessToken}" })
         assertEquals(ACCOUNT_B, h.sessions.value?.pair)
         assertTrue(h.events.none { it.reason == SignedOut.Reason.Expired })
+    }
+
+    @Test
+    fun aDelayed401AfterAServerSwitchSpendsNoRefresh() {
+        val h = delayed401 { runBlocking { it.manager.selectServer("https://b.example.test") } }
+        assertEquals(OLD, h.sessions.value?.pair)
+    }
+
+    @Test
+    fun aRefusedReplayWithAPairRotatedMeanwhileEndsTheSessionWithoutARefresh() {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val h = harness().apply { seed(); on(ME_PATH, held(arrived, release, status(401)), status(401)) }
+        var result: Any? = null
+        val request = thread { result = h.call() }
+        assertTrue(arrived.await(10, TimeUnit.SECONDS))
+        runBlocking { h.manager.replace(h.manager.state.value, NEW) }
+        release.countDown()
+        request.join()
+        assertEquals(401, result)
+        assertEquals(listOf("Bearer ${OLD.accessToken}", "Bearer ${NEW.accessToken}"), h.bearers())
+        assertEquals(0, h.calls(REFRESH_PATH))
+        assertNull(h.sessions.value)
+        assertEquals(listOf(SignedOut.Reason.Expired), h.events.map { it.reason })
+    }
+
+    @Test
+    fun aRotationWhileTheReplayIsOutKeepsTheSession() {
+        val newer = TokenPair("SYNTHETIC-newer-access", "SYNTHETIC-refresh-3")
+        val h = harness(extra = { harness ->
+            addNetworkInterceptor { chain ->
+                if (chain.request().header("Authorization") == "Bearer ${NEW.accessToken}") {
+                    runBlocking { harness.manager.replace(harness.manager.state.value, newer) }
+                }
+                chain.proceed(chain.request())
+            }
+        })
+        h.seed()
+        h.on(ME_PATH, status(401))
+        h.on(REFRESH_PATH, pair(NEW))
+        assertEquals(401, h.call())
+        assertEquals(newer, h.sessions.value?.pair)
+        assertEquals(emptyList<SignedOut>(), h.events)
+    }
+
+    @Test
+    fun okHttpsOwnRetryBeforeA401IsNotAReplay() {
+        for (first in listOf(status(408), status(503, "Retry-After" to "0"))) {
+            val h = harness().apply { seed(); on(ME_PATH, first, status(401), status(200)); on(REFRESH_PATH, pair(NEW)) }
+            assertEquals(200, h.call())
+            assertEquals(3, h.calls(ME_PATH))
+            assertEquals(1, h.calls(REFRESH_PATH))
+            assertEquals(NEW, h.sessions.value?.pair)
+            assertEquals(emptyList<SignedOut>(), h.events)
+        }
+    }
+
+    @Test
+    fun aFailedClearAfterARefusalIsAFailedRefresh() {
+        val h = harness().apply { seed(); on(ME_PATH, status(401)); on(REFRESH_PATH, status(401)) }
+        h.sessions.failClears = true
+        assertTrue(h.call() is RefreshFailedException)
     }
 
     @Test
@@ -337,13 +498,11 @@ class RefreshAuthenticatorTest {
         assertEquals(OLD, h.manager.state.value.session?.pair)
     }
 
-    @Test
-    fun aSignOutBetweenRefreshAndReplayStopsTheReplay() {
+    /** Runs [between] as the refreshed replay heads for the network; the replay must not reach it. */
+    private fun assertReplayStopped(between: (Harness) -> Unit) {
         val h = harness(extra = { harness ->
             addNetworkInterceptor { chain ->
-                if (chain.request().header("Authorization") == "Bearer ${NEW.accessToken}") {
-                    runBlocking { harness.manager.signOut(remote = false) }
-                }
+                if (chain.request().header("Authorization") == "Bearer ${NEW.accessToken}") between(harness)
                 chain.proceed(chain.request())
             }
         })
@@ -353,6 +512,16 @@ class RefreshAuthenticatorTest {
         assertTrue(h.call() is SessionChangedException)
         assertEquals(1, h.calls(ME_PATH))
     }
+
+    @Test
+    fun aSignOutBetweenRefreshAndReplayStopsTheReplay() = assertReplayStopped { runBlocking { it.manager.signOut(remote = false) } }
+
+    @Test
+    fun anotherSignInBetweenRefreshAndReplayStopsTheReplay() = assertReplayStopped { it.signInAs(ACCOUNT_B) }
+
+    @Test
+    fun aServerSwitchBetweenRefreshAndReplayStopsTheReplay() =
+        assertReplayStopped { runBlocking { it.manager.selectServer(it.server.url("/other").toString()) } }
 
     @Test
     fun authorizedCallsFollowNoRedirect() {

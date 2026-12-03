@@ -24,6 +24,7 @@ import okhttp3.OkHttpClient
 class AppGraph(context: Context) {
     private val app = context.applicationContext
     private val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val revokeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     val userAgent = appUserAgent(BuildConfig.VERSION_CODE)
     val authApi: AuthTransport = AuthApi(userAgent, deviceLabel(Build.MANUFACTURER, Build.MODEL))
@@ -38,9 +39,12 @@ class AppGraph(context: Context) {
             .connectTimeout(10, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
             .build()
-        authorizedClient(base, sessionManager, authApi)
+        authorizedClient(base, sessionManager, authApi, revokeScope)
     }
 
-    /** For API calls to the selected server: bearer attached, refreshed once on a 401. */
+    /**
+     * For API calls to the selected server: bearer attached, refreshed once on a
+     * 401. Derive other clients from it with `newBuilder()` so they share its refresh.
+     */
     fun authorizedClient(): OkHttpClient = authorized
 }

@@ -2,9 +2,12 @@ package com.pickel.pickarecipe.auth
 
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
 import okhttp3.HttpUrl
@@ -15,8 +18,12 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
 
-/** The generation a request's bearer was attached under. */
-class SessionTag(val generation: Long)
+/**
+ * The generation a request's bearer was attached under. [replayed] marks the
+ * authenticator's own replay; OkHttp's retries of a 408 or 503 keep the tag
+ * of the request they repeat.
+ */
+class SessionTag(val generation: Long, val replayed: Boolean = false)
 
 /** The sign-in a request was made under ended or was replaced. Not a 401: nothing may be cleared for it. */
 class SessionChangedException : IOException("the session this request was made under has ended")
@@ -25,6 +32,9 @@ class SessionChangedException : IOException("the session this request was made u
 class RefreshFailedException(cause: Throwable? = null) : IOException("the session could not be refreshed", cause)
 
 private val CREDENTIAL_PATHS = setOf(LOGIN_PATH, LOGIN_URL_PATH, TOKEN_PATH, REFRESH_PATH, LOGOUT_PATH)
+
+/** How long a caller waits for a refresh another caller started: the authorized client's call timeout. */
+private const val JOIN_TIMEOUT_SECONDS = 30L
 
 /**
  * The session whose bearer [url] may carry: it belongs to the selected server,
@@ -40,9 +50,9 @@ internal fun SessionSnapshot.bearerFor(url: HttpUrl): Session? {
     return session.takeIf { covered && path.removePrefix(base.encodedPath.dropLast(1)) !in CREDENTIAL_PATHS }
 }
 
-private fun Request.withBearer(session: Session, generation: Long) = newBuilder()
+private fun Request.withBearer(session: Session, generation: Long, replayed: Boolean = false) = newBuilder()
     .header("Authorization", "Bearer ${session.pair.accessToken}")
-    .tag(SessionTag::class.java, SessionTag(generation))
+    .tag(SessionTag::class.java, SessionTag(generation, replayed))
     .build()
 
 /** Attaches the bearer and its [SessionTag]; anything else goes out untouched. */
@@ -77,8 +87,14 @@ class SessionReplayGuard(private val snapshot: () -> SessionSnapshot) : Intercep
  * one refresh between concurrent callers. The flight lock is never held across
  * HTTP or disk I/O, so a sign-out can fence a refresh that is still waiting
  * for its answer; [SessionManager] rechecks the snapshot when it writes.
+ * One instance per manager: clients derived with `newBuilder()` share it.
  */
-class RefreshAuthenticator(private val manager: SessionManager, private val transport: AuthTransport) : Authenticator {
+internal class RefreshAuthenticator(
+    private val manager: SessionManager,
+    private val transport: AuthTransport,
+    private val revokes: CoroutineScope,
+    private val lock: ReentrantLock = ReentrantLock(),
+) : Authenticator {
     private sealed interface Outcome {
         class Renewed(val snapshot: SessionSnapshot) : Outcome
 
@@ -99,7 +115,6 @@ class RefreshAuthenticator(private val manager: SessionManager, private val tran
         var failure: IOException? = null
     }
 
-    private val lock = ReentrantLock()
     private var flight: Flight? = null
 
     override fun authenticate(route: Route?, response: Response): Request? {
@@ -109,23 +124,28 @@ class RefreshAuthenticator(private val manager: SessionManager, private val tran
         val session = current.bearerFor(request.url)?.takeIf { current.generation == tag.generation }
             ?: throw SessionChangedException()
         val sentCurrent = request.header("Authorization") == "Bearer ${session.pair.accessToken}"
-        if (response.priorResponse != null) {
-            // The replay was refused as well: a refresh could not rescue this session.
-            if (sentCurrent) persist { manager.clearIf(current) }
+        if (tag.replayed) {
+            // The replay was refused as well. Its bearer was issued during this call, so the
+            // server refused a fresh pair: a refresh could not rescue this session.
+            if (sentCurrent) clearOrFail(current)
             return null
         }
-        if (!sentCurrent) return request.withBearer(session, tag.generation)
+        if (!sentCurrent) return request.withBearer(session, tag.generation, replayed = true)
         return when (val outcome = refresh(current)) {
-            is Outcome.Renewed -> request.withBearer(outcome.snapshot.session!!, tag.generation)
+            is Outcome.Renewed -> outcome.snapshot.bearerFor(request.url)?.let { request.withBearer(it, tag.generation, replayed = true) }
+                ?: throw SessionChangedException()
             Outcome.Expired -> null
             Outcome.Failed -> throw RefreshFailedException()
             Outcome.Superseded -> throw SessionChangedException()
         }
     }
 
-    /** Joins the flight for [expected], or starts it. */
+    /** Joins the flight for [expected], or starts it, unless [expected] was rotated or ended meanwhile. */
     private fun refresh(expected: SessionSnapshot): Outcome {
         val (current, owner) = lock.withLock {
+            // A flight publishes its pair before it leaves: a caller that read the old snapshot replays with the new one.
+            val now = manager.state.value
+            if (now != expected) return moved(expected, now)
             flight?.takeIf { it.expected == expected }?.let { it to false } ?: (Flight(expected).also { flight = it } to true)
         }
         if (owner) {
@@ -137,8 +157,8 @@ class RefreshAuthenticator(private val manager: SessionManager, private val tran
                 lock.withLock { if (flight === current) flight = null }
                 current.done.countDown()
             }
-        } else {
-            current.done.await()
+        } else if (!current.done.await(JOIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            throw RefreshFailedException()
         }
         current.failure?.let { throw it }
         return current.outcome
@@ -154,33 +174,61 @@ class RefreshAuthenticator(private val manager: SessionManager, private val tran
                 } catch (e: IOException) {
                     throw RefreshFailedException(e)
                 }
-                if (renewed != null) {
-                    Outcome.Renewed(renewed)
-                } else {
-                    // Signed out or replaced meanwhile: end the late pair on its server, unless the app has moved on.
-                    if (manager.state.value.server == session.server) persist { transport.logout(session.server, result.value.refreshToken) }
-                    Outcome.Superseded
-                }
+                renewed?.let { Outcome.Renewed(it) } ?: lateRotation(expected, result.value)
             }
             is AuthResult.Rejected -> when {
                 result.status != 400 && result.status != 401 -> Outcome.Failed
-                persist { manager.clearIf(expected) } -> Outcome.Expired
-                else -> Outcome.Superseded
+                clearOrFail(expected) -> Outcome.Expired
+                else -> moved(expected, manager.state.value)
             }
             else -> Outcome.Failed
         }
+    }
+
+    /**
+     * [late] arrived after [expected] changed. Within the same generation another
+     * refresh rotated it, and the server's grace window may have handed out this
+     * same live pair, so it is never revoked. After a sign-out or replacement it is
+     * ended on its server, in the background, unless the app has moved to another.
+     */
+    private fun lateRotation(expected: SessionSnapshot, late: TokenPair): Outcome {
+        val now = manager.state.value
+        val server = expected.session!!.server
+        if (now.generation != expected.generation && now.server == server) {
+            revokes.launch { transport.logout(server, late.refreshToken) }
+        }
+        return moved(expected, now)
+    }
+
+    /** A rotation of the same sign-in is replayed with; anything else ended the session this call was made under. */
+    private fun moved(expected: SessionSnapshot, now: SessionSnapshot): Outcome =
+        if (now.generation == expected.generation && now.session != null) Outcome.Renewed(now) else Outcome.Superseded
+
+    private fun clearOrFail(expected: SessionSnapshot): Boolean = try {
+        persist { manager.clearIf(expected) }
+    } catch (e: IOException) {
+        throw RefreshFailedException(e)
     }
 
     /** Store writes are suspending; OkHttp's thread waits for them, never the UI thread. */
     private fun <T> persist(block: suspend () -> T): T = runBlocking(Dispatchers.IO) { block() }
 }
 
-/** [base] with the bearer, the replay guard and the refresh authenticator; redirects are never followed. */
-fun authorizedClient(base: OkHttpClient, manager: SessionManager, transport: AuthTransport): OkHttpClient =
-    base.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .addInterceptor(BearerInterceptor { manager.state.value })
-        .addNetworkInterceptor(SessionReplayGuard { manager.state.value })
-        .authenticator(RefreshAuthenticator(manager, transport))
-        .build()
+/**
+ * [base] with the bearer, the replay guard and the refresh authenticator;
+ * redirects are never followed. Build one per [manager] and derive other
+ * clients from it with `newBuilder()`, so every caller shares one refresh.
+ * [revokes] runs the logout of a rotated pair that arrived too late.
+ */
+internal fun authorizedClient(
+    base: OkHttpClient,
+    manager: SessionManager,
+    transport: AuthTransport,
+    revokes: CoroutineScope,
+): OkHttpClient = base.newBuilder()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .addInterceptor(BearerInterceptor { manager.state.value })
+    .addNetworkInterceptor(SessionReplayGuard { manager.state.value })
+    .authenticator(RefreshAuthenticator(manager, transport, revokes))
+    .build()
