@@ -12,6 +12,7 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/planner': 'nav.planner',
   '/shopping': 'nav.shopping',
   '/import': 'nav.import',
+  '/import/:token/options': 'import.optionsTitle',
   '/cook-log': 'nav.cookLog',
   '/s/:token': 'share.sharedWithYou',
 }

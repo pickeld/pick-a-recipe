@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import { devices, type Page } from '@playwright/test'
 
 import { expectLinkProposal, expectProposal, lastOverlayState, open, openToastAction, visits } from '../fixtures.ts'
 import { expect, test } from './fixtures.ts'
@@ -82,6 +82,44 @@ for (const ids of [[], ['r5', 'r6']]) {
     await expect(page).toHaveURL(/\/import$/)
   })
 }
+
+test.describe('import options in a sheet (bridge 2)', () => {
+  test.use({ userAgent: `${devices['Pixel 7'].userAgent} PickARecipeApp/100 (android; bridge 2)` })
+
+  test('staging an import proposes the options sheet instead of the inline review', async ({ page }) => {
+    await open(page, '/import')
+    await expectProposal(page, '/import/t1/options', () => stageJson(page))
+    await expect(page.getByRole('button', { name: 'Add 1 recipe' })).toHaveCount(0)
+  })
+
+  test('the sheet loads the batch by token and opens a single committed recipe', async ({ page, api }) => {
+    await open(page, '/import/t1/options')
+    await expect(page.getByRole('heading', { name: 'Import options' })).toBeVisible()
+    await expect(page.getByText('Soup again')).toBeVisible()
+    await expectProposal(page, '/library/r5', () => page.getByRole('button', { name: 'Add 1 recipe' }).click())
+    expect(api.bodies('POST /api/kitchen/import/commit')).toEqual([expect.objectContaining({ token: 't1', indexes: [1] })])
+  })
+
+  for (const ids of [[], ['r5', 'r6']]) {
+    test(`committing ${ids.length} recipes pops the sheet`, async ({ page, api }) => {
+      api.on('POST /api/kitchen/import/commit', { imported: ids.length, ids, skipped: 0, failed: [] })
+      await open(page, '/import/t1/options')
+      await expectProposal(page, '/import', () => page.getByRole('button', { name: 'Add 1 recipe' }).click(), 'pop')
+    })
+  }
+
+  test('Cancel pops the sheet without committing', async ({ page, api }) => {
+    await open(page, '/import/t1/options')
+    await expectProposal(page, '/import', () => page.getByRole('button', { name: 'Cancel' }).click(), 'pop')
+    expect(api.count('POST /api/kitchen/import/commit')).toBe(0)
+  })
+
+  test('a spent or unknown token says so and closes', async ({ page }) => {
+    await open(page, '/import/gone/options')
+    await expect(page.getByText('This import is no longer available. Start it again.')).toBeVisible()
+    await expectProposal(page, '/import', () => page.getByRole('button', { name: 'Close' }).click(), 'pop')
+  })
+})
 
 test('Import proposes the pipeline job, then the duplicate from its toast', async ({ page, api }) => {
   api.on('POST /api/kitchen/import/url', { pipeline: true, duplicate_of: 'r1' })

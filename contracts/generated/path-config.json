@@ -207,6 +207,21 @@
     },
     {
       "patterns": [
+        "(?i)^/import/[^/?]+/options/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "modal",
+        "modal_style": "large",
+        "par_presentation": "modal",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "more",
+        "title_key": "import.optionsTitle",
+        "uri": "hotwire://fragment/web/modal/sheet"
+      }
+    },
+    {
+      "patterns": [
         "(?i)^/cook-log/*(?:\\?.*)?$"
       ],
       "properties": {
@@ -244,6 +259,6 @@
         "native_root": true
       }
     ],
-    "version": "0953852a2c200c6b667e25fe1dd6a254ad28426460b4ed73f306fd35876c9c79"
+    "version": "b2e6fd396ba8da33143771f99325e7986cc762a1a04e74a3217ade3c0d04ae9e"
   }
 }

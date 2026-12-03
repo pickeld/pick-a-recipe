@@ -18,15 +18,18 @@ export function ModalRoutes({ children }: { children: ReactNode }) {
  * A modal route's body: a dialog over the screen it was opened from, or the whole screen when loaded directly and
  * in the app, whose sheet supplies the chrome. `children` gets the function that closes it.
  */
-export function RouteDialog({ title, description, className, children }: {
+export function RouteDialog({ title, description, className, parent, children }: {
   title: string
   description?: string
   className?: string
+  /** The screen it closes onto, when that is not its path without the last segment. */
+  parent?: string
   children: (close: () => void) => ReactNode
 }) {
   const overBackground = useContext(OverBackground)
   const { pathname } = useLocation()
-  const close = useMemo(() => modalRouteCloser(modalParent(pathname), { overBackground }), [pathname, overBackground])
+  const to = parent ?? modalParent(pathname)
+  const close = useMemo(() => modalRouteCloser(to, { overBackground }), [to, overBackground])
 
   if (!overBackground) {
     return (

@@ -393,6 +393,8 @@ const en = {
     sentToPipeline: 'Sent to the extraction pipeline',
     ...pl('review', 'Review {{count}} recipe', 'Review {{count}} recipes'),
     reviewHint: 'Choose what to add. Duplicates are unticked.',
+    optionsTitle: 'Import options',
+    optionsGone: 'This import is no longer available. Start it again.',
     selectAll: 'Select all',
     counts: '{{ingredients}} ingredients · {{steps}} steps',
     duplicate: 'Already in library',

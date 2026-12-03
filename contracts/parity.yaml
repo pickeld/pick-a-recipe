@@ -80,5 +80,9 @@ rules:
      title_key: nav.shopping, pull_to_refresh: true, since: 1}
   - {pattern: "/import", presentation: push, tab: more,
      title_key: nav.import, pull_to_refresh: false, since: 1}
+  # App only: the browser reviews a staged import inline on /import. The page
+  # loads the batch from GET /api/kitchen/import/staged/<token>.
+  - {pattern: "/import/:token/options", presentation: modal, tab: more,
+     title_key: import.optionsTitle, pull_to_refresh: false, since: 2}
   - {pattern: "/cook-log", presentation: push, tab: more,
      title_key: nav.cookLog, pull_to_refresh: true, since: 1}

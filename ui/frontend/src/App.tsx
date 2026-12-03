@@ -30,6 +30,7 @@ const CookModePage = lazy(() => import('@/pages/cook-mode-page').then((m) => ({ 
 const PlannerPage = lazy(() => import('@/pages/planner-page').then((m) => ({ default: m.PlannerPage })))
 const ShoppingPage = lazy(() => import('@/pages/shopping-page').then((m) => ({ default: m.ShoppingPage })))
 const ImportPage = lazy(() => import('@/pages/import-page').then((m) => ({ default: m.ImportPage })))
+const ImportOptionsPage = lazy(() => import('@/pages/import-options-page').then((m) => ({ default: m.ImportOptionsPage })))
 const CookLogPage = lazy(() => import('@/pages/cook-log-page').then((m) => ({ default: m.CookLogPage })))
 const SharedRecipePage = lazy(() => import('@/pages/shared-recipe-page').then((m) => ({ default: m.SharedRecipePage })))
 
@@ -90,6 +91,8 @@ function AppRoutes() {
             <Route path="/planner" element={<PlannerPage />} />
             <Route path="/shopping" element={<ShoppingPage />} />
             <Route path="/import" element={<ImportPage />} />
+            {/* App only (a sheet): the browser reviews an import inline on /import */}
+            <Route path="/import/:token/options" element={<ImportOptionsPage />} />
             <Route path="/cook-log" element={<CookLogPage />} />
           </Route>
         </Route>

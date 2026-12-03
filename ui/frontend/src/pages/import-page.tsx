@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
 import { isUnavailable, kitchen, type OnDuplicate, type SchemaRecipe, type StagedImport } from '@/lib/kitchen'
+import { nativeAppInfo } from '@/lib/native/app-mode'
 import { appNavigate } from '@/lib/native/navigation'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -20,6 +21,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox, PageHeader, errorText } from '@/components/kitchen/bits'
 import { RecipeEditor, valuesFromSchema, valuesToSchema } from '@/components/kitchen/recipe-editor'
+
+/**
+ * The first bridge level whose app gets the `/import/:token/options` rule (`since` in contracts/parity.yaml). From it
+ * the app shows the review step in a sheet; the browser and older apps keep it inline.
+ */
+const IMPORT_OPTIONS_SINCE = 2
+
+function reviewsInSheet(): boolean {
+  const bridge = nativeAppInfo()?.bridge
+  return bridge !== undefined && Number.isSafeInteger(bridge) && bridge >= IMPORT_OPTIONS_SINCE
+}
 
 function DuplicateSelect({ value, onChange }: { value: OnDuplicate; onChange: (v: OnDuplicate) => void }) {
   const { t } = useTranslation()
@@ -36,7 +48,15 @@ function DuplicateSelect({ value, onChange }: { value: OnDuplicate; onChange: (v
   )
 }
 
-function ReviewPanel({ staged, onDone }: { staged: StagedImport; onDone: () => void }) {
+/**
+ * The review step of a staged import: inline on this page, or the `/import/:token/options` sheet in the app. `onDone`
+ * runs on Cancel and after a commit, except that a commit of exactly one recipe calls `onOpenRecipe` to open it.
+ */
+export function ReviewPanel({ staged, onDone, onOpenRecipe }: {
+  staged: StagedImport
+  onDone: () => void
+  onOpenRecipe: (id: string) => void
+}) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [selected, setSelected] = useState<Set<number>>(() => new Set(staged.recipes.filter((r) => !r.duplicate_of).map((r) => r.index)))
@@ -58,8 +78,8 @@ function ReviewPanel({ staged, onDone }: { staged: StagedImport; onDone: () => v
       void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
       if (r.failed.length) toast.warning(t('import.someFailed', { count: r.failed.length }), { description: r.failed.map((f) => `${f.name}: ${f.error}`).join('\n') })
       toast.success(t('import.imported', { count: r.imported }), { description: r.skipped ? t('import.skipped', { count: r.skipped }) : undefined })
-      onDone()
-      if (r.ids.length === 1) appNavigate(`/library/${r.ids[0]}`)
+      if (r.ids.length === 1) onOpenRecipe(r.ids[0])
+      else onDone()
     },
     onError: (e) => toast.error(errorText(e)),
   })
@@ -252,6 +272,7 @@ export function ImportPage() {
         return
       }
       if (!r.count) toast.error(t('import.nothingFound'))
+      else if (reviewsInSheet()) appNavigate(`/import/${encodeURIComponent(r.token)}/options`)
       else setStaged(r)
     },
     onError: (e) => toast.error(isUnavailable(e) ? t('souschef.unavailable') : errorText(e)),
@@ -265,7 +286,14 @@ export function ImportPage() {
       <PageHeader title={t('import.title')} description={t('import.description')} />
 
       {staged ? (
-        <ReviewPanel staged={staged} onDone={() => setStaged(null)} />
+        <ReviewPanel
+          staged={staged}
+          onDone={() => setStaged(null)}
+          onOpenRecipe={(id) => {
+            setStaged(null)
+            appNavigate(`/library/${id}`)
+          }}
+        />
       ) : (
         <Tabs defaultValue="url">
           <TabsList className="flex-wrap">

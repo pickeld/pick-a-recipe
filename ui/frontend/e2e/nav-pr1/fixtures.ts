@@ -58,6 +58,15 @@ const NAMES: Record<string, string> = { r1: 'Tomato soup', r2: 'Lentil stew', r3
 const nameOf = (id: string) => NAMES[id] ?? `Recipe ${id}`
 const STAMP = '2026-12-01 10:00:00'
 
+// Shaped like StagedImport in src/lib/kitchen.ts.
+const STAGED = {
+  token: 't1', kind: 'schema', count: 2,
+  recipes: [
+    { index: 0, name: 'Soup again', ingredients: 2, steps: 1, url: '', duplicate_of: 'r1' },
+    { index: 1, name: 'Fresh stew', ingredients: 2, steps: 1, url: '', duplicate_of: null },
+  ],
+}
+
 const summary = (id: string) => ({
   id, slug: id, name: nameOf(id), description: '', servings: 2, total_minutes: null, image_url: null, tags: [], favorite: false,
   rating: null, last_cooked: null, cook_count: 0, calories: null, source_kind: 'manual', language: 'en', created_at: STAMP,
@@ -104,13 +113,9 @@ function seed(api: MockApi): void {
     .on('POST /api/jobs/retry', started('j-new'))
     .on('POST /api/jobs', started('j7'))
     .on('GET /api/kitchen/import/sources', { mealie: false, tandoor: false, admin: false })
-    .on('POST /api/kitchen/import/schema', {
-      token: 't1', kind: 'schema', count: 2,
-      recipes: [
-        { index: 0, name: 'Soup again', ingredients: 2, steps: 1, url: '', duplicate_of: 'r1' },
-        { index: 1, name: 'Fresh stew', ingredients: 2, steps: 1, url: '', duplicate_of: null },
-      ],
-    })
+    .on('POST /api/kitchen/import/schema', STAGED)
+    .on('GET /api/kitchen/import/staged/:token', ({ params }: Call) =>
+      (params.token === 't1' ? { ...STAGED, expires_in: 3000 } : status(404, { error: 'Import not found' })))
     .on('POST /api/kitchen/import/url', { pipeline: true, duplicate_of: null })
     .on('POST /api/kitchen/import/commit', { imported: 1, ids: ['r5'], skipped: 0, failed: [] })
     .on('GET /api/kitchen/souschef/diets', { diets: [] })
