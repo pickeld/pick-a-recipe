@@ -22,6 +22,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pickel.pickarecipe
         INFOPLIST_FILE: Config/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        # Resources/Assets.xcassets: one 1024 opaque image, a fallback cut from
+        # the PWA icon until assets/brand/icon-1024.png exists.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_EMIT_LOC_STRINGS: YES
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         # CI overrides both from a release tag (README.md).
