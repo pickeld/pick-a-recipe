@@ -50,6 +50,10 @@ const en = {
     linkCopied: 'Link copied. Open it in your browser.',
     downloadFailed: 'The file could not be saved.',
   },
+  appUpdate: {
+    available: 'A new version of Pick a Recipe is available.',
+    reload: 'Reload',
+  },
   time: {
     hm: '{{h}} h {{m}} min',
     ...pl('h', '{{count}} h', '{{count}} h'),

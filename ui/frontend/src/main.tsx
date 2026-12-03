@@ -1,12 +1,15 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { toast } from 'sonner'
 import { registerSW } from 'virtual:pwa-register'
 import './index.css'
-import './i18n'
+import i18n from './i18n'
 import App from './App.tsx'
 import { isNativeApp } from './lib/native/app-mode.ts'
 import { installNativeBridge } from './lib/native/bridge.ts'
 import { claimReload as claimReloadIn } from './lib/reload-guard.ts'
+import { createUpdateController } from './lib/pwa-update.ts'
+import { timerBackend } from './lib/timer-backend.ts'
 
 function claimReload(): boolean {
   let store: Storage | undefined
@@ -52,11 +55,43 @@ async function removeServiceWorker(controlled: boolean): Promise<void> {
 if (isNativeApp()) {
   if ('serviceWorker' in navigator) void removeServiceWorker(navigator.serviceWorker.controller !== null)
 } else {
-  // Installed PWAs stay open for days, so poll for a new deploy; autoUpdate
-  // reloads the page once the new worker takes over.
+  // Installed PWAs stay open for days, so poll for a new deploy. A new worker
+  // waits: a visible tab gets a prompt, a hidden one reloads onto it unless a
+  // kitchen timer (kept in memory only) would be lost.
   const UPDATE_CHECK_MS = 30 * 60 * 1000
-  registerSW({
+  const updates = createUpdateController({
+    isVisible: () => document.visibilityState === 'visible',
+    timersActive: () => timerBackend().getSnapshot().some((timer) => !timer.done),
+    prompt: () =>
+      toast(i18n.t('appUpdate.available'), {
+        id: 'pwa-update',
+        duration: Infinity,
+        dismissible: false,
+        closeButton: false,
+        action: { label: i18n.t('appUpdate.reload'), onClick: () => updates.requestReload() },
+      }),
+    apply: () => void updateSW(true),
+    reload: () => window.location.reload(),
+  })
+  document.addEventListener('visibilitychange', () => updates.check())
+  let watchingTimers = false
+  // A timer that ends or is removed may free a waiting hidden tab.
+  const watchTimers = () => {
+    if (!updates.pending || watchingTimers) return
+    watchingTimers = true
+    timerBackend().subscribe(() => updates.check())
+  }
+  const updateSW = registerSW({
     immediate: true,
+    onNeedRefresh() {
+      updates.needRefresh()
+      watchTimers()
+    },
+    // Any tab's Reload activates the worker for every tab: each one decides whether to reload.
+    onNeedReload() {
+      updates.workerChanged()
+      watchTimers()
+    },
     onRegisteredSW(_url, registration) {
       if (!registration) return
       setInterval(() => registration.update(), UPDATE_CHECK_MS)
