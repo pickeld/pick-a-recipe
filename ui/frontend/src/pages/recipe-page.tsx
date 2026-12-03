@@ -17,10 +17,6 @@ import { PlatformError, absoluteUrl, platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { ExternalLink } from '@/components/external-link'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -29,6 +25,7 @@ import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
@@ -165,7 +162,7 @@ export function RecipePage() {
   const [imageIndex, setImageIndex] = useState(0)
   const [cookedOpen, setCookedOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [confirm, confirmDialog] = useNativeConfirm()
   const [substitute, setSubstitute] = useState<Ingredient | null>(null)
   const [aiBusy, setAiBusy] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -263,6 +260,18 @@ export function RecipePage() {
   }
 
   const exportJson = () => platform.download({ url: kitchen.exportUrl(recipe.id) }).catch(() => toast.error(t('platform.downloadFailed')))
+  const confirmDelete = async () => {
+    const confirmed = await confirm({
+      title: t('recipe.deleteTitle'),
+      message: t('recipe.deleteBody', { name: recipe.name }),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+    })
+    if (!confirmed) return
+    await kitchen.deleteRecipe(recipe.id)
+    void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
+    appNavigate('/library')
+  }
 
   return (
     <div className="recipe-print mx-auto max-w-5xl">
@@ -343,7 +352,7 @@ export function RecipePage() {
                 <Sparkles />{t('linkSteps.menu')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}><Trash2 />{t('common.delete')}</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => void confirmDelete()}><Trash2 />{t('common.delete')}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -502,27 +511,7 @@ export function RecipePage() {
       <CookedDialog recipe={recipe} servings={target} open={cookedOpen} onClose={() => setCookedOpen(false)} />
       <ReviewDialog recipeId={recipe.id} open={reviewOpen} onClose={() => setReviewOpen(false)} />
       <SubstituteDialog ingredient={substitute} recipeId={recipe.id} onClose={() => setSubstitute(null)} />
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('recipe.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('recipe.deleteBody', { name: recipe.name })}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={async () => {
-                await kitchen.deleteRecipe(recipe.id)
-                void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
-                appNavigate('/library')
-              }}
-            >
-              {t('common.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirmDialog}
       {aiBusy && (
         <div className="no-print fixed bottom-4 end-4 flex items-center gap-2 rounded-full border bg-popover px-3 py-1.5 text-sm shadow-lg">
           <Loader2 className="size-4 animate-spin" />{t('souschef.thinking')}

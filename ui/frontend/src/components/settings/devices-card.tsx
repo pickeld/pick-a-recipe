@@ -13,16 +13,6 @@ import {
   revokeDevice,
   type AdminDevice,
 } from '@/lib/devices-api'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,6 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 
 type Target = { username: string; device: AdminDevice }
 
@@ -102,9 +93,7 @@ export function DevicesCard() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const [target, setTarget] = useState<Target | null>(null)
-  // The last target, kept while the dialog animates closed so its text does not change.
-  const [shown, setShown] = useState<Target | null>(null)
+  const [confirm, confirmDialog] = useNativeConfirm()
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['users'],
@@ -114,7 +103,6 @@ export function DevicesCard() {
   const revoke = useMutation({
     mutationFn: ({ username, device }: Target) => revokeDevice(username, device.id),
     onSuccess: async (_, { username }) => {
-      setTarget(null)
       toast.success(t('users.devices.revoked'))
       await queryClient.invalidateQueries({ queryKey: deviceListKey(username) })
     },
@@ -123,7 +111,6 @@ export function DevicesCard() {
         toast.error(t('users.devices.revokeError'))
         return
       }
-      setTarget(null)
       toast.error(t('users.devices.missing'))
       await queryClient.invalidateQueries({ queryKey: ['users'] })
     },
@@ -169,11 +156,19 @@ export function DevicesCard() {
                   <div className="px-3 pb-1">
                     <UserDevices
                       username={user.username}
-                      onRevoke={device => {
-                        const next = { username: user.username, device }
-                        setTarget(next)
-                        setShown(next)
-                      }}
+                      onRevoke={device =>
+                        void confirm({
+                          title: t('users.devices.revokeTitle'),
+                          message: t(device.current ? 'users.devices.revokeCurrentBody' : 'users.devices.revokeBody'),
+                          confirmLabel: t('users.devices.revoke'),
+                          destructive: true,
+                          // A failure keeps the web dialog open for a retry; a device already gone closes it.
+                          action: () =>
+                            revoke.mutateAsync({ username: user.username, device }).catch((err: unknown) => {
+                              if (!isMissingDevice(err)) throw err
+                            }),
+                        })
+                      }
                     />
                   </div>
                 )}
@@ -183,37 +178,7 @@ export function DevicesCard() {
         )}
       </CardContent>
 
-      <AlertDialog
-        open={target !== null}
-        onOpenChange={next => {
-          if (!next && !revoke.isPending) setTarget(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('users.devices.revokeTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {shown?.device.current
-                ? t('users.devices.revokeCurrentBody')
-                : t('users.devices.revokeBody')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={revoke.isPending}>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={revoke.isPending}
-              onClick={e => {
-                // Kept open until the request settles, so a failure can be retried.
-                e.preventDefault()
-                if (target) revoke.mutate(target)
-              }}
-            >
-              {t('users.devices.revoke')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirmDialog}
     </Card>
   )
 }

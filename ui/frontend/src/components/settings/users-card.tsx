@@ -7,16 +7,6 @@ import { KeyRoundIcon, Trash2Icon, UserPlusIcon, UsersIcon } from 'lucide-react'
 import { api } from '@/lib/api'
 import { deviceListKey } from '@/lib/devices-api'
 import type { ManagedUser } from '@/types'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -26,6 +16,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import {
   Dialog,
   DialogContent,
@@ -324,7 +315,7 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [resetting, setResetting] = useState<ManagedUser | null>(null)
-  const [deleting, setDeleting] = useState<ManagedUser | null>(null)
+  const [confirm, confirmDialog] = useNativeConfirm()
 
   const { data, isLoading } = useQuery({
     queryKey: ['users'],
@@ -338,7 +329,6 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
       await queryClient.invalidateQueries({ queryKey: ['tasks'] })
       await queryClient.invalidateQueries({ queryKey: ['recipes'] })
       toast.success(`Deleted ${username}`)
-      setDeleting(null)
     },
     onError: (err: unknown) => {
       toast.error(err instanceof Error ? err.message : 'Could not delete the account')
@@ -371,7 +361,15 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
                 isSelf={user.username === currentUsername}
                 lastAdmin={lastAdmin}
                 onResetPassword={() => setResetting(user)}
-                onDelete={() => setDeleting(user)}
+                onDelete={async () => {
+                  const confirmed = await confirm({
+                    title: `Delete ${user.username}?`,
+                    message: t('users.deleteBody'),
+                    confirmLabel: 'Delete account',
+                    destructive: true,
+                  })
+                  if (confirmed) remove.mutate(user.username)
+                }}
               />
             ))}
           </div>
@@ -390,27 +388,7 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
       <AddUserDialog open={adding} onOpenChange={setAdding} />
       <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />
 
-      <AlertDialog
-        open={deleting !== null}
-        onOpenChange={next => {
-          if (!next) setDeleting(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleting?.username}?</AlertDialogTitle>
-            <AlertDialogDescription>{t('users.deleteBody')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deleting && remove.mutate(deleting.username)}
-            >
-              Delete account
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirmDialog}
     </Card>
   )
 }

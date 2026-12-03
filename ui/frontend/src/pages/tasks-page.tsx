@@ -45,16 +45,6 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogAction,
-  AlertDialogCancel,
-} from '@/components/ui/alert-dialog'
-import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
@@ -64,6 +54,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { ExternalLink } from '@/components/external-link'
 import { RecipeView } from '@/components/recipe-view'
 import { RecipeEditForm } from '@/components/recipe-edit-form'
@@ -314,59 +305,6 @@ function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectInd
         <ImagePicker images={candidates} value={selectedIndex} onChange={onSelectIndex} />
       )}
     </div>
-  )
-}
-
-// ===== Delete confirmation dialogs =====
-
-interface DeleteRowDialogProps {
-  row: TaskRow | null
-  onClose: () => void
-  onConfirm: () => void
-}
-
-function DeleteRowDialog({ row, onClose, onConfirm }: DeleteRowDialogProps) {
-  return (
-    <AlertDialog open={row !== null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete item?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This action cannot be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={onClose}>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>Delete</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-interface BulkDeleteDialogProps {
-  count: number
-  open: boolean
-  onClose: () => void
-  onConfirm: () => void
-}
-
-function BulkDeleteDialog({ count, open, onClose, onConfirm }: BulkDeleteDialogProps) {
-  return (
-    <AlertDialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete {count} items?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This action cannot be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={onClose}>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={onConfirm}>Delete all</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 
@@ -892,8 +830,7 @@ export function TasksPage() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<FilterBucket>('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [deleteRow, setDeleteRow] = useState<TaskRow | null>(null)
-  const [showBulkDelete, setShowBulkDelete] = useState(false)
+  const [confirm, confirmDialog] = useNativeConfirm()
   const [recipeModalId, setRecipeModalId] = useState<number | null>(null)
   const [deleteAfterCloseId, setDeleteAfterCloseId] = useState<number | null>(null)
   const [reviewState, setReviewState] = useState<{
@@ -1063,10 +1000,15 @@ export function TasksPage() {
     }
   }, [invalidate])
 
-  const handleDeleteConfirm = useCallback(() => {
-    if (!deleteRow) return
-    void handleDeleteRow(deleteRow).then(() => setDeleteRow(null))
-  }, [deleteRow, handleDeleteRow])
+  const confirmDeleteRow = useCallback(async (row: TaskRow) => {
+    const confirmed = await confirm({
+      title: 'Delete item?',
+      message: 'This action cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    })
+    if (confirmed) await handleDeleteRow(row)
+  }, [confirm, handleDeleteRow])
 
   const handleBulkAction = useCallback(async (action: BulkAction) => {
     const ids = Array.from(selected).filter((k) => !k.startsWith('h'))
@@ -1108,11 +1050,11 @@ export function TasksPage() {
   useEffect(() => {
     if (prevRecipeModalId.current !== null && recipeModalId === null && deleteAfterCloseId !== null) {
       const row = rows.find((r) => r.historyId === deleteAfterCloseId) ?? null
-      if (row) setDeleteRow(row)
+      if (row) void confirmDeleteRow(row)
       setDeleteAfterCloseId(null)
     }
     prevRecipeModalId.current = recipeModalId
-  }, [recipeModalId, deleteAfterCloseId, rows])
+  }, [recipeModalId, deleteAfterCloseId, rows, confirmDeleteRow])
 
   const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((r) => selected.has(r.key))
   const someVisibleSelected = selectableRows.some((r) => selected.has(r.key))
@@ -1203,7 +1145,15 @@ export function TasksPage() {
           <Button
             size="sm"
             variant="destructive"
-            onClick={() => setShowBulkDelete(true)}
+            onClick={async () => {
+              const confirmed = await confirm({
+                title: `Delete ${selected.size} items?`,
+                message: 'This action cannot be undone.',
+                confirmLabel: 'Delete all',
+                destructive: true,
+              })
+              if (confirmed) void handleBulkDelete()
+            }}
           >
             <Trash2Icon />
             Delete
@@ -1246,7 +1196,7 @@ export function TasksPage() {
                 onCancelJob={handleCancelJob}
                 onPriorityShift={handlePriorityShift}
                 onViewRecipe={setRecipeModalId}
-                onDeleteRow={setDeleteRow}
+                onDeleteRow={confirmDeleteRow}
                 onReupload={handleReupload}
               />
             ))}
@@ -1270,21 +1220,7 @@ export function TasksPage() {
         }}
       />
 
-      <DeleteRowDialog
-        row={deleteRow}
-        onClose={() => setDeleteRow(null)}
-        onConfirm={handleDeleteConfirm}
-      />
-
-      <BulkDeleteDialog
-        count={selected.size}
-        open={showBulkDelete}
-        onClose={() => setShowBulkDelete(false)}
-        onConfirm={() => {
-          setShowBulkDelete(false)
-          void handleBulkDelete()
-        }}
-      />
+      {confirmDialog}
     </div>
   )
 }
