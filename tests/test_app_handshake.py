@@ -188,8 +188,6 @@ class _HandshakeAssertions(unittest.TestCase):
         self.assertEqual(body['schema'], 1)
         for key, value in _expected_compat().items():
             self.assertEqual(body[key], value, key)
-        self.assertFalse(body['features']['push_relay'])
-        self.assertFalse(body['features']['unifiedpush'])
         return body
 
 
@@ -268,6 +266,30 @@ class FeatureFlagTests(_HandshakeAssertions):
         self.assertEqual(self.features(JWT_SECRET_KEY=''), {
             'local_auth': True, 'oidc': False, 'mobile_auth': False,
             'push_relay': False, 'unifiedpush': False})
+
+    def test_push_defaults_advertise_nothing(self):
+        res = _result(_run(_FEATURES_SCRIPT, PUSH_RELAY_ORIGINS='', PUSH_UNIFIEDPUSH='',
+                           UNIFIEDPUSH_ORIGINS=''))
+        body = self.assert_valid(res['handshake'])
+        self.assertEqual((body['features']['push_relay'], body['features']['unifiedpush'],
+                          body['push_relay_origins']), (False, False, []))
+
+    def test_configured_push_transports_are_advertised(self):
+        res = _result(_run(
+            _FEATURES_SCRIPT,
+            PUSH_RELAY_ORIGINS='https://Relay.example.com:443/, http://bad.example.com',
+            PUSH_UNIFIEDPUSH='true', UNIFIEDPUSH_ORIGINS='https://ntfy.example.com',
+        ))
+        body = self.assert_valid(res['handshake'])
+        self.assertTrue(body['features']['push_relay'])
+        self.assertTrue(body['features']['unifiedpush'])
+        self.assertEqual(body['push_relay_origins'], ['https://relay.example.com'])
+        self.assertEqual(res['discovery'], 0)
+
+    def test_unifiedpush_needs_its_switch(self):
+        res = _result(_run(_FEATURES_SCRIPT, PUSH_UNIFIEDPUSH='',
+                           UNIFIEDPUSH_ORIGINS='https://ntfy.example.com'))
+        self.assertFalse(self.assert_valid(res['handshake'])['features']['unifiedpush'])
 
 
 if __name__ == '__main__':
