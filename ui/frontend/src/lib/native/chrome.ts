@@ -72,6 +72,8 @@ function wireItems(entries: readonly NativeMenuEntry[]): MenuShowPayload['items'
 export async function nativeMenu<T extends NativeMenuItem>(entries: readonly (T | 'separator')[], title?: string): Promise<T | null | undefined> {
   if (!hasNativeChrome('menu')) return undefined
   const items = wireItems(entries)
+  // Nothing to choose from: never post an empty menu. NativeMenu disables its trigger first.
+  if (!items.length) return null
   const data: MenuShowPayload = title ? { title, items } : { items }
   const chosen = await ask(
     () => send('menu', 'show', data, { timeoutMs: USER_CHOICE_TIMEOUT_MS }),
@@ -88,6 +90,8 @@ export async function nativeMenu<T extends NativeMenuItem>(entries: readonly (T 
 /** The chosen value; null when dismissed. */
 export async function nativeSelect(options: readonly NativeSelectOption[], value?: string, title?: string): Promise<string | null | undefined> {
   if (!hasNativeChrome('select')) return undefined
+  // Nothing to choose from: never post an empty picker. NativeSelect disables its trigger first.
+  if (!options.length) return null
   const data: SelectShowPayload = {
     options: options.map(({ value, label, disabled }) => ({ value, label, ...(disabled ? { disabled } : {}) })),
     ...(value === undefined ? {} : { value }),
