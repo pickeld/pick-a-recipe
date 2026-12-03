@@ -1,7 +1,8 @@
 import XCTest
+import os
 @testable import PickARecipe
 
-/// Items in memory. The tests use it from one thread only.
+/// Items in memory. Safe only behind the store's lock, which every instance shares.
 private final class MemoryItems: KeychainItems, @unchecked Sendable {
     var values: [String: Data] = [:]
     var failure: OSStatus?
@@ -75,6 +76,18 @@ final class CredentialStoreTests: XCTestCase {
             XCTAssertNil(try store.takePending(server: pending.server, state: "s", now: created.addingTimeInterval(offset)))
             XCTAssertEqual(try store.readPending(), .empty, "an expired match is removed: \(offset)")
         }
+    }
+
+    func testTwoStoresClaimACallbackOnce() throws {
+        try store.savePending(pending)
+        let stores = [store, KeychainCredentialStore(items: items)]
+        let claims = OSAllocatedUnfairLock(initialState: 0)
+        DispatchQueue.concurrentPerform(iterations: 40) { index in
+            if (try? stores[index % 2].takePending(server: pending.server, state: "s", now: created)) ?? nil != nil {
+                claims.withLock { $0 += 1 }
+            }
+        }
+        XCTAssertEqual(claims.withLock { $0 }, 1)
     }
 
     func testClearPendingOnlyForItsState() throws {
