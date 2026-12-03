@@ -70,7 +70,10 @@ enum ServerURL {
     static func isInsecure(_ baseURL: String) -> Bool { baseURL.hasPrefix("http://") }
 
     /// The handshake endpoint under `baseURL`, keeping any subpath such as `/recipes`.
-    static func handshakeURL(for baseURL: String) -> URL? { URL(string: baseURL + "/api/app/handshake") }
+    static func handshakeURL(for baseURL: String) -> URL? { url("/api/app/handshake", under: baseURL) }
+
+    /// `path`, which starts with "/", appended to `baseURL` so a subpath is kept.
+    static func url(_ path: String, under baseURL: String) -> URL? { URL(string: baseURL + path) }
 
     /// The host and port a canonical `baseURL` connects to, IPv6 without brackets.
     static func endpoint(of baseURL: String) -> (host: String, port: Int)? {
