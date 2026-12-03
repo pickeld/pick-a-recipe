@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.push
 
 import android.app.Activity
+import com.pickel.pickarecipe.diagnostics.AppLog
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -350,6 +351,46 @@ class PushRegistrarTest {
         restarted.resume()
         assertEquals(listOf("subscribe $endpoint en"), api.calls)
         assertTrue(restarted.enabled())
+    }
+
+    @Test
+    fun owedDeletesAreKeptOncePerEndpointWithTheNewestOwner() {
+        val old = PendingDelete(server, "https://p/1", "profile-a", "acct-a")
+        val other = PendingDelete(server, "https://p/2", "profile-a", "acct-a")
+        val again = PendingDelete(server, "https://p/1", "profile-b", "acct-b")
+        assertEquals(listOf(other, again), PushRegistrar.owe(listOf(old, other), again))
+        // The same endpoint on another server is another row.
+        val elsewhere = old.copy(server = "https://other.test")
+        assertEquals(listOf(old, elsewhere), PushRegistrar.owe(listOf(old), elsewhere))
+        assertEquals(listOf(old), PushRegistrar.owe(listOf(old), null))
+    }
+
+    @Test
+    fun pastTheCapTheOldestGoWithAWarningAndTheNewestStays() {
+        // Review of P2-9: the cap used to drop the oldest silently, at 8.
+        val full = (1..PushRegistrar.MAX_PENDING).map { PendingDelete(server, "https://p/secret-$it", "profile-x", "acct-x") }
+        val newest = PendingDelete(server, "https://p/secret-new", "profile-a", "acct-a")
+        val kept = PushRegistrar.owe(full, newest)
+        assertEquals(PushRegistrar.MAX_PENDING, kept.size)
+        assertEquals(newest, kept.last())
+        assertFalse(full.first() in kept)
+        val warning = AppLog.recent().last()
+        assertTrue(warning, "dropped 1 oldest owed push deletes" in warning)
+        assertFalse(warning, "secret" in warning)
+    }
+
+    @Test
+    fun anOfflineSignOutWithAFullListStillOwesTheLiveRow() = runTest {
+        // Owed by an account that never came back, so this session can't pay them.
+        val stale = (1..PushRegistrar.MAX_PENDING).map { PendingDelete(server, "https://p/$it", "profile-x", "acct-x") }
+        store.state = PushState(pending = stale)
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        val push = registrar(api)
+        push.enable("en", null)
+        api.refuse["unsubscribe"] = PushFailure.NETWORK
+        push.leaving()
+        assertEquals(PushRegistrar.MAX_PENDING, store.pending.size)
+        assertEquals("$relayOrigin/push/sealed-token1", store.pending.last())
     }
 
     /** RFC 8291 encryption to [keys], via [TestSender]. */

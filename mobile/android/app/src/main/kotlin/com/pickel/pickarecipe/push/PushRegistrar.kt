@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.push
 
 import android.app.Activity
+import com.pickel.pickarecipe.diagnostics.AppLog
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -203,7 +204,7 @@ class PushRegistrar(
         val old = record.endpoint
         val moved = record.copy(endpoint = endpoint, confirmed = false)
         val owed = old?.takeIf { it != endpoint }?.let { PendingDelete(record.server, it, record.profile, record.account) }
-        write(state().let { it.copy(record = moved, pending = it.pending.plus(listOfNotNull(owed)).takeLast(MAX_PENDING)) })
+        write(state().let { it.copy(record = moved, pending = owe(it.pending, owed)) })
         subscribe(moved)
         retryPending()
     }
@@ -223,7 +224,7 @@ class PushRegistrar(
     private suspend fun forget(record: PushRecord, owed: Boolean) {
         if (record.transport == PushTransport.UnifiedPush) distributors.unregister()
         val entry = record.endpoint?.takeIf { owed }?.let { PendingDelete(record.server, it, record.profile, record.account) }
-        write(state().let { it.copy(record = null, pending = (it.pending + listOfNotNull(entry)).distinct().takeLast(MAX_PENDING)) })
+        write(state().let { it.copy(record = null, pending = owe(it.pending, entry)) })
     }
 
     /** Deletes the rows the session signed in now owes; one that fails stays for the next try. */
@@ -254,10 +255,29 @@ class PushRegistrar(
 
     private fun PushRecord.belongs(): Boolean = owner().let { belongsTo(it.server, it.profile) }
 
-    private companion object {
-        const val LEAVE_TIMEOUT_MILLIS = 5_000L
+    internal companion object {
+        private const val TAG = "PushRegistrar"
+        private const val LEAVE_TIMEOUT_MILLIS = 5_000L
 
-        /** Deletes owed to accounts that never come back are dropped, oldest first. */
-        const val MAX_PENDING = 8
+        /**
+         * A bound on the owed deletes, set far above any real count: one entry per endpoint this
+         * device gave up on and could not delete yet, which takes many sign-ins to accounts that
+         * never come back. The server also deletes an app row when its sign-in ends (sign-out,
+         * revocation or expiry), so an entry dropped past this cap still goes, only later.
+         */
+        const val MAX_PENDING = 64
+
+        /**
+         * [pending] with [entry] owed: one entry per server and endpoint, the newest last. Past
+         * [MAX_PENDING] the oldest go, with a warning that names no endpoint; [entry], the
+         * endpoint that was live most recently, is never the one dropped.
+         */
+        fun owe(pending: List<PendingDelete>, entry: PendingDelete?): List<PendingDelete> {
+            if (entry == null) return pending
+            val kept = pending.filterNot { it.server == entry.server && it.endpoint == entry.endpoint } + entry
+            if (kept.size <= MAX_PENDING) return kept
+            AppLog.w(TAG, "dropped ${kept.size - MAX_PENDING} oldest owed push deletes past $MAX_PENDING")
+            return kept.takeLast(MAX_PENDING)
+        }
     }
 }
