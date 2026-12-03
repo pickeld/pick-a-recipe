@@ -92,6 +92,19 @@ the callback vectors from there too, to run them on Android's own parser
 classes. With an emulator or device attached,
 `./gradlew connectedDebugAndroidTest` runs the device tests.
 
+## Sign-in storage
+
+The signed-in session lives in `files/datastore/session.pb`, one record
+encrypted with AES-256-GCM under its own AndroidKeyStore key (no StrongBox, no
+user-authentication requirement): a version byte, a random IV, then the
+ciphertext, with the file name as associated data. A record that fails its GCM
+tag, because it was changed or moved or its key was lost, is reset without an
+error and the user signs in again. Any other keystore error is retried after a
+pause first, since a busy keystore reports the same errors as a broken key,
+and a record that opened is never reset because the next write failed. A disk
+error is reported and nothing is reset. Tokens are never logged and never
+decoded.
+
 ## Network trust
 
 The server is chosen at runtime, so `network_security_config.xml` applies
@@ -111,4 +124,4 @@ Nothing else is relaxed: no custom trust manager, bypass or trust on first use.
 Only the saved server address (`files/datastore/server.preferences_pb`) is
 included in cloud backup and device transfer (`data_extraction_rules.xml`,
 API 31+; `full_backup_content.xml`, API 29-30). Everything else, including
-any sign-in tokens later, stays on the device.
+the sign-in records and their keys, stays on the device.
