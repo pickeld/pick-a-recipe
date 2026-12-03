@@ -4,6 +4,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- P2-7 kitchen timers: the ring, an on-time alarm when the user grants it (never
+         USE_EXACT_ALARM), and the alarms again after a reboot. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Browser sign-in: the HTTPS handlers that also serve Custom Tabs. -->
     <!-- P1-4e1: FileChooser pins each picker to a system app, so it must see them. -->
@@ -90,6 +95,17 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
             tools:targetApi="33" />
+
+        <!-- P2-7: timer alarms, and their restore after a boot, an update or an exact-alarm grant. -->
+        <receiver
+            android:name=".timers.TimerAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider

@@ -18,6 +18,11 @@ object ChromeHandlers {
         BridgeHandlers.key("haptic", "play") to HapticHandler,
         BridgeHandlers.key("theme", "set") to ThemeHandler,
         BridgeHandlers.key("wakeLock", "set") to WakeLockHandler,
+        BridgeHandlers.key("timers", "start") to TimerHandlers.start,
+        BridgeHandlers.key("timers", "toggle") to TimerHandlers.toggle,
+        BridgeHandlers.key("timers", "add") to TimerHandlers.add,
+        BridgeHandlers.key("timers", "remove") to TimerHandlers.remove,
+        BridgeHandlers.key("timers", "list") to TimerHandlers.list,
     )
 
     fun registry() = BridgeHandlers(ALL)

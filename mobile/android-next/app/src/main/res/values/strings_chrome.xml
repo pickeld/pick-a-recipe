@@ -4,4 +4,12 @@
     <!-- Native menu and select rows, read out with each row's check state. -->
     <string name="chrome_checked">Checked</string>
     <string name="chrome_not_checked">Not checked</string>
+
+    <!-- P2-7 kitchen timers: notification channels and the ring. %1$s is the timer's label. -->
+    <string name="timers_channel_ring">Kitchen timers</string>
+    <string name="timers_channel_ring_description">Rings when a cooking timer ends</string>
+    <string name="timers_channel_countdown">Running timers</string>
+    <string name="timers_channel_countdown_description">Shows how long each cooking timer has left</string>
+    <string name="timers_done_title">Time\'s up: %1$s</string>
+    <string name="timers_done_text">Tap to open cook mode</string>
 </resources>

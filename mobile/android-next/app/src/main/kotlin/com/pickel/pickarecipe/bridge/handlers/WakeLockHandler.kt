@@ -4,7 +4,6 @@ import com.pickel.pickarecipe.bridge.BridgeHandler
 import com.pickel.pickarecipe.cook.WakeLock
 import com.pickel.pickarecipe.cook.WakeLockRequest
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 
 /** `wakeLock.set`'s payload, or null when `enabled` is not a boolean or `leaseId` is empty. */
 fun wakeLockRequest(data: JsonObject): WakeLockRequest? {
@@ -25,7 +24,6 @@ val WakeLockHandler = BridgeHandler { request, context, reply ->
         return@BridgeHandler reply.send(outcome())
     }
     if (!context.visible) return@BridgeHandler reply.send(outcome("notVisible"))
-    val url = ((request.data["metadata"] as? JsonObject)?.get("url") as? JsonPrimitive)?.content.orEmpty()
-    lock.take(context.view, lease.leaseId, url)
+    lock.take(context.view, lease.leaseId, metadataUrl(request.data))
     reply.send(outcome())
 }
