@@ -68,6 +68,11 @@ def _stage(kind: str, recipes: list[tuple[dict, bytes | None]]) -> dict:
     with _lock:
         _prune()
         _stages[token] = {"user": current_user(), "created": time.time(), "kind": kind, "recipes": recipes}
+    return _staged_view(token, kind, recipes)
+
+
+def _staged_view(token: str, kind: str, recipes: list[tuple[dict, bytes | None]]) -> dict:
+    """A staged batch as the import routes return it; duplicates are looked up afresh."""
     previews = [_preview(i, s) for i, (s, _img) in enumerate(recipes)]
     out: dict[str, Any] = {"token": token, "kind": kind, "count": len(recipes), "recipes": previews}
     if len(recipes) == 1:
@@ -198,6 +203,27 @@ def import_url():
                 with open(path, "rb") as fh:
                     image = fh.read()
     return jsonify(_stage("url", [(schema, image)]))
+
+
+@bp.get("/import/staged/<token>")
+def staged(token: str):
+    """The caller's staged batch, as its import route returned it, plus `expires_in` seconds.
+
+    An unknown, expired or someone else's token gets the same 404, so a token
+    can't be probed for existence. Reading it neither spends it nor extends it.
+    """
+    user = current_user()
+    with _lock:
+        _prune()
+        stage = _stages.get(token)
+        stage = dict(stage) if stage is not None and stage["user"] == user else None
+    if stage is None:
+        raise KitchenError("Import not found", 404)
+    out = _staged_view(token, stage["kind"], stage["recipes"])
+    out["expires_in"] = max(0, int(stage["created"] + STAGE_TTL - time.time()))
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @bp.post("/import/commit")
