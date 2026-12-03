@@ -106,4 +106,8 @@
     <string name="auth_confirm_server_title">Change servers?</string>
     <string name="auth_confirm_server_body">Changing servers signs you out of the current server.</string>
     <string name="auth_cancel">Cancel</string>
+    <!-- P1-4e: downloads. -->
+    <string name="download_saved">Saved to Downloads: %1$s</string>
+    <string name="download_open">Open</string>
+    <string name="download_failed">Download failed</string>
 </resources>

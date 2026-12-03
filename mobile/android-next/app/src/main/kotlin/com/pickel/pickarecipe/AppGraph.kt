@@ -9,6 +9,7 @@ import com.pickel.pickarecipe.auth.SessionManager
 import com.pickel.pickarecipe.auth.SessionStore
 import com.pickel.pickarecipe.auth.authorizedClient
 import com.pickel.pickarecipe.auth.deviceLabel
+import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.server.appUserAgent
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -47,4 +48,7 @@ class AppGraph(context: Context) {
      * 401. Derive other clients from it with `newBuilder()` so they share its refresh.
      */
     fun authorizedClient(): OkHttpClient = authorized
+
+    /** P1-4e: accepted downloads outlive the activity that accepted them. */
+    val downloads by lazy { DownloadSaver(app) }
 }

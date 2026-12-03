@@ -19,6 +19,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.JavaScriptReplyProxy
 import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
@@ -26,6 +27,7 @@ import com.pickel.pickarecipe.bridge.ParBridge
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.nav.feel.ErrorOverlay
 import com.pickel.pickarecipe.nav.feel.FailureKind
+import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.LoadErrorPolicy
 import com.pickel.pickarecipe.nav.feel.LoadFailure
 import com.pickel.pickarecipe.nav.feel.NetworkState
@@ -240,7 +242,12 @@ class WebPage(
         missed?.invoke()
     }
 
-    private fun handle(envelope: Envelope) {
+    private fun handle(envelope: Envelope, reply: JavaScriptReplyProxy) {
+        // P1-4e: a save answers through the sending frame's own proxy, however long it takes.
+        val files = (context as? FilesOwner)?.files
+        if (files != null && envelope.component == PageFiles.COMPONENT) {
+            return files.onBridge(origin, envelope) { ParBridge.reply(reply, envelope, it) }
+        }
         if (envelope.component == BridgeCodec.APP) {
             when (envelope.event) {
                 "visitStarted" -> {
@@ -302,14 +309,14 @@ class WebPage(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
-        PageFiles.attach(this, context) { generation } // P1-4e: file chooser
+        PageFiles.attach(this, context) { generation } // P1-4e: file chooser and downloads
         // The user took over: a saved offset no longer applies.
         setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) dropRestore()
             false
         }
         val self = this
-        ParBridge.install(this, origin) { envelope -> if (webView === self) handle(envelope) }
+        ParBridge.install(this, origin) { envelope, reply -> if (webView === self) handle(envelope, reply) }
         if (!shown) onPause()
         setOnScrollChangeListener { _, _, y, _, _ -> if (webView === self) lastScroll = y } // P1-4d
         view.addView(this, 0)
