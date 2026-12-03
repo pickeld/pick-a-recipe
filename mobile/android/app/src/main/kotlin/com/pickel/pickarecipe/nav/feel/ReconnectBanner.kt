@@ -49,7 +49,7 @@ class ReconnectBanner(private val parent: FrameLayout) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(pad, pad / 2, pad / 2, pad / 2)
+            setPaddingRelative(pad, pad / 2, pad / 2, pad / 2)
             setBackgroundResource(R.color.background)
             elevation = pad / 3f
             addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

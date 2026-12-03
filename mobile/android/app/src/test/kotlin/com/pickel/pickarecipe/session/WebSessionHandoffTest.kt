@@ -333,6 +333,24 @@ class WebSessionHandoffTest {
     }
 
     @Test
+    fun aRetryThatCutsTheWaitShortSpendsOnlyTheTimeWaited() {
+        // 40 s announced, Retry after 5 s, then 35 s more: 40 s of the minute spent, so it still waits.
+        val stuck = WebSessionHandoff(session, clock = { now }, sleep = { CompletableDeferred<Unit>().await() })
+        server.enqueue(busy("40"))
+        server.enqueue(busy("35"))
+        server.enqueue(minted())
+        val waits = mutableListOf<Long>()
+        val load = expiredWaiting("/planner", stuck) {
+            waits += it.ms
+            now += 5_000
+            it.retryNow()
+        }
+        assertTrue(load!!.headers.isNotEmpty())
+        assertEquals(listOf(40_000L, 35_000L), waits)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
     fun aCallerJoiningAWaitingMintIsToldOfTheWait() {
         server.enqueue(busy("20"))
         server.enqueue(minted())

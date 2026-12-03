@@ -298,8 +298,9 @@ class WebSessionHandoff(
                     // Seconds on the wire, clamped just past the budget so the product can't overflow. Past the
                     // budget it fails at once, so the caller can offer a retry.
                     val wait = reply.retryAfterSeconds.coerceIn(1, maxWaitMs / 1000 + 1) * 1000
-                    if (waited + wait > maxWaitMs || !pause(wait)) return Outcome.Failed
-                    waited += wait
+                    if (waited + wait > maxWaitMs) return Outcome.Failed
+                    // A Retry that cut the pause short spends only the time actually waited.
+                    waited += pause(wait) ?: return Outcome.Failed
                 }
                 Mint.Unauthorized -> {
                     // The authenticator's refused refresh ended the session (an expiry, not ours to wipe).
@@ -312,8 +313,9 @@ class WebSessionHandoff(
         }
     }
 
-    /** Waits [ms], or until a caller tries now (true) or gives up (false). */
-    private suspend fun pause(ms: Long): Boolean {
+    /** Waits [ms], or until a caller tries now; the time spent waiting, or null when a caller gave up. */
+    private suspend fun pause(ms: Long): Long? {
+        val start = clock()
         val pause = Pause(ms)
         val tell = synchronized(lock) {
             waitNow = pause
@@ -322,11 +324,19 @@ class WebSessionHandoff(
         tell.forEach { it(pause) }
         return try {
             coroutineScope {
+                var slept = false
                 val timer = launch {
                     sleep(ms)
+                    slept = true
                     pause.wake.complete(true)
                 }
-                pause.wake.await().also { timer.cancel() }
+                val wake = pause.wake.await()
+                timer.cancel()
+                when {
+                    !wake -> null
+                    slept -> ms
+                    else -> (clock() - start).coerceIn(0, ms)
+                }
             }
         } finally {
             synchronized(lock) { if (waitNow === pause) waitNow = null }
