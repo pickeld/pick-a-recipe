@@ -19,4 +19,12 @@ class ServerUrlTest {
         assertTrue(isInsecureServerUrl("http://192.168.1.10:5006"))
         assertFalse(isInsecureServerUrl("https://recipes.example.com"))
     }
+
+    @Test
+    fun flagsAServerUnderASubPath() {
+        assertTrue(hasServerSubPath("https://example.com/recipes"))
+        assertTrue(hasServerSubPath("http://[::1]:5006/a/b"))
+        assertFalse(hasServerSubPath("https://recipes.example.com"))
+        assertFalse(hasServerSubPath("http://192.168.1.10:5006"))
+    }
 }

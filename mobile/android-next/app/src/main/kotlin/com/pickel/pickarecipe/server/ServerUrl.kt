@@ -68,3 +68,6 @@ fun normaliseServerUrl(input: String): String? {
 
 /** True for an address whose traffic is readable in transit. Allowed, but the picker says so. */
 fun isInsecureServerUrl(baseUrl: String): Boolean = baseUrl.startsWith("http://")
+
+/** True for a canonical address under a sub-path. The web app has no router basename, so these are refused for now. */
+fun hasServerSubPath(baseUrl: String): Boolean = '/' in baseUrl.substringAfter("://")

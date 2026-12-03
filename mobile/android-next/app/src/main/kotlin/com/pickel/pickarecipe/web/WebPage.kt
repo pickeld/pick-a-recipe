@@ -5,7 +5,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -78,8 +80,9 @@ class WebPage(private val context: Context, private val host: PageHost) {
 
     fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null) {
         url = target
-        main.removeCallbacks(restoreStep)
-        restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it) }
+        resetDocument()
+        dropRestore()
+        restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it, SystemClock.uptimeMillis()) }
         webView.loadUrl(target, headers)
     }
 
@@ -131,7 +134,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
     }
 
     fun destroy() {
-        main.removeCallbacks(restoreStep)
+        dropRestore()
         discard(webView)
     }
 
@@ -163,7 +166,11 @@ class WebPage(private val context: Context, private val host: PageHost) {
     private fun handle(envelope: Envelope) {
         if (envelope.component == BridgeCodec.APP) {
             when (envelope.event) {
-                "visitStarted" -> confirmVisit(envelope)
+                "visitStarted" -> {
+                    // Another visit in a document that already rendered: the saved offset was for the first.
+                    if (gate.ready) dropRestore()
+                    confirmVisit(envelope)
+                }
                 "visitRendered" -> {
                     confirmVisit(envelope)
                     gate.rendered().forEach { emit(it) }
@@ -183,14 +190,27 @@ class WebPage(private val context: Context, private val host: PageHost) {
         if (envelope.string("path")?.let { ServerMount.sameVisit(expected, it) } == true) clearVisit()
     }
 
-    /** Retried until the page is tall enough for the offset or the attempts run out; then forgotten. */
+    /** Retried until the page is tall enough for the offset, or [ScrollRestore]'s cap passes; then forgotten. */
     private fun restoreScroll() {
         val target = restore ?: return
         webView.scrollTo(0, target.y)
-        if (target.tick(webView.scrollY)) restore = null else main.postDelayed(restoreStep, SCROLL_RETRY_MS)
+        if (target.tick(webView.scrollY, SystemClock.uptimeMillis())) restore = null else main.postDelayed(restoreStep, SCROLL_RETRY_MS)
     }
 
-    @SuppressLint("SetJavaScriptEnabled") // The web app is the UI; only the server's own origin gets the bridge.
+    private fun dropRestore() {
+        main.removeCallbacks(restoreStep)
+        restore = null
+    }
+
+    /** After a stopped foreign document: back through history when [lastGood] is the entry before it, else a reload. */
+    private fun returnTo(view: WebView, lastGood: String) {
+        val history = view.copyBackForwardList()
+        val previous = history.currentIndex.takeIf { it > 0 }?.let { history.getItemAtIndex(it - 1)?.url }
+        if (view.canGoBack() && previous == lastGood) view.goBack() else if (lastGood.isNotEmpty()) view.loadUrl(lastGood)
+    }
+
+    // The web app is the UI; only the server's own origin gets the bridge. The touch listener only watches.
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun build(): WebView = WebView(context).apply {
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
@@ -202,6 +222,11 @@ class WebPage(private val context: Context, private val host: PageHost) {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
+        // The user took over: a saved offset no longer applies.
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) dropRestore()
+            false
+        }
         val self = this
         ParBridge.install(this, origin) { envelope -> if (webView === self) handle(envelope) }
         if (!shown) onPause()
@@ -211,13 +236,15 @@ class WebPage(private val context: Context, private val host: PageHost) {
     private inner class Client : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (view !== webView) return
+            // A new document after the one the saved offset was for.
+            if (gate.ready) dropRestore()
             resetDocument()
             if (url == null || url.startsWith("about:") || mount.routeOf(url) != null) return committed(url)
-            // shouldOverrideUrlLoading never sees a POST; this keeps its document out of the retained WebView.
+            // shouldOverrideUrlLoading stops a foreign GET; it never sees a POST, so this keeps that document out.
             view.stopLoading()
             val getable = mainFrameRequest?.let { (requested, method) -> requested == url && method == "GET" } == true
             val lastGood = this@WebPage.url
-            if (lastGood.isNotEmpty()) main.post { if (view === webView) view.loadUrl(lastGood) }
+            main.post { if (view === webView) returnTo(view, lastGood) }
             host.onForeignDocument(this@WebPage, url, getable)
         }
 

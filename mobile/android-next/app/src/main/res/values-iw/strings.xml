@@ -6,6 +6,7 @@
     <string name="server_picker_title">חיבור לשרת שלך</string>
     <string name="server_address_label">כתובת השרת</string>
     <string name="server_address_invalid">יש להזין כתובת שרת תקינה ב־HTTP או ב־HTTPS.</string>
+    <string name="server_address_sub_path">שרתים בנתיב משנה עדיין לא נתמכים.</string>
     <string name="server_http_warning">השרת משתמש ב־HTTP. התעבורה, כולל סיסמאות, אינה מוצפנת.</string>
     <string name="server_connect">התחברות</string>
 

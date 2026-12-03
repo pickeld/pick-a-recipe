@@ -45,9 +45,10 @@ class DocumentGate {
 
 /**
  * A saved scroll offset the page may not be tall enough for yet, such as while
- * only its skeleton is on screen. Each [tick] follows one attempt to scroll.
+ * only its skeleton is on screen or its data is slow. Each [tick] follows one
+ * attempt to scroll; a touch or another document drops it sooner (WebPage).
  */
-class ScrollRestore(val y: Int, private var attempts: Int = 20) {
-    /** True when done: [current] reached [y], or that was the last attempt. */
-    fun tick(current: Int): Boolean = abs(current - y) <= 1 || --attempts <= 0
+class ScrollRestore(val y: Int, private val startedAt: Long, private val capMs: Long = 15_000) {
+    /** True when done: [current] reached [y], or [capMs] has passed since [startedAt]. */
+    fun tick(current: Int, now: Long): Boolean = abs(current - y) <= 1 || now - startedAt >= capMs
 }

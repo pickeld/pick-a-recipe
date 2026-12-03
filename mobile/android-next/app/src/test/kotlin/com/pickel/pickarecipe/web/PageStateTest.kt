@@ -45,18 +45,18 @@ class PageStateTest {
     }
 
     @Test
-    fun scrollRestoreKeepsTryingUntilThePageReachesTheOffset() {
-        val restore = ScrollRestore(y = 1_200, attempts = 5)
-        assertFalse(restore.tick(current = 0))
-        assertFalse(restore.tick(current = 600))
-        assertTrue(restore.tick(current = 1_200))
+    fun scrollRestoreOutlastsASlowLoadUntilThePageReachesTheOffset() {
+        val restore = ScrollRestore(y = 1_200, startedAt = 1_000)
+        assertFalse(restore.tick(current = 0, now = 1_100))
+        assertFalse(restore.tick(current = 0, now = 9_000))
+        assertFalse(restore.tick(current = 600, now = 12_000))
+        assertTrue(restore.tick(current = 1_200, now = 12_100))
     }
 
     @Test
-    fun scrollRestoreGivesUpAfterItsAttempts() {
-        val restore = ScrollRestore(y = 5_000, attempts = 3)
-        assertFalse(restore.tick(current = 100))
-        assertFalse(restore.tick(current = 100))
-        assertTrue(restore.tick(current = 100))
+    fun scrollRestoreGivesUpAtItsCap() {
+        val restore = ScrollRestore(y = 5_000, startedAt = 1_000)
+        assertFalse(restore.tick(current = 100, now = 15_999))
+        assertTrue(restore.tick(current = 100, now = 16_000))
     }
 }

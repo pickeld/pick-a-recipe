@@ -8,6 +8,7 @@
     <string name="server_address_label">Server address</string>
     <string name="server_address_example" translatable="false">recipes.example.com</string>
     <string name="server_address_invalid">Enter a valid HTTP or HTTPS server address.</string>
+    <string name="server_address_sub_path">Servers under a sub-path aren\'t supported yet.</string>
     <string name="server_http_warning">This server uses HTTP. Traffic, including passwords, is not encrypted.</string>
     <string name="server_connect">Connect</string>
 
