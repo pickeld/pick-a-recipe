@@ -207,7 +207,7 @@ The macOS job is the build authority for UIKit, XcodeGen, and XCTest. Its iOS 26
 3. The authority runs to the first `/`, `?` or `#`; the path from there to the first `?` or `#`. Query and fragment are dropped. Userinfo, up to the last `@` in the authority, is dropped.
 4. A host in brackets must be a valid IPv6 address (hex groups of 1–4 digits, at most one `::` standing for at least one group, an optional trailing dotted IPv4, no zone ID). It is lowercased and written with exactly one pair of brackets; after `]` only `:port` may follow. Otherwise the host is everything before the first `:`, lowercased, and must match `[a-z0-9]([a-z0-9.-]*[a-z0-9])?`; a second `:` is nil. An unbracketed IPv6 address is nil.
 5. A port must be ASCII digits with a value in `1...65535`, leading zeros allowed (`08443` is `8443`). An empty port after `:` means none. 443 for https and 80 for http are dropped.
-6. The path may only hold RFC 3986 path characters (`A-Za-z0-9-._~!$&'()*+,;=:@/`) and well-formed `%XX` escapes, kept as typed (`%2F` stays encoded). Dot segments are removed (RFC 3986 section 5.2.4), then trailing slashes.
+6. The path may only hold RFC 3986 path characters (`A-Za-z0-9-._~!$&'()*+,;=:@/`) and well-formed `%XX` escapes, kept as typed (`%2F` stays encoded). Trailing slashes are removed. A dot segment, literal or `%2e`-encoded, is nil, as on Android (2026-12-03 review): a client or proxy would resolve it away, so the checked address would differ from the saved one.
 7. The result is `scheme://host[:port][path]`. The handshake URL is that plus `/api/app/handshake`, so a subpath is kept.
 
 Every case below is in `PickARecipeTests/ServerStoreTests.swift`. Inputs are JSON strings.

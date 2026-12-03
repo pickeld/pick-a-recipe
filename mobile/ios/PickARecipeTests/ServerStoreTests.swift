@@ -61,8 +61,10 @@ final class ServerURLTests: XCTestCase {
     func testHostsAndPaths() {
         assertNormalised([
             ("https://example.com/a%2Fb/", "https://example.com/a%2Fb"),
-            ("https://example.com/a/./b/../recipes", "https://example.com/a/recipes"),
-            ("https://example.com/recipes/..", "https://example.com"),
+            ("https://example.com/a/./b/../recipes", nil), ("https://example.com/recipes/..", nil),
+            ("https://example.com/recipes/.", nil), ("https://example.com/recipes/%2e%2E", nil),
+            ("https://example.com/%2E/recipes", nil), ("https://example.com/recipes/../", nil),
+            ("https://example.com/..recipes/.x", "https://example.com/..recipes/.x"),
             ("https://example.com/me@home", "https://example.com/me@home"),
             ("https://-example.com", nil), ("https://example.com.", nil), ("https://exa_mple.com", nil),
             ("rezepte.bäckerei.de", nil), ("https://example.com/{x}", nil), ("https://example.com/%zz", nil),

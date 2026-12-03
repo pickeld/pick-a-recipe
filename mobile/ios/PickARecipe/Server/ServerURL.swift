@@ -54,8 +54,15 @@ enum ServerURL {
 
         let rawPath = rest[authorityEnd..<pathEnd]
         guard rawPath.wholeMatch(of: /([A-Za-z0-9\-._~!$&'()*+,;=:@\/]|%[0-9A-Fa-f]{2})*/) != nil else { return nil }
-        var path = removingDotSegments(String(rawPath))
+        var path = String(rawPath)
         while path.hasSuffix("/") { path.removeLast() }
+        // As on Android: a dot segment, literal or %2e-encoded, would be resolved away by
+        // URLSession, a proxy or the server, so the address checked would not be the one
+        // saved. Refuse it rather than guess.
+        let dotSegments: Set<String> = [".", ".."]
+        if path.split(separator: "/").contains(where: {
+            dotSegments.contains($0.replacingOccurrences(of: "%2e", with: ".", options: .caseInsensitive))
+        }) { return nil }
         return "\(scheme)://\(host)\(port)\(path)"
     }
 
@@ -66,22 +73,6 @@ enum ServerURL {
     static func handshakeURL(for baseURL: String) -> URL? { URL(string: baseURL + "/api/app/handshake") }
 
     /// RFC 3986 section 5.2.4, on a path that is empty or starts with "/".
-    private static func removingDotSegments(_ path: String) -> String {
-        var output: [Substring] = []
-        let segments = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-        for (index, segment) in segments.enumerated() {
-            let isLast = index == segments.count - 1
-            switch segment {
-            case ".": if isLast { output.append("") }
-            case "..":
-                _ = output.popLast()
-                if isLast { output.append("") }
-            default: output.append(segment)
-            }
-        }
-        return output.map { "/" + $0 }.joined()
-    }
-
     private static func isIPv6(_ literal: String) -> Bool {
         let halves = literal.split(separator: "::", omittingEmptySubsequences: false)
         guard halves.count <= 2 else { return false }
