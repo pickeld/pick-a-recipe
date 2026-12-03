@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.push
 
 import android.app.Activity
+import com.pickel.pickarecipe.diagnostics.AppLog
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,14 +16,14 @@ class PushRegistrarTest {
     private val upEndpoint = "https://ntfy.test/up123"
 
     private class MemoryStore : PushStore {
-        var record: PushRecord? = null
-        var writes = 0
+        var state = PushState()
+        val record: PushRecord? get() = state.record
+        val pending: List<String> get() = state.pending.map { it.endpoint }
 
-        override suspend fun read() = record
+        override suspend fun read() = state
 
-        override suspend fun write(record: PushRecord?) {
-            writes++
-            this.record = record
+        override suspend fun write(state: PushState) {
+            this.state = state
         }
     }
 
@@ -74,7 +75,7 @@ class PushRegistrarTest {
     }
 
     private val store = MemoryStore()
-    private var owner = PushOwner(server, "profile-a")
+    private var owner = PushOwner(server, "profile-a", "acct-a")
 
     private fun registrar(
         api: FakeApi,
@@ -166,9 +167,9 @@ class PushRegistrarTest {
     fun aSubscriptionLeftFromAnotherServerIsDroppedWithoutAskingIt() = runTest {
         val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
         val push = registrar(api)
-        owner = PushOwner("https://old.test", "profile-a")
+        owner = PushOwner("https://old.test", "profile-a", "acct-a")
         push.enable("en", null)
-        owner = PushOwner(server, "profile-a")
+        owner = PushOwner(server, "profile-a", "acct-a")
         api.refuse["unsubscribe"] = PushFailure.NETWORK // it would fail: no bearer for that server
         push.enable("en", null)
         assertEquals(server, store.record?.server)
@@ -208,7 +209,7 @@ class PushRegistrarTest {
         val body = sealFor(keys, """{"title":"Recipe saved"}""")
         assertEquals("""{"title":"Recipe saved"}""", push.open(PushTransport.Fcm, body)?.decodeToString())
         assertNull(push.open(PushTransport.UnifiedPush, body))
-        owner = PushOwner(server, "profile-b") // another account signed in after an expiry
+        owner = PushOwner(server, "profile-b", "acct-b") // another account signed in after an expiry
         assertNull(push.open(PushTransport.Fcm, body))
         assertFalse(push.enabled())
         owner = PushOwner(null, null)
@@ -253,6 +254,143 @@ class PushRegistrarTest {
         push.unregistered()
         assertNull(store.record)
         assertTrue("unsubscribe https://ntfy.test/moved" in api.calls)
+    }
+
+    @Test
+    fun theSameTokenAgainNeverDeletesTheLiveRow() = runTest {
+        // The relay seals the same endpoint for the same token: deleting the "old" one would end the subscription.
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        val push = registrar(api)
+        push.enable("en", null)
+        api.calls.clear()
+        push.tokenChanged("token1")
+        val endpoint = "$relayOrigin/push/sealed-token1"
+        assertEquals(listOf("vapid", "register token1 BVAPID com.pickel.pickarecipe", "subscribe $endpoint en"), api.calls)
+        assertEquals(endpoint, store.record?.endpoint)
+        assertTrue(push.enabled())
+        assertEquals(emptyList<String>(), store.pending)
+    }
+
+    @Test
+    fun aFailedDeleteOfTheOldEndpointIsOwedAndPaidLater() = runTest {
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        val push = registrar(api)
+        push.enable("en", null)
+        api.refuse["unsubscribe"] = PushFailure.NETWORK
+        push.tokenChanged("token9")
+        assertEquals("$relayOrigin/push/sealed-token9", store.record?.endpoint)
+        assertEquals(listOf("$relayOrigin/push/sealed-token1"), store.pending)
+        api.refuse.clear()
+        api.calls.clear()
+        push.resume()
+        assertEquals(listOf("unsubscribe $relayOrigin/push/sealed-token1"), api.calls)
+        assertEquals(emptyList<String>(), store.pending)
+        // A later sign-out deletes the row that is live now.
+        push.leaving()
+        assertTrue("unsubscribe $relayOrigin/push/sealed-token9" in api.calls)
+    }
+
+    @Test
+    fun anOfflineSignOutOwesTheDeleteToTheNextSessionOfTheAccount() = runTest {
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        val push = registrar(api)
+        push.enable("en", null)
+        val endpoint = "$relayOrigin/push/sealed-token1"
+        api.refuse["unsubscribe"] = PushFailure.NETWORK
+        push.leaving()
+        assertNull(store.record)
+        assertEquals(listOf(endpoint), store.pending)
+        api.refuse.clear()
+        api.calls.clear()
+        // Another account can't delete it: the server scopes the delete to its owner.
+        owner = PushOwner(server, "profile-b", "acct-b")
+        push.resume()
+        assertEquals(emptyList<String>(), api.calls)
+        assertEquals(listOf(endpoint), store.pending)
+        // The same account back, under a new profile after its sign-out.
+        owner = PushOwner(server, "profile-c", "acct-a")
+        push.resume()
+        assertEquals(listOf("unsubscribe $endpoint"), api.calls)
+        assertEquals(emptyList<String>(), store.pending)
+    }
+
+    @Test
+    fun aLostSubscribeAnswerIsOwedADelete() = runTest {
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        api.refuse["subscribe"] = PushFailure.NETWORK
+        val push = registrar(api)
+        assertFails(PushFailure.NETWORK) { push.enable("en", null) }
+        assertNull(store.record)
+        assertEquals(listOf("$relayOrigin/push/sealed-token1"), store.pending)
+        api.refuse.clear()
+        push.resume()
+        assertTrue("unsubscribe $relayOrigin/push/sealed-token1" in api.calls)
+        assertEquals(emptyList<String>(), store.pending)
+    }
+
+    @Test
+    fun anEndpointIsStoredBeforeTheServerHearsOfItAndPostedAgainAfterARestart() = runTest {
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        val endpoint = "$relayOrigin/push/sealed-token1"
+        val seen = mutableListOf<PushRecord?>()
+        val spying = object : PushServerApi by api {
+            override suspend fun subscribe(server: String, endpoint: String, keys: PushKeys, lang: String) {
+                seen += store.record
+                api.subscribe(server, endpoint, keys, lang)
+            }
+        }
+        PushRegistrar(store, spying, api, FakeFcm(configured = true), FakeDistributors(false, upEndpoint), relayOrigin, "app", { owner })
+            .enable("en", null)
+        assertEquals(endpoint, seen.single()?.endpoint)
+        assertFalse(seen.single()!!.confirmed)
+        // A process that died before the answer: the next one posts it again.
+        store.state = store.state.copy(record = store.record!!.copy(confirmed = false))
+        val restarted = registrar(api)
+        assertFalse(restarted.enabled())
+        api.calls.clear()
+        restarted.resume()
+        assertEquals(listOf("subscribe $endpoint en"), api.calls)
+        assertTrue(restarted.enabled())
+    }
+
+    @Test
+    fun owedDeletesAreKeptOncePerEndpointWithTheNewestOwner() {
+        val old = PendingDelete(server, "https://p/1", "profile-a", "acct-a")
+        val other = PendingDelete(server, "https://p/2", "profile-a", "acct-a")
+        val again = PendingDelete(server, "https://p/1", "profile-b", "acct-b")
+        assertEquals(listOf(other, again), PushRegistrar.owe(listOf(old, other), again))
+        // The same endpoint on another server is another row.
+        val elsewhere = old.copy(server = "https://other.test")
+        assertEquals(listOf(old, elsewhere), PushRegistrar.owe(listOf(old), elsewhere))
+        assertEquals(listOf(old), PushRegistrar.owe(listOf(old), null))
+    }
+
+    @Test
+    fun pastTheCapTheOldestGoWithAWarningAndTheNewestStays() {
+        // Review of P2-9: the cap used to drop the oldest silently, at 8.
+        val full = (1..PushRegistrar.MAX_PENDING).map { PendingDelete(server, "https://p/secret-$it", "profile-x", "acct-x") }
+        val newest = PendingDelete(server, "https://p/secret-new", "profile-a", "acct-a")
+        val kept = PushRegistrar.owe(full, newest)
+        assertEquals(PushRegistrar.MAX_PENDING, kept.size)
+        assertEquals(newest, kept.last())
+        assertFalse(full.first() in kept)
+        val warning = AppLog.recent().last()
+        assertTrue(warning, "dropped 1 oldest owed push deletes" in warning)
+        assertFalse(warning, "secret" in warning)
+    }
+
+    @Test
+    fun anOfflineSignOutWithAFullListStillOwesTheLiveRow() = runTest {
+        // Owed by an account that never came back, so this session can't pay them.
+        val stale = (1..PushRegistrar.MAX_PENDING).map { PendingDelete(server, "https://p/$it", "profile-x", "acct-x") }
+        store.state = PushState(pending = stale)
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        val push = registrar(api)
+        push.enable("en", null)
+        api.refuse["unsubscribe"] = PushFailure.NETWORK
+        push.leaving()
+        assertEquals(PushRegistrar.MAX_PENDING, store.pending.size)
+        assertEquals("$relayOrigin/push/sealed-token1", store.pending.last())
     }
 
     /** RFC 8291 encryption to [keys], via [TestSender]. */
