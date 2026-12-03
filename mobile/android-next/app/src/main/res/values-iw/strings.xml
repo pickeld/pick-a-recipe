@@ -48,4 +48,12 @@
     <string name="more_sign_out_confirm_title">להתנתק?</string>
     <string name="more_sign_out_confirm_body">כדי להשתמש בשרת הזה צריך יהיה להתחבר שוב.</string>
     <string name="more_cancel">ביטול</string>
+
+    <string name="nav_import">ייבוא</string>
+    <string name="nav_cook_log">יומן בישול</string>
+    <string name="nav_tasks">משימות</string>
+    <string name="nav_settings">הגדרות</string>
+    <string name="nav_logout">התנתקות</string>
+    <string name="nav_more">עוד</string>
+    <string name="nav_back">חזרה</string>
 </resources>
