@@ -488,7 +488,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
                 val attempt = recovery.attempt
                 val result = gate.onAuthExpired(server, path)
-                // The mint's 401: the device was revoked. Its profile goes, even if the shell is already leaving.
+                // The mint's 401 on a current session: the device was revoked, and its sign-out retired the profile.
                 if (result == AuthExpiredResult.SignedOut) return@launch signOut()
                 if (closing || !recovery.isCurrent(attempt)) return@launch
                 when {
@@ -676,7 +676,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
      * shows sign-in.
      */
     override fun signOut() {
-        // Also when the session already ended and this shell is leaving: a revoked device's data goes too.
+        // Also when an expiry already ended the session: the user asked for this account's data to go.
         if (::profile.isInitialized) appGraph.profiles.retire(profile)
         leave {
             runCatching { appGraph.sessionManager.noteSignOut() } // An I/O failure: the sign-out below still clears it.

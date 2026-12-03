@@ -29,6 +29,7 @@ import com.pickel.pickarecipe.shopping.OfflineShoppingStore
 import java.io.File
 import com.pickel.pickarecipe.session.WebViewCensus
 import com.pickel.pickarecipe.session.deleteWebProfile
+import com.pickel.pickarecipe.session.profileOf
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ class AppGraph(context: Context) {
         PendingSignInStore.create(app, storeScope),
         authApi,
         PrefsSignOutNote(app),
+        // A user sign-out, a server switch or a revoked device; an expiry keeps the profile for the account's return.
+        onSignedOut = { ended -> profileOf(ended)?.let { profiles.retire(it) } },
     )
 
     private val authorized by lazy {
@@ -83,6 +86,7 @@ class AppGraph(context: Context) {
         main = Dispatchers.Main,
         inUse = { webViews.inUse(it) },
         delete = ::deleteWebProfile,
+        keep = { sessionManager.state.value.session?.let(::profileOf) },
     ) { Log.w("WebProfiles", it) }
 
     /** Every app WebView from build to destroy; the last of a profile to go retries its deletion. */

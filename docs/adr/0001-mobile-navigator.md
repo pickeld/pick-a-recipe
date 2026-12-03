@@ -375,6 +375,13 @@ false without a transport, and native is ready before the page can post.
   profile is destroyed and at every process start. It never blocks a load or
   a sign-in, and never touches the current or the default profile. A failed
   delete only leaves data at rest; it can't reach another account.
+- **Expiry keeps the profile.** Every native sign-out (the tap, `/logout`, a
+  server switch, another server's pair at restore) retires the session's
+  profile from `SessionManager.signOut`. A refused refresh does not: the
+  server answers an expired and a revoked family with the same 401, so the
+  app treats both as an expiry and keeps the profile for the account's next
+  sign-in; another account's bind deletes it. The startup sweep waits for
+  the stored session to load and never deletes its profile.
 - **Why.** The deletion-ordered purge gate (wipe the shared store before the
   next account loads) took three review rounds of ordering bugs, each a way
   for one account's data to reach the next. `account_id` lets the same account

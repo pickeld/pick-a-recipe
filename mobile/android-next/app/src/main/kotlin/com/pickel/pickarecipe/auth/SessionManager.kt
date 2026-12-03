@@ -54,6 +54,8 @@ class SessionManager(
     private val transport: AuthTransport,
     private val signOutNote: SignOutNote = SignOutNote.None,
     private val newProfileId: () -> String = ::randomProfileId,
+    /** A session ended by [signOut], or by a sign-out noted in a process that is gone; never by an expiry. */
+    private val onSignedOut: (Session) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = ReentrantLock()
@@ -92,6 +94,11 @@ class SessionManager(
      */
     val signedOut: SharedFlow<SignedOut> = mutableSignedOut.asSharedFlow()
 
+    private val mutableLoaded = MutableStateFlow(false)
+
+    /** True once a [load] has finished: until then [state] does not show the stored session. */
+    val loaded: StateFlow<Boolean> = mutableLoaded.asStateFlow()
+
     /**
      * Reads the stored session. A record that had to be reset clears both
      * records and publishes no session, even one that read intact; an expired
@@ -105,7 +112,10 @@ class SessionManager(
         val (before, idle) = lock.withLock { mutableState.value.let { it.generation to (it.session == null) } }
         // A sign-out tapped in a process that is gone: its session is never restored. In this
         // process, the session is still in memory and the sign-out that noted it finishes it.
-        if (idle && signOutNote.isSet()) lock.withLock { uncleared = true; attemptUncleared = true }
+        if (idle && signOutNote.isSet()) {
+            lock.withLock { uncleared = true; attemptUncleared = true }
+            (runCatching { sessions.read() }.getOrNull() as? StoreRead.Found)?.value?.let(onSignedOut)
+        }
         if (lock.withLock { uncleared }) clearSession()
         if (lock.withLock { attemptUncleared }) clearPending()
         val stored = sessions.read()
@@ -134,7 +144,7 @@ class SessionManager(
                 mutableState.value = current.copy(session = session, generation = current.generation + 1)
             }
             mutableState.value
-        }
+        }.also { mutableLoaded.value = true }
     }
 
     /** Invalidates every ticket when the base changes, and the previous server's browser attempt. */
@@ -340,7 +350,10 @@ class SessionManager(
             closing++
             Triple(current.session, fence(current), ++attempt)
         }
-        if (captured != null) mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.User, fenced))
+        if (captured != null) {
+            mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.User, fenced))
+            onSignedOut(captured)
+        }
         try {
             withContext(NonCancellable) {
                 // Unchecked: the clear below still runs, and still throws if it fails.

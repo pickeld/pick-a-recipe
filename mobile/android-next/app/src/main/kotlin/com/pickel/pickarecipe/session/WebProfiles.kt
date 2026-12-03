@@ -54,12 +54,15 @@ interface ProfileLedgerStore {
  * isolation comes from each account having its own profile, so a delete that
  * fails only waits for the next [sweep]. A profile is deleted once no WebView
  * of it is alive ([inUse]); [delete] throws IllegalStateException while one
- * is. Sweeps run at process start, when a shell binds, and whenever the last
- * WebView of a profile is destroyed. Never deletes the [current] profile, the
- * last one bound, or anything not named by [profileName].
+ * is. Sweeps run once the stored session is loaded, when a shell binds, and
+ * whenever the last WebView of a profile is destroyed. Never deletes the
+ * [current] profile, the last one bound, the signed-in session's ([keep]),
+ * or anything not named by [profileName]: a ledger that failed to store a
+ * bind can't cost the account in use its data.
  *
- * [delete], [inUse] and [current] belong to [main]; the ledger is read and
- * written on [io]. Nothing waits for a sweep.
+ * [delete], [inUse], [keep] and [current] belong to [main]; the ledger is
+ * read and written on [io]. Nothing waits for a sweep. [retire] may be
+ * called from any thread.
  */
 class ProfileJanitor(
     private val store: ProfileLedgerStore,
@@ -68,6 +71,7 @@ class ProfileJanitor(
     private val main: CoroutineDispatcher,
     private val inUse: (String) -> Boolean,
     private val delete: (String) -> Unit,
+    private val keep: () -> String? = { null },
     private val log: (String) -> Unit = {},
 ) {
     /** The profile the running shell uses; set on [main] before its first WebView. */
@@ -76,18 +80,22 @@ class ProfileJanitor(
     private val mutex = Mutex()
     private var ledger: ProfileLedger? = null
 
+    /** What the store last took; a ledger that differs is written again on every change. */
+    private var written: ProfileLedger? = null
+
     /** A shell is about to use [profile]: the one used before it, of another account or server, is deleted. */
     fun bind(profile: String) {
         current = profile
         change { (last, doomed) ->
+            current = profile // A retire queued before this bind may have cleared it.
             ProfileLedger(profile, (if (last != null && last != profile) doomed + last else doomed) - profile)
         }
     }
 
     /** Signed out of [profile]: its data goes once nothing uses it. */
-    fun retire(profile: String) {
+    fun retire(profile: String) = change { (last, doomed) ->
         if (current == profile) current = null
-        change { (last, doomed) -> ProfileLedger(last.takeUnless { it == profile }, doomed + profile) }
+        ProfileLedger(last.takeUnless { it == profile }, doomed + profile)
     }
 
     fun sweep() = change { it }
@@ -95,13 +103,18 @@ class ProfileJanitor(
     private fun change(edit: (ProfileLedger) -> ProfileLedger) {
         scope.launch {
             mutex.withLock {
-                var next = edit(ledger ?: runCatching { withContext(io) { store.read() } }.getOrElse { ProfileLedger() })
-                val gone = withContext(main) { (next.doomed - setOfNotNull(next.last, current)).filter(::tryDelete).toSet() }
+                val known = ledger ?: runCatching { withContext(io) { store.read() } }.getOrNull()?.also { written = it }
+                var next = edit(known ?: ProfileLedger())
+                val gone = withContext(main) {
+                    (next.doomed - setOfNotNull(next.last, current, keep())).filter(::tryDelete).toSet()
+                }
                 next = next.copy(doomed = next.doomed - gone)
-                if (next != ledger) {
+                ledger = next
+                if (next != written) {
                     // A write that fails is retried with the next change; the deletes are retried anyway.
-                    runCatching { withContext(io) { store.write(next) } }.onFailure { log("profile ledger not written") }
-                    ledger = next
+                    runCatching { withContext(io) { store.write(next) } }
+                        .onSuccess { written = next }
+                        .onFailure { log("profile ledger not written") }
                 }
             }
         }

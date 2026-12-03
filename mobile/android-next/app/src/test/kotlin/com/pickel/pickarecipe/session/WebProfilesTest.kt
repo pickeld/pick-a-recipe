@@ -43,10 +43,12 @@ class WebProfilesTest {
     private class Disk : ProfileLedgerStore {
         var ledger = ProfileLedger()
         var writes = 0
+        var fail = false
 
         override fun read() = ledger
 
         override fun write(ledger: ProfileLedger) {
+            if (fail) throw java.io.IOException("not stored")
             writes++
             this.ledger = ledger
         }
@@ -58,7 +60,7 @@ class WebProfilesTest {
     private val deleted = mutableListOf<String>()
 
     /** One process: what WebViews say is in use, ProfileStore throws for, as the real one does. */
-    private fun janitor() = ProfileJanitor(
+    private fun janitor(keep: () -> String? = { null }) = ProfileJanitor(
         disk,
         scope,
         io = StandardTestDispatcher(scope.testScheduler),
@@ -68,6 +70,7 @@ class WebProfilesTest {
             if (name in live) throw IllegalStateException("in use")
             deleted += name
         },
+        keep = keep,
     )
 
     private val pa = profileName(A, "SYNTHETIC-a")
@@ -121,6 +124,43 @@ class WebProfilesTest {
         scope.runCurrent()
         assertEquals(listOf(pa), deleted)
         assertEquals(ProfileLedger(pb, emptySet()), disk.ledger)
+    }
+
+    @Test
+    fun aLedgerWriteThatFailedIsRetriedAndTheStoredSessionsProfileIsNeverDeleted() {
+        val first = janitor()
+        first.bind(pa)
+        live += pa
+        first.retire(pa)
+        scope.runCurrent()
+        disk.fail = true
+        first.bind(pa)
+        scope.runCurrent()
+        assertEquals(ProfileLedger(null, setOf(pa)), disk.ledger)
+        disk.fail = false
+        first.sweep()
+        scope.runCurrent()
+        assertEquals(ProfileLedger(pa, emptySet()), disk.ledger)
+
+        // A stale ledger from a process that died first: the session about to be restored keeps its profile.
+        live.clear()
+        disk.ledger = ProfileLedger(null, setOf(pa, pb))
+        janitor(keep = { pa }).sweep()
+        scope.runCurrent()
+        assertEquals(listOf(pb), deleted)
+        assertEquals(setOf(pa), disk.ledger.doomed)
+    }
+
+    @Test
+    fun aRetireQueuedBeforeABindLeavesThatBindsProfileCurrent() {
+        val janitor = janitor()
+        live += pa
+        janitor.bind(pa)
+        janitor.retire(pa)
+        janitor.bind(pa)
+        scope.runCurrent()
+        assertEquals(pa, janitor.current)
+        assertEquals(emptyList<String>(), deleted)
     }
 
     @Test

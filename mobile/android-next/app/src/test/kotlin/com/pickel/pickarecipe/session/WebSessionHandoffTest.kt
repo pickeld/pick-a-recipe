@@ -37,9 +37,10 @@ class WebSessionHandoffTest {
     private inner class FakeSession : SessionAccess {
         var signOuts = 0
         var gen = 1L
+        var client = OkHttpClient()
         override val server get() = base
         override val generation get() = gen
-        override fun authorizedClient() = OkHttpClient()
+        override fun authorizedClient() = client
         override val signedOut = MutableSharedFlow<Unit>()
         override suspend fun signOut() {
             signOuts++
@@ -160,6 +161,18 @@ class WebSessionHandoffTest {
         server.enqueue(MockResponse.Builder().code(401).body("""{"error":"Authentication required"}""").build())
         assertNull(firstLoad("/"))
         assertEquals(1, session.signOuts)
+    }
+
+    @Test
+    fun aMintsRefusedRefreshIsAnExpiryAndKeepsTheProfile() {
+        // As RefreshAuthenticator does: the refused refresh ends the session (clearIf), then the 401 surfaces.
+        session.client = OkHttpClient.Builder()
+            .addInterceptor { chain -> chain.proceed(chain.request()).also { if (it.code == 401) session.gen++ } }
+            .build()
+        repeat(2) { server.enqueue(MockResponse.Builder().code(401).build()) }
+        assertEquals(AuthExpiredResult.NeedsSignIn, runBlocking { handoff.onAuthExpired(base, "/shopping") })
+        assertNull(firstLoad("/"))
+        assertEquals(0, session.signOuts)
     }
 
     @Test

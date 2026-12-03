@@ -103,6 +103,32 @@ class SessionManagerTest {
     }
 
     @Test
+    fun aSignOutOrADeadProcessesNotedOneReportsItsSessionButAnExpiryDoesNot() = runBlocking {
+        val ended = mutableListOf<Session>()
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note, onSignedOut = { ended += it }) { NOW }
+        assertFalse(live.loaded.value)
+        live.load()
+        assertTrue(live.loaded.value)
+        live.selectServer(A)
+        live.install(live.beginSignIn(A), FIRST)
+        // A refused refresh: the profile stays for the account's next sign-in.
+        assertTrue(live.clearIf(live.state.value))
+        assertEquals(emptyList<Session>(), ended)
+        // A server switch, a restore of another server's pair or a tap all end here.
+        live.install(live.beginSignIn(A), SECOND)
+        live.signOut()
+        assertEquals(listOf(Session(A, SECOND)), ended)
+
+        live.install(live.beginSignIn(A), FIRST)
+        live.noteSignOut()
+        ended.clear()
+        val next = SessionManager(sessions, pending, transport, note, onSignedOut = { ended += it }) { NOW }
+        assertNull(next.load().session)
+        assertEquals(listOf(Session(A, FIRST)), ended)
+    }
+
+    @Test
     fun aSignOutClearsItsNoteWithTheSessionAndAnInstallNeverKeepsOne() = runBlocking {
         val note = MemorySignOutNote()
         val noted = SessionManager(sessions, pending, transport, note) { NOW }

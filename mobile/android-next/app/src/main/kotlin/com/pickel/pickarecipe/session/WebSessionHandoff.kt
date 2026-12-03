@@ -32,8 +32,10 @@ import okhttp3.Response
  * reports `auth.expired` on its own, so a caller that arrives while a mint is in
  * flight waits for it and gets a plain reload of its own path, or the same
  * failure. Signing out deletes the account's WebView profile, the Shopping offline queue with it, so
- * this class never does it on a guess: only a `/logout` load or a 401 from the
- * mint, which means the native session itself is gone, signs out.
+ * this class never does it on a guess: only a `/logout` load, or a 401 from the
+ * mint while the native session is still current, signs out. A 401 behind a
+ * refused refresh finds the session already ended as an expiry, which keeps the
+ * profile for the account's next sign-in.
  *
  * The first handoff of a native session (server and generation) counts only
  * once a page reports it landed on content ([handoffFinished]). Until then
@@ -131,8 +133,8 @@ class WebSessionHandoff(
 
     /**
      * Joins or starts a mint; within 30 s of the last one finishing it needs
-     * sign-in. [AuthExpiredResult.SignedOut] only when the mint's 401 ended the
-     * native session.
+     * sign-in. [AuthExpiredResult.SignedOut] only when the mint's 401 ended a
+     * native session that was still current.
      */
     override suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult =
         when (val outcome = recover(server, currentPath)) {
@@ -207,6 +209,7 @@ class WebSessionHandoff(
     private suspend fun mint(server: String, next: String): Outcome {
         var waited = 0L
         while (true) {
+            val generation = session.generation
             when (val reply = post(server)) {
                 is Mint.Code -> {
                     val url = handoffUrl(server, reply.code, next) ?: return Outcome.Failed
@@ -219,6 +222,8 @@ class WebSessionHandoff(
                     waited += wait
                 }
                 Mint.Unauthorized -> {
+                    // The authenticator's refused refresh ended the session (an expiry, not ours to wipe).
+                    if (session.generation != generation || session.server != server) return Outcome.Failed
                     session.signOut()
                     return Outcome.SignedOut
                 }
