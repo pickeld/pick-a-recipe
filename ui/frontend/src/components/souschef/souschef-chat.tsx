@@ -121,7 +121,8 @@ export function SousChefChat({ open, onClose, onVisitProposed }: { open: boolean
   const optionCount = ingredients.length + diets.length + (maxMinutes ? 1 : 0)
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    endRef.current?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'end' })
   }, [turns, busy])
 
   useEffect(() => {

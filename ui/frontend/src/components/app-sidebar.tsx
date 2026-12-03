@@ -133,7 +133,7 @@ export function AppSidebar() {
             </Button>
             <Separator orientation="vertical" className="h-5" />
             <a href="/logout" aria-label={t('nav.logout')}>
-              <Button variant="ghost" size="icon" title={t('nav.logout')}>
+              <Button variant="ghost" size="icon" title={t('nav.logout')} aria-label={t('nav.logout')}>
                 <LogOut className="size-4 rtl:-scale-x-100" />
               </Button>
             </a>

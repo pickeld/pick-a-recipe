@@ -60,10 +60,10 @@
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
+    --muted-foreground: oklch(0.54 0 0); /* 4.6:1 on --muted (WCAG AA) */
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
+    --destructive: oklch(0.5 0.2 27.325); /* AA as text on destructive/10 and /20 */
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -98,7 +98,7 @@
     --muted-foreground: oklch(0.708 0 0);
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
+    --destructive: oklch(0.72 0.16 22.216); /* AA as text on destructive/30 */
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
@@ -204,6 +204,28 @@ html.native-app {
 @utility safe-insets {
   padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
 }
+/* Focus moved to a screen's heading after a route change (route-focus.tsx)
+   shows a ring only for keyboard users. */
+[data-route-focus]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Reduced motion: animations and transitions end at once. A near-zero
+   duration rather than none, so animationstart/animationend still fire for
+   the autofill signal above and for Radix's mount and unmount. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Printed recipes: just the recipe, no app chrome. */
 @media print {
   .no-print,

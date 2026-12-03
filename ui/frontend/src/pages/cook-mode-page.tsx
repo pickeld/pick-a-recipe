@@ -181,7 +181,7 @@ export function CookModePage() {
           </p>
         </div>
         {wake.supported && (
-          <Button variant="ghost" size="icon" onClick={wake.toggle} aria-pressed={wake.active} title={wake.active ? t('cook.awakeOn') : t('cook.awakeOff')}>
+          <Button variant="ghost" size="icon" onClick={wake.toggle} aria-pressed={wake.active} aria-label={t('cook.keepAwake')} title={wake.active ? t('cook.awakeOn') : t('cook.awakeOff')}>
             {wake.active ? <Sun /> : <SunDim className="opacity-50" />}
           </Button>
         )}

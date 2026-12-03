@@ -143,6 +143,7 @@ const en = {
     notePlaceholder: 'Your private notes on this recipe…',
     addPhoto: 'Add photo',
     makeCover: 'Make cover photo',
+    showPhoto: 'Show photo {{n}}',
     exportJson: 'Export JSON',
     print: 'Print',
     prep: 'Prep',
@@ -238,6 +239,7 @@ const en = {
     forThisStep: 'For this step',
     awakeOn: 'Screen stays on',
     awakeOff: 'Screen may sleep',
+    keepAwake: 'Keep the screen on',
     wakeHint: "The screen can't be kept on here. Turn off auto-lock while you cook.",
     wakeHintHttp: 'Browsers keep the screen on only over HTTPS or in the app. Turn off auto-lock while you cook.',
     dismissHint: 'Dismiss',
@@ -430,6 +432,9 @@ const en = {
     lastAdmin: 'The last admin cannot be deleted. Make another account an admin first.',
   },
   users: {
+    setPassword: 'Set a new password',
+    deleteAccount: 'Delete account',
+    cannotDeleteSelf: 'You cannot delete your own account',
     deleteBody: 'Their extractions and history, favorites, ratings, notes, cook log, share links, calendar feed and app sign-ins are deleted with the account. Recipes saved to the Library are kept.',
     resetPasswordBody: 'For {{username}}. The new password applies the next time they sign in. Browser sessions stay signed in, but app sign-ins end.',
     devices: {
