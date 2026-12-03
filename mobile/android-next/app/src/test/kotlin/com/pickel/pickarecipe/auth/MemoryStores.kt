@@ -42,6 +42,12 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
     @Volatile var nextRead: StoreRead<PendingSignIn>? = null
     @Volatile var failClears = false
 
+    /** The next [read] throws, as a busy keystore or a failed disk read would. */
+    @Volatile var failNextRead = false
+
+    /** The next [takeIfMatch] throws before it takes anything. */
+    @Volatile var failNextTake = false
+
     /** Holds the next [takeIfMatch], before it takes the record. */
     @Volatile var holdNextTake: Hold? = null
 
@@ -53,6 +59,10 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
 
     override suspend fun read(): StoreRead<PendingSignIn> {
         holdNextRead?.also { holdNextRead = null }?.pass()
+        if (failNextRead) {
+            failNextRead = false
+            throw IOException("keystore busy")
+        }
         return nextRead?.also { nextRead = null } ?: value?.let { StoreRead.Found(it) } ?: StoreRead.Empty
     }
 
@@ -68,6 +78,10 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
 
     override suspend fun takeIfMatch(server: String, state: String, nowMillis: Long): PendingSignIn? {
         holdNextTake?.also { holdNextTake = null }?.pass()
+        if (failNextTake) {
+            failNextTake = false
+            throw IOException("keystore busy")
+        }
         val current = value?.takeIf { it.server == server && it.state == state } ?: return null
         value = null
         return current.takeUnless { it.isExpiredAt(nowMillis) }

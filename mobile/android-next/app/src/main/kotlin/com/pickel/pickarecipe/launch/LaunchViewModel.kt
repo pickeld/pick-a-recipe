@@ -290,11 +290,17 @@ class LaunchViewModel(
         enqueue { complete(failed.ticket.server) { oidc.browserLaunchFailed(failed) } }
     }
 
-    /** An Auth Tab result, or the fallback browser left without a callback. */
+    /**
+     * An Auth Tab result, or the fallback browser left without a callback. A callback whose claim
+     * hits a storage error is kept for the block's Try again, like a forwarded one.
+     */
     fun browserReturned(outcome: BrowserOutcome) {
         val current = request
         if (current != null) {
-            return enqueue { complete(current.ticket.server) { oidc.browserReturned(current, outcome) { onClaimed() } } }
+            return enqueue {
+                val answer = complete(current.ticket.server) { oidc.browserReturned(current, outcome) { onClaimed() } }
+                if (answer == Answer.Kept) (outcome as? BrowserOutcome.Callback)?.let { parseAuthCallback(it.uri) }?.let(::keep)
+            }
         }
         // After process death the attempt is only on disk: its callback can still finish it.
         (outcome as? BrowserOutcome.Callback)?.let { parseAuthCallback(it.uri) }?.let(::callbackArrived)
@@ -507,7 +513,11 @@ class LaunchViewModel(
         if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation)
     }
 
-    /** Answers the waiting callbacks in order once the gate is open; true if one routed. */
+    /**
+     * Answers the waiting callbacks in order once the gate is open; true if one routed. A claim
+     * that hits a storage error blocks, and keeps that callback and the rest unanswered for the
+     * block's Try again, which restores and drains them again: the browser won't send them twice.
+     */
     private suspend fun drain(): Boolean {
         val url = gate ?: return false
         val options = gateOptions ?: return false
@@ -515,13 +525,31 @@ class LaunchViewModel(
         queued.clear()
         try {
             while (waiting.isNotEmpty()) {
-                if (answer(waiting.removeFirst(), url, options)) return true
+                val next = waiting.removeFirst()
+                when (answer(next, url, options)) {
+                    Answer.Ignored -> Unit
+                    Answer.Routed -> return true
+                    Answer.Kept -> {
+                        (listOf(next) + waiting).asReversed().forEach(::keep)
+                        waiting.clear()
+                        return true
+                    }
+                }
             }
         } finally {
             // The rest, after one routed: the attempt they could answer is gone.
             waiting.forEach { _ -> handled(false) }
         }
         return false
+    }
+
+    /** Puts [callback] back at the front of [queued], still unanswered; a later copy of its state is answered as unclaimed. */
+    private fun keep(callback: AuthCallback) {
+        queued.filter { it.state == callback.state }.forEach {
+            queued.remove(it)
+            handled(false)
+        }
+        queued.add(0, callback)
     }
 
     private suspend fun sso(url: String, options: AuthOptions) {
@@ -543,15 +571,20 @@ class LaunchViewModel(
         showSignIn(url, options)
     }
 
-    /** Answers a forwarded callback, then tells the activity whether it was claimed. True if it routed. */
-    private suspend fun answer(callback: AuthCallback, url: String, options: AuthOptions): Boolean {
+    /**
+     * Answers a forwarded callback, then tells the activity whether it was claimed. A kept one is
+     * not answered yet, so the fallback browser's wait reports no cancel over the block.
+     */
+    private suspend fun answer(callback: AuthCallback, url: String, options: AuthOptions): Answer {
         var claimed = false
+        var answer = Answer.Ignored
         try {
-            return complete(url, options) {
+            answer = complete(url, options) {
                 oidc.completeSignIn(callback) { onClaimed() }.also { claimed = it != SignInCompletion.Ignored }
             }
+            return answer
         } finally {
-            handled(claimed)
+            if (answer != Answer.Kept) handled(claimed)
         }
     }
 
@@ -567,21 +600,33 @@ class LaunchViewModel(
         return true
     }
 
-    /**
-     * Runs a completion inside the running operation, which owns the screen;
-     * true when it routed, false when it was ignored and the screen stays.
-     */
-    private suspend fun complete(url: String, options: AuthOptions? = gateOptions, work: suspend () -> SignInCompletion): Boolean {
-        if (options == null) return false
-        val completion = attempt(work).getOrElse { block(BlockReason.AuthStorage) { start { restore(url, options) } }; return true }
+    /** How [complete] left the callback it answered. */
+    private enum class Answer {
+        /** Not claimed: the screen stays. */
+        Ignored,
+
+        /** It routed. */
+        Routed,
+
+        /** Storage failed: blocked, and the callback is kept for Try again, which restores and drains it. */
+        Kept,
+    }
+
+    /** Runs a completion inside the running operation, which owns the screen. */
+    private suspend fun complete(url: String, options: AuthOptions? = gateOptions, work: suspend () -> SignInCompletion): Answer {
+        if (options == null) return Answer.Ignored
+        val completion = attempt(work).getOrElse {
+            block(BlockReason.AuthStorage) { start { restore(url, options) } }
+            return Answer.Kept
+        }
         return when (completion) {
-            SignInCompletion.Ignored -> false
+            SignInCompletion.Ignored -> Answer.Ignored
             is SignInCompletion.Ended -> {
                 showSignIn(url, options, ssoProblem = completion.problem)
-                true
+                Answer.Routed
             }
             // acceptPair has routed.
-            is SignInCompletion.Issued -> true
+            is SignInCompletion.Issued -> Answer.Routed
         }
     }
 

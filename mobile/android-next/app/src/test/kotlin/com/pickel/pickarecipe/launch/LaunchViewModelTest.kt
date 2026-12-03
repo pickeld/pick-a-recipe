@@ -1383,4 +1383,80 @@ class LaunchViewModelTest {
         clear.release.complete(Unit)
         vm.await { it is LaunchState.Picker }
     }
+
+    // Review round 4: a claim that hits a storage error keeps its callbacks for Try again
+
+    private fun LaunchViewModel.noEffect() = assertNull(runBlocking { withTimeoutOrNull(500) { browserEffects.first() } })
+
+    @Test
+    fun aClaimThatFailsOnStorageKeepsTheQueuedCallbacksForTryAgain() {
+        val a = base("a")
+        oidcHandshake()
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        pending.value = PendingSignIn(a, STATE, "SYNTHETIC-verifier", System.currentTimeMillis())
+        // Cold start: the read the callbacks wait on fails, so both stay unjudged for the claim.
+        pending.failNextRead = true
+        hold("a")
+        val vm = viewModel(savedStore(a))
+        awaitArrival("a")
+        onMain {
+            vm.callbackArrived(AuthCallback.Code("SYNTHETIC-other-code", "SYNTHETIC-stray"))
+            vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE))
+        }
+        until("the failed read") { !pending.failNextRead }
+        settle()
+        pending.failNextTake = true
+        release("a")
+
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        // Neither is answered, so the fallback browser's wait can't report a cancel over the block.
+        vm.noEffect()
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.state.value)
+        assertEquals(STATE, pending.value?.state)
+
+        onMain { vm.retry() }
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        val handled = runBlocking { withTimeout(10_000) { vm.browserEffects.take(2).toList() } }
+        assertEquals(listOf(false, true), handled.map { (it as BrowserEffect.Handled).claimed })
+        assertEquals(Session(a, NEW), sessions.value)
+        assertEquals(1, sent("a", TOKEN_PATH).size)
+    }
+
+    @Test
+    fun anAuthTabCallbackWhoseClaimFailsOnStorageIsClaimedOnTryAgain() {
+        val a = base("a")
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        val vm = waitingForBrowser(a)
+        vm.nextEffect()
+        pending.failNextTake = true
+
+        onMain { vm.browserReturned(BrowserOutcome.Callback("par://auth/callback?code=SYNTHETIC-code&state=$STATE")) }
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        assertTrue(sent("a", TOKEN_PATH).isEmpty())
+
+        onMain { vm.retry() }
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(Session(a, NEW), sessions.value)
+        assertEquals(1, sent("a", TOKEN_PATH).size)
+    }
+
+    @Test
+    fun changeServerAnswersACallbackKeptByAFailedClaimAsUnclaimed() {
+        val a = base("a")
+        val vm = waitingForBrowser(a)
+        vm.nextEffect()
+        pending.failNextTake = true
+
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        vm.noEffect()
+
+        onMain { vm.changeServer() }
+        assertEquals(BrowserEffect.Handled(false), vm.nextEffect())
+        vm.await { it is LaunchState.Picker }
+        assertNull(pending.value)
+        assertTrue(sent("a", TOKEN_PATH).isEmpty())
+    }
 }
