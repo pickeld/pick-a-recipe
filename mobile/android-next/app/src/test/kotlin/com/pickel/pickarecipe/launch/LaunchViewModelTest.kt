@@ -3,6 +3,19 @@ package com.pickel.pickarecipe.launch
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import com.pickel.pickarecipe.auth.AuthApi
+import com.pickel.pickarecipe.auth.LOGOUT_PATH
+import com.pickel.pickarecipe.auth.ME_PATH
+import com.pickel.pickarecipe.auth.MemoryPending
+import com.pickel.pickarecipe.auth.MemorySessions
+import com.pickel.pickarecipe.auth.PendingSignIn
+import com.pickel.pickarecipe.auth.REFRESH_PATH
+import com.pickel.pickarecipe.auth.Session
+import com.pickel.pickarecipe.auth.SessionManager
+import com.pickel.pickarecipe.auth.SessionPersistence
+import com.pickel.pickarecipe.auth.TokenPair
+import com.pickel.pickarecipe.auth.authorizedClient
+import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.appUserAgent
@@ -12,6 +25,7 @@ import com.pickel.pickarecipe.webview.WebViewVersion
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -26,18 +40,38 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** Startup against a real MockWebServer and a file store; the main dispatcher is one thread. */
+private const val HANDSHAKE = "/api/app/handshake"
+private const val ME = """{"username":"cook","is_admin":false}"""
+private val OLD = TokenPair("SYNTHETIC-old-access", "SYNTHETIC-old-refresh")
+
+/** contracts/fixtures/token-pair.v1.json */
+private val NEW = TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh")
+private val TOKENS = LaunchViewModelTest::class.java.classLoader!!.getResource("token-pair.v1.json")!!.readText()
+
+private typealias Reply = () -> MockResponse
+
+private fun reply(code: Int, body: String = "", vararg headers: Pair<String, String>): Reply = {
+    MockResponse.Builder().code(code).body(body).apply { headers.forEach { (k, v) -> addHeader(k, v) } }.build()
+}
+
+/** Startup against a real MockWebServer, file and memory stores, and the real session manager; main is one thread. */
 class LaunchViewModelTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -47,22 +81,35 @@ class LaunchViewModelTest {
     private val io = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val server = MockWebServer()
 
-    /** Per server path: a gate the reply waits on, a latch for "request arrived", and a hit count. */
+    /** Per key (the base for a handshake, else the path): a gate the reply waits on, "request arrived", and a hit count. */
     private val gates = ConcurrentHashMap<String, CountDownLatch>()
     private val arrived = ConcurrentHashMap<String, CountDownLatch>()
     private val hits = ConcurrentHashMap<String, AtomicInteger>()
+    private val routes = ConcurrentHashMap<String, ArrayDeque<Reply>>()
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
     private var webView: String? = "131.0.6778.135"
+    private var handshake = fixture()
+    private var meTimeoutMillis = 10_000L
+
+    private val sessions = MemorySessions()
+    private val pending = MemoryPending()
+    private val api = AuthApi(appUserAgent(5), "Pixel 9")
+    private val manager = SessionManager(sessions, pending, api)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(main)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val key = request.url.encodedPath.removeSuffix("/api/app/handshake")
+                requests += request
+                val path = request.url.encodedPath
+                val key = path.removeSuffix(HANDSHAKE)
                 hits.getOrPut(key) { AtomicInteger() }.incrementAndGet()
                 arrived[key]?.countDown()
                 gates[key]?.await(20, TimeUnit.SECONDS)
-                return MockResponse.Builder().code(200).body(fixture()).build()
+                if (path.endsWith(HANDSHAKE)) return MockResponse.Builder().code(200).body(handshake).build()
+                val queue = routes[path] ?: return MockResponse(404)
+                return synchronized(queue) { if (queue.size > 1) queue.removeFirst() else queue.first() }()
             }
         }
         server.start()
@@ -71,6 +118,7 @@ class LaunchViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+        gates.values.forEach(CountDownLatch::countDown)
         server.close()
         io.cancel()
         mainExecutor.shutdownNow()
@@ -78,16 +126,23 @@ class LaunchViewModelTest {
 
     private fun base(name: String) = server.url("/$name").toString().trimEnd('/')
 
-    private fun hold(name: String) {
-        gates["/$name"] = CountDownLatch(1)
-        arrived["/$name"] = CountDownLatch(1)
+    /** Replies for `/<name><path>` in order; the last one repeats. */
+    private fun on(name: String, path: String, vararg replies: Reply) {
+        routes["/$name$path"] = ArrayDeque(replies.toList())
     }
 
-    private fun release(name: String) = gates.getValue("/$name").countDown()
+    private fun hold(key: String) {
+        gates["/$key"] = CountDownLatch(1)
+        arrived["/$key"] = CountDownLatch(1)
+    }
 
-    private fun awaitArrival(name: String) = arrived.getValue("/$name").await(10, TimeUnit.SECONDS)
+    private fun release(key: String) = gates.getValue("/$key").countDown()
 
-    private fun hitsOf(name: String) = hits["/$name"]?.get() ?: 0
+    private fun awaitArrival(key: String) = arrived.getValue("/$key").await(10, TimeUnit.SECONDS)
+
+    private fun hitsOf(key: String) = hits["/$key"]?.get() ?: 0
+
+    private fun sent(name: String, path: String) = requests.filter { it.url.encodedPath == "/$name$path" }
 
     private fun dataStore(name: String = "server") = PreferenceDataStoreFactory.create(
         corruptionHandler = serverCorruptionHandler(),
@@ -97,10 +152,24 @@ class LaunchViewModelTest {
     private fun <T> onMain(block: () -> T): T = runBlocking(main) { block() }
 
     // This server tells the addresses apart by path, so most tests allow sub-paths.
-    private fun viewModel(store: ServerStore, subPaths: Boolean = true) = onMain {
+    private fun viewModel(
+        store: ServerStore,
+        entry: LaunchEntry = LaunchEntry.Start,
+        sessionManager: SessionManager = manager,
+        subPaths: Boolean = true,
+    ) = onMain {
+        val authorized = OkHttpClient.Builder().callTimeout(meTimeoutMillis, TimeUnit.MILLISECONDS).build()
         LaunchViewModel(
-            store, HandshakeClient(appUserAgent(5)), { WebViewVersion.isSupported(webView) },
-            versionCode = 5, debug = false, subPathsSupported = subPaths,
+            store,
+            HandshakeClient(appUserAgent(5)),
+            sessionManager,
+            api,
+            authorizedClient(authorized, sessionManager, api, io),
+            { WebViewVersion.isSupported(webView) },
+            versionCode = 5,
+            debug = false,
+            subPathsSupported = subPaths,
+            entry = entry,
         )
     }
 
@@ -112,6 +181,9 @@ class LaunchViewModelTest {
         }
     }
 
+    private fun LaunchViewModel.awaitForm(url: String) =
+        await { it is LaunchState.SignIn && it.baseUrl == url } as LaunchState.SignIn
+
     /** Lets a released reply reach the view model, if it still listens. */
     private fun settle() {
         Thread.sleep(500)
@@ -120,25 +192,33 @@ class LaunchViewModelTest {
 
     private fun read(store: ServerStore) = runBlocking { store.read() }
 
+    /** One DataStore per file: a test's view models share it. */
+    private val sharedStore by lazy { ServerStore(dataStore()) }
+
+    private fun savedStore(url: String) = sharedStore.also { runBlocking { it.save(url) } }
+
+    // Server choice and compatibility
+
     @Test
     fun staleSuccessAfterChangeServerDoesNotWin() {
         val a = base("a")
         val b = base("b")
-        val store = ServerStore(dataStore())
-        runBlocking { store.save(a) }
+        val store = savedStore(a)
         hold("a")
         val vm = viewModel(store)
         awaitArrival("a")
         assertEquals(LaunchState.Checking(a), vm.state.value)
 
         onMain { vm.changeServer() }
-        assertEquals(LaunchState.Picker(a), vm.state.value)
+        assertEquals(LaunchState.Picker(a, canCancel = true), vm.state.value)
         onMain { vm.submit(b) }
-        vm.await { it is LaunchState.Ready }
+        vm.await { it == LaunchState.ConfirmServerChange(a, b) }
+        onMain { vm.confirmServerChange() }
+        vm.awaitForm(b)
         release("a")
         settle()
 
-        assertEquals(LaunchState.Ready(b), vm.state.value)
+        assertEquals(b, (vm.state.value as LaunchState.SignIn).baseUrl)
         assertEquals(b, read(store))
     }
 
@@ -146,10 +226,9 @@ class LaunchViewModelTest {
     fun changeServerDuringACheckKeepsThePickerAndTheSavedAddress() {
         val a = base("a")
         val b = base("b")
-        val store = ServerStore(dataStore())
-        runBlocking { store.save(a) }
+        val store = savedStore(a)
         val vm = viewModel(store)
-        vm.await { it is LaunchState.Ready }
+        vm.awaitForm(a)
 
         hold("b")
         onMain { vm.submit(b) }
@@ -158,7 +237,7 @@ class LaunchViewModelTest {
         release("b")
         settle()
 
-        assertEquals(LaunchState.Picker(b), vm.state.value)
+        assertEquals(LaunchState.Picker(b, canCancel = true), vm.state.value)
         assertEquals(a, read(store))
     }
 
@@ -181,7 +260,7 @@ class LaunchViewModelTest {
         vm.await { it == LaunchState.Blocked(BlockReason.StorageWrite) }
         onMain { vm.retry() }
 
-        assertEquals(LaunchState.Ready(b), vm.await { it is LaunchState.Ready })
+        vm.awaitForm(b)
         assertEquals(1, hitsOf("b"))
         assertEquals(b, read(store))
     }
@@ -200,7 +279,7 @@ class LaunchViewModelTest {
 
         webView = "111.0.0.0"
         onMain { vm.retry() }
-        assertEquals(LaunchState.Ready(b), vm.await { it is LaunchState.Ready })
+        vm.awaitForm(b)
         assertEquals(1, hitsOf("b"))
     }
 
@@ -225,7 +304,7 @@ class LaunchViewModelTest {
         awaitArrival("b")
         onMain { vm.submit(b) }
         release("b")
-        vm.await { it is LaunchState.Ready }
+        vm.awaitForm(b)
         settle()
 
         assertEquals(1, hitsOf("b"))
@@ -273,5 +352,201 @@ class LaunchViewModelTest {
 
         assertEquals(LaunchState.Picker(b, subPath = true), vm.await { it !is LaunchState.Reading })
         assertEquals(0, hitsOf("b"))
+    }
+
+    @Test
+    fun aRefusedSavedServerIsNoCancelTarget() {
+        val b = base("b")
+        val store = ServerStore(dataStore())
+        runBlocking { store.save(b) }
+        val vm = viewModel(store, LaunchEntry.ChangeServer, subPaths = false)
+
+        assertEquals(LaunchState.Picker(b, subPath = true), vm.await { it !is LaunchState.Reading })
+        onMain { vm.submit("not a server") }
+        assertEquals(LaunchState.Picker("not a server", invalid = true), vm.state.value)
+        onMain { vm.cancelServerChange() }
+        assertEquals(false, (vm.state.value as LaunchState.Picker).canCancel)
+        assertEquals(0, hitsOf("b"))
+    }
+
+    // Auth gate
+
+    @Test
+    fun theAuthFlagsGateSignInAndKeepTheSavedPair() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        val cases = mapOf(
+            buildJsonObject { put("mobile_auth", false); put("local_auth", true) } to BlockReason.MobileAuthUnavailable,
+            buildJsonObject { put("mobile_auth", true); put("local_auth", false); put("oidc", false) } to BlockReason.NoAuthMethods,
+            // Only a JSON true turns a flag on.
+            buildJsonObject { put("mobile_auth", "true"); put("local_auth", true) } to BlockReason.MobileAuthUnavailable,
+            buildJsonObject { put("mobile_auth", true); put("local_auth", 1) } to BlockReason.NoAuthMethods,
+        )
+        cases.forEach { (features, reason) ->
+            handshake = fixture("features" to features)
+            val vm = viewModel(savedStore(a))
+            assertEquals(LaunchState.Blocked(reason), vm.await { it is LaunchState.Blocked })
+        }
+        assertEquals(Session(a, OLD), sessions.value)
+        assertTrue(requests.none { it.url.encodedPath.contains("/api/mobile/") })
+    }
+
+    @Test
+    fun aCredentialStorageFailureBlocksAndTryAgainRepeatsIt() {
+        val a = base("a")
+        val failures = AtomicInteger(1)
+        val flaky = object : SessionPersistence by sessions {
+            override suspend fun read() = if (failures.getAndDecrement() > 0) throw IOException("disk") else sessions.read()
+        }
+        val vm = viewModel(savedStore(a), sessionManager = SessionManager(flaky, pending, api))
+
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        onMain { vm.retry() }
+        vm.awaitForm(a)
+    }
+
+    // Restore: Flutter's auth_controller_test restore group
+
+    @Test
+    fun startupPrunesAnExpiredBrowserAttemptAndWithoutAPairShowsSignIn() {
+        val a = base("a")
+        pending.value = PendingSignIn(a, "SYNTHETIC-state", "SYNTHETIC-verifier", System.currentTimeMillis() - 11 * 60_000)
+        val vm = viewModel(savedStore(a))
+
+        assertEquals(LaunchState.SignIn(a, AuthOptions(mobileAuth = true, localAuth = true, oidc = false)), vm.awaitForm(a))
+        assertNull(pending.value)
+        assertTrue(sent("a", ME_PATH).isEmpty())
+    }
+
+    @Test
+    fun aStoredPairIsCheckedWithMeAndOpensMain() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(200, ME))
+        val vm = viewModel(savedStore(a))
+
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(listOf("Bearer ${OLD.accessToken}"), sent("a", ME_PATH).map { it.headers["Authorization"] })
+    }
+
+    @Test
+    fun aRejectedPairIsClearedLocallyAndSilentRotationKeepsTheSession() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(401))
+        on("a", REFRESH_PATH, reply(401))
+        val rejected = viewModel(savedStore(a))
+        assertEquals(null, rejected.awaitForm(a).problem)
+        assertNull(sessions.value)
+        assertTrue(sent("a", LOGOUT_PATH).isEmpty())
+
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(401), reply(200, ME))
+        on("a", REFRESH_PATH, reply(200, TOKENS))
+        val rotated = viewModel(savedStore(a), sessionManager = SessionManager(sessions, pending, api))
+        assertEquals(LaunchState.Ready(a), rotated.await { it is LaunchState.Ready })
+        assertEquals(Session(a, NEW), sessions.value)
+    }
+
+    @Test
+    fun anOutageKeepsThePairAndOneTryAgainRestoresIt() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(503), reply(200, ME))
+        val vm = viewModel(savedStore(a))
+        val form = vm.awaitForm(a)
+        assertEquals(SignInProblem.RestoreFailed, form.problem)
+        assertTrue(form.canRetry)
+        assertEquals(Session(a, OLD), sessions.value)
+
+        hold("a$ME_PATH")
+        onMain {
+            vm.retry()
+            vm.retry()
+        }
+        awaitArrival("a$ME_PATH")
+        onMain { vm.retry() }
+        release("a$ME_PATH")
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(2, sent("a", ME_PATH).size)
+    }
+
+    @Test
+    fun anUnreachableMeKeepsThePair() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, { MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build() })
+        val vm = viewModel(savedStore(a))
+
+        assertEquals(SignInProblem.RestoreFailed, vm.awaitForm(a).problem)
+        assertEquals(Session(a, OLD), sessions.value)
+    }
+
+    @Test
+    fun aPairFromAnotherServerIsEndedThereNeverSentHere() {
+        val a = base("a")
+        val b = base("b")
+        sessions.value = Session(a, OLD)
+        on("a", LOGOUT_PATH, reply(200))
+        val vm = viewModel(savedStore(b))
+
+        vm.awaitForm(b)
+        assertEquals(listOf("""{"refresh_token":"${OLD.refreshToken}"}"""), sent("a", LOGOUT_PATH).map { it.body!!.utf8() })
+        assertTrue(requests.none { it.headers["Authorization"] != null })
+        assertNull(sessions.value)
+    }
+
+    // Sign out and server change
+
+    @Test
+    fun signOutEndsTheSessionOnItsServerThenClearsEvenWhenThatFails() {
+        val a = base("a")
+        listOf(200, 503).forEach { status ->
+            sessions.value = Session(a, OLD)
+            on("a", LOGOUT_PATH, reply(status))
+            val vm = viewModel(savedStore(a), LaunchEntry.SignOut, SessionManager(sessions, pending, api))
+            vm.awaitForm(a)
+            assertNull(sessions.value)
+        }
+        val logouts = sent("a", LOGOUT_PATH)
+        assertEquals(List(2) { """{"refresh_token":"${OLD.refreshToken}"}""" }, logouts.map { it.body!!.utf8() })
+        assertTrue(logouts.none { it.headers["Authorization"] != null })
+    }
+
+    @Test
+    fun changeServerSignsOutOfTheOldServerBeforeSavingTheNewOne() {
+        val a = base("a")
+        val b = base("b")
+        sessions.value = Session(a, OLD)
+        val store = savedStore(a)
+        val savedAtLogout = CopyOnWriteArrayList<String?>()
+        on("a", ME_PATH, reply(200, ME))
+        on("a", LOGOUT_PATH, { savedAtLogout += read(store); MockResponse(200) })
+
+        val vm = viewModel(store, LaunchEntry.ChangeServer)
+        assertEquals(LaunchState.Picker(a, canCancel = true), vm.await { it is LaunchState.Picker })
+        // Cancel, and an equivalent address, recheck the saved server without signing out.
+        onMain { vm.cancelServerChange() }
+        vm.await { it is LaunchState.Ready }
+        onMain { vm.changeServer() }
+        onMain { vm.submit("$a/") }
+        vm.await { it is LaunchState.Ready }
+        onMain { vm.changeServer() }
+        onMain { vm.submit(b) }
+        vm.await { it == LaunchState.ConfirmServerChange(a, b) }
+        onMain { vm.cancelServerChange() }
+        vm.await { it is LaunchState.Ready }
+        assertEquals(Session(a, OLD), sessions.value)
+        assertTrue(savedAtLogout.isEmpty())
+
+        onMain { vm.changeServer() }
+        onMain { vm.submit(b) }
+        vm.await { it is LaunchState.ConfirmServerChange }
+        onMain { vm.confirmServerChange() }
+        vm.awaitForm(b)
+        assertEquals(listOf<String?>(a), savedAtLogout)
+        assertEquals(b, read(store))
+        assertNull(sessions.value)
+        assertEquals("""{"refresh_token":"${OLD.refreshToken}"}""", sent("a", LOGOUT_PATH).single().body!!.utf8())
     }
 }

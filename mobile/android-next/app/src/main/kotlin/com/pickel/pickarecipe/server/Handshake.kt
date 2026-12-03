@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 
@@ -30,6 +31,14 @@ data class Handshake(
     @SerialName("path_config_version") val pathConfigVersion: String,
     val features: JsonObject,
 )
+
+/** The handshake's sign-in flags; each is on only for a JSON `true`. */
+data class AuthOptions(val mobileAuth: Boolean, val localAuth: Boolean, val oidc: Boolean)
+
+fun Handshake.authOptions() = AuthOptions(flag("mobile_auth"), flag("local_auth"), flag("oidc"))
+
+private fun Handshake.flag(name: String) =
+    (features[name] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
 
 @Serializable
 data class BridgeRange(val min: Int, val max: Int)

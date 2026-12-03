@@ -69,7 +69,6 @@
     <string name="nav_back">חזרה</string>
 
     <!-- Browser sign-in (P1-2 PR 4) -->
-    <string name="auth_unavailable_body">הכניסה מהאפליקציה לא הוגדרה בשרת הזה. יש לפנות למנהל השרת.</string>
     <string name="auth_browser_cancelled">הכניסה בדפדפן בוטלה.</string>
     <string name="auth_browser_unavailable">אין דפדפן תואם להשלמת הכניסה.</string>
     <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
@@ -87,4 +86,18 @@
     <string name="error_change_server">החלפת שרת</string>
     <string name="error_details">פרטים</string>
     <string name="offline_banner">אין חיבור לרשת</string>
+
+    <!-- Startup sign-in (P1-2 PR 3) -->
+    <string name="auth_sign_in_title">כניסה לשרת שלך</string>
+    <string name="auth_verifying_session">החיבור לחשבון נבדק…</string>
+    <string name="auth_restore_failed">לא ניתן לבדוק את החיבור לחשבון. פרטי ההתחברות עדיין שמורים.</string>
+    <string name="auth_unavailable_title">הכניסה מהאפליקציה אינה זמינה</string>
+    <string name="auth_unavailable_body">הכניסה מהאפליקציה לא הוגדרה בשרת הזה. יש לפנות למנהל השרת.</string>
+    <string name="auth_no_methods">השרת אינו מציע שיטת כניסה שהאפליקציה יכולה להשתמש בה.</string>
+    <string name="auth_storage_title">לא ניתן לגשת לפרטי ההתחברות השמורים</string>
+    <string name="auth_storage_body">האפליקציה לא הצליחה לקרוא או לעדכן את פרטי ההתחברות השמורים. אפשר לנסות שוב.</string>
+    <string name="auth_signing_out">מתבצעת יציאה מהחשבון…</string>
+    <string name="auth_confirm_server_title">לעבור לשרת אחר?</string>
+    <string name="auth_confirm_server_body">מעבר לשרת אחר יוציא אותך מהחשבון בשרת הנוכחי.</string>
+    <string name="auth_cancel">ביטול</string>
 </resources>

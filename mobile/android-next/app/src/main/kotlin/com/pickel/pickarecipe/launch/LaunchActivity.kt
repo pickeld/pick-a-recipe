@@ -25,38 +25,53 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.main.MainActivity
 import com.pickel.pickarecipe.nav.feel.SplashHold
 import com.pickel.pickarecipe.nav.feel.WebFeel
 import com.pickel.pickarecipe.nav.feel.keepSplash
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
-import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.server.serverDataStore
 import com.pickel.pickarecipe.ui.BlockingScreen
 import com.pickel.pickarecipe.ui.ServerPickerScreen
+import com.pickel.pickarecipe.ui.SignInScreen
 import com.pickel.pickarecipe.ui.messages
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import com.pickel.pickarecipe.webview.WebViewVersion
+import java.util.UUID
 
-/** Owns startup: server choice and compatibility now, sign-in later, then hands off once. */
+/** Owns startup: server choice, compatibility and sign-in, then hands off once. */
 @SuppressLint("CustomSplashScreen") // Installs the system splash; draws none of its own.
 class LaunchActivity : ComponentActivity() {
     private val viewModel: LaunchViewModel by viewModels {
         viewModelFactory {
             initializer {
+                val graph = applicationContext.appGraph
                 LaunchViewModel(
                     store = ServerStore(applicationContext.serverDataStore),
-                    client = HandshakeClient(appUserAgent(BuildConfig.VERSION_CODE)),
+                    client = HandshakeClient(graph.userAgent),
+                    sessions = graph.sessionManager,
+                    auth = graph.authApi,
+                    authorized = graph.authorizedClient(),
                     webViewSupported = { WebViewVersion.isSupported(applicationContext) },
                     versionCode = BuildConfig.VERSION_CODE,
                     debug = BuildConfig.DEBUG,
+                    entry = entryOf(intent),
                 )
             }
         }
     }
 
     private var handedOff = false
+
+    /** Started by [signInIntent] over a running Main: answers it instead of starting another Main. */
+    // Sign-in mode needs this app's own start-for-result, not the process token: the
+    // system keeps callingActivity across process death and no other app can forge it,
+    // so a recreated sign-in still returns its result to Main instead of starting a second one.
+    private val signInMode by lazy {
+        callingActivity?.packageName == packageName && intent.getBooleanExtra(EXTRA_SIGN_IN, false)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // P1-4 splash: held while startup has nothing to show, 4 s at most.
@@ -68,7 +83,6 @@ class LaunchActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CHANGE_SERVER, false)) viewModel.changeServer()
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -83,10 +97,27 @@ class LaunchActivity : ComponentActivity() {
         when (state) {
             LaunchState.Reading, is LaunchState.Ready -> BlockingScreen(null, R.string.startup_reading, progress = true)
             LaunchState.Saving -> BlockingScreen(null, R.string.startup_saving, progress = true)
+            is LaunchState.Working -> BlockingScreen(
+                null,
+                if (state.signingOut) R.string.auth_signing_out else R.string.auth_verifying_session,
+                progress = true,
+            )
             is LaunchState.Checking -> BlockingScreen(null, R.string.startup_checking, progress = true, address = state.baseUrl) {
                 OutlinedButton(viewModel::changeServer) { Text(stringResource(R.string.startup_change_server)) }
             }
-            is LaunchState.Picker -> ServerPickerScreen(state.input, state.invalid, state.subPath, viewModel::submit)
+            is LaunchState.Picker -> ServerPickerScreen(
+                state.input,
+                state.invalid,
+                state.subPath,
+                viewModel::submit,
+                onCancel = if (state.canCancel) viewModel::cancelServerChange else null,
+            )
+            is LaunchState.ConfirmServerChange ->
+                BlockingScreen(R.string.auth_confirm_server_title, R.string.auth_confirm_server_body, address = state.to) {
+                    Button(viewModel::confirmServerChange) { Text(stringResource(R.string.startup_change_server)) }
+                    OutlinedButton(viewModel::cancelServerChange) { Text(stringResource(R.string.auth_cancel)) }
+                }
+            is LaunchState.SignIn -> SignInScreen(state, viewModel::retry, viewModel::changeServer)
             is LaunchState.Blocked -> {
                 val (title, body) = state.reason.messages()
                 BlockingScreen(title, body) {
@@ -108,8 +139,8 @@ class LaunchActivity : ComponentActivity() {
     private fun handOff(baseUrl: String) {
         if (handedOff) return
         handedOff = true
-        if (intent.getBooleanExtra(EXTRA_SIGN_IN, false)) {
-            // A compatible server is not a session: success waits for P1-2's native sign-in.
+        if (signInMode) {
+            // A native session is not yet a web session: RESULT_OK waits for the web handoff.
             setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_SERVER, baseUrl))
         } else {
             // P1-4: one deadline for system splash and cover, so 4 s is never spent twice.
@@ -121,22 +152,48 @@ class LaunchActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val EXTRA_CHANGE_SERVER = "com.pickel.pickarecipe.extra.CHANGE_SERVER"
+        private const val EXTRA_ENTRY = "com.pickel.pickarecipe.extra.LAUNCH_ENTRY"
+        private const val EXTRA_TOKEN = "com.pickel.pickarecipe.extra.LAUNCH_TOKEN"
         private const val EXTRA_SIGN_IN = "com.pickel.pickarecipe.extra.SIGN_IN"
 
         /** The server picked in a flow started by [signInIntent]. */
         const val EXTRA_SERVER = "com.pickel.pickarecipe.extra.SERVER"
 
-        /**
-         * Sign-in over a running MainActivity; until P1-2's screens, the server
-         * picker. RESULT_OK only once a web session really exists, so for now
-         * always RESULT_CANCELED, with [EXTRA_SERVER] when a server was picked.
-         */
-        fun signInIntent(context: Context): Intent =
-            changeServerIntent(context).putExtra(EXTRA_SIGN_IN, true)
+        // This activity is exported: only an intent built in this process may sign out,
+        // open the picker or answer a sign-in with the saved server.
+        private val token = UUID.randomUUID().toString()
 
-        /** Opens the server picker instead of rechecking the saved server. */
-        fun changeServerIntent(context: Context): Intent =
-            Intent(context, LaunchActivity::class.java).putExtra(EXTRA_CHANGE_SERVER, true)
+        /** For Main's Sign out: ends the session, then shows sign-in. Clears the task, so Back can't reach a stale Main. */
+        fun signOutIntent(context: Context): Intent = entryIntent(context, LaunchEntry.SignOut)
+
+        /** For Main's Change server: the picker, whose Cancel rechecks the saved server without signing out. */
+        fun changeServerIntent(context: Context): Intent = entryIntent(context, LaunchEntry.ChangeServer)
+
+        /**
+         * Sign-in over a running MainActivity, for a result: the saved server's
+         * restore or sign-in, whose Change server can pick another. Keeps the task,
+         * so Main gets the answer. RESULT_OK only once a web session really exists,
+         * so for now always RESULT_CANCELED, with [EXTRA_SERVER] once a server passed.
+         */
+        fun signInIntent(context: Context): Intent = Intent(context, LaunchActivity::class.java)
+            .putExtra(EXTRA_ENTRY, LaunchEntry.Start.name)
+            .putExtra(EXTRA_TOKEN, token)
+            .putExtra(EXTRA_SIGN_IN, true)
+
+        fun signOut(context: Context) = context.startActivity(signOutIntent(context))
+
+        fun changeServer(context: Context) = context.startActivity(changeServerIntent(context))
+
+        private fun entryIntent(context: Context, entry: LaunchEntry) = Intent(context, LaunchActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(EXTRA_ENTRY, entry.name)
+            .putExtra(EXTRA_TOKEN, token)
+
+        private fun trusted(intent: Intent?) = intent?.getStringExtra(EXTRA_TOKEN) == token
+
+        private fun entryOf(intent: Intent?): LaunchEntry {
+            if (intent == null || !trusted(intent)) return LaunchEntry.Start
+            return LaunchEntry.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_ENTRY) } ?: LaunchEntry.Start
+        }
     }
 }

@@ -32,6 +32,9 @@ fun BlockReason.messages(): Pair<Int, Int> = when (this) {
     BlockReason.UpdateApp -> R.string.startup_update_app_title to R.string.startup_update_app_body
     BlockReason.UpdateServer -> R.string.startup_update_server_title to R.string.startup_update_server_body
     BlockReason.WebView -> R.string.startup_webview_title to R.string.startup_webview_body
+    BlockReason.MobileAuthUnavailable -> R.string.auth_unavailable_title to R.string.auth_unavailable_body
+    BlockReason.NoAuthMethods -> R.string.auth_unavailable_title to R.string.auth_no_methods
+    BlockReason.AuthStorage -> R.string.auth_storage_title to R.string.auth_storage_body
 }
 
 /** One screen for progress and for every startup gate: a message and its actions. */

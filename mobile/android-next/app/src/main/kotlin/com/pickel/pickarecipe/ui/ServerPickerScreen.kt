@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,8 +35,15 @@ import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.server.isInsecureServerUrl
 import com.pickel.pickarecipe.server.normaliseServerUrl
 
+/** [onCancel], when a saved server exists, goes back to it. */
 @Composable
-fun ServerPickerScreen(initial: String, invalid: Boolean, subPath: Boolean, onConnect: (String) -> Unit) {
+fun ServerPickerScreen(
+    initial: String,
+    invalid: Boolean,
+    subPath: Boolean,
+    onConnect: (String) -> Unit,
+    onCancel: (() -> Unit)? = null,
+) {
     var text by rememberSaveable(initial) { mutableStateOf(initial) }
     val insecure = normaliseServerUrl(text)?.let(::isInsecureServerUrl) == true
     // Addresses read left to right even when the layout is right to left.
@@ -73,8 +81,9 @@ fun ServerPickerScreen(initial: String, invalid: Boolean, subPath: Boolean, onCo
                 Text(stringResource(R.string.server_http_warning), style = MaterialTheme.typography.bodyMedium)
             }
         }
-        Button(onClick = { onConnect(text) }, modifier = Modifier.align(Alignment.End)) {
-            Text(stringResource(R.string.server_connect))
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            onCancel?.let { OutlinedButton(it) { Text(stringResource(R.string.auth_cancel)) } }
+            Button(onClick = { onConnect(text) }) { Text(stringResource(R.string.server_connect)) }
         }
     }
 }

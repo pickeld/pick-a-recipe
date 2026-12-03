@@ -73,7 +73,6 @@
     <string name="nav_back">Back</string>
 
     <!-- Browser sign-in (P1-2 PR 4) -->
-    <string name="auth_unavailable_body">Mobile sign-in is not configured on this server. Contact your server administrator.</string>
     <string name="auth_browser_cancelled">Browser sign-in was cancelled.</string>
     <string name="auth_browser_unavailable">No compatible browser is available to complete sign-in.</string>
     <string name="auth_sign_in_failed">Sign-in failed. Please try again.</string>
@@ -93,4 +92,18 @@
     <string name="error_details">Details</string>
     <string name="error_details_text" translatable="false">%1$s\n%2$s</string>
     <string name="offline_banner">You\'re offline</string>
+
+    <!-- Startup sign-in (P1-2 PR 3) -->
+    <string name="auth_sign_in_title">Sign in to your server</string>
+    <string name="auth_verifying_session">Checking your session…</string>
+    <string name="auth_restore_failed">Could not check your session. Your sign-in is still saved.</string>
+    <string name="auth_unavailable_title">Mobile sign-in unavailable</string>
+    <string name="auth_unavailable_body">Mobile sign-in is not configured on this server. Contact your server administrator.</string>
+    <string name="auth_no_methods">This server does not offer a sign-in method the app can use.</string>
+    <string name="auth_storage_title">Could not access saved sign-in</string>
+    <string name="auth_storage_body">The app could not read or update its saved sign-in. Try again.</string>
+    <string name="auth_signing_out">Signing out…</string>
+    <string name="auth_confirm_server_title">Change servers?</string>
+    <string name="auth_confirm_server_body">Changing servers signs you out of the current server.</string>
+    <string name="auth_cancel">Cancel</string>
 </resources>
