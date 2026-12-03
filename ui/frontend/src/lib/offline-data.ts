@@ -1,0 +1,66 @@
+import { ApiError, request } from '@/lib/api'
+import { idbDel, idbGet, idbPurge, idbSetIf } from '@/lib/idb'
+import { cacheBuster, purgeOffline, readLastUser, rememberUser, type KeyValueStore } from '@/lib/offline-cache'
+import type { SessionUser } from '@/types'
+
+export const ORIGIN = new URL(document.baseURI).origin
+// This module sits in the entry chunk, whose hashed name changes with every build.
+export const BUSTER = cacheBuster(import.meta.url)
+
+export const idbStore: KeyValueStore = { get: (key) => idbGet(key), del: idbDel, setIf: idbSetIf, purge: idbPurge }
+
+function localStore(): Storage | undefined {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+export const lastUser = () => readLastUser(localStore(), ORIGIN)
+export const rememberLastUser = (user: string) => rememberUser(localStore(), ORIGIN, user)
+
+export type Identity = { user: string } | 'signed-out' | 'unreachable'
+
+/** Who the server says is signed in. Never redirects: a 401 is an answer here, not an error. */
+export async function whoIsSignedIn(): Promise<Identity> {
+  try {
+    return { user: (await request<SessionUser>('/api/me', { handle401: true })).user }
+  } catch (error) {
+    return error instanceof ApiError && error.status === 401 ? 'signed-out' : 'unreachable'
+  }
+}
+
+// Every tab and WebView of this origin hears about a purge, so none keeps showing or saving purged data.
+const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('par-offline')
+
+export function onPurgedElsewhere(listener: () => void): () => void {
+  const handle = (event: MessageEvent<{ purged?: string }>) => {
+    if (event.data?.purged === ORIGIN) listener()
+  }
+  channel?.addEventListener('message', handle)
+  return () => channel?.removeEventListener('message', handle)
+}
+
+export async function purgeOfflineData(options: { user?: string; keep?: (key: string) => boolean } = {}): Promise<void> {
+  try {
+    await purgeOffline({
+      kv: idbStore,
+      storage: localStore(),
+      caches: typeof caches === 'undefined' ? undefined : caches,
+      origin: ORIGIN,
+      token: `${Date.now()}-${Math.random()}`,
+      ...options,
+    })
+  } finally {
+    channel?.postMessage({ purged: ORIGIN })
+  }
+}
+
+/** Sign-out waits at most `timeoutMs` for the purge, so a stuck IndexedDB cannot keep the user signed in. */
+export function purgeBeforeSignOut(timeoutMs = 500): Promise<void> {
+  return Promise.race([
+    purgeOfflineData().catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ])
+}

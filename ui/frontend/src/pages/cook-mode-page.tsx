@@ -14,6 +14,7 @@ import { goBackCloser, isPath, isPlainClick } from '@/lib/native/navigation'
 import { isPageShortcut } from '@/lib/page-keys'
 import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
+import { useOfflineSession } from '@/hooks/use-offline-scope'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -109,6 +110,7 @@ export function CookModePage() {
   const [params] = useSearchParams()
   const { t } = useTranslation()
   usePageTitle()
+  useOfflineSession()
   const dir = useDirection()
   const [units] = useUnitPreference()
   const servings = Number(params.get('servings')) || null
@@ -120,7 +122,7 @@ export function CookModePage() {
 
   const { data: recipe, error } = useQuery({
     queryKey: ['kitchen', 'recipe', recipeId, servings, units],
-    queryFn: () => kitchen.getRecipe(recipeId, { servings, units }),
+    queryFn: () => kitchen.getRecipeOrGone(recipeId, { servings, units }),
   })
   const total = recipe?.steps.length ?? 0
   const finished = index >= total
@@ -158,7 +160,8 @@ export function CookModePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [dir, go, exit])
 
-  if (error) return <p className="p-6 text-destructive">{errorText(error)}</p>
+  if (error && !recipe) return <p className="p-6 text-destructive">{errorText(error)}</p>
+  if (recipe === null) return <p className="p-6 text-muted-foreground">{t('recipe.notFound')}</p>
   if (!recipe) return <div className="flex h-svh items-center justify-center text-muted-foreground">{t('common.loading')}</div>
 
   const contentDir = recipeDirection(recipe)

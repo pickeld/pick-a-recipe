@@ -181,6 +181,32 @@ export async function openToastAction(page: Page, text: string, action: string, 
   await toast.getByRole('button', { name: action, exact: true }).click()
 }
 
+/** The app's IndexedDB key-value store (lib/idb.ts), every value as JSON. */
+export const offlineStore = (page: Page) => page.evaluate(() => new Promise<Record<string, string>>((resolve, reject) => {
+  const opened = indexedDB.open('pick-a-recipe', 1)
+  opened.onupgradeneeded = () => opened.result.createObjectStore('kv')
+  opened.onerror = () => reject(opened.error)
+  opened.onsuccess = () => {
+    const out: Record<string, string> = {}
+    const cursor = opened.result.transaction('kv').objectStore('kv').openCursor()
+    cursor.onerror = () => reject(cursor.error)
+    cursor.onsuccess = () => {
+      const at = cursor.result
+      if (!at) {
+        opened.result.close()
+        resolve(out)
+        return
+      }
+      out[String(at.key)] = JSON.stringify(at.value)
+      at.continue()
+    }
+  }
+}))
+
+/** The persisted query cache for `user` at the page's origin. */
+export const persistedQueries = async (page: Page, user = 'cook') =>
+  (await offlineStore(page))[`rq:v1:${new URL(page.url()).origin}|${user}`] ?? ''
+
 export const test = base.extend<{ signedIn: boolean; nativeReplies: NativeReplies }>({
   signedIn: [true, { option: true }],
   nativeReplies: [NATIVE_REPLIES, { option: true }],

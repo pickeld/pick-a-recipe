@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test'
 
-import { ICS_URL, expect, openIcsFeed, recipe, setVisibility, startVisibility, test } from './fixtures.ts'
+import {
+  ICS_URL, expect, offlineStore, openIcsFeed, persistedQueries, recipe, setVisibility, startVisibility, test,
+} from './fixtures.ts'
 
 declare global {
   interface Window {
@@ -150,4 +152,23 @@ test('a background tab leaves a waiting preview for when it is back', async ({ p
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
   await setVisibility(page, 'visible')
   await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+})
+
+test('signing out wipes the saved data on this device before leaving', async ({ page, context }) => {
+  await context.route(/\/api\/kitchen\/recipes(\?.*)?$/, (route) => route.fulfill({ json: { items: [recipe('a')], total: 1, limit: 24, offset: 0 } }))
+  await context.route(/\/logout$/, (route) => route.fulfill({ contentType: 'text/html', body: '<p>Signed out</p>' }))
+  await page.goto('/library')
+  await expect.poll(() => persistedQueries(page)).toContain('Recipe A')
+  await page.evaluate(async () => {
+    await (await caches.open('par-img-v1')).put('/api/kitchen/images/i1', new Response('jpeg'))
+    await (await caches.open('unrelated')).put('/unrelated', new Response('kept'))
+  })
+
+  await page.locator('a[href="/logout"]').click()
+  await expect(page.getByText('Signed out')).toBeVisible()
+  expect(Object.keys(await offlineStore(page)).filter((key) => !key.startsWith('par:purge:'))).toEqual([])
+  expect(await page.evaluate(() => localStorage.getItem(`par:lastUser:${location.origin}`))).toBeNull()
+  const left = await page.evaluate(() => caches.keys())
+  expect(left).toContain('unrelated')
+  expect(left).not.toContain('par-img-v1')
 })

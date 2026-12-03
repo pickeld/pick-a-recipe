@@ -377,6 +377,15 @@ export const kitchen = {
       servings: opts.servings ?? undefined,
       units: opts.units && opts.units !== 'original' ? opts.units : undefined,
     })}`),
+  /** Null once the server says the recipe is gone, so a saved copy is replaced rather than kept on screen. */
+  getRecipeOrGone: async (id: string, opts: { servings?: number | null; units?: UnitSystem } = {}): Promise<Recipe | null> => {
+    try {
+      return await kitchen.getRecipe(id, opts)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null
+      throw error
+    }
+  },
   createRecipe: (draft: RecipeDraft) => request<Recipe>(`${K}/recipes`, { method: 'POST', json: draft }),
   updateRecipe: (id: string, patch: RecipePatch) =>
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),

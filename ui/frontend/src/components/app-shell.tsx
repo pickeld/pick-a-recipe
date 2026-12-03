@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/app-sidebar'
+import { useOfflineSession } from '@/hooks/use-offline-scope'
 import { RecipePreviewHost } from '@/components/recipe-preview-host'
 import { TimerTray } from '@/components/kitchen/timers'
 import { SousChefBubble } from '@/components/souschef/souschef-bubble'
@@ -39,6 +40,7 @@ function KitchenLive() {
 }
 
 export function AppShell() {
+  useOfflineSession()
   const title = usePageTitle()
   const hosts = (
     <>

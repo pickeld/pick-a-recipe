@@ -173,9 +173,9 @@ export function RecipePage() {
   }, [recipeId])
 
   const key = ['kitchen', 'recipe', recipeId, servings, units] as const
-  const { data: recipe, isLoading, error } = useQuery({
+  const { data: recipe, isLoading, error, isPlaceholderData } = useQuery({
     queryKey: key,
-    queryFn: () => kitchen.getRecipe(recipeId, { servings, units }),
+    queryFn: () => kitchen.getRecipeOrGone(recipeId, { servings, units }),
     placeholderData: keepPreviousData,
   })
   const { data: collections } = useQuery({ queryKey: ['kitchen', 'collections'], queryFn: kitchen.collections })
@@ -203,8 +203,10 @@ export function RecipePage() {
       </div>
     )
   }
-  if (error || !recipe) {
-    return <p className="text-destructive">{error ? errorText(error) : t('recipe.notFound')}</p>
+  // A failed refetch keeps the saved recipe on screen, as when the server is unreachable.
+  const showError = error && (!recipe || isPlaceholderData)
+  if (showError || !recipe) {
+    return <p className="text-destructive">{showError ? errorText(error) : t('recipe.notFound')}</p>
   }
 
   const contentDir = recipeDirection(recipe)
