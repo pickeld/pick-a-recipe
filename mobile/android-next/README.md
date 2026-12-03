@@ -134,8 +134,9 @@ the package that was probed.
 - **Auth Tab.** The browser returns `par://auth/callback` as an activity
   result; a cancel re-enables sign-in without an exchange.
 - **Custom Tab fallback.** The callback arrives at `AuthRedirectActivity`
-  (translucent, no history, not in recents), which forwards only the callback
-  to `LaunchActivity` and finishes. Coming back to the app without a callback
+  (translucent, no history, not in recents), which drops any URI with a
+  fragment, forwards only the parsed code, state and error to `LaunchActivity`
+  and finishes. Coming back to the app without a callback the attempt claims
   counts as a cancel. A cancel keeps the attempt, so a late callback still
   signs in; starting again, cancelling in the app, signing out or changing
   server ends it.

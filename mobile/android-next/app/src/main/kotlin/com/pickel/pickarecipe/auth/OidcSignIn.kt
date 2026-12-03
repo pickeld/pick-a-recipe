@@ -132,8 +132,11 @@ class OidcSignIn(
      * the server that started it. Call after `SessionManager.load()` and
      * `selectServer`, so a cold-start callback finds its record.
      */
-    suspend fun completeSignIn(uri: String): SignInCompletion {
-        val callback = parseAuthCallback(uri) ?: return SignInCompletion.Ignored
+    suspend fun completeSignIn(uri: String): SignInCompletion =
+        parseAuthCallback(uri)?.let { completeSignIn(it) } ?: SignInCompletion.Ignored
+
+    /** [completeSignIn] for a callback already parsed: the fields [AuthRedirectActivity] forwards. */
+    suspend fun completeSignIn(callback: AuthCallback): SignInCompletion {
         val state = callback.state ?: return SignInCompletion.Ignored
         val server = manager.state.value.server ?: return SignInCompletion.Ignored
         val claim = manager.claimCallback(server, state, clock()) ?: return SignInCompletion.Ignored

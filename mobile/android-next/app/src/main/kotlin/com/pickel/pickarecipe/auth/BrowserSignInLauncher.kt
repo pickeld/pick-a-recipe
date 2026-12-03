@@ -37,6 +37,55 @@ fun authTabOutcome(resultCode: Int, resultUri: String?): BrowserOutcome = when (
 }
 
 /**
+ * The Custom Tabs fallback's wait for its callback. A forwarded callback
+ * holds off the cancel until the sign-in has answered it, and ends the wait
+ * only if it was claimed: a callback for another attempt leaves it running.
+ */
+class BrowserWait(awaiting: Boolean = false, left: Boolean = false) {
+    /** A Custom Tab was opened and hasn't answered. */
+    var awaiting = awaiting
+        private set
+
+    /** The app went to the background since then. */
+    var left = left
+        private set
+
+    private var checking = false
+
+    fun launched() {
+        awaiting = true
+        left = false
+    }
+
+    fun launchFailed() {
+        awaiting = false
+    }
+
+    fun stopped() {
+        if (awaiting) left = true
+    }
+
+    /** True when the browser was left without a callback: report a cancel. */
+    fun resumed(): Boolean = (awaiting && left && !checking).also { if (it) end() }
+
+    fun callbackArrived() {
+        if (awaiting) checking = true
+    }
+
+    /** Ends the wait if [claimed]; otherwise true when a cancel it held off is due, the app being [inForeground]. */
+    fun callbackHandled(claimed: Boolean, inForeground: Boolean): Boolean {
+        checking = false
+        if (claimed) end()
+        return !claimed && inForeground && resumed()
+    }
+
+    private fun end() {
+        awaiting = false
+        left = false
+    }
+}
+
+/**
  * Opens the login URL in an Auth Tab when the chosen browser supports one,
  * else in a Custom Tab whose callback comes back through
  * [AuthRedirectActivity]. Construct it in `onCreate`, after
@@ -55,27 +104,17 @@ class BrowserSignInLauncher(
         onOutcome(authTabOutcome(it.resultCode, it.resultUri?.toString()))
     }
 
-    /** A Custom Tab was opened and hasn't answered. Kept across recreation. */
-    private var awaiting = false
-
-    /** The app went to the background since then. */
-    private var left = false
+    /** Kept across recreation. */
+    private val wait = activity.savedStateRegistry.consumeRestoredStateForKey(STATE_KEY)
+        ?.let { BrowserWait(it.getBoolean(AWAITING), it.getBoolean(LEFT)) } ?: BrowserWait()
 
     init {
-        activity.savedStateRegistry.consumeRestoredStateForKey(STATE_KEY)?.let {
-            awaiting = it.getBoolean(AWAITING)
-            left = it.getBoolean(LEFT)
-        }
-        activity.savedStateRegistry.registerSavedStateProvider(STATE_KEY) { bundleOf(AWAITING to awaiting, LEFT to left) }
+        activity.savedStateRegistry.registerSavedStateProvider(STATE_KEY) { bundleOf(AWAITING to wait.awaiting, LEFT to wait.left) }
         activity.lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_STOP -> if (awaiting) left = true
-                    Lifecycle.Event.ON_RESUME -> if (awaiting && left) {
-                        awaiting = false
-                        left = false
-                        onOutcome(BrowserOutcome.Cancelled)
-                    }
+                    Lifecycle.Event.ON_STOP -> wait.stopped()
+                    Lifecycle.Event.ON_RESUME -> if (wait.resumed()) onOutcome(BrowserOutcome.Cancelled)
                     else -> Unit
                 }
             },
@@ -92,31 +131,40 @@ class BrowserSignInLauncher(
                     .apply { intent.setPackage(choice.packageName) }
                     .launch(authTab, uri, REDIRECT_SCHEME)
             } else {
-                awaiting = true
-                left = false
+                wait.launched()
                 CustomTabsIntent.Builder().build()
                     .apply { intent.setPackage(choice.packageName) }
                     .launchUrl(activity, uri)
             }
             true
         } catch (e: ActivityNotFoundException) {
-            awaiting = false
+            wait.launchFailed()
             false
         }
     }
 
     /**
      * The callback [AuthRedirectActivity] forwarded in [intent], or null.
-     * Call it from `onCreate` and `onNewIntent`, before `onResume`: it ends the
-     * fallback's wait, so no cancel follows a callback. Takes the extra off
-     * the intent so it is handed over once.
+     * Call it from `onCreate` and `onNewIntent`, before `onResume`: no cancel
+     * is reported until [callbackHandled]. Takes the extras off the intent so
+     * the callback is handed over once.
      */
-    fun callbackFrom(intent: Intent?): String? {
-        val uri = intent?.getStringExtra(EXTRA_AUTH_CALLBACK) ?: return null
-        intent.removeExtra(EXTRA_AUTH_CALLBACK)
-        awaiting = false
-        left = false
-        return uri
+    fun callbackFrom(intent: Intent?): AuthCallback? {
+        val callback = intent?.let { callbackFromExtras(it::getStringExtra) }
+        CALLBACK_EXTRAS.forEach { intent?.removeExtra(it) }
+        if (callback != null) wait.callbackArrived()
+        return callback
+    }
+
+    /**
+     * The sign-in answered [callbackFrom]'s callback: [claimed] unless it was
+     * ignored. A claimed callback ends the wait; any other leaves it, and
+     * reports the cancel it held off if the browser was left meanwhile.
+     */
+    fun callbackHandled(claimed: Boolean) {
+        if (wait.callbackHandled(claimed, activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
+            onOutcome(BrowserOutcome.Cancelled)
+        }
     }
 
     /** Visible HTTPS handlers that also serve Custom Tabs, with the probe pinned to each package. */

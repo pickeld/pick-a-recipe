@@ -57,7 +57,9 @@ class AuthRedirectDeviceTest {
             instrumentation.removeMonitor(monitor)
         }
         val intent = seen!!
-        assertEquals(uri, intent.getStringExtra(EXTRA_AUTH_CALLBACK))
+        assertEquals("SYNTHETIC-code", intent.getStringExtra(EXTRA_AUTH_CODE))
+        assertEquals("SYNTHETIC-state", intent.getStringExtra(EXTRA_AUTH_STATE))
+        assertEquals(setOf(EXTRA_AUTH_CODE, EXTRA_AUTH_STATE), intent.extras?.keySet())
         val flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         assertEquals(flags, intent.flags and flags)
         assertEquals(null, intent.data)
