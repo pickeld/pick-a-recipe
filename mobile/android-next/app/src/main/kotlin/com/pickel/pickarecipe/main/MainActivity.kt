@@ -38,6 +38,7 @@ import com.pickel.pickarecipe.nav.BackOwner
 import com.pickel.pickarecipe.nav.NavIntercept
 import com.pickel.pickarecipe.nav.PathConfig
 import com.pickel.pickarecipe.nav.PathConfigLoader
+import com.pickel.pickarecipe.nav.PopStep
 import com.pickel.pickarecipe.nav.Presentation
 import com.pickel.pickarecipe.nav.Retention
 import com.pickel.pickarecipe.nav.ScreenHost
@@ -51,6 +52,7 @@ import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.InsetController
 import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.backOwner
+import com.pickel.pickarecipe.nav.popStep
 import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.OfflineBanner
@@ -300,6 +302,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     private fun route(path: String, action: String = "advance", from: WebPage? = null) {
+        if (action == "pop" && from != null) return pop(path, from) // P2-2
         val route = config.route(path)
         when (route.presentation) {
             Presentation.PUSH ->
@@ -314,6 +317,17 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             Presentation.EXTERNAL -> openExternal(server + path)
             Presentation.NATIVE_AUTH -> nativeAuth(path)
             Presentation.NONE -> Unit
+        }
+    }
+
+    /** P2-2 `pop`: the top screen goes; with nothing below it, [path] replaces it ([popStep]). */
+    private fun pop(path: String, from: WebPage) {
+        if (supportFragmentManager.isStateSaved) return
+        val tab = currentTab() ?: return
+        when (popStep(sheet() != null, tab.depth)) {
+            PopStep.DISMISS_SHEET -> sheet()?.dismiss()
+            PopStep.POP -> tab.childFragmentManager.popBackStack()
+            PopStep.REPLACE -> route(path, "replace", from)
         }
     }
 
