@@ -1,7 +1,6 @@
 package com.pickel.pickarecipe.launch
 
 import android.os.SystemClock
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pickel.pickarecipe.auth.AuthCallback
@@ -482,7 +481,7 @@ class LaunchViewModel(
             is GateVerdict.Blocked -> block(verdict.reason, url) { start { check(url) } }
             is GateVerdict.Compatible -> {
                 AppLog.handshake(verdict.handshake)
-                if (verdict.skippedMinBuild) Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
+                if (verdict.skippedMinBuild) AppLog.i(TAG, "Debug build: ignoring the server's minimum Android build")
                 onCompatible(url, verdict.handshake)
                 commit(url, verdict.handshake)
             }

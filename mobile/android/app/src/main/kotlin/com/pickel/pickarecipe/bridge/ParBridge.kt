@@ -1,12 +1,12 @@
 package com.pickel.pickarecipe.bridge
 
-import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
+import com.pickel.pickarecipe.diagnostics.AppLog
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -41,13 +41,13 @@ object ParBridge {
                 BridgeCodec.decode(message.data)?.let { onMessage(it, replyProxy) }
             }
         } else {
-            Log.e(TAG, "WebView lacks WEB_MESSAGE_LISTENER; the page has no bridge")
+            AppLog.e(TAG, "WebView lacks WEB_MESSAGE_LISTENER; the page has no bridge")
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, componentsScript(), allowed)
             WebViewCompat.addDocumentStartJavaScript(webView, REPLY_SCRIPT, allowed)
         } else {
-            Log.e(TAG, "WebView lacks DOCUMENT_START_SCRIPT; data-bridge-components is unset")
+            AppLog.e(TAG, "WebView lacks DOCUMENT_START_SCRIPT; data-bridge-components is unset")
         }
     }
 
@@ -62,7 +62,7 @@ object ParBridge {
      */
     fun reply(proxy: JavaScriptReplyProxy, request: Envelope, data: JsonObject) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
-        runCatching { proxy.postMessage(replyJson(request, data)) }.onFailure { Log.w(TAG, "reply dropped", it) }
+        runCatching { proxy.postMessage(replyJson(request, data)) }.onFailure { AppLog.w(TAG, "reply dropped", it) }
     }
 
     /** [BridgeCodec.reply], with the URL the request's own metadata carried. */
