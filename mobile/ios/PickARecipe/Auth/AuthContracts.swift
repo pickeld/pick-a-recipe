@@ -8,16 +8,20 @@ struct TokenPair: Codable, Sendable, Equatable, CustomStringConvertible, CustomD
     let refreshToken: String
     /// Seconds the access token lives, as issued. Kept so the store round-trips the wire shape.
     let expiresIn: Int
+    /// The server's stable, opaque id for the account, compared only for equality. Nil
+    /// from a server older than #204, which the app treats as an unknown account.
+    let accountID: String?
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token", refreshToken = "refresh_token"
-        case tokenType = "token_type", expiresIn = "expires_in"
+        case tokenType = "token_type", expiresIn = "expires_in", accountID = "account_id"
     }
 
-    init(accessToken: String, refreshToken: String, expiresIn: Int) {
+    init(accessToken: String, refreshToken: String, expiresIn: Int, accountID: String? = nil) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresIn = expiresIn
+        self.accountID = accountID
     }
 
     /// Unknown keys are ignored; anything else the contract does not promise is refused.
@@ -27,6 +31,9 @@ struct TokenPair: Codable, Sendable, Equatable, CustomStringConvertible, CustomD
         refreshToken = try container.decode(String.self, forKey: .refreshToken)
         expiresIn = try container.decode(Int.self, forKey: .expiresIn)
         let tokenType = try container.decode(String.self, forKey: .tokenType)
+        // Optional: a missing or empty id is unknown, never an error.
+        let account = try container.decodeIfPresent(String.self, forKey: .accountID)
+        accountID = account?.isEmpty == false ? account : nil
         guard !accessToken.isEmpty, !refreshToken.isEmpty, tokenType == "Bearer", expiresIn > 0 else {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "not a token pair"))
         }
@@ -38,6 +45,7 @@ struct TokenPair: Codable, Sendable, Equatable, CustomStringConvertible, CustomD
         try container.encode(refreshToken, forKey: .refreshToken)
         try container.encode("Bearer", forKey: .tokenType)
         try container.encode(expiresIn, forKey: .expiresIn)
+        try container.encodeIfPresent(accountID, forKey: .accountID)
     }
 
     var description: String { "TokenPair(***)" }
@@ -61,6 +69,9 @@ struct Session: Codable, Sendable, Equatable, CustomStringConvertible {
         self.pair = pair
         self.signInID = signInID
     }
+
+    /// The signed-in account, or nil when the server did not say.
+    var accountID: String? { pair.accountID }
 
     var description: String { "Session(server: \(server), pair: \(pair))" }
 }
