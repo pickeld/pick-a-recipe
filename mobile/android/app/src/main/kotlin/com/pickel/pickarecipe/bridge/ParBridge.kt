@@ -58,7 +58,8 @@ object ParBridge {
     /**
      * The one reply to [request], posted on the proxy of the frame that sent it: it reaches that
      * document's `window.__par.receive` ([REPLY_SCRIPT]), or nothing if the document is gone, never
-     * whatever document is current by then.
+     * whatever document is current by then. Replies are advisory to the page: page script can
+     * rewrite what it receives, so native never acts on a value the page reports back.
      */
     fun reply(proxy: JavaScriptReplyProxy, request: Envelope, data: JsonObject) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return

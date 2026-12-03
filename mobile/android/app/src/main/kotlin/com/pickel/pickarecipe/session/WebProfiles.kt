@@ -62,7 +62,8 @@ interface ProfileLedgerStore {
  * profile retired in this process is deleted at a later cold start, before
  * anything loads it. A retired profile is never handed out again.
  * Never deletes the [current] profile, the last one bound, the signed-in
- * session's ([keep]), or anything without our prefix.
+ * session's ([keep]), or anything without our prefix. A profile holds its
+ * cookies, storage and HTTP cache, so retiring it is the whole sign-out purge.
  *
  * The ledger is read once, on first use, and every change applies in memory
  * at once, so a sign-in right after a sign-out already sees the retirement;

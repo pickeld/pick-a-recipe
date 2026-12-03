@@ -468,6 +468,7 @@ class WebSessionHandoffTest {
         val anonymous = WebSessionHandoff(
             object : SessionAccess {
                 override val server: String? = null
+                override val generation = 0L
                 override fun authorizedClient() = OkHttpClient()
                 override val signedOut = emptyFlow<Unit>()
                 override suspend fun signOut() = Unit

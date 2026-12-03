@@ -500,9 +500,11 @@ after 90 days however often it is refreshed.
   out or gets a 5xx, keep the pair. The server keeps a 60-second grace window:
   the same spent token returns the same new pair inside it. Presenting a spent
   token after the window is treated as theft and ends the family.
-- **Stop on a terminal rejection.** A 400 or 401 from refresh, or a 401 from an
-  API call that a refresh could not rescue, means the session is gone: clear
-  it and show sign-in. Do not retry.
+- **Stop on a terminal rejection.** A 400 or 401 from refresh means the
+  session is gone: clear it and show sign-in. Do not retry. A 401 on the
+  request replayed after a successful refresh keeps the pair and fails only
+  that request: during a rollout, a replica without mobile auth can refuse a
+  live pair.
 - **Sign out on the server first.** Send `{"refresh_token": …}` to
   `POST /api/mobile/auth/logout` (no bearer header, short timeout, never
   retried on 401) before clearing local state or switching servers, and send

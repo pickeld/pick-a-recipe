@@ -129,7 +129,7 @@ class DownloadSaver(private val app: Context) {
             put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
-        val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }
+        val uri = runCatching { resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) }
             .onFailure { AppLog.w(TAG, "insert failed", it) }.getOrNull()
             ?: return@withContext SaveOutcome.Failed
         var done = false
