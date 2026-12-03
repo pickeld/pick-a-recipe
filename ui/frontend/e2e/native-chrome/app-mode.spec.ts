@@ -50,7 +50,8 @@ test.describe('at bridge 2', () => {
 
     test('asks in the app dialog, deletes and plays a haptic', async ({ page, calls }) => {
       await openRecipe(page)
-      await expectProposal(page, '/library', () => chooseNativeDelete(page))
+      // From bridge 2 the app pops the deleted recipe's screen; '/library' is where it lands with nothing below.
+      await expectProposal(page, '/library', () => chooseNativeDelete(page), 'pop')
       expect(await payloads(page, 'alert', 'confirm')).toEqual([DELETE_CONFIRM])
       expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(1)
       expect(await payloads(page, 'haptic', 'play')).toEqual([{ style: 'heavy' }])

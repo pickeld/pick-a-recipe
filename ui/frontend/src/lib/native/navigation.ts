@@ -1,4 +1,4 @@
-import { isNativeApp } from './app-mode.ts'
+import { isNativeApp, nativeAppInfo } from './app-mode.ts'
 import { on, post, reportListenerError as reportFailure } from './bridge.ts'
 import type { VisitProposedPayload } from './bridge-types.ts'
 import { closeTopOverlay, closeTransientOverlays } from './overlay-stack.ts'
@@ -86,6 +86,93 @@ export function modalRouteCloser(parent: string, options: { overBackground: bool
     if (closed) return
     closed = true
     leaveModalRoute(parent, options)
+  }
+}
+
+/**
+ * The first bridge level whose shell knows `visitProposed` with action `pop`: drop the top screen, or show `path`
+ * in its place when nothing is below. A shell pins `.bridge-level` 2 only once it handles it (Android: P1-3).
+ */
+export const POP_SINCE = 2
+
+// The path of each history entry this document has shown, by React Router's `history.state.idx`.
+let trail: string[] = []
+
+const historyIndex = (): number | null => {
+  const idx = (typeof window === 'undefined' ? null : (window.history?.state as { idx?: unknown } | null))?.idx
+  return Number.isSafeInteger(idx) && (idx as number) >= 0 ? (idx as number) : null
+}
+
+/** Records the entry the router now shows (`navigationType` is React Router's POP, PUSH or REPLACE). A push drops the forward entries, as the browser does. */
+export function recordHistoryEntry(path: string, navigationType: string): void {
+  const idx = historyIndex()
+  if (idx === null) {
+    trail = []
+    return
+  }
+  if (navigationType === 'PUSH') trail.length = idx
+  trail[idx] = path
+}
+
+/** The path of the entry before this one, or null when it is unknown or belongs to another document. */
+export function previousHistoryPath(): string | null {
+  const idx = historyIndex()
+  return idx === null || idx < 1 ? null : (trail[idx - 1] ?? null)
+}
+
+export function resetHistoryTrail(): void {
+  trail = []
+}
+
+export type GoBackPlan = 'pop' | 'advance' | 'back' | 'replace'
+
+/**
+ * How to leave a screen for the one below it. In the app, `pop` from POP_SINCE and today's `advance` below it.
+ * In the browser, `back` when the previous entry is one `accept` takes, else `replace`, so no stale entry stays.
+ */
+export function planGoBack({ bridge, previous, accept }: {
+  bridge: number | null
+  previous: string | null
+  accept: (path: string) => boolean
+}): GoBackPlan {
+  if (bridge !== null) return Number.isSafeInteger(bridge) && bridge >= POP_SINCE ? 'pop' : 'advance'
+  return previous !== null && accept(previous) ? 'back' : 'replace'
+}
+
+const pathnameOf = (path: string) => path.split(/[?#]/, 1)[0]
+
+/** For `appGoBack`: the previous entry is `pathname`, whatever its query. */
+export const isPath = (pathname: string) => (path: string) => pathnameOf(path) === pathname
+
+/** For `appGoBack`: the previous entry is anywhere outside `pathname` and the screens under it. */
+export const isOutside = (pathname: string) => (path: string) => {
+  const p = pathnameOf(path)
+  return p !== pathname && !p.startsWith(`${pathname}/`)
+}
+
+/**
+ * Goes back a screen. The app (from POP_SINCE) pops its stack; `fallback` is where it lands when nothing is below.
+ * An older app gets today's advance to `fallback`. The browser goes back when the previous entry passes `accept`,
+ * else replaces this entry with `fallback`.
+ */
+export function appGoBack(fallback: string, { accept }: { accept: (path: string) => boolean }): void {
+  const native = planGoBack({ bridge: nativeAppInfo()?.bridge ?? null, previous: null, accept })
+  if ((native === 'pop' || native === 'advance') && proposeVisit(fallback, native)) return
+  const browser = planGoBack({ bridge: null, previous: previousHistoryPath(), accept })
+  if (browser === 'back') window.history.back()
+  else browserNavigator?.(fallback, { replace: true })
+}
+
+/**
+ * `appGoBack` for one screen, at most once: a double tap, a repeated Escape or a close during a pending request would
+ * otherwise pop two screens in the app, or go back two entries in the browser before the router re-renders.
+ */
+export function goBackCloser(fallback: string, options: { accept: (path: string) => boolean }): () => void {
+  let left = false
+  return () => {
+    if (left) return
+    left = true
+    appGoBack(fallback, options)
   }
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams, useSearchParams } from 'react-router-dom'
@@ -10,7 +10,8 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { isNativeApp } from '@/lib/native/app-mode'
-import { appNavigate } from '@/lib/native/navigation'
+import { goBackCloser, isPath, isPlainClick } from '@/lib/native/navigation'
+import { isPageShortcut } from '@/lib/page-keys'
 import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
@@ -125,18 +126,31 @@ export function CookModePage() {
   const finished = index >= total
 
   const go = useCallback((delta: number) => setIndex((i) => Math.max(0, Math.min(total, i + delta))), [total])
+  // Back to the recipe below, never a new copy of it on top: Back would then return to this finished screen.
+  // Once per recipe: a second exit before this screen goes away would leave the recipe too.
+  const exit = useMemo(() => {
+    const recipePath = `/library/${recipeId}`
+    return goBackCloser(recipePath, { accept: isPath(recipePath) })
+  }, [recipeId])
+  // The exit links keep their href for a new tab; a plain click goes back instead of following it.
+  const exitOnClick = (e: MouseEvent) => {
+    if (!isPlainClick(e)) return
+    e.preventDefault()
+    exit()
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!isPageShortcut(e)) return
       const forward = dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight'
       const back = dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft'
       if (e.key === forward || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1) }
       else if (e.key === back || e.key === 'PageUp') { e.preventDefault(); go(-1) }
-      else if (e.key === 'Escape') appNavigate(`/library/${recipeId}`)
+      else if (e.key === 'Escape' && !e.repeat) exit()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dir, go, recipeId])
+  }, [dir, go, exit])
 
   if (error) return <p className="p-6 text-destructive">{errorText(error)}</p>
   if (!recipe) return <div className="flex h-svh items-center justify-center text-muted-foreground">{t('common.loading')}</div>
@@ -151,7 +165,7 @@ export function CookModePage() {
     try {
       await kitchen.markCooked(recipe.id, { servings })
       toast.success(t('cooked.done'))
-      appNavigate(`/library/${recipe.id}`)
+      exit()
     } catch (err) {
       toast.error(errorText(err))
     }
@@ -172,7 +186,7 @@ export function CookModePage() {
     >
       <header className="flex items-center gap-2 border-b px-4 py-2">
         <Button variant="ghost" size="icon" asChild aria-label={t('cook.exit')}>
-          <AppLink to={`/library/${recipe.id}`}><X /></AppLink>
+          <AppLink to={`/library/${recipe.id}`} onClick={exitOnClick}><X /></AppLink>
         </Button>
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium"><bdi>{recipe.name}</bdi></p>
@@ -197,7 +211,7 @@ export function CookModePage() {
             <p className="text-2xl font-semibold">{t('cook.enjoy')}</p>
             <div className="flex gap-2">
               <Button onClick={() => void markCooked()}>{t('recipe.cooked')}</Button>
-              <Button variant="outline" asChild><AppLink to={`/library/${recipe.id}`}>{t('cook.back')}</AppLink></Button>
+              <Button variant="outline" asChild><AppLink to={`/library/${recipe.id}`} onClick={exitOnClick}>{t('cook.back')}</AppLink></Button>
             </div>
           </div>
         ) : step ? (

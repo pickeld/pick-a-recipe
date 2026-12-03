@@ -158,7 +158,7 @@
       "required": ["revision", "timers"]
     },
     "visitCompleted": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
-    "visitProposed": { "type": "object", "properties": { "path": { "type": "string" }, "action": { "type": "string", "enum": ["advance", "replace"] } }, "required": ["path", "action"] },
+    "visitProposed": { "type": "object", "properties": { "path": { "type": "string" }, "action": { "type": "string", "enum": ["advance", "pop", "replace"] } }, "required": ["path", "action"] },
     "visitRendered": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] },
     "visitStarted": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }
   }
