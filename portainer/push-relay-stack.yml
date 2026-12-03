@@ -23,7 +23,7 @@ services:
       # Changing it turns every issued endpoint into 404 unknown_endpoint.
       RELAY_ORIGIN: ${RELAY_ORIGIN:-https://push.pickel.me}
       RELAY_SEAL_KEYS: ${RELAY_SEAL_KEYS:?set RELAY_SEAL_KEYS in the stack env}
-      ALLOWED_APP_IDS: ${ALLOWED_APP_IDS:-com.pickarecipe.app}
+      ALLOWED_APP_IDS: ${ALLOWED_APP_IDS:-com.pickel.pickarecipe}
       # Cloudflare, then cloudflared, and only on requests from NPM on srv1:
       # see "Proxy count" in push-relay/DEPLOY.md.
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-2}
