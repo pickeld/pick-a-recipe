@@ -5,3 +5,4 @@
 !limits.py
 !providers.py
 !wsgi.py
+!gunicorn_logging.py
