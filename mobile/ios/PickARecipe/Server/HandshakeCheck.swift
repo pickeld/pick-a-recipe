@@ -18,7 +18,6 @@ enum ServerVerdict: Sendable, Equatable {
     case serverTooOld
     case notPickARecipe
     case appTooOld
-    case bridgeIncompatible
     case unreachable(Unreachable)
 }
 
@@ -37,6 +36,9 @@ protocol HandshakeClient: Sendable {
 enum HandshakeCheck {
     /// The bridge levels this build speaks: `api_level` in contracts/bridge-contract.json.
     static let bridgeLevels = 1...1
+
+    /// A handshake is a few hundred bytes; Android refuses anything over 64 KiB too.
+    static let maxBodyBytes = 64 * 1024
 
     /// The verdict for `baseURL`, or nil if the attempt was cancelled.
     static func run(baseURL: String, bundleVersion: String?, client: any HandshakeClient) async -> ServerVerdict? {
@@ -65,7 +67,10 @@ enum HandshakeCheck {
     static func verdict(status: Int, body: Data, baseURL: String, appBuild: Int) -> ServerVerdict {
         // Servers from before the handshake answer every unknown /api path with 404.
         if status == 404 { return .serverTooOld }
-        guard status == 200 else { return .notPickARecipe }
+        // As on Android: any other non-2xx, a refused redirect or a 503 from a server
+        // whose app contract failed to load, is a server that can't be used right now.
+        guard (200..<300).contains(status) else { return .unreachable(.network) }
+        guard body.count <= maxBodyBytes else { return .notPickARecipe }
         // A newer schema is a breaking change this build cannot read: same verdict as Android.
         if let probe = try? JSONDecoder().decode(SchemaProbe.self, from: body), probe.schema > 1 {
             return .appTooOld
@@ -73,7 +78,10 @@ enum HandshakeCheck {
         guard let response = try? JSONDecoder().decode(HandshakeResponse.self, from: body),
               response.isValid else { return .notPickARecipe }
         if response.minAppBuild.ios > appBuild { return .appTooOld }
-        guard let level = bridgeLevel(server: response.bridgeAPI) else { return .bridgeIncompatible }
+        // AGENTS.md: a server whose highest level is below ours is too old; one whose
+        // lowest level is above ours needs a newer app.
+        if response.bridgeAPI.max < bridgeLevels.lowerBound { return .serverTooOld }
+        guard let level = bridgeLevel(server: response.bridgeAPI) else { return .appTooOld }
         return .ready(ServerConnection(baseURL: baseURL, handshake: response, bridgeLevel: level))
     }
 
