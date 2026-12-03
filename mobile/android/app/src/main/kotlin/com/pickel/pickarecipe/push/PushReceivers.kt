@@ -7,9 +7,7 @@ import com.google.firebase.messaging.RemoteMessage
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.diagnostics.AppLog
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.MessagingReceiver
 import org.unifiedpush.android.connector.data.PublicKeySet
@@ -18,15 +16,16 @@ import org.unifiedpush.android.connector.data.PushMessage
 import org.unifiedpush.android.connector.keys.KeyManager
 
 private const val TAG = "Push"
-private const val SESSION_WAIT_MILLIS = 5_000L
 
 /**
- * Opens [body] with this device's keys and shows it, only for the session signed in now.
- * A process started for the push waits for the stored session to load first.
+ * Opens [body] with this device's keys and shows it, only for the session signed in now, and
+ * only while that session lasts ([NoticeGate]). A process started for the push loads the stored
+ * session first.
  */
 internal suspend fun deliver(context: Context, transport: PushTransport, body: ByteArray) {
     val graph = context.appGraph
-    withTimeoutOrNull(SESSION_WAIT_MILLIS) { graph.sessionManager.loaded.first { it } } ?: return
+    val session = graph.pushSession() ?: return
+    val server = session.session?.server ?: return
     val plaintext = graph.push.open(transport, body) ?: run {
         AppLog.i(TAG, "dropped a push this session cannot open")
         return
@@ -35,8 +34,9 @@ internal suspend fun deliver(context: Context, transport: PushTransport, body: B
         AppLog.i(TAG, "dropped a push that is not a notice")
         return
     }
-    val server = graph.push.record()?.server ?: return
-    JobNotices.show(context, server, notice)
+    if (!graph.noticeGate.show(session.generation) { JobNotices.show(context, server, notice) }) {
+        AppLog.i(TAG, "dropped a push: its session ended while it was opened")
+    }
 }
 
 /**
@@ -51,7 +51,7 @@ class PushFirebaseService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         runBlocking {
-            runCatching { appGraph.push.tokenChanged(token) }.onFailure { AppLog.w(TAG, "could not move the subscription to the new FCM token", it) }
+            runCatching { appGraph.pushSession()?.let { appGraph.push.tokenChanged(token) } }.onFailure { AppLog.w(TAG, "could not move the subscription to the new FCM token", it) }
         }
     }
 }
@@ -82,7 +82,7 @@ class PushMessagingReceiver : MessagingReceiver() {
 
     override fun onNewEndpoint(context: Context, endpoint: PushEndpoint, instance: String) {
         if (UnifiedPushEvents.endpoint(endpoint.url)) return
-        async { runCatching { context.appGraph.push.endpointChanged(endpoint.url) } }
+        async { runCatching { context.appGraph.pushSession()?.let { context.appGraph.push.endpointChanged(endpoint.url) } } }
     }
 
     override fun onRegistrationFailed(context: Context, reason: FailedReason, instance: String) {
@@ -90,7 +90,8 @@ class PushMessagingReceiver : MessagingReceiver() {
     }
 
     override fun onUnregistered(context: Context, instance: String) {
-        async { runCatching { context.appGraph.push.unregistered() } }
+        // Without a session the row can't be deleted now; unregistered() still owes it for later.
+        async { runCatching { context.appGraph.pushSession(); context.appGraph.push.unregistered() } }
     }
 
     override fun onMessage(context: Context, message: PushMessage, instance: String) {
