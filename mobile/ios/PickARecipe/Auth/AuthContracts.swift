@@ -56,7 +56,8 @@ struct Session: Codable, Sendable, Equatable, CustomStringConvertible {
 
 /// A browser sign-in that was started and has not come back yet. Saved before the
 /// browser opens, since iOS may end the app while the browser is in front.
-struct PendingSignIn: Codable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+struct PendingSignIn: Codable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible,
+    CustomReflectable {
     /// How long a browser sign-in may take before its callback is refused.
     static let lifetime: TimeInterval = 10 * 60
 
@@ -73,6 +74,8 @@ struct PendingSignIn: Codable, Sendable, Equatable, CustomStringConvertible, Cus
 
     var description: String { "PendingSignIn(server: \(server), createdAt: \(createdAt))" }
     var debugDescription: String { description }
+    /// `dump()` walks stored properties, so the verifier and state are left out here too.
+    var customMirror: Mirror { Mirror(self, children: ["server": server, "createdAt": createdAt]) }
 }
 
 /// A login-url reply whose server acknowledged the S256 challenge
