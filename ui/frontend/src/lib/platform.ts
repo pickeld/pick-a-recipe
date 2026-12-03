@@ -319,6 +319,28 @@ export const platform = {
     return 'copied'
   },
 
+  /**
+   * Plain text through a share sheet. The app's sheet (bridge level 1) needs a link, so [url] follows the text
+   * there; a browser gets navigator.share with the text alone; otherwise the text is copied.
+   */
+  async shareText({ text, title, url }: ShareInput & { text: string }): Promise<'opened' | 'copied' | 'cancelled'> {
+    const href = httpUrl(url).href
+    const data = { url: href, text, ...(title === undefined ? {} : { title }) }
+    if (await viaNative('share', 'shareFailed', () => send('share', 'open', data))) return 'opened'
+    const nav = typeof navigator === 'undefined' ? undefined : navigator
+    if (!isNativeApp() && typeof nav?.share === 'function') {
+      try {
+        await nav.share({ text, ...(title === undefined ? {} : { title }) })
+        return 'opened'
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return 'cancelled'
+        // Not allowed here (no user gesture, an insecure origin): copy instead.
+      }
+    }
+    await writeClipboard(text)
+    return 'copied'
+  },
+
   /** The app's system browser. Browser pages have no caller: they use a target="_blank" anchor. */
   async openExternal(url: string): Promise<void> {
     const href = httpUrl(url).href

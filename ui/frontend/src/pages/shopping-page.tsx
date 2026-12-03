@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
-  Archive, ChevronDown, CloudOff, MoreHorizontal, Pencil, Plus, ShoppingBasket, Trash2,
+  Archive, ChevronDown, CloudOff, MoreHorizontal, Pencil, Plus, Share2, ShoppingBasket, Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -11,6 +11,7 @@ import { kitchen, type ShoppingItem, type ShoppingPayload } from '@/lib/kitchen'
 import { formatAmount } from '@/lib/kitchen-format'
 import { platform } from '@/lib/platform'
 import { scopedKey } from '@/lib/offline-cache'
+import { shoppingListText } from '@/lib/shopping-text'
 import { applyQueue, nowIso, type QueuedOp } from '@/lib/shopping-queue'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
@@ -207,6 +208,18 @@ export function ShoppingPage() {
 
   const openCount = view?.groups.reduce((n, g) => n + g.items.length, 0) ?? 0
 
+  const shareList = async () => {
+    if (!view) return
+    const title = lists?.lists.find((l) => l.id === activeId)?.name || t('shopping.title')
+    const text = shoppingListText(view.groups, { title, aisle: (a) => t(`aisles.${a}`) })
+    if (!text) return
+    try {
+      if (await platform.shareText({ text, title, url: '/shopping' }) === 'copied') toast.success(t('shopping.listCopied'))
+    } catch {
+      toast.error(t('shopping.shareListFailed'))
+    }
+  }
+
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader
@@ -223,6 +236,9 @@ export function ShoppingPage() {
                 options={lists.lists.map((l) => ({ value: String(l.id), label: `${l.name}${l.open_items ? ` (${l.open_items})` : ''}` }))}
               />
             )}
+            <Button variant="outline" size="sm" onClick={() => void shareList()} disabled={!openCount}>
+              <Share2 className="size-4" />{t('shopping.shareList')}
+            </Button>
             <NativeMenu
               align="end"
               title={t('shopping.lists')}

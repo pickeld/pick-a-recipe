@@ -301,6 +301,9 @@ const en = {
     copyOnce: 'Copy it now. For your security the full link is shown only once.',
   },
   shopping: {
+    shareList: 'Share list',
+    listCopied: 'List copied',
+    shareListFailed: 'Couldn’t share the list',
     title: 'Shopping list',
     list: 'List',
     lists: 'Lists',
