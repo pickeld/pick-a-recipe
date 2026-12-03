@@ -7,7 +7,7 @@ dist, seeds the spike account through /api/setup and two recipes through the
 kitchen API, and prints the base URL. Mobile auth is on (a fresh
 JWT_SECRET_KEY per run), so the driver signs the WebView in through the real
 P0-9 handoff: /api/mobile/auth/login, /api/mobile/web-session, then a main-frame
-load of /auth/app-session. Nothing here hands it a cookie.
+load of /auth/app-session with X-PAR-Handoff: 1. Nothing here hands it a cookie.
 
     python3 mobile/spike/harness/serve.py --dist ui/frontend/dist --out /tmp/spike-server
 
@@ -26,8 +26,9 @@ Spike-only endpoints, all under /__spike/ (never routed into the SPA):
     GET    /__spike/probe        channel audit page (main frame plus two iframes)
     GET    /__spike/probe-frame  the iframe page, also served cross-origin on --probe-port
 
-<out>/requests.jsonl logs method, path (no query), status and User-Agent of
-every request. Cookies, credentials and query strings are never written.
+<out>/requests.jsonl logs method, path (no query), status, User-Agent,
+Sec-Fetch-Site, X-PAR-Handoff and the redirect's path (no query) of every
+request. Cookies, credentials and query strings are never written.
 """
 
 from __future__ import annotations
@@ -152,9 +153,11 @@ class SpikeMiddleware:
         method = environ.get('REQUEST_METHOD', 'GET')
         path = environ.get('PATH_INFO', '/')
         status_seen: list[str] = []
+        location_seen: list[str] = []
 
         def logging_start_response(status, headers, exc_info=None):
             status_seen.append(status)
+            location_seen.extend(value for name, value in headers if name.lower() == 'location')
             return start_response(status, headers, exc_info)
 
         try:
@@ -180,6 +183,9 @@ class SpikeMiddleware:
                 'status': status_seen[0].split(' ', 1)[0] if status_seen else None,
                 'user_agent': environ.get('HTTP_USER_AGENT', ''),
                 'accept_html': 'text/html' in environ.get('HTTP_ACCEPT', ''),
+                'sec_fetch_site': environ.get('HTTP_SEC_FETCH_SITE'),
+                'par_handoff': environ.get('HTTP_X_PAR_HANDOFF'),
+                'location': urllib.parse.urlsplit(location_seen[-1]).path if location_seen else None,
             })
 
     def log(self, entry: dict) -> None:

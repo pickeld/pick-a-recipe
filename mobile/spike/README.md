@@ -71,23 +71,30 @@ Spike endpoints, never routed into the SPA: `/__spike/fixture` (recipe IDs),
 or `api` path), `/__spike/samples`, `/__spike/requests`, `/__spike/ua/<nonce>`
 (logs the request, redirects to `/`) and `/__spike/probe`.
 
-Sign-in tries the real P0-9 handoff first (`web_session_handoff`), done by
-the driver as a native shell would:
+Sign-in goes through the real P0-9 handoff (`web_session_handoff`), done by
+the driver as a native shell would (AGENTS.md "WebView session"):
 `POST /api/mobile/auth/login` for a Bearer token, `POST /api/mobile/web-session`
-for a one-time code, then `loadUrl` of `/auth/app-session?code=…&next=/` in a
-main frame (`Sec-Fetch-Site: none`). `serve.py` sets a fresh `JWT_SECRET_KEY`
-per run so those endpoints answer. The load runs in a throwaway WebView of the
-app's own process, so the session cookie lands in the store every app WebView
-uses; the driver flushes it before launching the app. On `http://10.0.2.2`
-the server refuses the code: Chromium sends `Sec-Fetch-Site` only to
-potentially trustworthy origins (HTTPS, localhost), so the request looks
-cross-site. The driver then signs in through the real form in the app's own
-WebView, setting the fields with the native value setter, firing `input`, and
-submitting once React has the values. `signin` passes when the extract tab
-renders and the page's `fetch('/api/me')` answers 200. Never inject a cookie.
-The variants never load `/auth/*` themselves. When sign-in fails, `signin`
-fails with the server's last 40 requests, and `run-android.sh` raises a CI
-error and notes it in the summary.
+for a one-time code, then a main-frame load of
+`/auth/app-session?code=…&next=/`. `serve.py` sets a fresh `JWT_SECRET_KEY`
+per run so those endpoints answer. The driver loads that URL twice in a
+throwaway WebView of the app's own process, so the session cookie lands in the
+store every app WebView uses: first with a plain `loadUrl(url)`, which the
+server must refuse (redirect to `/login`) while leaving the code unspent, then
+with `loadUrl(url, mapOf("X-PAR-Handoff" to "1"))`, which must sign in with the
+same code. Chromium sends no `Sec-Fetch-Site` to `http://10.0.2.2`, so the
+header is the server's only check there. Only that one load carries the
+header. `serve.py` logs each request's `X-PAR-Handoff`, `Sec-Fetch-Site` and
+redirect path, and the samples quote them.
+
+If the app still shows `/login`, the driver falls back to the real form in the
+app's own WebView, setting the fields with the native value setter, firing
+`input`, and submitting once React has the values. `signin`'s case says which
+path worked (`handoff` or `form`), and `run-android.sh` warns on a fallback.
+`signin` passes when the extract tab renders and the page's
+`fetch('/api/me')` answers 200. Never inject a cookie. The variants never load
+`/auth/*` themselves. When sign-in fails, `signin` fails with the server's
+last 40 requests, and `run-android.sh` raises a CI error and notes it in the
+summary.
 
 ## What every app must do
 

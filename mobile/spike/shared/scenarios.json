@@ -27,15 +27,15 @@
       "id": "signin",
       "status": "active",
       "driver": "harness",
-      "description": "Sign the WebView in: the P0-9 handoff first (web_session_handoff), and if the app still shows /login, the real form inside the app's WebView, filled by script. Passes when the extract tab renders and the page's /api/me answers 200; case is the path that worked. A failure prints the server's last requests.",
+      "description": "Sign the WebView in: the P0-9 handoff (web_session_handoff) is the primary path; if the app still shows /login, the real form inside the app's WebView, filled by script. Passes when the extract tab renders and the page's /api/me answers 200; case is the path that worked. A failure prints the server's last requests.",
       "metrics": [{ "metric": "signed_in", "unit": "bool" }]
     },
     {
       "id": "web_session_handoff",
       "status": "active",
       "driver": "harness",
-      "description": "The production P0-9 handoff on the spike origin: a Bearer token from /api/mobile/auth/login, a code from /api/mobile/web-session, then a main-frame loadUrl of /auth/app-session in a WebView of the app's process, landing on / signed in. Expected to fail on http://10.0.2.2: Chromium sends Sec-Fetch-Site only to potentially trustworthy origins, so the server refuses the code.",
-      "metrics": [{ "metric": "web_session_handoff", "unit": "bool" }]
+      "description": "The production P0-9 handoff on the spike origin (AGENTS.md 'WebView session'): a Bearer token from /api/mobile/auth/login, one code from /api/mobile/web-session, and its /auth/app-session URL loaded twice in a main-frame WebView of the app's process. Case no_header: a plain loadUrl must be refused (redirect to /login) and leave the code unspent. Case header: loadUrl(url, {X-PAR-Handoff: 1}) with the same code must land on / signed in. On http://10.0.2.2 Chromium sends no Sec-Fetch-Site, so the header is the only check. The reasons quote serve.py's log of each request.",
+      "metrics": [{ "metric": "refused_without_header", "unit": "bool" }, { "metric": "code_unspent_after_refusal", "unit": "bool" }, { "metric": "web_session_handoff", "unit": "bool" }]
     },
     {
       "id": "ua_audit",

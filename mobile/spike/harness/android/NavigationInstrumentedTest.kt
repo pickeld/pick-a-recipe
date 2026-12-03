@@ -89,18 +89,20 @@ class NavigationInstrumentedTest {
     /**
      * First the P0-9 handoff, as a native shell does it: a Bearer token from the
      * mobile login, a one-time code from /api/mobile/web-session, then a
-     * main-frame loadUrl of /auth/app-session in a WebView of the app's own
-     * process, so the cookie lands in the store every app WebView uses. The
-     * server refuses it on a plain-HTTP origin other than localhost, because
-     * Chromium sends no Sec-Fetch-Site there (docs/plans/p1-0-navigator-spike.md).
-     * If the app still shows /login, sign in through the real form in the app's
-     * WebView. Either way /api/me must answer 200. Nothing injects a cookie.
+     * main-frame loadUrl of /auth/app-session with X-PAR-Handoff: 1 in a WebView
+     * of the app's own process, so the cookie lands in the store every app
+     * WebView uses. The same URL loaded first without the header must be refused
+     * and leave the code unspent. If the app still shows /login, sign in through
+     * the real form in the app's WebView. Either way /api/me must answer 200.
+     * Nothing injects a cookie.
      */
     @Test
     fun signin() {
         val handoff = runCatching { webSessionHandoff() }
         val handoffError = handoff.exceptionOrNull()?.message
-        record("web_session_handoff", null, "web_session_handoff", handoffError == null, "bool", passIf(handoffError == null), handoffError ?: "landed on ${handoff.getOrNull()}")
+        if (handoffError != null) {
+            record("web_session_handoff", "header", "web_session_handoff", false, "bool", "fail", handoffError)
+        }
         launch()
         var ready = waitAny(listOf(READY_EXTRACT, READY_LOGIN), LONG_WAIT)
         var via = "handoff"
@@ -121,8 +123,9 @@ class NavigationInstrumentedTest {
         record("signin", via, "signed_in", signedIn, "bool", passIf(signedIn), reason)
         if (!signedIn) {
             val tail = serverTail(40)
-            Log.e(LOG_TAG, "SIGN-IN FAILED: $reason; handoff: ${handoffError ?: "ok"}\n$tail")
-            fail("SIGN-IN FAILED: $reason; handoff: ${handoffError ?: "ok"}\nlast server requests:\n$tail")
+            val handoffState = handoffError ?: "ran, see web_session_handoff"
+            Log.e(LOG_TAG, "SIGN-IN FAILED: $reason; handoff: $handoffState\n$tail")
+            fail("SIGN-IN FAILED: $reason; handoff: $handoffState\nlast server requests:\n$tail")
         }
     }
 
@@ -655,8 +658,12 @@ class NavigationInstrumentedTest {
         return ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
     }
 
-    /** Returns the path the handoff landed on; throws with the reason when it did not sign in. */
-    private fun webSessionHandoff(): String {
+    /**
+     * Mints one code and loads its URL twice: without X-PAR-Handoff, which the
+     * server must refuse (redirect to /login) and leave unspent, then with it,
+     * which must sign in. Records both; throws when it cannot get a code.
+     */
+    private fun webSessionHandoff() {
         val login = JSONObject().put("username", SPIKE_USER).put("password", SPIKE_PASSWORD)
             .put("platform", "android").put("device_label", "p1-0 spike harness")
         val (loginStatus, loginBody) = httpStatus("POST", "/api/mobile/auth/login", login.toString())
@@ -665,16 +672,42 @@ class NavigationInstrumentedTest {
         val (mintStatus, mintBody) = httpStatus("POST", "/api/mobile/web-session", "{}", bearer = token)
         val code = runCatching { JSONObject(mintBody).getString("code") }.getOrNull()
             ?: error("POST /api/mobile/web-session answered $mintStatus: ${mintBody.take(200)}")
-        val landed = loadOnce("$server/auth/app-session?code=${URLEncoder.encode(code, "UTF-8")}&next=%2F")
-            ?: error("/auth/app-session did not finish loading")
+        val url = "$server/auth/app-session?code=${URLEncoder.encode(code, "UTF-8")}&next=%2F"
+
+        val refusedAt = loadOnce(url)
+        val refusedLog = handoffLog()
+        val refused = refusedAt == "/login" && refusedLog?.optString("location") == "/login"
+        record("web_session_handoff", "no_header", "refused_without_header", refused, "bool", passIf(refused),
+            "landed on ${refusedAt ?: "nothing"}; server: ${describeHandoff(refusedLog)}")
+
+        // The only load that carries the header: a URL built just above from a code minted just above.
+        val landed = loadOnce(url, mapOf(HANDOFF_HEADER to "1"))
+        val acceptedLog = handoffLog()
         val cookie = onMain { CookieManager.getInstance().getCookie(server) }
-        if (landed != "/") error("/auth/app-session landed on $landed, not /")
-        if (cookie.isNullOrEmpty()) error("no cookie for $server after the handoff")
-        return landed
+        val accepted = landed == "/" && !cookie.isNullOrEmpty() && acceptedLog?.optString("location") == "/"
+        record("web_session_handoff", "header", "web_session_handoff", accepted, "bool", passIf(accepted),
+            "same code as the refused load; landed on ${landed ?: "nothing"}; cookie ${if (cookie.isNullOrEmpty()) "absent" else "set"}; server: ${describeHandoff(acceptedLog)}")
+
+        val unspent = refused && accepted
+        record("web_session_handoff", "no_header", "code_unspent_after_refusal", unspent, "bool", passIf(unspent),
+            if (unspent) "the refused code signed in afterwards" else "refused=$refused, then accepted=$accepted")
+    }
+
+    /** The latest logged /auth/app-session request: status, redirect path and the two headers the check reads. */
+    private fun handoffLog(): JSONObject? =
+        http("GET", "/__spike/requests?path=/auth/app-session")
+            ?.let { runCatching { JSONObject(it).getJSONArray("requests") }.getOrNull() }
+            ?.let { if (it.length() == 0) null else it.getJSONObject(it.length() - 1) }
+
+    private fun describeHandoff(entry: JSONObject?): String {
+        entry ?: return "no /auth/app-session request logged"
+        fun header(key: String) = if (entry.isNull(key)) "absent" else entry.optString(key)
+        return "${entry.optString("method")} /auth/app-session ${entry.optString("status")} -> ${header("location")}, " +
+            "X-PAR-Handoff ${header("par_handoff")}, Sec-Fetch-Site ${header("sec_fetch_site")}"
     }
 
     /** loadUrl in a throwaway WebView of this process; the path of the first page past /auth/app-session. */
-    private fun loadOnce(url: String): String? {
+    private fun loadOnce(url: String, headers: Map<String, String> = emptyMap()): String? {
         val finished = LinkedBlockingQueue<String>()
         val webView = onMain {
             WebView(instrumentation.targetContext).apply {
@@ -683,7 +716,7 @@ class NavigationInstrumentedTest {
                         finished.add(url)
                     }
                 }
-                loadUrl(url)
+                loadUrl(url, headers)
             }
         }
         try {
@@ -795,6 +828,7 @@ class NavigationInstrumentedTest {
         const val LOG_TAG = "PAR_SAMPLE"
         const val SPIKE_USER = "spike"
         const val SPIKE_PASSWORD = "spike-password-0001"
+        const val HANDOFF_HEADER = "X-PAR-Handoff"
         val UA_PATTERN = Regex("^Mozilla/5\\.0 .*Chrome/[0-9.]+.* PickARecipeApp/[0-9]+(\\.[0-9]+)* \\(android; bridge [0-9]+\\)$")
 
         const val LONG_WAIT = 20_000L

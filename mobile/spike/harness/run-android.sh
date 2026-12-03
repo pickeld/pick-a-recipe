@@ -98,9 +98,12 @@ run_variant() {
   if [[ " ${failures[*]-} " == *" signin "* ]]; then
     # Everything after this that needs a session will fail too; say so where it is seen first.
     signin_failed="SIGN-IN FAILED; "
-    echo "::error title=Sign-in failed ($variant, API $API_LEVEL)::the P0-9 handoff did not sign the WebView in; see instrument-1-signin.txt"
+    echo "::error title=Sign-in failed ($variant, API $API_LEVEL)::neither the P0-9 handoff nor the form signed the WebView in; see instrument-1-signin.txt"
     grep -A45 'SIGN-IN FAILED' "$out/instrument-1-signin.txt" | head -50
     note "$variant: sign-in failed, so every scenario that needs a session fails as well; instrument-1-signin.txt has the server's last requests"
+  elif sleep 1 && grep -q '"reason":"signed in by form"' "$out/logcat.txt"; then
+    echo "::warning title=Handoff fallback ($variant, API $API_LEVEL)::the P0-9 handoff did not sign in, so signin used the form"
+    note "$variant: signed in through the form fallback, not the P0-9 handoff; see web_session_handoff"
   fi
   instrument uaAudit -e par_locale en
   instrument channelAudit -e par_locale en
