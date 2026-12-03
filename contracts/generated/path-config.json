@@ -68,7 +68,7 @@
         "presentation": "replace_root",
         "pull_to_refresh_enabled": true,
         "tab": "extract",
-        "title_key": "nav.extract"
+        "title_key": "nav.extraction"
       }
     },
     {
@@ -244,6 +244,6 @@
         "native_root": true
       }
     ],
-    "version": "22f68f2f3f2b12c541ac0e4ff586a92624665fb9d93c13ced6fd8e890e7c2b44"
+    "version": "0953852a2c200c6b667e25fe1dd6a254ad28426460b4ed73f306fd35876c9c79"
   }
 }
