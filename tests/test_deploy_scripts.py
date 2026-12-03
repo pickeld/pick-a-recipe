@@ -261,5 +261,19 @@ class NoSharedRegistryPullsTests(unittest.TestCase):
                 self.assertIn('packages: read', body)
 
 
+
+class ReleaseGradleRetryTests(unittest.TestCase):
+    """Maven Central's 429 failed two release builds (2026-12-03); Gradle does not retry it."""
+
+    def test_every_release_gradle_build_retries_a_rate_limit(self):
+        import re
+        for name in ('release-apk.yml', 'release-play.yml'):
+            with self.subTest(workflow=name):
+                with open(os.path.join(ROOT, '.github', 'workflows', name), encoding='utf-8') as handle:
+                    body = handle.read()
+                calls = re.findall(r'^\s*(?:\S+=\S+\s+)*(\S*registry-retry\.sh\s+\\\n\s*)?\./gradlew\b', body, re.M)
+                self.assertTrue(calls)
+                self.assertTrue(all(calls), 'a ./gradlew call without registry-retry.sh')
+
 if __name__ == '__main__':
     unittest.main()

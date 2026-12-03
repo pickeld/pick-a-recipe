@@ -183,10 +183,14 @@ jobs:
           VERSION_CODE: ${{ steps.release.outputs.version_code }}
         run: |
           # No configuration cache: it would store the signing config on disk.
-          ./gradlew --no-daemon --no-configuration-cache :app:bundleRelease \
-            -Ppar.signingKey=upload \
-            -PversionCode="$VERSION_CODE" \
-            -PversionName="$VERSION"
+          # One retry after 60 s when Maven Central or the plugin portal answers
+          # 429 (Gradle does not retry it): on a cold Gradle cache every
+          # dependency is downloaded, and two releases failed on it on 2026-12-03.
+          REGISTRY_RETRY_ATTEMPTS=2 REGISTRY_RETRY_DELAY=60 ../../scripts/registry-retry.sh \
+            ./gradlew --no-daemon --no-configuration-cache :app:bundleRelease \
+              -Ppar.signingKey=upload \
+              -PversionCode="$VERSION_CODE" \
+              -PversionName="$VERSION"
 
       - name: Check the bundle is signed with the upload key
         working-directory: mobile/android
