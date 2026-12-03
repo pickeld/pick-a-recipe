@@ -104,7 +104,13 @@ private fun ShareSheet(
     onClose: () -> Unit,
 ) {
     when (state) {
-        is ShareState.Confirm -> Sheet(R.string.share_confirm_title, R.string.share_confirm_body, state.url, onClose = onClose) {
+        is ShareState.Confirm -> Sheet(
+            R.string.share_confirm_title,
+            if (state.switchedTo == null) R.string.share_confirm_body else R.string.share_confirm_switched_body,
+            state.url,
+            server = state.switchedTo?.let(::serverLabel),
+            onClose = onClose,
+        ) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.share_import, onConfirm)
         }
@@ -145,6 +151,7 @@ private fun Sheet(
     @StringRes title: Int?,
     @StringRes body: Int,
     url: String? = null,
+    server: String? = null,
     progress: Boolean = false,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
@@ -155,6 +162,9 @@ private fun Sheet(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(body))
+                server?.let {
+                    Text(it, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Ltr))
+                }
                 // Links read left to right even when the layout is right to left.
                 url?.let {
                     Text(
@@ -175,3 +185,6 @@ private fun Sheet(
 private fun Action(@StringRes label: Int, onClick: () -> Unit) {
     TextButton(onClick) { Text(stringResource(label)) }
 }
+
+/** The server as the sheet names it: host, port and path, without the scheme. */
+internal fun serverLabel(server: String): String = server.substringAfter("://").trimEnd('/')

@@ -174,6 +174,76 @@ class ShareViewModelTest {
     }
 
     @Test
+    fun `an account switch between tries goes back to confirm, and the tap mints a new key`() {
+        outcome = ShareOutcome.Unreachable
+        val vm = confirmed()
+        session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
+        vm.retry()
+        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), vm.state.value)
+        assertEquals(listOf("key-1"), keys)
+        outcome = ShareOutcome.Started("j-1")
+        vm.confirm()
+        assertEquals(started, vm.state.value)
+        assertEquals(listOf("key-1", "key-2"), keys)
+    }
+
+    @Test
+    fun `the same account keeps the key across a token refresh`() {
+        outcome = ShareOutcome.Unreachable
+        val vm = confirmed()
+        session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-2", "SYNTHETIC-refresh-2", "SYNTHETIC-account")) }
+        outcome = ShareOutcome.Started("j-1")
+        vm.retry()
+        assertEquals(started, vm.state.value)
+        assertEquals(listOf("key-1", "key-1"), keys)
+    }
+
+    @Test
+    fun `another server with the same account id goes back to confirm`() {
+        outcome = ShareOutcome.Unreachable
+        val vm = confirmed()
+        session = { SESSION.copy(server = "https://other.example.com") }
+        vm.retry()
+        assertEquals(ShareState.Confirm(LINK, switchedTo = "https://other.example.com"), vm.state.value)
+        assertEquals(1, posts.size)
+    }
+
+    @Test
+    fun `without an account id the sign-in's profile tells accounts apart`() {
+        val legacy = Session(SERVER, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh"), "p_a")
+        session = { legacy }
+        outcome = ShareOutcome.Unreachable
+        val vm = confirmed()
+        vm.retry()
+        assertEquals(listOf("key-1", "key-1"), keys)
+        session = { legacy.copy(profile = "p_b") }
+        vm.retry()
+        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), vm.state.value)
+        assertEquals(2, keys.size)
+    }
+
+    @Test
+    fun `a restored sheet keeps the account binding`() {
+        val saved = SavedStateHandle()
+        outcome = ShareOutcome.Unreachable
+        confirmed(saved)
+        session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
+        val restored = model(saved = saved).apply { confirm() }
+        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), restored.state.value)
+        assertEquals(listOf("key-1"), keys)
+    }
+
+    @Test
+    fun `a switch during an auto-wait posts nothing more`() {
+        outcomes += ShareOutcome.Busy(5_000)
+        val vm = confirmed()
+        session = { SESSION.copy(pair = TokenPair("SYNTHETIC-access-b", "SYNTHETIC-refresh-b", "SYNTHETIC-account-b")) }
+        scheduler.advanceUntilIdle()
+        assertEquals(ShareState.Confirm(LINK, switchedTo = SERVER), vm.state.value)
+        assertEquals(1, posts.size)
+    }
+
+    @Test
     fun `a short Retry-After is waited out behind the progress bar`() {
         outcomes += ShareOutcome.Busy(5_000)
         val vm = confirmed()

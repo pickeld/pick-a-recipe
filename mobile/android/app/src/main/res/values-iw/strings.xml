@@ -131,6 +131,7 @@
     <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
     <string name="share_confirm_title">לייבא את המתכון?</string>
     <string name="share_confirm_body">Pick-a-Recipe יחלץ את המתכון מהקישור הזה בשרת שלך.</string>
+    <string name="share_confirm_switched_body">החשבון המחובר עכשיו שונה מזה שבו התחיל הייבוא. לייבא לחשבון הנוכחי, בשרת הזה?</string>
     <string name="share_import">ייבוא</string>
     <string name="share_working">הייבוא מתחיל…</string>
     <string name="share_started_title">המתכון מחולץ…</string>
