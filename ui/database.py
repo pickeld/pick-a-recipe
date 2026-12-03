@@ -1592,26 +1592,36 @@ def create_pending_upload(upload_id: str, job_id: str, recipe_data: Dict,
                           image_path: Optional[str], image_candidates: List[str],
                           output_target: str, best_image_index: int = 0,
                           timeout_minutes: int | None = None,
-                          user_id: Optional[str] = None) -> bool:
+                          user_id: Optional[str] = None, *,
+                          require_job: bool = False) -> bool:
     """Create a pending upload waiting for confirmation.
 
     There is no approval deadline. ``timeout_minutes`` is accepted so existing
     callers keep working, and it is not stored.
+
+    With ``require_job``, the row is written only while the job still exists
+    with ``user_id`` as its owner, and False comes back otherwise. A job whose
+    account was deleted mid-extraction then leaves nothing behind; an upload
+    with no owner would be readable by every account.
     """
     del timeout_minutes
     with get_db() as conn:
         cursor = conn.cursor()
         recipe_json = json.dumps(recipe_data)
         candidates_json = json.dumps(image_candidates) if image_candidates else None
+        params = (upload_id, job_id, recipe_json, image_path, candidates_json,
+                  output_target, best_image_index, best_image_index, user_id)
+        guard = ''
+        if require_job:
+            guard = ' WHERE EXISTS (SELECT 1 FROM recipe_jobs WHERE id = ? AND user_id IS ?)'
+            params += (job_id, user_id)
         cursor.execute('''
             INSERT INTO pending_uploads
             (id, job_id, recipe_data, image_path, image_candidates, output_target,
              selected_image_index, best_image_index, status, expires_at, user_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)
-        ''', (upload_id, job_id, recipe_json, image_path, candidates_json,
-              output_target, best_image_index, best_image_index, user_id))
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?''' + guard, params)
         conn.commit()
-        return True
+        return cursor.rowcount > 0
 
 
 def get_pending_upload(upload_id: str, *, user_id: Optional[str] = None,

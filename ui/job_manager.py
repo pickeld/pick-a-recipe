@@ -576,13 +576,18 @@ class JobManager:
         """
         upload_id = secrets.token_hex(16)
         job = get_job(job_id)
-        user_id = job.get('user_id') if job else None
+        if job is None:
+            # Deleted meanwhile, with its account say. An upload with no owner
+            # would be readable by every account, so write none.
+            logger.info(f'[Approval] {job_id} is gone; nothing was held for approval.')
+            return None
+        user_id = job.get('user_id')
 
         final_image, final_candidates = _relocate_artifacts(
             job_id, image_path, image_candidates
         )
 
-        create_pending_upload(
+        created = create_pending_upload(
             upload_id=upload_id,
             job_id=job_id,
             recipe_data=recipe_data,
@@ -592,9 +597,13 @@ class JobManager:
             best_image_index=best_image_index,
             timeout_minutes=timeout_minutes,
             user_id=user_id,
+            require_job=True,
         )
+        if not created:
+            logger.info(f'[Approval] {job_id} was deleted before its approval was saved.')
+            return None
 
-        recipe_name = recipe_data.get('name') or (job or {}).get('video_title') or 'A recipe'
+        recipe_name = recipe_data.get('name') or job.get('video_title') or 'A recipe'
         try:
             self.transition(
                 job_id, AWAITING_APPROVAL, percent=90,

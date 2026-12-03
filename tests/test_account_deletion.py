@@ -346,12 +346,51 @@ class TestOidcCookieWithoutUid(unittest.TestCase):
                 sess['is_admin'] = False
             before = client.get('/api/me').status_code
             database.delete_user('old')
-            emit(before=before, after=client.get('/api/me').status_code)
+            after = client.get('/api/me').status_code
+            # The provider hands the name to someone else: still not this cookie.
+            database.upsert_oidc_user(sub='s2', username='old', is_admin=False)
+            emit(before=before, after=after,
+                 reused=client.get('/api/me').status_code)
         """, **OIDC)
 
     def test_cookie_stops_working(self):
         self.assertEqual(self.res['before'], 200)
         self.assertEqual(self.res['after'], 401)
+
+    def test_cookie_used_once_is_bound_to_its_row(self):
+        self.assertEqual(self.res['reused'], 401)
+
+
+class TestRunningJobOfDeletedAccount(unittest.TestCase):
+    """An extraction still running when its account goes writes nothing back."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _script("""
+            import job_manager as jmmod
+            database.claim_first_local_admin('boss', hashed())
+            database.create_local_user('cook', hashed(), is_admin=False)
+            boss = sign_in('boss')
+            jm = jmmod.get_job_manager()
+            job_id = jm.create_new_job('https://example.test/soup', user_id='cook')
+            deleted = boss.delete('/api/users/cook').status_code
+            cancelled = jm.is_cancelled(job_id)
+            # The worker reaches its end anyway: neither path may write rows.
+            upload = jm.open_approval(job_id, {'name': 'Secret soup'}, None, [], 'mealie')
+            jm.complete_job(job_id, {'name': 'Secret soup'}, None, 'mealie')
+            database.create_pending_upload('late', job_id, {'name': 'x'}, None, [],
+                                           'mealie', user_id=None, require_job=True)
+            emit(deleted=deleted, cancelled=cancelled, upload=upload,
+                 uploads=count('SELECT COUNT(*) FROM pending_uploads WHERE job_id = ?', job_id),
+                 history=count('SELECT COUNT(*) FROM recipe_history WHERE job_id = ?', job_id))
+        """)
+
+    def test_job_is_stopped_and_leaves_nothing(self):
+        self.assertEqual(self.res['deleted'], 200)
+        self.assertTrue(self.res['cancelled'])
+        self.assertIsNone(self.res['upload'])
+        self.assertEqual(self.res['uploads'], 0)
+        self.assertEqual(self.res['history'], 0)
 
 
 if __name__ == '__main__':

@@ -474,6 +474,10 @@ def _session_account() -> dict | None:
         elif LOCAL_AUTH and not account.get('password_hash'):
             # Left without a password, so nothing can authenticate as it any more.
             account = None
+        elif uid is None:
+            # A cookie from before sessions carried 'uid': bind it now, so it
+            # cannot come back as a later account that reuses the name.
+            session['uid'] = account['id']
     g._session_account = account
     return account
 
@@ -2729,6 +2733,11 @@ def _disconnect_user_sockets(username: str) -> None:
 
 def _delete_account(username: str):
     """delete_user plus what has to follow it; a JSON error response, or None."""
+    # Listed before the delete removes the rows, stopped only after it succeeds
+    # (a refused last admin keeps its jobs). Cancelling sets each worker's flag,
+    # so a running extraction stops instead of writing results for nobody.
+    live_jobs = [job['id'] for job in get_active_jobs(user_id=username)
+                 if job.get('user_id') == username]
     try:
         deleted = delete_user(username, refuse_last_admin=True)
     except LastAdminError:
@@ -2736,6 +2745,12 @@ def _delete_account(username: str):
                                  'account an admin first.'}), 400
     if not deleted:
         return jsonify({'error': 'No such account.'}), 404
+    jm = get_job_manager()
+    for job_id in live_jobs if jm is not None else ():
+        try:
+            jm.cancel_job(job_id)
+        except Exception:
+            auth_log.exception('could not stop job %s of deleted account', job_id)
     _disconnect_user_sockets(username)
     return None
 
