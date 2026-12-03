@@ -1,4 +1,4 @@
-"""scripts/deploy-needed.sh and scripts/registry-retry.sh, used by the deploy workflows.
+"""scripts/deploy-needed.sh, registry-retry.sh and ci-changed.sh, used by the workflows.
 
 Docker Hub limits pulls, so a CI run whose changes never reach an image must
 not build one (deploy-needed.sh), and a rate-limit refusal is retried rather
@@ -13,6 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NEEDED = os.path.join(ROOT, 'scripts', 'deploy-needed.sh')
 RETRY = os.path.join(ROOT, 'scripts', 'registry-retry.sh')
+CHANGED = os.path.join(ROOT, 'scripts', 'ci-changed.sh')
 
 
 class DeployNeededTests(unittest.TestCase):
@@ -116,21 +117,108 @@ class RegistryRetryTests(unittest.TestCase):
         result, tries = self.run_retry('echo "unexpected status: 429 Too Many Requests" >&2; exit 7')
         self.assertEqual((result.returncode, tries), (7, 3))
 
+    def test_stderr_is_passed_through_and_stdout_stays_clean(self):
+        result, tries = self.run_retry('echo out; echo progress >&2')
+        self.assertEqual((result.stdout, result.stderr, tries), ('out\n', 'progress\n', 1))
+
+    def test_attempts_can_be_lowered_to_one_retry(self):
+        env = dict(os.environ, REGISTRY_RETRY_DELAY='0', REGISTRY_RETRY_ATTEMPTS='2')
+        result = subprocess.run(['bash', RETRY, 'bash', '-c', 'echo "429 Too Many Requests" >&2; exit 1'],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.count('429 Too Many Requests'), 2)
+
     def test_other_failures_are_not_retried(self):
         result, tries = self.run_retry('echo "manifest unknown sha256:a429b" >&2; exit 3')
         self.assertEqual((result.returncode, tries), (3, 1))
 
 
-class NoDockerHubPullsTests(unittest.TestCase):
-    """Docker Hub's pull limit failed the deploys (2026-12-03): pull only from mirror.gcr.io.
+class CiChangedTests(unittest.TestCase):
+    """scripts/ci-changed.sh: CI builds images only when their inputs changed."""
 
-    There is no fallback on purpose: a tag the mirror lacks fails the build
-    with a clear "not found" rather than quietly pulling from Docker Hub.
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = self.tmp.name
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'ci@example.invalid')
+        self.git('config', 'user.name', 'ci')
+        self.base = self.commit({'Dockerfile': 'v1', 'ui/app.py': 'v1'})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.repo, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files):
+        for path, body in files.items():
+            full = os.path.join(self.repo, path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w', encoding='utf-8') as handle:
+                handle.write(body)
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'c')
+        return self.git('rev-parse', 'HEAD')
+
+    def changed(self, event, *paths, **env):
+        result = subprocess.run(['bash', CHANGED, *paths], cwd=self.repo, capture_output=True,
+                                text=True, env=dict(os.environ, EVENT=event, **env))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_a_push_compares_its_old_and_new_tips(self):
+        head = self.commit({'ui/app.py': 'v2'})
+        self.assertEqual(self.changed('push', 'Dockerfile', PUSH_BEFORE=self.base, SHA=head), 'false')
+        self.assertEqual(self.changed('push', 'ui/', PUSH_BEFORE=self.base, SHA=head), 'true')
+
+    def test_a_pull_request_compares_against_the_merge_base(self):
+        self.git('checkout', '-q', '-b', 'topic')
+        head = self.commit({'ui/app.py': 'v2'})
+        self.git('checkout', '-q', 'main')
+        main = self.commit({'Dockerfile': 'v2'})
+        # The Dockerfile moved on main only: not this pull request's change.
+        self.assertEqual(self.changed('pull_request', 'Dockerfile', PR_BASE=main, PR_HEAD=head), 'false')
+        self.assertEqual(self.changed('pull_request', 'ui/', PR_BASE=main, PR_HEAD=head), 'true')
+
+    def test_glob_pathspecs_match(self):
+        head = self.commit({'requirements-dev.txt': 'x'})
+        self.assertEqual(self.changed('push', 'requirements*.txt', PUSH_BEFORE=self.base, SHA=head), 'true')
+
+    def test_in_doubt_it_builds(self):
+        head = self.commit({'ui/app.py': 'v2'})
+        self.assertEqual(self.changed('push', 'Dockerfile', PUSH_BEFORE='0' * 40, SHA=head), 'true')
+        self.assertEqual(self.changed('push', 'Dockerfile', PUSH_BEFORE='f' * 40, SHA=head), 'true')
+        self.assertEqual(self.changed('pull_request', 'Dockerfile', PR_HEAD=head), 'true')
+        self.assertEqual(self.changed('schedule', 'Dockerfile', SHA=head), 'true')
+
+
+GHCR = 'ghcr.io/pickeld/base/'
+MIRROR = os.path.join(ROOT, '.github', 'workflows', 'mirror-base-images.yml')
+
+
+def mirrored_copies():
+    """The image:tag copies mirror-base-images.yml makes under ghcr.io/pickeld/base/."""
+    import re
+    with open(MIRROR, encoding='utf-8') as handle:
+        body = handle.read()
+    block = re.search(r'IMAGES: \|\n((?:\s+\S+=\S+\n)+)', body).group(1)
+    return {line.split('=', 1)[1] for line in block.split()}
+
+
+class NoSharedRegistryPullsTests(unittest.TestCase):
+    """Pull only our own GHCR copies (mirror-base-images.yml).
+
+    Docker Hub's pull limit, then mirror.gcr.io's per-minute quota shared by
+    every GitHub runner, failed CI and deploys on 2026-12-03. There is no
+    fallback on purpose: a tag missing from GHCR fails the build with a clear
+    "not found" rather than quietly pulling from a shared registry.
     """
 
-    def test_every_base_image_comes_from_the_mirror(self):
+    def test_every_base_image_is_a_mirrored_copy(self):
         import glob
         import re
+        copies = mirrored_copies()
         dockerfiles = glob.glob(os.path.join(ROOT, '**', 'Dockerfile*'), recursive=True)
         dockerfiles = [path for path in dockerfiles if 'node_modules' not in path]
         self.assertTrue(dockerfiles)
@@ -139,18 +227,38 @@ class NoDockerHubPullsTests(unittest.TestCase):
                 for line in handle:
                     match = re.match(r'\s*FROM\s+(?:--\S+\s+)*(\S+)', line, re.IGNORECASE)
                     if match and match.group(1).lower() != 'scratch':
-                        with self.subTest(path=os.path.relpath(path, ROOT), image=match.group(1)):
-                            self.assertTrue(match.group(1).startswith('mirror.gcr.io/'))
+                        image = match.group(1)
+                        with self.subTest(path=os.path.relpath(path, ROOT), image=image):
+                            self.assertTrue(image.startswith(GHCR))
+                            self.assertIn(image[len(GHCR):], copies)
 
     def test_every_buildx_builder_uses_the_mirrored_buildkit(self):
-        image = 'image=mirror.gcr.io/moby/buildkit:buildx-stable-1'
-        for name in ('ci.yml', 'deploy.yml', 'deploy-relay.yml'):
-            with self.subTest(workflow=name):
-                with open(os.path.join(ROOT, '.github', 'workflows', name), encoding='utf-8') as handle:
+        self.assertIn('buildkit:buildx-stable-1', mirrored_copies())
+        image = f'image={GHCR}buildkit:buildx-stable-1'
+        for path in ('.github/workflows/ci.yml', '.github/workflows/deploy.yml',
+                     '.github/workflows/deploy-relay.yml', 'build-and-push.sh'):
+            with self.subTest(path=path):
+                with open(os.path.join(ROOT, path), encoding='utf-8') as handle:
                     body = handle.read()
                 builders = body.count('setup-buildx-action') + body.count('docker buildx create')
                 self.assertGreater(builders, 0)
                 self.assertEqual(body.count(image), builders)
+
+    def test_no_workflow_names_a_shared_registry(self):
+        import glob
+        for path in glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.yml')):
+            with open(path, encoding='utf-8') as handle:
+                body = handle.read()
+            with self.subTest(workflow=os.path.basename(path)):
+                self.assertNotIn('mirror.gcr.io/', body)
+
+    def test_jobs_that_pull_log_in_to_ghcr(self):
+        for name in ('ci.yml', 'deploy.yml', 'deploy-relay.yml'):
+            with self.subTest(workflow=name):
+                with open(os.path.join(ROOT, '.github', 'workflows', name), encoding='utf-8') as handle:
+                    body = handle.read()
+                self.assertIn('registry: ghcr.io', body)
+                self.assertIn('packages: read', body)
 
 
 if __name__ == '__main__':

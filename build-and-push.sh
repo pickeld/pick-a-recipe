@@ -86,7 +86,7 @@ if docker buildx inspect "${BUILDER_NAME}" &> /dev/null; then
 else
     echo "Creating new builder: ${BUILDER_NAME}"
     docker buildx create --name "${BUILDER_NAME}" --use --bootstrap \
-        --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+        --driver-opt image=ghcr.io/pickeld/base/buildkit:buildx-stable-1
 fi
 
 # Build and push the image for multiple platforms

@@ -172,6 +172,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     needs: resolve
     if: needs.resolve.outputs.deploy == 'true'
+    permissions:
+      contents: read
+      packages: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -186,13 +189,21 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Log in to GHCR
+        # The base images and buildkit come from ghcr.io/pickeld/base.
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Set up Docker Buildx
         run: |
           # Inline rather than scripts/registry-retry.sh: a rollback builds an
           # older commit, which may not have that script.
-          # moby/buildkit from mirror.gcr.io, not Docker Hub: one pull less per build.
+          # moby/buildkit from our GHCR copy (mirror-base-images.yml).
           docker buildx create --name builder --driver docker-container --use \
-            --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+            --driver-opt image=ghcr.io/pickeld/base/buildkit:buildx-stable-1
           for try in 1 2 3; do
             docker buildx inspect --bootstrap builder && exit 0
             echo "::warning::starting the builder failed (try $try of 3)"
@@ -210,6 +221,24 @@ jobs:
       # scope, or the two builds would keep evicting each other's layers.
       - name: Build and push by digest
         id: build
+        # One retry after 60 s (below), as a safety net for a registry rate
+        # limit. The action does not expose its log, so any failure retries.
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=image-${{ matrix.arch }}
+
+      - name: Wait before retrying the build
+        if: steps.build.outcome == 'failure'
+        run: sleep 60
+
+      - name: Build and push by digest (retry)
+        id: build-retry
+        if: steps.build.outcome == 'failure'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -220,7 +249,7 @@ jobs:
 
       - name: Hand the digest to the publish job
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest || steps.build-retry.outputs.digest }}
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
