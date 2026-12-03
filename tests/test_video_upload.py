@@ -1,15 +1,18 @@
-"""Receiving an uploaded video file (ui/video_upload.py), before any job exists.
+"""POST /api/jobs/upload: a video file imported like a video link.
 
-These tests pin the size cap while streaming, the type sniff, the ffprobe
-duration cap, the forced-demuxer ffmpeg arguments, and that temp files go on
-every error path. Tests that need ffmpeg skip without it.
+The contract is contracts/fixtures/job-upload.v1.json. These tests pin the
+size cap while streaming, the type sniff, the ffprobe duration cap, the
+forced-demuxer ffmpeg calls, owner binding, and that temp files go on every
+path. Tests that need ffmpeg skip without it.
 """
 
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -18,8 +21,9 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, 'ui'))
 
 import video_upload  # noqa: E402
-from video_upload import UploadRejected  # noqa: E402
+from video_upload import UploadRejected, UploadUnavailable  # noqa: E402
 
+FIXTURE = os.path.join(ROOT, 'contracts', 'fixtures', 'job-upload.v1.json')
 HAVE_FFMPEG = bool(shutil.which('ffmpeg') and shutil.which('ffprobe'))
 needs_ffmpeg = pytest.mark.skipif(not HAVE_FFMPEG, reason='ffmpeg not installed')
 
@@ -194,3 +198,164 @@ def test_probe_refuses_a_header_with_junk_behind_it(tmp_path):
     with pytest.raises(UploadRejected) as exc:
         video_upload.probe(str(junk), 'mov')
     assert (exc.value.status, exc.value.code) == (422, 'unreadable')
+
+
+@needs_ffmpeg
+def test_store_prepare_and_run_job_clean_up(data_dir, tmp_path, monkeypatch):
+    import pipeline
+
+    src = _make_video(tmp_path / 'in.mp4')
+    body = _body([('title', b'Cake', None, None), ('video', src.read_bytes(), 'in.mp4', 'video/mp4')])
+    received = _receive(body)
+    video_upload.probe(received.path, received.demuxer)
+    url = video_upload.store(received, 'cook')
+    token = url.split(':', 1)[1]
+    assert url.startswith('upload:') and len(token) == 32
+    assert _uploads(data_dir) == [token + '.json', token + '.video']
+
+    with pytest.raises(UploadUnavailable):
+        video_upload.prepare(url, 'someone-else', str(tmp_path / 'work'))
+    with pytest.raises(UploadUnavailable):
+        video_upload.prepare('upload:../../etc/passwd', 'cook', str(tmp_path / 'work'))
+
+    seen = {}
+
+    def fake_pipeline(url_arg, reporter, *, work_dir, local_video, **kw):
+        seen.update(url=url_arg, local=local_video, size=os.path.getsize(local_video.path))
+        with open(local_video.path, 'rb') as fh:
+            seen['head'] = fh.read(4)
+        return pipeline.PipelineResult(error='cancelled')
+
+    monkeypatch.setattr(pipeline, 'run_extraction_pipeline', fake_pipeline)
+    result = video_upload.run_job({'url': url, 'user_id': 'cook'}, None, work_dir=str(tmp_path / 'work'))
+    assert result.error == 'cancelled'
+    assert seen['url'] == '' and seen['local'].title == 'Cake' and seen['size'] > 0
+    assert seen['head'] == b'\x1a\x45\xdf\xa3'  # our own Matroska remux, not the upload
+    assert _uploads(data_dir) == []
+    assert not os.path.exists(seen['local'].path)
+
+    again = video_upload.run_job({'url': url, 'user_id': 'cook'}, None, work_dir=str(tmp_path / 'work'))
+    assert 'no longer on the server' in again.error
+
+
+def test_prune_keeps_active_and_fresh_uploads(data_dir):
+    root = os.path.join(data_dir, 'uploads')
+    os.makedirs(root)
+    now = time.time()
+    names = {
+        'recv-old.part': now - 7 * 3600, 'recv-new.part': now - 60,
+        'a' * 32 + '.video': now - 2 * 3600, 'a' * 32 + '.json': now - 2 * 3600,  # orphan
+        'b' * 32 + '.video': now - 2 * 3600,  # still queued
+        'c' * 32 + '.video': now - 60,  # job not created yet
+        'd' * 32 + '.video': now - 49 * 3600,  # queued but too old
+        'unrelated.txt': now - 99 * 3600,
+    }
+    for name, mtime in names.items():
+        path = os.path.join(root, name)
+        open(path, 'w').close()
+        os.utime(path, (mtime, mtime))
+    removed = video_upload.prune({'upload:' + 'b' * 32, 'upload:' + 'd' * 32}, now=now)
+    assert removed == 4
+    assert _uploads(data_dir) == sorted(['recv-new.part', 'b' * 32 + '.video', 'c' * 32 + '.video', 'unrelated.txt'])
+
+
+# ===== HTTP =====
+
+def _harness():
+    from app_harness import result as _result, run as _run
+    return _result, _run
+
+
+_ENV = {
+    'AUTH_MODE': 'local',
+    'KITCHEN_BACKFILL': 'false',
+    'JWT_SECRET_KEY': 'test-only-signing-key-of-adequate-length-0123456789',
+}
+
+_SCRIPT = """
+    import io, os
+    import database, mobile_auth, passwords, job_intake, video_upload
+    import app as app_module
+    from app import app
+
+    app.config['TESTING'] = True
+    database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
+    user = database.get_user('admin')
+    auth = {'Authorization': 'Bearer ' + mobile_auth.start_family('admin', user_id=user['id'])['access_token']}
+    starts = []
+    app_module.get_job_manager().start_job = lambda job_id, *a, **k: starts.append(job_id)
+    video_upload.probe = lambda path, demuxer: 2.0  # ffprobe has its own tests
+    client = app.test_client()
+    head = b'\\x00\\x00\\x00\\x18ftypisom\\x00\\x00\\x02\\x00isomiso2'
+
+    def up(key=None, data=None, headers=None):
+        h = dict(auth if headers is None else headers)
+        if key:
+            h['Idempotency-Key'] = key
+        form = {'title': 'Cake', 'video': (io.BytesIO(head + b'\\x00' * 100), 'cake.mp4', 'video/mp4')}
+        r = client.post('/api/jobs/upload', headers=h, data=form if data is None else data,
+                        content_type='multipart/form-data')
+        return {'status': r.status_code, 'body': r.get_json(),
+                'replayed': r.headers.get('Idempotent-Replayed'), 'retry_after': r.headers.get('Retry-After')}
+
+    uploads = os.path.join(os.environ['DATA_DIR'], 'uploads')
+    out = {}
+    out['anon'] = client.post('/api/jobs/upload', data={}).status_code
+    out['cross_site'] = up(headers={**auth, 'Sec-Fetch-Site': 'same-site'})['status']
+    out['first'] = up('upload-0001-abcdef')
+    out['again'] = up('upload-0001-abcdef')
+    out['starts'] = len(starts)
+    job = database.get_job(out['first']['body']['job_id'])
+    out['job_url'] = job['url']
+    out['job_user'] = job['user_id']
+    out['files_after_first'] = sorted(os.listdir(uploads))
+    out['image'] = up(data={'video': (io.BytesIO(b'\\x89PNG\\r\\n\\x1a\\n' + b'\\x00' * 40), 'a.mp4', 'video/mp4')})
+    out['two_more'] = [up()['status'], up()['status']]
+    out['fourth_active'] = up()
+    out['files_at_end'] = len(os.listdir(uploads))
+    out['parts_left'] = [n for n in os.listdir(uploads) if n.endswith('.part')]
+    emit(**out)
+"""
+
+
+def test_http_upload_contract():
+    _result, _run = _harness()
+    res = _result(_run(_SCRIPT, **_ENV))
+    with open(FIXTURE) as fh:
+        fixture = json.load(fh)
+
+    assert res['anon'] == 401
+    assert res['cross_site'] == 403
+    first = res['first']
+    assert first['status'] == 200
+    for key, value in fixture['response'].items():
+        assert type(first['body'][key]) is type(value), key
+    assert first['body']['status'] == 'queued'
+    assert first['body']['url'] == res['job_url'] and res['job_url'].startswith('upload:')
+    assert res['job_user'] == 'admin'
+    assert res['again']['replayed'] == 'true' and res['again']['body']['job_id'] == first['body']['job_id']
+    assert res['starts'] == 1
+    assert len(res['files_after_first']) == 2
+    assert (res['image']['status'], res['image']['body']['code']) == (415, 'unsupported_type')
+    assert res['two_more'] == [200, 200]
+    assert (res['fourth_active']['status'], res['fourth_active']['body']['code']) == (429, 'too_many_uploads')
+    assert res['fourth_active']['retry_after'] == '60'
+    assert res['files_at_end'] == 6
+    assert res['parts_left'] == []
+
+
+def test_fixture_matches_the_limits_and_codes():
+    with open(FIXTURE) as fh:
+        fixture = json.load(fh)
+    assert fixture['limits']['max_bytes'] == video_upload.MAX_BYTES
+    assert fixture['limits']['max_seconds'] == video_upload.MAX_SECONDS
+    assert fixture['limits']['active_uploads_per_user'] == video_upload.ACTIVE_PER_USER
+    import job_intake
+    assert fixture['limits']['jobs_per_minute_per_user'] == job_intake._RATE_LIMIT
+    assert set(fixture['request']['fields']) == {video_upload.FILE_FIELD, *video_upload.FIELD_MAX}
+    for name, limit in video_upload.FIELD_MAX.items():
+        assert str(limit) in fixture['request']['fields'][name]
+    source = open(video_upload.__file__).read() + open(os.path.join(ROOT, 'ui', 'app.py')).read()
+    for err in fixture['errors']:
+        if err['code']:
+            assert f"'{err['code']}'" in source, err['code']

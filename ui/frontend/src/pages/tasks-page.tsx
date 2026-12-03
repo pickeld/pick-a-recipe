@@ -360,7 +360,8 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
               />
             )}
             <div className="text-xs text-muted-foreground space-y-1">
-              {data.url && (
+              {/* An uploaded video's job URL is "upload:<token>", not a link. */}
+              {/^https?:\/\//i.test(data.url ?? '') && (
                 <p>
                   <ExternalLink
                     href={data.url}

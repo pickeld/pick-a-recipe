@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -57,14 +59,21 @@ _FORM_SLACK = 64 * 1024
 _CHUNK = 64 * 1024
 _RECEIVE_DEADLINE = 30 * 60
 _RECEIVING = threading.BoundedSemaphore(2)
+ACTIVE_PER_USER = 3
 # Keep this much free on the uploads volume after a full-size upload.
 _FREE_SPACE_MARGIN = 512 * 1024 * 1024
+URL_PREFIX = 'upload:'
+_TOKEN_RE = re.compile(r'^[0-9a-f]{32}$')
 _ALLOWED_PART_TYPES = ('application/octet-stream', '')
 # ISO-BMFF major brands that are still images, not video.
 _IMAGE_BRANDS = {b'avif', b'avis', b'heic', b'heix', b'heim', b'heis', b'hevc', b'hevx',
                  b'mif1', b'msf1', b'jpeg', b'jpgs', b'avci', b'crx '}
 _DEMUXERS = ('mov', 'matroska')
 _PROBE_TIMEOUT = 30
+_REMUX_TIMEOUT = 300
+_PART_MAX_AGE = 6 * 3600
+_ORPHAN_GRACE = 3600
+_UPLOAD_MAX_AGE = 48 * 3600
 
 
 class UploadRejected(Exception):
@@ -76,6 +85,10 @@ class UploadRejected(Exception):
         self.code = code
         self.message = message
         self.retry_after = retry_after
+
+
+class UploadUnavailable(Exception):
+    """The worker's upload is gone (finished, pruned, or not this user's)."""
 
 
 @dataclass
@@ -91,6 +104,10 @@ def uploads_dir() -> str:
     path = os.path.join(DATA_DIR, 'uploads')
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
+
+
+def is_upload_url(url: str | None) -> bool:
+    return isinstance(url, str) and url.startswith(URL_PREFIX)
 
 
 def _unlink(path: str) -> None:
@@ -239,3 +256,109 @@ def probe(path: str, demuxer: str) -> float:
     if duration > MAX_SECONDS:
         raise UploadRejected(422, 'too_long', f'The video is longer than {MAX_SECONDS // 60} minutes')
     return duration
+
+
+# ===== Storing for the worker =====
+
+def store(received: Received, user_id: str | None) -> str:
+    """Move a checked upload into place; returns the job URL ('upload:<token>')."""
+    token = secrets.token_hex(16)
+    base = os.path.join(uploads_dir(), token)
+    meta = {'user_id': user_id or '', 'demuxer': received.demuxer,
+            'title': received.title, 'text': received.text}
+    fd = os.open(base + '.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+        json.dump(meta, fh)
+    os.replace(received.path, base + '.video')
+    return URL_PREFIX + token
+
+
+def _token(url: str) -> str | None:
+    token = url[len(URL_PREFIX):] if is_upload_url(url) else ''
+    return token if _TOKEN_RE.match(token) else None
+
+
+def discard(url: str) -> None:
+    token = _token(url)
+    if token:
+        base = os.path.join(uploads_dir(), token)
+        _unlink(base + '.video')
+        _unlink(base + '.json')
+
+
+def prepare(url: str, user_id: str | None, work_dir: str) -> tuple[str, str, dict]:
+    """Remux the job's upload into work_dir: (video id, video path, sidecar)."""
+    token = _token(url)
+    if not token:
+        raise UploadUnavailable(url)
+    base = os.path.join(uploads_dir(), token)
+    try:
+        with open(base + '.json', encoding='utf-8') as fh:
+            meta = json.load(fh)
+    except (OSError, ValueError):
+        raise UploadUnavailable(url)
+    if not isinstance(meta, dict) or meta.get('user_id') != (user_id or '') \
+            or meta.get('demuxer') not in _DEMUXERS or not os.path.exists(base + '.video'):
+        raise UploadUnavailable(url)
+    vid_id = f'upload_{token}'
+    out_dir = os.path.join(work_dir, vid_id)
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, vid_id + '.mkv')
+    # Video and audio only: no subtitle, data or attachment streams, cut at the cap.
+    cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-y', *_ffmpeg_input(meta['demuxer'], base + '.video'),
+           '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-sn', '-dn',
+           '-t', str(MAX_SECONDS), '-f', 'matroska', 'file:' + out]
+    try:
+        subprocess.run(cmd, capture_output=True, timeout=_REMUX_TIMEOUT, check=True)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+        _unlink(out)
+        raise ValueError('The uploaded video could not be read') from exc
+    return vid_id, out, meta
+
+
+def run_job(job: dict, reporter, **pipeline_kwargs):
+    """Run an upload job through the video pipeline; the files go either way."""
+    from pipeline import LocalVideo, PipelineResult, run_extraction_pipeline
+
+    url = job['url']
+    work_dir = pipeline_kwargs.pop('work_dir', '/tmp')
+    out = None
+    try:
+        try:
+            vid_id, out, meta = prepare(url, job.get('user_id'), work_dir)
+        except UploadUnavailable:
+            return PipelineResult(error='The uploaded video is no longer on the server; share it again')
+        except ValueError as exc:
+            return PipelineResult(error=f'Error: {exc}')
+        local = LocalVideo(path=out, vid_id=vid_id, title=meta.get('title') or 'Uploaded video',
+                           description=meta.get('text') or '')
+        return run_extraction_pipeline('', reporter, work_dir=work_dir, local_video=local, **pipeline_kwargs)
+    finally:
+        discard(url)
+        if out:
+            _unlink(out)
+
+
+def prune(active_urls: set[str], now: float | None = None) -> int:
+    """Delete stale partial uploads and uploads no active job will read."""
+    now = time.time() if now is None else now
+    removed = 0
+    root = uploads_dir()
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        try:
+            age = now - os.path.getmtime(path)
+        except OSError:
+            continue
+        stem, _, ext = name.partition('.')
+        if ext == 'part':
+            stale = age > _PART_MAX_AGE
+        elif ext in ('video', 'json') and _TOKEN_RE.match(stem):
+            stale = age > _UPLOAD_MAX_AGE or (
+                age > _ORPHAN_GRACE and URL_PREFIX + stem not in active_urls)
+        else:
+            continue
+        if stale:
+            _unlink(path)
+            removed += 1
+    return removed
