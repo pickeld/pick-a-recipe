@@ -108,9 +108,12 @@ servers signed by your own authority work.
 ## Deleting your data
 
 - **On the device:** sign out, clear the app's storage, or uninstall it.
-- **On the server:** ask your server admin. An admin can delete an account,
-  which removes its queued jobs, extraction history, notification
-  subscriptions and app sign-ins. Recipes already saved to the shared library
+- **On the server:** ask your server admin. On a server with local accounts,
+  an admin can delete an account, which removes its queued jobs, extraction
+  history and notification subscriptions, and revokes its app sign-ins (the
+  revoked records, with the device label, are removed when they expire). On a
+  single sign-on server, the server cannot delete accounts yet; ask your admin.
+  Recipes already saved to the shared library
   stay, since other users may rely on them; ask the admin to remove them too.
   If you run the server yourself, you control all of this directly.
 
@@ -120,7 +123,8 @@ If you cannot reach your admin, contact us and we will explain your options.
 ## Children
 
 The app is not directed at children under 13 and we do not knowingly collect
-data from them. We collect no data from anyone.
+data from them. The app's developer receives no data from anyone, including
+children. The data the app sends to your server is described above.
 
 ## Changes
 
