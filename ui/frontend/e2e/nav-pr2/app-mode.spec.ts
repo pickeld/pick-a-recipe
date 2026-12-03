@@ -142,14 +142,29 @@ test.describe('cook mode at the pop level (bridge 2)', () => {
     await expect(page.getByText('Simmer the tomatoes.')).toBeVisible()
   })
 
-  test('exit icon and Escape pop back to the recipe', async ({ page }) => {
+  // One exit per test: the screen leaves at most once, so a second exit on the same page proposes nothing.
+  test('exit icon pops back to the recipe', async ({ page }) => {
     await expectLinkProposal(page, page.getByRole('link', { name: 'Exit cook mode' }), DETAIL, 'pop')
+  })
+
+  test('Escape pops back to the recipe', async ({ page }) => {
     await expectProposal(page, DETAIL, () => page.keyboard.press('Escape'), 'pop')
   })
 
-  test('Back to recipe and mark cooked pop back to the recipe', async ({ page, calls }) => {
+  test('a second exit on the same screen proposes nothing', async ({ page }) => {
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Exit cook mode' }), DETAIL, 'pop')
+    const before = (await visits(page)).length
+    await page.keyboard.press('Escape')
+    await expect.poll(async () => (await sent(page, 'app', 'visitProposed')).length, { timeout: 1000 }).toBe(before)
+  })
+
+  test('Back to recipe pops back to the recipe', async ({ page }) => {
     await page.getByRole('button', { name: 'Finish' }).click()
     await expectLinkProposal(page, page.getByRole('link', { name: 'Back to recipe' }), DETAIL, 'pop')
+  })
+
+  test('mark cooked pops back to the recipe', async ({ page, calls }) => {
+    await page.getByRole('button', { name: 'Finish' }).click()
     await expectProposal(page, DETAIL, () => page.getByRole('button', { name: 'Mark cooked' }).click(), 'pop')
     expect(callsTo(calls, 'POST', `/api/kitchen/recipes/${RECIPE_ID}/cooked`)).toHaveLength(1)
   })
