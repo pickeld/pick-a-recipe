@@ -15,7 +15,7 @@ from relay import RelayConfig, create_app
 from security import KeyRing, b64url_encode
 
 ORIGIN = 'https://relay.example'
-APP_ID = 'com.pickarecipe.app'
+APP_ID = 'com.pickel.pickarecipe'
 FCM_TOKEN = 'dQw4w9WgXcQ:APA91bH' + 'x' * 60
 APNS_TOKEN = 'ab' * 32
 ROOMY = Rate(10_000, 60, 10_000)

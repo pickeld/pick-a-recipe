@@ -2,12 +2,13 @@
 
 Settings for build_senders:
 
-    FCM_PROJECT_ID            Firebase project ID; set together with the next one
+    FCM_PROJECT_ID            Firebase project ID; set together with one of the next two
     FCM_SERVICE_ACCOUNT_FILE  path to the service account JSON key
+    FCM_SERVICE_ACCOUNT_JSON  the key's JSON content, for hosts that pass secrets as env
     RATE_FCM_PER_MINUTE, RATE_FCM_BURST  6000, 600; quota breaker for every FCM send
 
-With neither FCM setting, FCM is off and /register answers 503
-platform_unavailable for it. APNs has no sender yet, so it is always off.
+The key comes from the file or the JSON setting, never both. With no FCM
+setting, FCM is off and /register answers 503 platform_unavailable for it. APNs has no sender yet, so it is always off.
 
 The quota breaker is one bucket shared by every caller, spent after the size
 check and right before the provider request, so each token it hands out is a
@@ -59,28 +60,35 @@ _FCM_ERROR_CODES = frozenset({
 class ServiceAccount:
     """A Google service account key, read and checked once at startup."""
 
-    def __init__(self, path: str):
-        # Messages name the setting, never the file's contents.
+    def __init__(self, raw: Optional[bytes], setting: str):
+        # Messages name the setting, never the key's contents.
         try:
-            with open(path, 'rb') as f:
-                raw = f.read(_MAX_ACCOUNT_FILE_BYTES + 1)
-            info = json.loads(raw) if len(raw) <= _MAX_ACCOUNT_FILE_BYTES else None
-        except (OSError, ValueError, RecursionError):
+            info = json.loads(raw) if raw is not None and len(raw) <= _MAX_ACCOUNT_FILE_BYTES else None
+        except (ValueError, RecursionError):
             info = None
         if not isinstance(info, dict) or info.get('type') != 'service_account':
-            raise ValueError('FCM_SERVICE_ACCOUNT_FILE is not a readable service account JSON key') from None
+            raise ValueError(f'{setting} is not a readable service account JSON key') from None
         email, key_id, pem = info.get('client_email'), info.get('private_key_id'), info.get('private_key')
         if not isinstance(email, str) or not _EMAIL.fullmatch(email):
-            raise ValueError('FCM_SERVICE_ACCOUNT_FILE has no valid client_email')
+            raise ValueError(f'{setting} has no valid client_email')
         try:
             key = serialization.load_pem_private_key(pem.encode(), password=None)
         except (AttributeError, ValueError, TypeError):
             key = None
         if not isinstance(key, rsa.RSAPrivateKey):
-            raise ValueError('FCM_SERVICE_ACCOUNT_FILE has no valid RSA private_key') from None
+            raise ValueError(f'{setting} has no valid RSA private_key') from None
         self.email = email
         self.key_id = key_id if isinstance(key_id, str) and key_id else None
         self._key = key
+
+    @classmethod
+    def from_file(cls, path: str) -> 'ServiceAccount':
+        try:
+            with open(path, 'rb') as f:
+                raw = f.read(_MAX_ACCOUNT_FILE_BYTES + 1)
+        except OSError:
+            raw = None
+        return cls(raw, 'FCM_SERVICE_ACCOUNT_FILE')
 
     def assertion(self, now: int) -> str:
         claims = {'iss': self.email, 'scope': FCM_SCOPE, 'aud': TOKEN_URL, 'iat': now, 'exp': now + TOKEN_LIFETIME_S}
@@ -221,14 +229,22 @@ def build_senders(
     """Senders for every configured platform; raises ValueError on partial or bad settings."""
     project = (env.get('FCM_PROJECT_ID') or '').strip()
     account_file = (env.get('FCM_SERVICE_ACCOUNT_FILE') or '').strip()
+    account_json = (env.get('FCM_SERVICE_ACCOUNT_JSON') or '').strip()
     quota = Rate(_number(env, 'RATE_FCM_PER_MINUTE', 6000), 60, _number(env, 'RATE_FCM_BURST', 600))
-    if not project and not account_file:
+    if account_file and account_json:
+        raise ValueError('Set FCM_SERVICE_ACCOUNT_FILE or FCM_SERVICE_ACCOUNT_JSON, not both')
+    if not project and not (account_file or account_json):
         return {}
-    if not project or not account_file:
-        raise ValueError('FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_FILE must be set together')
+    if not project or not (account_file or account_json):
+        raise ValueError(
+            'FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_FILE (or FCM_SERVICE_ACCOUNT_JSON) must be set together'
+        )
     if not _PROJECT_ID.fullmatch(project):
         raise ValueError('FCM_PROJECT_ID is not a valid project ID')
-    account = ServiceAccount(account_file)
+    if account_json:
+        account = ServiceAccount(account_json.encode(), 'FCM_SERVICE_ACCOUNT_JSON')
+    else:
+        account = ServiceAccount.from_file(account_file)
     # No redirects and no retries (httpx retries nothing by default): every URL is fixed.
     client = httpx.Client(transport=transport, timeout=TIMEOUT, follow_redirects=False)
     return {'fcm': FcmSender(project, AccessToken(account, client, clock), client, Limiter(quota))}

@@ -13,6 +13,9 @@ Settings for RelayConfig.from_env:
     RELAY_SEAL_KEYS      required; "k2:<base64>,k1:<base64>". The first key seals, all open
     ALLOWED_APP_IDS      required; comma-separated app IDs that may register
     TRUSTED_PROXY_COUNT  proxies whose X-Forwarded-For entry is trusted (default 0)
+    TRUSTED_PROXY_IPS    comma-separated IPs or CIDRs of the proxy that connects to the relay;
+                         set together with TRUSTED_PROXY_COUNT. From any other peer,
+                         X-Forwarded-For is ignored and the peer is the source
     RATE_SOURCE_PER_MINUTE, RATE_SOURCE_BURST                    60, 30 per source, every route
     RATE_SOURCE_48_PER_MINUTE, RATE_SOURCE_48_BURST              300, 120 per IPv6 /48, every route
     RATE_REGISTER_PER_MINUTE, RATE_REGISTER_BURST                10, 5 per source on /register
@@ -29,6 +32,7 @@ device buckets only for verified, bound pushes.
 Logs carry outcome codes only: never tokens, endpoint paths, JWTs or bodies.
 """
 
+import ipaddress
 import json
 import logging
 import math
@@ -124,6 +128,7 @@ class RelayConfig:
     seal_keys: KeyRing
     allowed_app_ids: frozenset
     trusted_proxies: int = 0
+    trusted_proxy_ips: tuple = ()
     source_rate: Rate = Rate(60, 60, 30)
     source48_rate: Rate = Rate(300, 60, 120)
     register_rate: Rate = Rate(10, 60, 5)
@@ -139,6 +144,8 @@ class RelayConfig:
             raise ValueError('ALLOWED_APP_IDS must list at least one app ID')
         if not all(_APP_ID.fullmatch(app_id) for app_id in self.allowed_app_ids):
             raise ValueError('ALLOWED_APP_IDS has an invalid app ID')
+        if bool(self.trusted_proxies) != bool(self.trusted_proxy_ips):
+            raise ValueError('TRUSTED_PROXY_COUNT and TRUSTED_PROXY_IPS must be set together')
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> 'RelayConfig':
@@ -157,6 +164,7 @@ class RelayConfig:
             seal_keys=KeyRing(env.get('RELAY_SEAL_KEYS') or ''),
             allowed_app_ids=frozenset(a.strip() for a in apps if a.strip()),
             trusted_proxies=number('TRUSTED_PROXY_COUNT', 0),
+            trusted_proxy_ips=_proxy_networks(env.get('TRUSTED_PROXY_IPS') or ''),
             source_rate=rate('SOURCE', 60, 30),
             source48_rate=rate('SOURCE_48', 300, 120),
             register_rate=rate('REGISTER', 10, 5),
@@ -164,6 +172,38 @@ class RelayConfig:
             device_rate=rate('PUSH_DEVICE', 30, 10),
             vapid_rate=rate('PUSH_VAPID', 1000, 30, 'HOUR', 3600),
         )
+
+
+def _proxy_networks(raw: str) -> tuple:
+    networks = []
+    for entry in raw.split(','):
+        if entry.strip():
+            try:
+                networks.append(ipaddress.ip_network(entry.strip(), strict=False))
+            except ValueError:
+                raise ValueError('TRUSTED_PROXY_IPS must list IP addresses or CIDR ranges') from None
+    return tuple(networks)
+
+
+class _TrustedProxies:
+    """X-Forwarded-For through ProxyFix, but only on requests whose direct peer is a listed proxy."""
+
+    def __init__(self, app, count: int, networks: tuple):
+        self._app, self._networks = app, networks
+        self._fixed = ProxyFix(app, x_for=count, x_proto=0, x_host=0)
+
+    def _trusted(self, peer: Optional[str]) -> bool:
+        try:
+            ip = ipaddress.ip_address(peer or '')
+        except ValueError:
+            return False
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return any(ip in network for network in self._networks)
+
+    def __call__(self, environ, start_response):
+        app = self._fixed if self._trusted(environ.get('REMOTE_ADDR')) else self._app
+        return app(environ, start_response)
 
 
 class _RelayFlask(Flask):
@@ -236,7 +276,7 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
     # Merging slashes answers with an HTML redirect; an extra slash is a JSON 404 instead.
     app.url_map.merge_slashes = False
     if config.trusted_proxies:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.trusted_proxies, x_proto=0, x_host=0)
+        app.wsgi_app = _TrustedProxies(app.wsgi_app, config.trusted_proxies, config.trusted_proxy_ips)
     source_limits = (Limiter(config.source_rate), Limiter(config.source48_rate))
     register_limits = (Limiter(config.register_rate), Limiter(config.register48_rate))
     device_limit = Limiter(config.device_rate)
