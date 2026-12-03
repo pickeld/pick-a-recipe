@@ -127,6 +127,9 @@ class WebPage(private val context: Context, private val host: PageHost) {
         webView.evaluateJavascript(BridgeCodec.receiveScript(BridgeCodec.reply(request, data, url)), null)
     }
 
+    // P1-4 insets: shell-side page styling such as the inset CSS variables.
+    fun evaluate(script: String) = webView.evaluateJavascript(script, null)
+
     /** Every WebView not on screen reports `visibilityState` hidden. */
     fun setShown(value: Boolean) {
         if (shown == value) return
