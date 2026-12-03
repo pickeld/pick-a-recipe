@@ -26,6 +26,9 @@ services:
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       PUBLIC_URL: ${PUBLIC_URL:-}
       TRUST_PROXY: ${TRUST_PROXY:-true}
+      # Empty keeps native push off. Set it only after the relay passes its
+      # health check: push-relay/DEPLOY.md.
+      PUSH_RELAY_ORIGINS: ${PUSH_RELAY_ORIGINS:-}
     volumes:
       - pick-a-recipe-data:/app/data
       - pick-a-recipe-data:/tmp

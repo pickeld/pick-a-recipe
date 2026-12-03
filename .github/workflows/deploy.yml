@@ -11,6 +11,9 @@
 #      which updates the "pick-a-recipe" stack (compose file + env)
 #      and pulls the freshly pushed image.
 #
+# The push relay has its own workflow, deploy-relay.yml, with its own
+# concurrency group, so a slow relay deploy never holds this one up.
+#
 # Why after CI: deploying on push shipped commits CI had not passed yet, and a
 # bad contract file (for example two green PRs that together put a duplicate
 # rule in contracts/parity.yaml) could reach production before any test ran.
