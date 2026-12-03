@@ -71,4 +71,13 @@
     <!-- Native only. -->
     <string name="nav_more">More</string>
     <string name="nav_back">Back</string>
+
+    <!-- Browser sign-in (P1-2 PR 4) -->
+    <string name="auth_unavailable_body">Mobile sign-in is not configured on this server. Contact your server administrator.</string>
+    <string name="auth_browser_cancelled">Browser sign-in was cancelled.</string>
+    <string name="auth_browser_unavailable">No compatible browser is available to complete sign-in.</string>
+    <string name="auth_sign_in_failed">Sign-in failed. Please try again.</string>
+    <string name="auth_sign_in_incomplete">Sign-in did not complete. Please start again.</string>
+    <string name="auth_not_authorized">Your account is not authorized to use Pick-a-Recipe. Contact your administrator.</string>
+    <string name="auth_provider_unreachable">Could not reach the identity provider. Please try again.</string>
 </resources>

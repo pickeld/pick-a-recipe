@@ -123,6 +123,29 @@ a refused refresh signs out locally. A replay refused again, a timeout or a
 server error keeps the pair so the same refresh token can be tried again.
 Derive any other client from it with `newBuilder()` so it shares that refresh.
 
+## Browser sign-in
+
+Single sign-on uses PKCE S256 only: the app opens nothing unless the
+login-url reply acknowledges `S256`, and it stores the attempt before opening
+the browser. The browser is a visible HTTPS handler that also serves Custom
+Tabs, preferring Chrome when it supports Auth Tab, and the launch is pinned to
+the package that was probed.
+
+- **Auth Tab.** The browser returns `par://auth/callback` as an activity
+  result; a cancel re-enables sign-in without an exchange.
+- **Custom Tab fallback.** The callback arrives at `AuthRedirectActivity`
+  (translucent, no history, not in recents), which drops any URI with a
+  fragment, forwards only the parsed code, state and error to `LaunchActivity`
+  and finishes. Coming back to the app without a callback the attempt claims
+  counts as a cancel. A cancel keeps the attempt, so a late callback still
+  signs in; starting again, cancelling in the app, signing out or changing
+  server ends it.
+
+Either way the callback is claimed once, for the selected server, within ten
+minutes, and its code and verifier go only to the server that started it.
+Another app that registers `par://` can see a code but can't use it without
+the verifier, which never leaves the device.
+
 ## Network trust
 
 The server is chosen at runtime, so `network_security_config.xml` applies

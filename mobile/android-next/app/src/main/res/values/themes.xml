@@ -10,4 +10,9 @@
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="postSplashScreenTheme">@style/Theme.PickARecipe</item>
     </style>
+
+    <!-- AuthRedirectActivity: forwards the callback and finishes without drawing. -->
+    <style name="Theme.PickARecipe.Redirect" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

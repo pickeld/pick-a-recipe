@@ -67,4 +67,13 @@
     <string name="web_external_blocked">אי אפשר לפתוח את הדף הזה באפליקציה.</string>
     <string name="nav_more">עוד</string>
     <string name="nav_back">חזרה</string>
+
+    <!-- Browser sign-in (P1-2 PR 4) -->
+    <string name="auth_unavailable_body">הכניסה מהאפליקציה לא הוגדרה בשרת הזה. יש לפנות למנהל השרת.</string>
+    <string name="auth_browser_cancelled">הכניסה בדפדפן בוטלה.</string>
+    <string name="auth_browser_unavailable">אין דפדפן תואם להשלמת הכניסה.</string>
+    <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
+    <string name="auth_sign_in_incomplete">הכניסה לא הושלמה. יש להתחיל מחדש.</string>
+    <string name="auth_not_authorized">לחשבון שלך אין הרשאה להשתמש ב־Pick-a-Recipe. יש לפנות למנהל המערכת.</string>
+    <string name="auth_provider_unreachable">לא ניתן להתחבר לספק הזהות. אפשר לנסות שוב.</string>
 </resources>
