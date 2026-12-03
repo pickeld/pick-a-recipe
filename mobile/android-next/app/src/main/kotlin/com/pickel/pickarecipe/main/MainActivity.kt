@@ -49,6 +49,9 @@ import com.pickel.pickarecipe.nav.feel.InsetController
 import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.feel.SplashCover
+import com.pickel.pickarecipe.nav.feel.OfflineBanner
+import com.pickel.pickarecipe.nav.feel.RendererRecovery
+import com.pickel.pickarecipe.nav.feel.recover
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.PageHost
@@ -87,6 +90,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private val recovery = AuthRecovery<String> { SystemClock.elapsedRealtime() }
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::signInFinished)
     private var signInOpen = false
+    private val rendererRecovery = RendererRecovery({ SystemClock.elapsedRealtime() }) // P1-4d
     private var selected = ""
     private var foreground = false
     private var backgrounded = false
@@ -127,6 +131,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         )
         if (savedInstanceState == null) splash = SplashCover.attach(this, intent.getLongExtra(EXTRA_SPLASH_DEADLINE, 0L)) // P1-4
         tabBar = findViewById(R.id.tab_bar)
+        // P1-4d: offline banner; back online, every page drops the cache-first mode.
+        OfflineBanner.attach(this, this, findViewById(R.id.main_root)) { (pages.values + listOfNotNull(pool.standby)).forEach { it.networkBack() } }
         setUpTabs()
         setUpInsets()
         setUpBack()
@@ -420,7 +426,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     override fun onRendererGone(page: WebPage) {
-        if (!pool.discard(page)) page.recreate()
+        rendererRecovery.recover(page, pool) // P1-4d
     }
 
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {

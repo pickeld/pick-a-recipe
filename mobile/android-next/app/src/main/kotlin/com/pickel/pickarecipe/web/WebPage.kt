@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.web
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,6 +12,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -19,7 +21,14 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.Envelope
+import com.pickel.pickarecipe.bridge.Origins
 import com.pickel.pickarecipe.bridge.ParBridge
+import com.pickel.pickarecipe.nav.ShellHost
+import com.pickel.pickarecipe.nav.feel.ErrorOverlay
+import com.pickel.pickarecipe.nav.feel.FailureKind
+import com.pickel.pickarecipe.nav.feel.LoadErrorPolicy
+import com.pickel.pickarecipe.nav.feel.LoadFailure
+import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.WebFeel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -76,6 +85,10 @@ class WebPage(private val context: Context, private val host: PageHost) {
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
     private var webView = build()
 
+    // P1-4d errors: the native error view over this page.
+    private val errors = ErrorOverlay(view, { load(it.url, scroll = lastScroll) }, { (host as? ShellHost)?.changeServer() })
+    private var lastScroll = 0
+
     /** The path and query under the server, for routing. */
     val path: String get() = pathUnder(host.server, url)
 
@@ -90,6 +103,8 @@ class WebPage(private val context: Context, private val host: PageHost) {
         resetDocument()
         dropRestore()
         restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it, SystemClock.uptimeMillis()) }
+        errors.hide() // P1-4d
+        webView.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
         webView.loadUrl(target, headers)
     }
 
@@ -137,10 +152,18 @@ class WebPage(private val context: Context, private val host: PageHost) {
         if (value) webView.onResume() else webView.onPause()
     }
 
-    fun recreate() {
+    /** P1-4d: a fresh WebView after a renderer death, back at the last URL and scroll, or the error view. */
+    fun recreate(reload: Boolean = true) {
+        lastScroll = webView.scrollY.takeIf { it > 0 } ?: lastScroll
         discard(webView)
         webView = build()
-        load(url)
+        if (reload) load(url, scroll = lastScroll) else errors.show(LoadErrorPolicy.renderer(url))
+    }
+
+    /** P1-4d: back online, the cache stops winning and a network failure retries itself. */
+    fun networkBack() {
+        webView.settings.cacheMode = LoadErrorPolicy.startCacheMode(offline = false)
+        errors.failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { load(it.url, scroll = lastScroll) }
     }
 
     fun destroy() {
@@ -188,6 +211,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
                         main.removeCallbacks(restoreStep)
                         main.post(restoreStep)
                     }
+                    errors.hide() // P1-4d
                 }
                 "overlayState" -> overlayOpen = envelope.data["open"]?.toString() == "true"
             }
@@ -241,6 +265,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
         val self = this
         ParBridge.install(this, origin) { envelope -> if (webView === self) handle(envelope) }
         if (!shown) onPause()
+        setOnScrollChangeListener { _, _, y, _, _ -> lastScroll = y } // P1-4d
         view.addView(this, 0)
     }
 
@@ -270,14 +295,6 @@ class WebPage(private val context: Context, private val host: PageHost) {
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 
-        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (view === webView && request.isForMainFrame) mainFrame.failed()
-        }
-
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (view === webView && request.isForMainFrame) mainFrame.failed()
-        }
-
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
             if (view === webView) committed(url)
         }
@@ -292,9 +309,33 @@ class WebPage(private val context: Context, private val host: PageHost) {
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             Log.w(TAG, "renderer gone, crashed=${detail.didCrash()}")
-            if (view === webView) host.onRendererGone(this@WebPage)
+            // P1-4d: never rethrow from here; returning true is what keeps the app alive.
+            if (view === webView) runCatching { host.onRendererGone(this@WebPage) }.onFailure { Log.e(TAG, "recovery failed", it) }
             return true
         }
+
+        // P1-4d errors: begin. Main-frame failures show the native view, never Chrome's error page.
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (view !== webView) return
+            if (request.isForMainFrame) mainFrame.failed()
+            fail(LoadErrorPolicy.network(request.isForMainFrame, error.errorCode, error.description?.toString(), request.url.toString()))
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (view !== webView) return
+            if (request.isForMainFrame) mainFrame.failed()
+            fail(LoadErrorPolicy.http(request.isForMainFrame, response.statusCode, request.url.toString()))
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel() // Refused, never proceeded.
+            if (view === webView) fail(LoadErrorPolicy.ssl(Origins.same(origin, error.url), error.primaryError, error.url))
+        }
+
+        private fun fail(failure: LoadFailure?) {
+            if (failure != null) errors.show(failure)
+        }
+        // P1-4d errors: end.
 
         private fun committed(raw: String?) {
             if (raw == null || mount.routeOf(raw) == null) return

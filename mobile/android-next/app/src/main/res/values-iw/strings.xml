@@ -77,4 +77,14 @@
     <string name="auth_not_authorized">לחשבון שלך אין הרשאה להשתמש ב־Pick-a-Recipe. יש לפנות למנהל המערכת.</string>
     <string name="auth_provider_unreachable">לא ניתן להתחבר לספק הזהות. אפשר לנסות שוב.</string>
     <string name="pull_refresh_action">רענון</string>
+    <!-- P1-4d: errors and offline. -->
+    <string name="error_title">לא הצלחנו לטעון את הדף</string>
+    <string name="error_message_network">כדאי לבדוק את החיבור ולנסות שוב.</string>
+    <string name="error_message_server">הייתה בעיה בשרת. אפשר לנסות שוב בעוד רגע.</string>
+    <string name="error_message_ssl">אישור האבטחה של השרת אינו מהימן, ולכן הדף לא נפתח.</string>
+    <string name="error_message_renderer">הדף הפסיק לעבוד.</string>
+    <string name="error_retry">ניסיון חוזר</string>
+    <string name="error_change_server">החלפת שרת</string>
+    <string name="error_details">פרטים</string>
+    <string name="offline_banner">אין חיבור לרשת</string>
 </resources>
