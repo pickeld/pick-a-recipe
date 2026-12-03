@@ -28,9 +28,10 @@ import okhttp3.Response
  *
  * One mint runs at a time. Every retained WebView shares the cookie store and
  * reports `auth.expired` on its own, so a caller that arrives while a mint is in
- * flight waits for it and gets a plain reload of its own path. Signing out wipes
- * web storage, the Shopping offline queue included, so it happens only when a
- * page loaded after a successful handoff still reports expiry within 30 s.
+ * flight waits for it and gets a plain reload of its own path, or null if it
+ * failed. Signing out wipes web storage, the Shopping offline queue included, so
+ * this class never does it on a guess: only a `/logout` load or a 401 from the
+ * mint, which means the native session itself is gone, signs out.
  */
 class WebSessionHandoff(
     private val session: SessionAccess,
@@ -39,10 +40,8 @@ class WebSessionHandoff(
 ) : WebSessionGate {
     private val lock = Any()
     private var lastContentPath = "/"
-    private var inFlight: CompletableDeferred<Unit>? = null
+    private var inFlight: CompletableDeferred<Boolean>? = null
     private var finishedAt: Long? = null
-    private var landed = false
-    private val reloaded = mutableSetOf<String>()
 
     override suspend fun prepareFirstLoad(server: String, next: String): FirstLoad? {
         val target = safeNext(next)
@@ -52,10 +51,11 @@ class WebSessionHandoff(
     }
 
     /**
-     * On [NavIntercept.Rehandoff] the navigator calls [prepareFirstLoad] with its
-     * `next`, which joins a mint already in flight. A `/login` within 30 s of the
-     * last mint finishing answers [NavIntercept.SignOut]. Without a native
-     * session for [server] everything proceeds, and the web signs in itself.
+     * A `/login` answers [NavIntercept.Rehandoff], on which the navigator calls
+     * [prepareFirstLoad] with its `next`, unless a mint is in flight or finished
+     * within 30 s; then it proceeds and the web login page shows. Only `/logout`
+     * answers [NavIntercept.SignOut]. Without a native session for [server]
+     * everything proceeds, and the web signs in itself.
      *
      * Paths match as the server routes them. One that hides its route behind an
      * encoded slash or a bad escape signs out if it could reach `/logout`, and
@@ -70,12 +70,7 @@ class WebSessionHandoff(
         }
         return when {
             path.isUnder("/login") -> synchronized(lock) {
-                val last = finishedAt
-                if (inFlight == null && last != null && clock() - last < REHANDOFF_INTERVAL_MS) {
-                    NavIntercept.SignOut
-                } else {
-                    NavIntercept.Rehandoff(lastContentPath)
-                }
+                if (inFlight == null && !mintedRecently()) NavIntercept.Rehandoff(lastContentPath) else NavIntercept.Proceed
             }
             path.isUnder("/logout") -> NavIntercept.SignOut
             else -> {
@@ -85,33 +80,12 @@ class WebSessionHandoff(
         }
     }
 
-    override suspend fun onAuthExpired(server: String, currentPath: String): FirstLoad? =
-        onAuthExpired(server, currentPath, pageLoadedAt = null)
-
-    /**
-     * [pageLoadedAt] is when the reporting page started loading, on [clock].
-     * Within 30 s of a mint finishing: a page loaded before it gets a plain
-     * reload, one loaded after it signs out, and after a failed mint the answer
-     * is null with neither. A null [pageLoadedAt] counts as loaded before the
-     * mint once per path, so each page gets one reload before it can sign out.
-     */
-    suspend fun onAuthExpired(server: String, currentPath: String, pageLoadedAt: Long?): FirstLoad? {
+    /** Joins or starts a mint; within 30 s of the last one finishing it answers null, and the navigator falls back to sign-in. */
+    override suspend fun onAuthExpired(server: String, currentPath: String): FirstLoad? {
         val target = safeNext(currentPath)
         remember(target)
         if (session.server != server) return null
-        val flight = synchronized(lock) {
-            val last = finishedAt
-            when {
-                inFlight != null || last == null || clock() - last >= REHANDOFF_INTERVAL_MS -> board()
-                !landed -> return null
-                pageLoadedAt?.let { it < last } ?: reloaded.add(target) -> return reload(server, target)
-                else -> null
-            }
-        }
-        if (flight == null) {
-            session.signOut()
-            return null
-        }
+        val flight = synchronized(lock) { if (inFlight == null && mintedRecently()) null else board() } ?: return null
         return fly(flight, server, target)
     }
 
@@ -123,20 +97,20 @@ class WebSessionHandoff(
         if (safeNext(path) == path) synchronized(lock) { lastContentPath = path }
     }
 
-    private class Flight(val done: CompletableDeferred<Unit>, val owner: Boolean)
+    private class Flight(val done: CompletableDeferred<Boolean>, val owner: Boolean)
+
+    // Call under [lock].
+    private fun mintedRecently(): Boolean = finishedAt?.let { clock() - it < REHANDOFF_INTERVAL_MS } == true
 
     // Call under [lock].
     private fun board(): Flight =
-        inFlight?.let { Flight(it, owner = false) } ?: CompletableDeferred<Unit>().let {
+        inFlight?.let { Flight(it, owner = false) } ?: CompletableDeferred<Boolean>().let {
             inFlight = it
             Flight(it, owner = true)
         }
 
     private suspend fun fly(flight: Flight, server: String, next: String): FirstLoad? {
-        if (!flight.owner) {
-            flight.done.await()
-            return reload(server, next)
-        }
+        if (!flight.owner) return if (flight.done.await()) reload(server, next) else null
         var load: FirstLoad? = null
         var finished = false
         try {
@@ -145,13 +119,9 @@ class WebSessionHandoff(
         } finally {
             synchronized(lock) {
                 inFlight = null
-                if (finished) {
-                    finishedAt = clock()
-                    landed = load != null
-                    reloaded.clear()
-                }
+                if (finished) finishedAt = clock()
             }
-            flight.done.complete(Unit)
+            flight.done.complete(load != null)
         }
         return load
     }

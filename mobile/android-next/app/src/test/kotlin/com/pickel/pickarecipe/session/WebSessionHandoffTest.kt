@@ -139,7 +139,7 @@ class WebSessionHandoffTest {
         assertEquals(0, server.requestCount)
     }
 
-    private fun expired(path: String, loadedAt: Long? = null) = runBlocking { handoff.onAuthExpired(base, path, loadedAt) }
+    private fun expired(path: String) = runBlocking { handoff.onAuthExpired(base, path) }
 
     private fun plain(path: String) = FirstLoad(base + path, emptyMap())
 
@@ -148,7 +148,7 @@ class WebSessionHandoffTest {
         repeat(2) { server.enqueue(minted()) }
         assertEquals("/planner", expired("/planner")!!.url.toHttpUrl().queryParameter("next"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS - 1
-        assertEquals(plain("/planner"), expired("/planner"))
+        assertNull(expired("/planner"))
         now += 1
         assertTrue(expired("/planner")!!.headers.isNotEmpty())
         assertEquals(2, server.requestCount)
@@ -170,7 +170,7 @@ class WebSessionHandoffTest {
     }
 
     @Test
-    fun aLoginDuringAMintJoinsItInsteadOfSigningOut() {
+    fun aLoginDuringAMintProceedsWithoutSigningOut() {
         server.enqueue(busy("1"))
         server.enqueue(minted())
         val gate = CompletableDeferred<Unit>()
@@ -178,59 +178,85 @@ class WebSessionHandoffTest {
         runBlocking {
             val owner = async { waiting.onAuthExpired(base, "/planner") }
             while (server.requestCount == 0) yield()
-            val login = waiting.classify(base, "$base/login")
-            assertEquals(NavIntercept.Rehandoff("/planner"), login)
-            val joiner = async { waiting.prepareFirstLoad(base, "/planner") }
+            assertEquals(NavIntercept.Proceed, waiting.classify(base, "$base/login"))
             gate.complete(Unit)
             assertTrue(owner.await()!!.headers.isNotEmpty())
-            assertEquals(plain("/planner"), joiner.await())
         }
         assertEquals(2, server.requestCount)
         assertEquals(0, session.signOuts)
     }
 
     @Test
-    fun onlyAPageLoadedAfterTheHandoffSignsOut() {
+    fun aWaitingCallersLoginRedirectBeforeTheCookieLandsNeverSignsOut() {
         server.enqueue(minted())
-        val stale = now - 1
-        assertTrue(expired("/planner", loadedAt = stale)!!.headers.isNotEmpty())
-        val landed = now
-        now += 5_000
-        assertEquals(plain("/library"), expired("/library", loadedAt = stale))
-        assertEquals(0, session.signOuts)
-        assertNull(expired("/planner", loadedAt = landed))
-        assertEquals(1, session.signOuts)
-        assertEquals(1, server.requestCount)
-    }
-
-    @Test
-    fun withoutALoadTimeEachPathGetsOneReloadBeforeSigningOut() {
-        server.enqueue(minted())
-        expired("/planner")
-        assertEquals(plain("/library"), expired("/library"))
-        assertEquals(0, session.signOuts)
-        assertNull(expired("/library"))
-        assertEquals(1, session.signOuts)
-    }
-
-    @Test
-    fun aFailedMintHoldsOffWithoutSigningOut() {
-        server.enqueue(MockResponse.Builder().code(500).build())
-        assertNull(expired("/planner"))
+        val waiter = runBlocking {
+            val owner = async { handoff.onAuthExpired(base, "/planner") }
+            val waiter = async { handoff.onAuthExpired(base, "/shopping") }
+            owner.await()
+            waiter.await()
+        }
+        assertEquals(plain("/shopping"), waiter)
         now += 1
-        assertNull(expired("/planner", loadedAt = now))
+        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login?next=/shopping"))
+        assertNull(expired("/shopping"))
         assertEquals(1, server.requestCount)
         assertEquals(0, session.signOuts)
     }
 
     @Test
-    fun loginRehandsOffToTheLastContentPathThenSignsOut() {
+    fun aFailedMintThenLoginNeverSignsOut() {
+        server.enqueue(MockResponse.Builder().code(500).build())
+        val (owner, waiter) = runBlocking {
+            val a = async { handoff.onAuthExpired(base, "/planner") }
+            val b = async { handoff.onAuthExpired(base, "/shopping") }
+            a.await() to b.await()
+        }
+        assertNull(owner)
+        assertNull(waiter)
+        now += 1
+        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login"))
+        assertNull(expired("/planner"))
+        now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
+        assertEquals(NavIntercept.Rehandoff("/planner"), handoff.classify(base, "$base/login"))
+        assertEquals(1, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun aCancelledMintLeavesItsWaitersWithNull() {
+        server.enqueue(busy("1"))
+        val waiting = WebSessionHandoff(session, clock = { now }, sleep = { CompletableDeferred<Unit>().await() })
+        runBlocking {
+            val owner = async { waiting.onAuthExpired(base, "/planner") }
+            while (server.requestCount == 0) yield()
+            val waiter = async { waiting.onAuthExpired(base, "/shopping") }
+            yield()
+            owner.cancel()
+            assertNull(waiter.await())
+        }
+        assertEquals(NavIntercept.Rehandoff("/shopping"), waiting.classify(base, "$base/login"))
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun repeatedExpiryWithinTheWindowFallsBackWithoutSigningOut() {
+        server.enqueue(minted())
+        assertTrue(expired("/planner")!!.headers.isNotEmpty())
+        now += 5_000
+        assertNull(expired("/planner"))
+        assertNull(expired("/library"))
+        assertEquals(1, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun loginRehandsOffToTheLastContentPathThenProceeds() {
         assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/library/1?x=2"))
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login?next=/x"))
         server.enqueue(minted())
         assertTrue(firstLoad("/library/1?x=2")!!.headers.isNotEmpty())
         now += 1
-        assertEquals(NavIntercept.SignOut, handoff.classify(base, "$base/login"))
+        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login/"))
     }
