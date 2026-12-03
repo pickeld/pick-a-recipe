@@ -393,6 +393,8 @@ const he = {
     sentToPipeline: 'נשלח לתהליך החילוץ',
     ...pl('review', 'בדיקת מתכון אחד', 'בדיקת 2 מתכונים', 'בדיקת {{count}} מתכונים'),
     reviewHint: 'בחרו מה להוסיף. כפילויות לא מסומנות.',
+    optionsTitle: 'אפשרויות ייבוא',
+    optionsGone: 'הייבוא הזה כבר לא זמין. התחילו אותו מחדש.',
     selectAll: 'בחירת הכול',
     counts: '{{ingredients}} מצרכים · {{steps}} שלבים',
     duplicate: 'כבר בספרייה',

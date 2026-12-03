@@ -503,6 +503,8 @@ export const kitchen = {
     for (const f of files) form.append('photos', f)
     return upload<StagedImport>(`${K}/import/photos`, form)
   },
+  /** A batch staged by one of the import routes, for its owner; 404 once it is spent, expired or someone else's. */
+  stagedImport: (token: string) => request<StagedImport & { expires_in: number }>(`${K}/import/staged/${encodeURIComponent(token)}`),
   importSchema: (json: string) => request<StagedImport>(`${K}/import/schema`, { method: 'POST', json: { json } }),
   importUrl: (url: string) =>
     request<StagedImport | { pipeline: true; duplicate_of: string | null }>(`${K}/import/url`, { method: 'POST', json: { url } }),

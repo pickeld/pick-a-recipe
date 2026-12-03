@@ -31,6 +31,18 @@ test('retrying a job opens the new job, with Back and Forward', async ({ page })
   await expectAt(page, '/jobs/j-new')
 })
 
+test('Import reviews a staged batch inline, without the options route', async ({ page, api }) => {
+  await page.goto('/import')
+  await page.getByRole('tab', { name: 'JSON' }).click()
+  await page.getByPlaceholder('{"@type": "Recipe", ...}').fill('[{"@type": "Recipe"}]')
+  await page.getByRole('main').getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(page.getByText('Review 2 recipes')).toBeVisible()
+  await expectAt(page, '/import')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('tab', { name: 'JSON' })).toBeVisible()
+  expect(api.count('GET /api/kitchen/import/staged/:token')).toBe(0)
+})
+
 test("Import's duplicate toast still opens the recipe after the job navigation", async ({ page, api }) => {
   api.on('POST /api/kitchen/import/url', { pipeline: true, duplicate_of: 'r1' })
   await page.goto('/import')
