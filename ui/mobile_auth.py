@@ -22,7 +22,8 @@ import unicodedata
 import jwt
 
 from database import (  # noqa: F401
-    GRACE_SECONDS, get_db, prune_web_session_codes, revoke_user_families,
+    GRACE_SECONDS, families_revoked, get_db, prune_web_session_codes,
+    revoke_user_families,
 )
 
 ACCESS_TTL_SECONDS = 900
@@ -283,9 +284,13 @@ def rotate(refresh_token) -> tuple[RotationStatus, dict | None]:
         _revoke_family_rows(cursor, row['family_id'], now)
         log.warning('refresh token reused after the grace window: revoked '
                     'family %s… for %s', row['family_id'][:8], row['username'])
+        revoked.append(row['family_id'])
         return RotationStatus.REUSE, None
 
-    return _locked(spend)
+    revoked: list[str] = []
+    result = _locked(spend)
+    families_revoked(revoked)
+    return result
 
 
 def logout(refresh_token) -> None:
@@ -303,8 +308,11 @@ def logout(refresh_token) -> None:
         now = int(time.time())
         if row is not None and row['revoked_at'] is None and now < row['expires_at']:
             _revoke_family_rows(cursor, row['family_id'], now)
+            revoked.append(row['family_id'])
 
+    revoked: list[str] = []
     _locked(revoke)
+    families_revoked(revoked)
 
 
 def _live_account(cursor, username: str, family_id: str, now: int) -> dict | None:

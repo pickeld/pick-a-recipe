@@ -7,7 +7,7 @@ activity in place. Nothing here selects a jti or derives a token.
 import sqlite3
 import time
 
-from database import get_db
+from database import families_revoked, get_db
 
 # A row counts for an account only while `users` still has that id under that
 # username, so a recreated account never sees its predecessor's sign-ins.
@@ -68,7 +68,8 @@ def revoke_family(family_id: str, *, username: str, user_id: int) -> int | None:
                 (int(time.time()), family_id, username, user_id),
             ).rowcount
             conn.commit()
-            return count
         except Exception:
             conn.rollback()
             raise
+    families_revoked([family_id])
+    return count

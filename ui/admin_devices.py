@@ -2,7 +2,8 @@
 
 Both auth modes: under OIDC the identity provider owns accounts, but app
 sign-ins are issued and revoked by this server. Revoking a family takes effect
-on the device's next request, since Bearer checks require a live tip.
+on the device's next API request, since Bearer checks require a live tip; its
+Socket.IO connections close as soon as the revocation commits.
 """
 
 import re
