@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 from flask import Flask, abort, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
 from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
+import account_deletion_page
 import app_contract
 import app_login_codes
 import mobile_auth
@@ -1079,6 +1080,37 @@ def setup():
     auth_log.info('first account created: %s', user['username'])
     _establish_session(user['username'], is_admin=True, user_id=user['id'])
     return redirect(url_for('index'))
+
+
+@app.route('/account-deletion')
+def account_deletion():
+    """Public "Delete your Pick-a-Recipe account" page, for the Play listing.
+
+    No sign-in and no setup gate: it must open for someone who cannot sign in.
+    Static text only, so a shared cache may keep it briefly, per language,
+    unless the request carries a session cookie.
+    """
+    lang = account_deletion_page.pick_language(request.args.get('lang'),
+                                               request.accept_languages)
+    # Straight from the Jinja environment: the context processors read the
+    # session and the database, and this page needs neither.
+    html = app.jinja_env.get_template('account_deletion.html').render(
+        lang=lang, c=account_deletion_page.CONTENT[lang])
+    response = make_response(html)
+    response.headers['Content-Language'] = lang
+    # A signed-in visitor gets the session cookie re-issued with the page
+    # (SESSION_REFRESH_EACH_REQUEST), so a shared cache must not keep it.
+    has_session = app.config.get('SESSION_COOKIE_NAME', 'session') in request.cookies
+    response.headers['Cache-Control'] = (
+        'private, max-age=300' if has_session else 'public, max-age=300')
+    response.vary.add('Accept-Language')
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    # No script is allowed: the page must not need any.
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
+        "form-action 'none'; frame-ancestors 'none'")
+    return response
 
 
 @app.route('/api/setup', methods=['GET', 'POST'])

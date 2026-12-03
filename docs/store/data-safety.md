@@ -41,7 +41,7 @@ policy strike; not advised.
 |---|---|---|
 | Does your app collect or share any of the required user data types? | **Yes** | Sign-in, recipes and uploads go to the user's server. |
 | Is all of the user data collected by your app encrypted in transit? | **No** | See below. |
-| Do you provide a way for users to request that their data is deleted? | **Yes**, with the public page from [account-deletion.md](account-deletion.md) | Users delete their own account in Settings (in the app and on the web), in both local and single sign-on mode, and admins can delete any account. The page explains both. Answer Yes once that page is hosted. |
+| Do you provide a way for users to request that their data is deleted? | **Yes**, with the delete account URL https://recipes.pickel.me/account-deletion | Users delete their own account in Settings (in the app and on the web), in both local and single sign-on mode, and admins can delete any account. The page explains both. The server serves it itself, so there is nothing to host ([account-deletion.md](account-deletion.md)). |
 
 **Encryption in transit.** The app allows plain `http://` servers (see
 `mobile/android-next/README.md`, "Network trust"; signed off 2026-12-02), and

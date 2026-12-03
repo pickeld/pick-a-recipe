@@ -8,7 +8,7 @@ only: these files do not cover any other platform.
 |---|---|
 | [privacy-policy.md](privacy-policy.md) | Public privacy policy, ready to host as a page |
 | [data-safety.md](data-safety.md) | Play Data safety form, answer by answer |
-| [account-deletion.md](account-deletion.md) | Play's account deletion rule, how deletion works, the public page text |
+| [account-deletion.md](account-deletion.md) | Play's account deletion rule, how deletion works, and the public page every server serves at `/account-deletion` |
 | [play-listing.md](play-listing.md) | Store listing copy in English and Hebrew, graphics specs |
 | [content-rating.md](content-rating.md) | IARC questionnaire, target audience and other App content answers |
 | [android-verification.md](android-verification.md) | Developer verification checklist and sideload instructions |
