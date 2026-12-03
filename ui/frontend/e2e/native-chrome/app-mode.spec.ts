@@ -90,8 +90,9 @@ test.describe('at bridge 2', () => {
     await expect(page.getByRole('menu')).toHaveCount(0)
     await answer(page, 'menu', 'show', () => ({ id: null }))
     await page.getByRole('button', { name: 'More actions' }).click()
-    await answer(page, 'menu', 'show', itemId('Edit'))
-    await expect(page.getByRole('dialog')).toBeVisible()
+    // Edit is a modal route: the app presents it as a sheet, so the page proposes the visit.
+    await expectProposal(page, `${DETAIL}/edit`, () => answer(page, 'menu', 'show', itemId('Edit')))
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(0)
   })
 

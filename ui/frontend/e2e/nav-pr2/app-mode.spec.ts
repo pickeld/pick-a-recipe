@@ -27,7 +27,8 @@ test.describe('recipe', () => {
   test('Add to plan and Edit are proposed to the shell, which presents them as sheets', async ({ page }) => {
     await expectLinkProposal(page, page.getByRole('link', { name: 'Add to plan' }), `${DETAIL}/plan?servings=4`)
     await page.getByRole('button', { name: 'More actions' }).click()
-    await expectLinkProposal(page, page.getByRole('menuitem', { name: 'Edit' }), `${DETAIL}/edit`)
+    // A menu item, not a link: choosing it proposes the visit the way AppLink does.
+    await expectProposal(page, `${DETAIL}/edit`, () => page.getByRole('menuitem', { name: 'Edit' }).click())
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 
