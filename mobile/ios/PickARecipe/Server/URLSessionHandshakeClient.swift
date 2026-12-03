@@ -24,9 +24,26 @@ final class URLSessionHandshakeClient: HandshakeClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         do {
-            let (body, response) = try await session.data(for: request, delegate: RefuseRedirects())
-            guard let http = response as? HTTPURLResponse else { return .notHTTP }
+            let (bytes, response) = try await session.bytes(for: request, delegate: RefuseRedirects())
+            guard let http = response as? HTTPURLResponse else {
+                bytes.task.cancel()
+                return .notHTTP
+            }
             Self.log.info("handshake answered \(http.statusCode)")
+            // Only a 2xx body is ever read, and never more than one byte past the limit,
+            // so a huge or stalled reply can't exhaust memory or turn a 404 into a timeout.
+            let limit = HandshakeCheck.maxBodyBytes
+            guard (200..<300).contains(http.statusCode), response.expectedContentLength <= Int64(limit) else {
+                bytes.task.cancel()
+                let oversized = (200..<300).contains(http.statusCode)
+                return .response(status: http.statusCode, body: oversized ? Data(count: limit + 1) : Data())
+            }
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count > limit { break }
+            }
+            if body.count > limit { bytes.task.cancel() }
             return .response(status: http.statusCode, body: body)
         } catch {
             let code = (error as? URLError)?.code ?? .unknown

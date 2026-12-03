@@ -24,9 +24,8 @@ stays `0.0.0` until there is an iOS release workflow.
 ## Server handshake
 
 The app checks `GET <server>/api/app/handshake` (P0-6) before anything else.
-The tests use a copy of `contracts/fixtures/handshake.v1.json` inlined in
-`PickARecipeTests/HandshakeVerdictTests.swift`; read the file instead once P0-6
-is on main.
+The tests read `contracts/fixtures/handshake.v1.json`, which `project.yml`
+bundles into the test target.
 
 HTTP addresses are allowed (`NSAllowsArbitraryLoads`, see `Config/Info.plist`).
 HTTPS certificates get the system's normal checks, so a self-signed server
