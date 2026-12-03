@@ -226,6 +226,61 @@ UnifiedPush stays off: `portainer/stack.yml` doesn't pass `PUSH_UNIFIEDPUSH`
 or `UNIFIEDPUSH_ORIGINS` to the app. To turn relay push off again, remove the
 line and redeploy. Stored relay subscriptions are skipped, not deleted.
 
+## 6. Device canary
+
+Production allows only the release app: `ALLOWED_APP_IDS=com.pickel.pickarecipe`
+(owner decision, 2026-12-03). A debug build registers as
+`com.pickel.pickarecipe.debug` (`applicationIdSuffix` in
+`mobile/android/app/build.gradle.kts`), and the relay refuses it. Never leave
+`.debug` in production.
+
+Test with the release app ID. Use a release build, or a debug build with the
+suffix removed in your local checkout only (never commit that). Install it on
+a test device; uninstall any copy signed with another key first. This also
+matches the Firebase Android app, which is registered for the release ID only.
+
+If a `.debug` build has to be tested against production, allow it only for the
+canary. In the runbook shell, stop the relay deploys as in "Change a stack env
+value" (`gh workflow disable` and the check after it), then add the override:
+
+```bash
+name=ALLOWED_APP_IDS
+id=$(stack_id); [[ -n $id ]]
+portainer GET "/stacks/$id"; mv "$work/response" "$work/stack.json"
+jq --arg n "$name" --rawfile compose portainer/push-relay-stack.yml \
+  '{stackFileContent: $compose, pullImage: false, prune: false,
+    env: ((.Env | map(select(.name != $n)))
+          + [{name: $n, value: "com.pickel.pickarecipe,com.pickel.pickarecipe.debug"}])}' \
+  "$work/stack.json" > "$work/payload"
+portainer PUT "/stacks/$id?endpointId=$ENDPOINT" "$work/payload"
+curl -fsS http://192.168.127.252:5130/healthz
+```
+
+Keep the relay deploys disabled while the override is in place. Run the
+canary, then remove the entry again, so the compose default (release only)
+applies:
+
+```bash
+portainer GET "/stacks/$id"; mv "$work/response" "$work/stack.json"
+jq --arg n "$name" --rawfile compose portainer/push-relay-stack.yml \
+  '{stackFileContent: $compose, pullImage: false, prune: false,
+    env: (.Env | map(select(.name != $n)))}' "$work/stack.json" > "$work/payload"
+portainer PUT "/stacks/$id?endpointId=$ENDPOINT" "$work/payload"
+portainer GET "/stacks/$id"
+jq -e --arg n "$name" 'all(.Env[]; .name != $n)' "$work/response" > /dev/null
+rm -f "$work/stack.json" "$work/payload" "$work/response"
+curl -fsS http://192.168.127.252:5130/healthz
+gh workflow enable deploy-relay.yml
+```
+
+Subscriptions that the `.debug` build registered during the canary stop
+working once the override is gone: the relay answers their pushes
+`403 app_not_allowed`, and the app server keeps such subscriptions (it deletes
+only on 404 or 410). Before the removal, while that build is still signed in,
+turn its notifications off, so it unsubscribes and the server drops the row.
+Signing out alone is not enough on builds without the P2-9 sign-out
+unsubscribe.
+
 ## Change a stack env value
 
 A relay deploy reads the stack's env and writes it back with the update. If it
