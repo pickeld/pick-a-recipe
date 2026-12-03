@@ -7,6 +7,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -129,9 +130,12 @@ class AuthApi(
     override suspend fun logout(server: String, refreshToken: String): AuthResult<Unit> {
         val request = post(server, LOGOUT_PATH, buildJsonObject { put("refresh_token", refreshToken) })
             ?: return AuthResult.Transport
-        return send(client, request, LOGOUT_DEADLINE_SECONDS) { response ->
-            if (response.isSuccessful) AuthResult.Ok(Unit) else AuthResult.Rejected(response.code)
-        }
+        // The call's own timeout starts only once the dispatcher runs it: this one covers the queue too.
+        return withTimeoutOrNull(TimeUnit.SECONDS.toMillis(LOGOUT_DEADLINE_SECONDS)) {
+            send(client, request, LOGOUT_DEADLINE_SECONDS) { response ->
+                if (response.isSuccessful) AuthResult.Ok(Unit) else AuthResult.Rejected(response.code)
+            }
+        } ?: AuthResult.Transport
     }
 
     override suspend fun providerName(server: String): String? {

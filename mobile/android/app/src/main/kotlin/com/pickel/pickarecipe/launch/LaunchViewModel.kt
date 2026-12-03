@@ -442,7 +442,7 @@ class LaunchViewModel(
 
     /**
      * The picker, once the attempts [abandon] fenced are gone from disk too. A failed clear blocks
-     * with Try again instead: memory keeps the fence, but a restart would revive the record.
+     * with Try again instead: memory keeps the fence, and the sign-out note keeps it across a restart.
      */
     private suspend fun picker(input: String) {
         storage({ picker(input) }) { sessions.clearAbandoned() } ?: return

@@ -49,6 +49,10 @@ data class ClaimedCallback(val pending: PendingSignIn, val ticket: AuthTicket)
  * is cleared and the retirement is stored, so a process that dies
  * mid-sign-out restores nothing and its successor finishes the retirement.
  * An expiry retires nothing: the account keeps its profile.
+ *
+ * A fenced browser attempt whose clear fails is fenced on disk too, through
+ * [SignOutNote.setPendingFenced], so a process that dies before a retry
+ * succeeds can't let its successor accept that attempt's callback.
  */
 class SessionManager(
     private val sessions: SessionPersistence,
@@ -70,6 +74,9 @@ class SessionManager(
 
     /** True when the disk may still hold a browser attempt a sign-out or recovery ended: no callback may claim it. */
     private var attemptUncleared = false
+
+    /** True once the fence on [attemptUncleared] is stored in [signOutNote], until a clear drops it. */
+    private var fenceStored = false
 
     /** The attempt whose browser record was last stored. */
     private var savedAttempt = 0L
@@ -110,6 +117,8 @@ class SessionManager(
      */
     suspend fun load(): SessionSnapshot = mutation.withLock {
         val (before, idle) = lock.withLock { mutableState.value.let { it.generation to (it.session == null) } }
+        // A fence a failed clear stored, maybe in a process that is gone: the record goes before anything reads it.
+        if (signOutNote.pendingFenced()) lock.withLock { attemptUncleared = true; fenceStored = true }
         // Sign-outs noted in a process that is gone: their session is never restored, and their
         // profiles are retired. In this process, the sign-out that noted one finishes it.
         val noted = if (idle) signOutNote.read() else emptySet()
@@ -367,6 +376,7 @@ class SessionManager(
                         null
                     } catch (e: IOException) {
                         lock.withLock { attemptUncleared = true }
+                        storeFence()
                         e
                     }
                     try {
@@ -432,11 +442,34 @@ class SessionManager(
         lock.withLock { uncleared = false }
     }
 
+    /** Under [mutation]: a fenced record that failed to clear is fenced on disk too. */
     private suspend fun clearPending() {
-        pending.clear()
-        lock.withLock {
+        try {
+            pending.clear()
+        } catch (e: IOException) {
+            if (lock.withLock { attemptUncleared }) storeFence()
+            throw e
+        }
+        val dropFence = lock.withLock {
             attemptUncleared = false
             known(null)
+            fenceStored
+        }
+        // A fence left stored only makes the next process clear a record again; a later clear retries.
+        if (dropFence) unlessDiskFails { signOutNote.setPendingFenced(false); lock.withLock { fenceStored = false } }
+    }
+
+    /** Under [mutation]. Never throws: the clear that failed reports the failure, and memory keeps the fence. */
+    private suspend fun storeFence() {
+        if (lock.withLock { fenceStored }) return
+        unlessDiskFails { signOutNote.setPendingFenced(true); lock.withLock { fenceStored = true } }
+    }
+
+    private inline fun unlessDiskFails(work: () -> Unit) {
+        try {
+            work()
+        } catch (e: IOException) {
+            // Kept for the next try.
         }
     }
 

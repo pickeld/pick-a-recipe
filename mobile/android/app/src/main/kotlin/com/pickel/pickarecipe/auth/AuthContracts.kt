@@ -34,12 +34,25 @@ interface SignOutNote {
 
     suspend fun remove(profiles: Set<String>)
 
+    /**
+     * True while a browser attempt that a sign-out or abandon fenced may still
+     * be on disk because its clear failed: a [SessionManager.load] in a new
+     * process then clears it before reading it, so no callback can claim it.
+     */
+    suspend fun pendingFenced(): Boolean
+
+    suspend fun setPendingFenced(fenced: Boolean)
+
     object None : SignOutNote {
         override suspend fun read() = emptySet<String>()
 
         override suspend fun add(profile: String) = Unit
 
         override suspend fun remove(profiles: Set<String>) = Unit
+
+        override suspend fun pendingFenced() = false
+
+        override suspend fun setPendingFenced(fenced: Boolean) = Unit
     }
 }
 
