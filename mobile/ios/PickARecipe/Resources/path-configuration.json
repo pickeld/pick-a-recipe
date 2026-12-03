@@ -1,0 +1,249 @@
+{
+  "rules": [
+    {
+      "patterns": [
+        ".*"
+      ],
+      "properties": {
+        "context": "default",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/login/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "par_presentation": "native_auth",
+        "presentation": "none",
+        "pull_to_refresh_enabled": false
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/setup/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "open_externally": true,
+        "par_presentation": "external",
+        "presentation": "none",
+        "pull_to_refresh_enabled": false
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/s/[^/?]+/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "read_only": true,
+        "title_key": "share.sharedWithYou"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/library/[^/?]+/cook/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "modal",
+        "modal_style": "full",
+        "par_presentation": "fullscreen",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "library",
+        "title_key": "cook.title"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/+(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "replace_root",
+        "presentation": "replace_root",
+        "pull_to_refresh_enabled": true,
+        "tab": "extract",
+        "title_key": "nav.extract"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/jobs/[^/?]+/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": true,
+        "tab": "extract",
+        "title_key": "nav.jobProgress"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/tasks/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": true,
+        "tab": "more",
+        "title_key": "nav.tasks"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/settings/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "more",
+        "title_key": "nav.settings"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/library/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "replace_root",
+        "presentation": "replace_root",
+        "pull_to_refresh_enabled": true,
+        "tab": "library",
+        "title_key": "nav.library"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/library/[^/?]+/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": true,
+        "tab": "library",
+        "title_key": "nav.library"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/library/[^/?]+/edit/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "modal",
+        "modal_style": "large",
+        "par_presentation": "modal",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "library",
+        "title_key": "editor.editTitle",
+        "uri": "hotwire://fragment/web/modal/sheet"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/library/[^/?]+/plan/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "modal",
+        "modal_style": "large",
+        "par_presentation": "modal",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "library",
+        "title_key": "plan.addTitle",
+        "uri": "hotwire://fragment/web/modal/sheet"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/planner/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "replace_root",
+        "presentation": "replace_root",
+        "pull_to_refresh_enabled": true,
+        "tab": "planner",
+        "title_key": "nav.planner"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/shopping/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "replace_root",
+        "presentation": "replace_root",
+        "pull_to_refresh_enabled": true,
+        "tab": "shopping",
+        "title_key": "nav.shopping"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/import/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "more",
+        "title_key": "nav.import"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/cook-log/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": true,
+        "tab": "more",
+        "title_key": "nav.cookLog"
+      }
+    }
+  ],
+  "settings": {
+    "bridge": 1,
+    "schema": 1,
+    "tabs": [
+      {
+        "id": "extract",
+        "root": "/"
+      },
+      {
+        "id": "library",
+        "root": "/library"
+      },
+      {
+        "id": "planner",
+        "root": "/planner"
+      },
+      {
+        "id": "shopping",
+        "root": "/shopping"
+      },
+      {
+        "id": "more",
+        "native_root": true
+      }
+    ],
+    "version": "22f68f2f3f2b12c541ac0e4ff586a92624665fb9d93c13ced6fd8e890e7c2b44"
+  }
+}
