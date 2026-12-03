@@ -9,7 +9,7 @@ def _env(**overrides):
     env = {
         'RELAY_ORIGIN': 'https://relay.example',
         'RELAY_SEAL_KEYS': seal_keys('k1'),
-        'ALLOWED_APP_IDS': 'com.pickarecipe.app',
+        'ALLOWED_APP_IDS': 'com.pickel.pickarecipe',
     }
     env.update(overrides)
     return env

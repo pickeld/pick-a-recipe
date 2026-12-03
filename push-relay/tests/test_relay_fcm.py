@@ -24,7 +24,7 @@ PEM = RSA_KEY.private_bytes(
 ).decode()
 ACCOUNT_JSON = json.dumps({'type': 'service_account', 'client_email': 'relay@p.iam.gserviceaccount.com',
                            'private_key_id': 'kid-1', 'private_key': PEM})
-DEVICE = Registration('fcm', FCM_TOKEN, 'com.pickarecipe.app', None, bytes(range(16)))
+DEVICE = Registration('fcm', FCM_TOKEN, 'com.pickel.pickarecipe', None, bytes(range(16)))
 ACCESS = 'ya29.secret-access-token'
 
 
@@ -327,7 +327,7 @@ def test_invalid_service_account_json_fails_startup_without_secrets(change):
 def test_wsgi_builds_the_app_from_the_environment(monkeypatch, tmp_path, via_json):
     fcm = Fcm(tmp_path, via_json=via_json)
     for name, value in {**fcm.env, 'RELAY_ORIGIN': 'https://relay.example', 'RELAY_SEAL_KEYS': seal_keys('k1'),
-                        'ALLOWED_APP_IDS': 'com.pickarecipe.app'}.items():
+                        'ALLOWED_APP_IDS': 'com.pickel.pickarecipe'}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delitem(sys.modules, 'wsgi', raising=False)
     app = importlib.import_module('wsgi').app
