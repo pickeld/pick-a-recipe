@@ -5,6 +5,7 @@ import com.pickel.pickarecipe.nav.NavIntercept
 import com.pickel.pickarecipe.nav.WebSessionGate
 import java.io.IOException
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
@@ -24,6 +25,12 @@ import okhttp3.Response
  * `X-PAR-Handoff` goes only on a [FirstLoad] built from a code this class just
  * minted; [classify] has no way to return headers, so a link to someone else's
  * code loads without it and the server refuses it.
+ *
+ * One mint runs at a time. Every retained WebView shares the cookie store and
+ * reports `auth.expired` on its own, so a caller that arrives while a mint is in
+ * flight waits for it and gets a plain reload of its own path. Signing out wipes
+ * web storage, the Shopping offline queue included, so it happens only when a
+ * page loaded after a successful handoff still reports expiry within 30 s.
  */
 class WebSessionHandoff(
     private val session: SessionAccess,
@@ -31,65 +38,127 @@ class WebSessionHandoff(
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) : WebSessionGate {
     private val lock = Any()
-    private var lastRehandoffAt: Long? = null
     private var lastContentPath = "/"
+    private var inFlight: CompletableDeferred<Unit>? = null
+    private var finishedAt: Long? = null
+    private var landed = false
+    private val reloaded = mutableSetOf<String>()
 
     override suspend fun prepareFirstLoad(server: String, next: String): FirstLoad? {
         val target = safeNext(next)
         remember(target)
-        return mint(server, target)
+        if (session.server != server) return null
+        return fly(synchronized(lock) { board() }, server, target)
     }
 
     /**
      * On [NavIntercept.Rehandoff] the navigator calls [prepareFirstLoad] with its
-     * `next`; this call has already counted it against the 30 s limit. A second
-     * `/login` within 30 s answers [NavIntercept.SignOut]. Without a native
+     * `next`, which joins a mint already in flight. A `/login` within 30 s of the
+     * last mint finishing answers [NavIntercept.SignOut]. Without a native
      * session for [server] everything proceeds, and the web signs in itself.
+     *
+     * Paths match as the server routes them. One that hides its route behind an
+     * encoded slash or a bad escape signs out if it could reach `/logout`, and
+     * otherwise proceeds without counting as a content path.
      */
     override fun classify(server: String, url: String): NavIntercept {
-        val path = contentPathOf(server, url) ?: return NavIntercept.Proceed
+        if (session.server != server) return NavIntercept.Proceed
+        val path = when (val route = routeOf(server, url)) {
+            Route.Elsewhere -> return NavIntercept.Proceed
+            is Route.Unsafe -> return if (route.path.isUnder("/logout")) NavIntercept.SignOut else NavIntercept.Proceed
+            is Route.Path -> route.path
+        }
         return when {
-            session.server != server -> NavIntercept.Proceed
-            path.isUnder("/login") ->
-                if (claimRehandoff()) NavIntercept.Rehandoff(synchronized(lock) { lastContentPath }) else NavIntercept.SignOut
+            path.isUnder("/login") -> synchronized(lock) {
+                val last = finishedAt
+                if (inFlight == null && last != null && clock() - last < REHANDOFF_INTERVAL_MS) {
+                    NavIntercept.SignOut
+                } else {
+                    NavIntercept.Rehandoff(lastContentPath)
+                }
+            }
             path.isUnder("/logout") -> NavIntercept.SignOut
             else -> {
-                remember(path)
+                contentPathOf(server, url)?.let(::remember)
                 NavIntercept.Proceed
             }
         }
     }
 
-    /** Signs out natively, and returns null, when the last re-handoff was under 30 s ago. */
-    override suspend fun onAuthExpired(server: String, currentPath: String): FirstLoad? {
+    override suspend fun onAuthExpired(server: String, currentPath: String): FirstLoad? =
+        onAuthExpired(server, currentPath, pageLoadedAt = null)
+
+    /**
+     * [pageLoadedAt] is when the reporting page started loading, on [clock].
+     * Within 30 s of a mint finishing: a page loaded before it gets a plain
+     * reload, one loaded after it signs out, and after a failed mint the answer
+     * is null with neither. A null [pageLoadedAt] counts as loaded before the
+     * mint once per path, so each page gets one reload before it can sign out.
+     */
+    suspend fun onAuthExpired(server: String, currentPath: String, pageLoadedAt: Long?): FirstLoad? {
         val target = safeNext(currentPath)
         remember(target)
         if (session.server != server) return null
-        if (!claimRehandoff()) {
+        val flight = synchronized(lock) {
+            val last = finishedAt
+            when {
+                inFlight != null || last == null || clock() - last >= REHANDOFF_INTERVAL_MS -> board()
+                !landed -> return null
+                pageLoadedAt?.let { it < last } ?: reloaded.add(target) -> return reload(server, target)
+                else -> null
+            }
+        }
+        if (flight == null) {
             session.signOut()
             return null
         }
-        return mint(server, target)
+        return fly(flight, server, target)
     }
 
-    /** True when an app link may open in the WebView: same origin, and never under `/auth`. */
+    /** True when an app link may open in the WebView: same origin, never under `/auth`, and nothing encoded to hide where it goes. */
     fun acceptsAppLink(server: String, url: String): Boolean =
-        contentPathOf(server, url)?.isUnder("/auth") == false
+        (routeOf(server, url) as? Route.Path)?.path?.isUnder("/auth") == false
 
     private fun remember(path: String) {
         if (safeNext(path) == path) synchronized(lock) { lastContentPath = path }
     }
 
-    private fun claimRehandoff(): Boolean = synchronized(lock) {
-        val now = clock()
-        val last = lastRehandoffAt
-        if (last != null && now - last < REHANDOFF_INTERVAL_MS) return false
-        lastRehandoffAt = now
-        true
+    private class Flight(val done: CompletableDeferred<Unit>, val owner: Boolean)
+
+    // Call under [lock].
+    private fun board(): Flight =
+        inFlight?.let { Flight(it, owner = false) } ?: CompletableDeferred<Unit>().let {
+            inFlight = it
+            Flight(it, owner = true)
+        }
+
+    private suspend fun fly(flight: Flight, server: String, next: String): FirstLoad? {
+        if (!flight.owner) {
+            flight.done.await()
+            return reload(server, next)
+        }
+        var load: FirstLoad? = null
+        var finished = false
+        try {
+            load = mint(server, next)
+            finished = true
+        } finally {
+            synchronized(lock) {
+                inFlight = null
+                if (finished) {
+                    finishedAt = clock()
+                    landed = load != null
+                    reloaded.clear()
+                }
+            }
+            flight.done.complete(Unit)
+        }
+        return load
     }
 
+    private fun reload(server: String, path: String) = FirstLoad(server + path, emptyMap())
+
     private suspend fun mint(server: String, next: String): FirstLoad? {
-        if (session.server != server) return null
         var waited = 0L
         while (true) {
             when (val reply = post(server)) {

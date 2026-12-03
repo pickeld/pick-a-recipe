@@ -46,6 +46,57 @@ fun contentPathOf(server: String, url: String): String? {
     return path.removePrefix(prefix).ifEmpty { "/" } + (target.encodedQuery?.let { "?$it" } ?: "")
 }
 
+/** Where the server routes a URL, relative to its base path. */
+internal sealed interface Route {
+    /** Another origin, or outside the base path. */
+    data object Elsewhere : Route
+
+    /** An encoded slash or backslash, or an escape that does not decode; [path] is the most a server could read into it. */
+    data class Unsafe(val path: String) : Route
+
+    data class Path(val path: String) : Route
+}
+
+private val ESCAPE = Regex("%([0-9a-f]{2})", RegexOption.IGNORE_CASE)
+private val SLASHES = Regex("/{2,}")
+
+// Flask matches the path after one percent-decode, and Werkzeug merges repeated slashes.
+private fun routedPath(encodedPath: String): String? {
+    if (ENCODED_SLASH.containsMatchIn(encodedPath)) return null
+    val decoded = try {
+        URLDecoder.decode(encodedPath.replace("+", "%2B"), "UTF-8")
+    } catch (e: IllegalArgumentException) {
+        return null
+    }
+    return SLASHES.replace(decoded, "/")
+}
+
+// Every well-formed escape decoded, backslashes read as slashes and dot segments resolved.
+private fun lenientPath(encodedPath: String): String {
+    val segments = ArrayDeque<String>()
+    ESCAPE.replace(encodedPath) { it.groupValues[1].toInt(16).toChar().toString() }.replace('\\', '/').split('/')
+        .filter { it.isNotEmpty() && it != "." }
+        .forEach { if (it == "..") segments.removeLastOrNull() else segments.addLast(it) }
+    return segments.joinToString("/", prefix = "/")
+}
+
+private fun relative(prefix: String, path: String): String? {
+    val base = prefix.trimEnd('/')
+    if (path != base && !path.startsWith("$base/")) return null
+    return path.removePrefix(base).ifEmpty { "/" }
+}
+
+/** [url]'s route on [server], compared after decoding so `/%61uth` and `//auth` both count as `/auth`. */
+internal fun routeOf(server: String, url: String): Route {
+    val base = server.toHttpUrlOrNull() ?: return Route.Elsewhere
+    val target = url.toHttpUrlOrNull() ?: return Route.Elsewhere
+    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return Route.Elsewhere
+    val prefix = routedPath(base.encodedPath) ?: return Route.Elsewhere
+    val routed = routedPath(target.encodedPath)
+        ?: return relative(lenientPath(base.encodedPath), lenientPath(target.encodedPath))?.let(Route::Unsafe) ?: Route.Elsewhere
+    return relative(prefix, routed)?.let(Route::Path) ?: Route.Elsewhere
+}
+
 /** True for [path] itself and anything below it, with or without a query. */
 internal fun String.isUnder(path: String): Boolean {
     val bare = substringBefore('?')

@@ -2,11 +2,14 @@ package com.pickel.pickarecipe.session
 
 import com.pickel.pickarecipe.nav.FirstLoad
 import com.pickel.pickarecipe.nav.NavIntercept
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -136,26 +139,123 @@ class WebSessionHandoffTest {
         assertEquals(0, server.requestCount)
     }
 
+    private fun expired(path: String, loadedAt: Long? = null) = runBlocking { handoff.onAuthExpired(base, path, loadedAt) }
+
+    private fun plain(path: String) = FirstLoad(base + path, emptyMap())
+
     @Test
-    fun authExpiredRehandsOffAtMostOncePer30Seconds() {
+    fun authExpiredMintsAtMostOncePer30Seconds() {
         repeat(2) { server.enqueue(minted()) }
-        assertEquals("/planner", runBlocking { handoff.onAuthExpired(base, "/planner") }!!.url.toHttpUrl().queryParameter("next"))
+        assertEquals("/planner", expired("/planner")!!.url.toHttpUrl().queryParameter("next"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS - 1
-        assertNull(runBlocking { handoff.onAuthExpired(base, "/planner") })
-        assertEquals(1, session.signOuts)
+        assertEquals(plain("/planner"), expired("/planner"))
         now += 1
-        assertTrue(runBlocking { handoff.onAuthExpired(base, "/planner") } != null)
+        assertTrue(expired("/planner")!!.headers.isNotEmpty())
         assertEquals(2, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun simultaneousExpiryReportsShareOneMintAndNeverSignOut() {
+        server.enqueue(minted())
+        val (first, second) = runBlocking {
+            val a = async { handoff.onAuthExpired(base, "/planner") }
+            val b = async { handoff.onAuthExpired(base, "/shopping") }
+            a.await() to b.await()
+        }
+        assertEquals("/planner", first!!.url.toHttpUrl().queryParameter("next"))
+        assertEquals(plain("/shopping"), second)
+        assertEquals(1, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun aLoginDuringAMintJoinsItInsteadOfSigningOut() {
+        server.enqueue(busy("1"))
+        server.enqueue(minted())
+        val gate = CompletableDeferred<Unit>()
+        val waiting = WebSessionHandoff(session, clock = { now }, sleep = { gate.await() })
+        runBlocking {
+            val owner = async { waiting.onAuthExpired(base, "/planner") }
+            while (server.requestCount == 0) yield()
+            val login = waiting.classify(base, "$base/login")
+            assertEquals(NavIntercept.Rehandoff("/planner"), login)
+            val joiner = async { waiting.prepareFirstLoad(base, "/planner") }
+            gate.complete(Unit)
+            assertTrue(owner.await()!!.headers.isNotEmpty())
+            assertEquals(plain("/planner"), joiner.await())
+        }
+        assertEquals(2, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun onlyAPageLoadedAfterTheHandoffSignsOut() {
+        server.enqueue(minted())
+        val stale = now - 1
+        assertTrue(expired("/planner", loadedAt = stale)!!.headers.isNotEmpty())
+        val landed = now
+        now += 5_000
+        assertEquals(plain("/library"), expired("/library", loadedAt = stale))
+        assertEquals(0, session.signOuts)
+        assertNull(expired("/planner", loadedAt = landed))
+        assertEquals(1, session.signOuts)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun withoutALoadTimeEachPathGetsOneReloadBeforeSigningOut() {
+        server.enqueue(minted())
+        expired("/planner")
+        assertEquals(plain("/library"), expired("/library"))
+        assertEquals(0, session.signOuts)
+        assertNull(expired("/library"))
+        assertEquals(1, session.signOuts)
+    }
+
+    @Test
+    fun aFailedMintHoldsOffWithoutSigningOut() {
+        server.enqueue(MockResponse.Builder().code(500).build())
+        assertNull(expired("/planner"))
+        now += 1
+        assertNull(expired("/planner", loadedAt = now))
+        assertEquals(1, server.requestCount)
+        assertEquals(0, session.signOuts)
     }
 
     @Test
     fun loginRehandsOffToTheLastContentPathThenSignsOut() {
         assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/library/1?x=2"))
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login?next=/x"))
+        server.enqueue(minted())
+        assertTrue(firstLoad("/library/1?x=2")!!.headers.isNotEmpty())
         now += 1
         assertEquals(NavIntercept.SignOut, handoff.classify(base, "$base/login"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login/"))
+    }
+
+    @Test
+    fun matchesPathsAsTheServerDecodesThem() {
+        listOf("/%6Cogout", "/%6cogout", "//logout", "/%2Flogout", "/%2flogout", "/library%2F..%2Flogout", "/a%5C..%5Clogout")
+            .forEach { assertEquals(it, NavIntercept.SignOut, handoff.classify(base, "$base$it")) }
+        // OkHttp sends a stray % as %25, so the server routes /logout%zz literally.
+        listOf("/library%2F..%2Fauth", "/library%5Cx", "/logout%zz")
+            .forEach { assertEquals(it, NavIntercept.Proceed, handoff.classify(base, "$base$it")) }
+        assertEquals(NavIntercept.Rehandoff("/"), handoff.classify(base, "$base/%6Cogin"))
+    }
+
+    @Test
+    fun refusesEncodedAuthAppLinks() {
+        val root = "https://h"
+        listOf(
+            "/%61uth/app-session?code=x", "//auth/app-session?code=x", "/auth%2Fapp-session", "/auth%2fapp-session",
+            "/library%2F..%2Fauth", "/%2E%2E/auth", "/a%5Cb", "/a%5cb",
+        ).forEach { assertFalse(it, handoff.acceptsAppLink(root, "$root$it")) }
+        val recipes = "https://h/recipes"
+        listOf("/recipes/%61uth/app-session?code=x", "/recipes//auth/app-session", "/%72ecipes/%61uth", "/recipes%2Fauth")
+            .forEach { assertFalse(it, handoff.acceptsAppLink(recipes, "https://h$it")) }
+        assertTrue(handoff.acceptsAppLink(recipes, "https://h/recipes/%6Cibrary/3"))
     }
 
     @Test
