@@ -67,13 +67,17 @@ sealed interface LaunchState {
 
     data object Saving : LaunchState
 
-    data class Blocked(val reason: BlockReason, val playFailed: Boolean = false) : LaunchState
+    /** [server]: the address whose check failed, for P2-12's offline shopping screen. */
+    data class Blocked(val reason: BlockReason, val playFailed: Boolean = false, val server: String? = null) : LaunchState
 
     /** Checking a stored session, exchanging a claimed browser callback's code, or signing out. */
     data class Working(val signingOut: Boolean = false) : LaunchState
 
-    /** [to] passed its checks; switching signs out of [from] first. */
-    data class ConfirmServerChange(val from: String, val to: String) : LaunchState
+    /** [to] passed its checks; switching signs out of [from] first, discarding [unsynced] offline check-offs. */
+    data class ConfirmServerChange(val from: String, val to: String, val unsynced: Int = 0) : LaunchState
+
+    /** P2-12: a sign-out would discard [unsynced] offline check-offs that could not be sent. */
+    data class ConfirmSignOut(val unsynced: Int) : LaunchState
 
     /**
      * The sign-in form: password when [AuthOptions.localAuth], the browser
@@ -137,8 +141,9 @@ class LaunchViewModel(
     private val subPathsSupported: Boolean = false,
     entry: LaunchEntry = LaunchEntry.Start,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
-    /** P2-12: the session for this server was just restored or signed in. */
-    private val onReady: (String) -> Unit = {},
+    /** P2-12: the session for this server was just restored or signed in; may send queued check-offs first. */
+    private val onReady: suspend (String) -> Unit = {},
+    private val signOutGuard: SignOutGuard = SignOutGuard.None,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -207,7 +212,7 @@ class LaunchViewModel(
     init {
         when (entry) {
             LaunchEntry.Start -> start { readSaved() }
-            LaunchEntry.SignOut -> start { signOut() }
+            LaunchEntry.SignOut -> start { signOutChecked() }
             // Main may have restored a session while an older browser attempt was live: end it before the picker.
             LaunchEntry.ChangeServer -> {
                 abandon()
@@ -250,6 +255,16 @@ class LaunchViewModel(
     /** Picker or confirmation Cancel: recheck the saved server, revoking nothing; a refused one leaves only the picker. */
     fun cancelServerChange() {
         cancelTarget?.let { url -> start { check(url) } } ?: changeServer()
+    }
+
+    /** P2-12: sign out after all, discarding the offline check-offs. */
+    fun confirmSignOut() {
+        if (mutableState.value is LaunchState.ConfirmSignOut && ops.isEmpty()) start { signOut() }
+    }
+
+    /** P2-12: keep the session and its offline check-offs; startup goes on as on a cold start. */
+    fun cancelSignOut() {
+        if (mutableState.value is LaunchState.ConfirmSignOut && ops.isEmpty()) start { readSaved() }
     }
 
     fun confirmServerChange() {
@@ -389,10 +404,10 @@ class LaunchViewModel(
         }
     }
 
-    private fun block(reason: BlockReason, retry: () -> Unit) {
+    private fun block(reason: BlockReason, server: String? = null, retry: () -> Unit) {
         leaveForm()
         retryAction = retry
-        mutableState.value = LaunchState.Blocked(reason)
+        mutableState.value = LaunchState.Blocked(reason, server = server)
     }
 
     /** Before the form goes away: Autofill saves only on the commit after a valid 200, so anything else cancels it. */
@@ -442,7 +457,7 @@ class LaunchViewModel(
         gate = null
         mutableState.value = LaunchState.Checking(url)
         when (val verdict = StartupGate.evaluate(client.fetch(url), versionCode, debug)) {
-            is GateVerdict.Blocked -> block(verdict.reason) { start { check(url) } }
+            is GateVerdict.Blocked -> block(verdict.reason, url) { start { check(url) } }
             is GateVerdict.Compatible -> {
                 if (verdict.skippedMinBuild) Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
                 commit(url, verdict.handshake)
@@ -455,7 +470,7 @@ class LaunchViewModel(
         // An equivalent address is the same server: nothing to confirm or revoke.
         if (current != null && current != url) {
             confirming = handshake
-            mutableState.value = LaunchState.ConfirmServerChange(current, url)
+            mutableState.value = LaunchState.ConfirmServerChange(current, url, signOutGuard.unsent())
         } else {
             save(url, handshake)
         }
@@ -471,6 +486,7 @@ class LaunchViewModel(
             sessions.load()
             sessions.signOut()
         } ?: return
+        signOutGuard.discard()
         save(url, handshake)
     }
 
@@ -713,7 +729,15 @@ class LaunchViewModel(
     private suspend fun handOff(url: String) {
         if (drain() || running != intents) return
         onReady(url)
+        if (running != intents) return
         mutableState.value = LaunchState.Ready(url)
+    }
+
+    /** Main's Sign out, after sending offline check-offs; asks first when some are left. */
+    private suspend fun signOutChecked() {
+        mutableState.value = LaunchState.Working(signingOut = true)
+        val unsynced = signOutGuard.unsent()
+        if (unsynced > 0) mutableState.value = LaunchState.ConfirmSignOut(unsynced) else signOut()
     }
 
     /** Main's Sign out: ends the session on its server, clears the device even offline, then starts over. */
@@ -723,6 +747,7 @@ class LaunchViewModel(
             sessions.load()
             sessions.signOut()
         } ?: return
+        signOutGuard.discard()
         readSaved()
     }
 

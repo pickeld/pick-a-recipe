@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shopping_offline_title">רשימת קניות</string>
+    <string name="shopping_offline_banner">אין חיבור. מוצגת הרשימה האחרונה שלך מ־%1$s.</string>
+    <string name="shopping_offline_queued">הסימונים יסונכרנו כשהחיבור יחזור.</string>
+    <string name="shopping_offline_empty">אין מה לקנות</string>
+    <string name="shopping_offline_in_cart">בעגלה (%1$d)</string>
+    <string name="shopping_offline_already_have">כבר יש (%1$d)</string>
+    <string name="shopping_aisle_produce">ירקות ופירות</string>
+    <string name="shopping_aisle_dairy">מוצרי חלב וביצים</string>
+    <string name="shopping_aisle_meat">בשר ועוף</string>
+    <string name="shopping_aisle_fish">דגים</string>
+    <string name="shopping_aisle_bakery">מאפים ולחם</string>
+    <string name="shopping_aisle_pantry">מוצרי מזווה</string>
+    <string name="shopping_aisle_spices">תבלינים</string>
+    <string name="shopping_aisle_canned">שימורים וצנצנות</string>
+    <string name="shopping_aisle_frozen">קפואים</string>
+    <string name="shopping_aisle_drinks">משקאות</string>
+    <string name="shopping_aisle_snacks">חטיפים</string>
+    <string name="shopping_aisle_household">לבית</string>
+    <string name="shopping_aisle_other">אחר</string>
+    <string name="shopping_offline_not_saved">לא ניתן היה לשמור את הסימון במכשיר הזה.</string>
+    <string name="shopping_unsynced_sign_out_title">להתנתק?</string>
+    <plurals name="shopping_unsynced_body">
+        <item quantity="one">סימון לא מקוון אחד עדיין לא סונכרן ויאבד.</item>
+        <item quantity="two">%1$d סימונים לא מקוונים עדיין לא סונכרנו ויאבדו.</item>
+        <item quantity="other">%1$d סימונים לא מקוונים עדיין לא סונכרנו ויאבדו.</item>
+    </plurals>
+</resources>

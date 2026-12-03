@@ -92,4 +92,17 @@ class HttpShoppingRemoteTest {
         enqueue(503, "")
         assertEquals(Remote.Rejected(503), runBlocking { remote.account(base) })
     }
+
+    @Test
+    fun aCheckOffIsTheWebsPatchWithItsTimestamp() {
+        server.enqueue(MockResponse.Builder().code(200).body("{}").build())
+        assertEquals(Remote.Ok(Unit), runBlocking { remote.setChecked(base, QueuedToggle(12, true, "2026-12-03T09:00:00.123Z")) })
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/recipes/api/kitchen/shopping/items/12", request.url.encodedPath)
+        assertEquals(Json.parseToJsonElement("{\"checked\":true,\"client_ts\":\"2026-12-03T09:00:00.123Z\"}"),
+            Json.parseToJsonElement(request.body!!.utf8()))
+        server.enqueue(MockResponse.Builder().code(404).body("{}").build())
+        assertEquals(Remote.Rejected(404), runBlocking { remote.setChecked(base, QueuedToggle(13, false, "x")) })
+    }
 }

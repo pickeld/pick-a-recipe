@@ -42,7 +42,18 @@ class FakeRemote(var account: Remote<String?> = Remote.Ok("A"), var list: Remote
     var gate: CompletableDeferred<Unit>? = null
     var fetches = 0
 
+    /** Per item id, the answer to its PATCH; Ok by default. [onPatch] runs before it is returned. */
+    val patchReplies = mutableMapOf<Long, Remote<Unit>>()
+    val patched = mutableListOf<QueuedToggle>()
+    var onPatch: suspend () -> Unit = {}
+
     override suspend fun account(server: String) = account
+
+    override suspend fun setChecked(server: String, toggle: QueuedToggle): Remote<Unit> {
+        patched += toggle
+        onPatch()
+        return patchReplies[toggle.id] ?: Remote.Ok(Unit)
+    }
 
     override suspend fun list(server: String): Remote<ShoppingList> {
         fetches++
@@ -210,5 +221,155 @@ class OfflineShoppingTest {
         disk.delete()
         assertNull(disk.read())
         dir.deleteRecursively()
+    }
+
+    private fun toggle(id: Long, checked: Boolean = true, ts: String = "2026-12-03T09:00:00Z") = QueuedToggle(id, checked, ts)
+
+    @Test
+    fun aNewerTapOnTheSameItemReplacesTheQueuedOne() = runTest {
+        store.edit { stored() }
+        val shopping = shopping()
+        shopping.toggle(SERVER, 11, true)
+        now += 1000
+        shopping.toggle(SERVER, 12, false)
+        now += 1000
+        val last = (shopping.toggle(SERVER, 11, false) as Toggled.Saved).stored
+        assertEquals(
+            listOf(QueuedToggle(12, false, "1970-01-01T00:16:41Z"), QueuedToggle(11, false, "1970-01-01T00:16:42Z")),
+            last.toggles,
+        )
+        assertEquals(last, store.read())
+        assertEquals(listOf(toggle(1), toggle(2, ts = "b")), listOf(toggle(1)).with(toggle(2, ts = "b")))
+    }
+
+    @Test
+    fun noCheckOffWithoutAShownCopy() = runTest {
+        assertEquals(Toggled.Gone, shopping().toggle(SERVER, 11, true))
+        store.edit { stored(verified = false) }
+        assertEquals(Toggled.Gone, shopping().toggle(SERVER, 11, true))
+        assertEquals(Toggled.Gone, shopping().toggle("https://other.example", 11, true))
+        assertEquals(stored(verified = false), store.read())
+    }
+
+    @Test
+    fun queuedCheckOffsRegroupTheListAsTheWebDoes() {
+        val shown = LIST.withToggles(listOf(toggle(11, true), toggle(12, false)))
+        // Milk is open again under dairy, after produce's slot; tomatoes are in the cart.
+        assertEquals(listOf("dairy"), shown.groups.map { it.aisle })
+        assertEquals(listOf(12L), shown.groups.single().items.map { it.id })
+        assertEquals(listOf(11L), shown.checked.map { it.id })
+        assertEquals(LIST.excluded, shown.excluded)
+        assertEquals(LIST, LIST.withToggles(emptyList()))
+        val both = LIST.withToggles(listOf(toggle(12, false)))
+        assertEquals(listOf("produce", "dairy"), both.groups.map { it.aisle })
+    }
+
+    @Test
+    fun theFlushSendsEachCheckOffAndDropsWhatTheServerTookOrRefused() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1), toggle(2), toggle(3), toggle(4), toggle(5))) }
+        remote.patchReplies += mapOf(
+            2L to Remote.Rejected(404),
+            3L to Remote.Rejected(503),
+            4L to Remote.Rejected(401),
+            5L to Remote.Rejected(400),
+        )
+        assertEquals(SyncOutcome.Saved, shopping().sync(SERVER))
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), remote.patched.map { it.id })
+        // A 5xx, and a 401 that is about the session, stay for the next try.
+        assertEquals(listOf(toggle(3), toggle(4)), store.read()?.toggles)
+        assertEquals(StoredShopping(SERVER, "A", true, now, LIST, listOf(toggle(3), toggle(4))), store.read())
+    }
+
+    @Test
+    fun noAnswerStopsTheFlushAndKeepsTheRest() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1), toggle(2), toggle(3))) }
+        remote.patchReplies[2] = Remote.Failed
+        shopping().sync(SERVER)
+        assertEquals(listOf(1L, 2L), remote.patched.map { it.id })
+        assertEquals(listOf(toggle(2), toggle(3)), store.read()?.toggles)
+    }
+
+    @Test
+    fun aTapDuringTheFlushStaysQueued() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1))) }
+        val shopping = shopping()
+        remote.onPatch = { shopping.toggle(SERVER, 1, false) }
+        shopping.sync(SERVER)
+        assertEquals(listOf(1L), remote.patched.map { it.id })
+        assertEquals(listOf(QueuedToggle(1, false, "1970-01-01T00:16:40Z")), store.read()?.toggles)
+    }
+
+    @Test
+    fun anotherAccountsQueueIsNeverSent() = runTest {
+        store.edit { stored(account = "B").copy(toggles = listOf(toggle(1))) }
+        shopping().sync(SERVER)
+        assertTrue(remote.patched.isEmpty())
+        assertEquals(StoredShopping(SERVER, "A", true, now, LIST), store.read())
+    }
+
+    @Test
+    fun readyWaitsForAQueueAndOnlyForOne() = runTest {
+        val shopping = shopping()
+        shopping.ready(SERVER)
+        // No queue: the refresh runs in the background, after startup goes on.
+        assertEquals(0, remote.fetches)
+        advanceUntilIdle()
+        assertEquals(1, remote.fetches)
+        store.edit { stored().copy(toggles = listOf(toggle(1))) }
+        shopping.ready(SERVER)
+        assertEquals(listOf(1L), remote.patched.map { it.id })
+        assertEquals(emptyList<QueuedToggle>(), store.read()?.toggles)
+    }
+
+    @Test
+    fun readyGivesUpOnAFlushThatHangs() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1))) }
+        remote.onPatch = { kotlinx.coroutines.awaitCancellation() }
+        shopping().ready(SERVER)
+        assertEquals(OfflineShopping.FLUSH_WAIT_MILLIS, testScheduler.currentTime)
+        assertEquals(listOf(toggle(1)), store.read()?.toggles)
+    }
+
+    @Test
+    fun amountsReadAsTheWebWritesThem() {
+        assertEquals("2.5 kg", amountText(2.5, "kg"))
+        assertEquals("3", amountText(3.0, ""))
+        assertEquals("0.333 cup", amountText(1.0 / 3, "cup"))
+        assertNull(amountText(null, "kg"))
+    }
+
+    @Test
+    fun aCheckOffTheDeviceCouldNotWriteChangesNothing() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(12))) }
+        val before = store.read()
+        file.failWrites = true
+        assertEquals(Toggled.NotSaved, shopping().toggle(SERVER, 11, true))
+        assertEquals(before, store.read())
+    }
+
+    @Test
+    fun nothingUnsentMeansNoFlushAndNoQuestion() = runTest {
+        store.edit { stored() }
+        assertEquals(0, shopping().unsent())
+        assertTrue(remote.patched.isEmpty())
+        assertEquals(0, remote.fetches)
+    }
+
+    @Test
+    fun unsentFlushesFirstAndCountsWhatIsLeft() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1), toggle(2))) }
+        remote.patchReplies[2] = Remote.Rejected(503)
+        assertEquals(1, shopping().unsent())
+        assertEquals(listOf(1L, 2L), remote.patched.map { it.id })
+        assertEquals(listOf(toggle(2)), store.read()?.toggles)
+        remote.patchReplies.clear()
+        assertEquals(0, shopping().unsent())
+    }
+
+    @Test
+    fun discardWipesTheQueueToo() = runTest {
+        store.edit { stored().copy(toggles = listOf(toggle(1))) }
+        shopping().discard()
+        assertNull(store.read())
     }
 }
