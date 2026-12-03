@@ -6,6 +6,12 @@
 # Promotion is a manual run with `track` set to alpha (closed testing) or
 # production: it copies the tag's versionCode from internal, with no rebuild.
 #
+# Release candidates (vYY.MM.DD[-N]-rcK, GitHub prereleases made by hand, see
+# docs/mobile-test-plan.md) go to internal like any release and may be
+# promoted to alpha, never to production. scripts/version_code.py is the only
+# source of versionCodes: an rc sorts below its final, so the final replaces
+# it on every track.
+#
 # Signing. Play App Signing re-signs every bundle with the app signing key,
 # which is the key that signs the GitHub APK (release-apk.yml), so Play and
 # GitHub installs update each other. This workflow signs with a separate
@@ -36,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Calendar release tag (e.g. v26.12.03-2). For track internal, run the workflow from that tag (Use workflow from → the tag)'
+        description: 'Calendar release tag (e.g. v26.12.03-2, or the prerelease v26.12.04-rc1). For track internal, run the workflow from that tag (Use workflow from → the tag)'
         required: true
       track:
         description: 'internal builds and uploads; alpha (closed testing) or production promotes the tag from internal'
@@ -75,7 +81,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           if ! code=$(python3 scripts/version_code.py -- "$TAG"); then
-            echo "::error::The release tag is not a calendar version vYY.MM.DD[-N] (details above)"
+            echo "::error::The release tag is not a calendar version vYY.MM.DD[-N][-rcK] (details above)"
             exit 1
           fi
           {
@@ -95,6 +101,21 @@ jobs:
           if [[ $(git rev-parse HEAD) != "$tag_sha" ]]; then
             echo "::error::HEAD does not match '$TAG'; dispatch with --ref '$TAG'"
             exit 1
+          fi
+          # Same rule as release-apk.yml: an rc must name the next final and
+          # come before it, or its versionCode would sort above finals that
+          # ship after it and block them on Play.
+          if [[ $TAG =~ ^(.+)-rc[1-8]$ ]]; then
+            final=${BASH_REMATCH[1]}
+            expected=$(bash scripts/next-version.sh)
+            if [[ $final != "$expected" ]]; then
+              echo "::error::$TAG must name the next release, $expected"
+              exit 1
+            fi
+            if git rev-parse --verify --quiet "refs/tags/$final" >/dev/null; then
+              echo "::error::$final is already tagged; an rc must precede its final"
+              exit 1
+            fi
           fi
 
       - name: Check signing secrets are present
@@ -227,6 +248,10 @@ jobs:
         run: |
           if [[ -z "$SA_JSON" ]]; then
             echo "::error::PLAY_SERVICE_ACCOUNT_JSON is not set (source: op://homelab/google-play/service_account)"
+            exit 1
+          fi
+          if [[ $TRACK == production && $TAG == *-rc* ]]; then
+            echo "::error::A release candidate goes to internal or alpha, never production; promote its final tag"
             exit 1
           fi
           if [[ $STATUS == inProgress && $TRACK != production ]]; then
