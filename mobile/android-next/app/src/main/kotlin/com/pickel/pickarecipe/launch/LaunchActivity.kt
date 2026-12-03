@@ -1,6 +1,8 @@
 package com.pickel.pickarecipe.launch
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -56,6 +58,7 @@ class LaunchActivity : ComponentActivity() {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_CHANGE_SERVER, false)) viewModel.changeServer()
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -95,7 +98,27 @@ class LaunchActivity : ComponentActivity() {
     private fun handOff(baseUrl: String) {
         if (handedOff) return
         handedOff = true
-        startActivity(MainActivity.intent(this, baseUrl))
+        if (intent.getBooleanExtra(EXTRA_SIGN_IN, false)) {
+            setResult(RESULT_OK, Intent().putExtra(EXTRA_SIGNED_IN_SERVER, baseUrl))
+        } else {
+            startActivity(MainActivity.intent(this, baseUrl))
+        }
         finish()
+    }
+
+    companion object {
+        private const val EXTRA_CHANGE_SERVER = "com.pickel.pickarecipe.extra.CHANGE_SERVER"
+        private const val EXTRA_SIGN_IN = "com.pickel.pickarecipe.extra.SIGN_IN"
+
+        /** The server a sign-in started by [signInIntent] ended on. */
+        const val EXTRA_SIGNED_IN_SERVER = "com.pickel.pickarecipe.extra.SIGNED_IN_SERVER"
+
+        /** Sign-in over a running MainActivity: RESULT_OK with [EXTRA_SIGNED_IN_SERVER], or RESULT_CANCELED. */
+        fun signInIntent(context: Context): Intent =
+            Intent(context, LaunchActivity::class.java).putExtra(EXTRA_SIGN_IN, true)
+
+        /** Opens the server picker instead of rechecking the saved server. */
+        fun changeServerIntent(context: Context): Intent =
+            Intent(context, LaunchActivity::class.java).putExtra(EXTRA_CHANGE_SERVER, true)
     }
 }

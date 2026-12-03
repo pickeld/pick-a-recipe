@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pick-a-Recipe</string>
-    <string name="main_placeholder">האפליקציה ל־Android עדיין בפיתוח.</string>
 
     <string name="server_picker_title">חיבור לשרת שלך</string>
     <string name="server_address_label">כתובת השרת</string>
@@ -49,11 +48,23 @@
     <string name="more_sign_out_confirm_body">כדי להשתמש בשרת הזה צריך יהיה להתחבר שוב.</string>
     <string name="more_cancel">ביטול</string>
 
+    <string name="nav_extraction">חילוץ מתכונים</string>
+    <string name="nav_extract">חילוץ מתכון</string>
+    <string name="nav_library">ספריית מתכונים</string>
+    <string name="nav_planner">תכנון ארוחות</string>
+    <string name="nav_shopping">רשימת קניות</string>
     <string name="nav_import">ייבוא</string>
     <string name="nav_cook_log">יומן בישול</string>
     <string name="nav_tasks">משימות</string>
     <string name="nav_settings">הגדרות</string>
+    <string name="nav_job_progress">התקדמות המשימה</string>
     <string name="nav_logout">התנתקות</string>
+    <string name="cook_title">מצב בישול</string>
+    <string name="share_shared_with_you">מתכון ששיתפו איתך</string>
+    <string name="toast_dismiss">סגירה</string>
+    <string name="auth_signed_out">התנתקת. יש להתחבר כדי להמשיך.</string>
+    <string name="auth_sign_in">התחברות</string>
+    <string name="web_external_blocked">אי אפשר לפתוח את הדף הזה באפליקציה.</string>
     <string name="nav_more">עוד</string>
     <string name="nav_back">חזרה</string>
 </resources>
