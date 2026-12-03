@@ -44,6 +44,25 @@ the Share Extension once both targets are signed. On an unsigned simulator the
 Keychain may answer `errSecMissingEntitlement`; that test then skips. Tests read
 `contracts/fixtures/{token-pair,login-url,auth-callback}.v1.json` from the test bundle.
 
+## Session and refresh (P1-6b)
+
+`SessionManager`, an actor, is the only writer of the stored session in the process,
+as on Android (`docs/plans/p1-2-android-sign-in.md`, PR 2). It publishes the session,
+the selected server and a generation that changes on every sign-in and sign-out, and
+publishes a rotated pair only after its Keychain write. Work from an older generation
+or server never installs; sign-out POSTs the captured refresh token to the server that
+issued it, then clears the device even when offline.
+
+`AuthorizedClient` adds the bearer only for the selected server's scheme, host, port
+and path prefix, never to the credential endpoints. On a 401 it replays once with a
+bearer that changed meanwhile, or joins the one refresh flight for that session. Only
+a refused refresh (400 or 401) signs out; a timeout, a 5xx, a malformed answer or a
+refused replay keeps the pair for a retry inside the server's 60 s grace window.
+Refreshes take `RefreshLock`, a `flock` on a file in the App Group container named by
+`PARAppGroup` in `Info.plist` (the temporary directory when it is unset), and re-read
+the Keychain inside it, so the Share Extension (P2-5) and the app never spend the same
+token twice.
+
 ## Server handshake
 
 The app checks `GET <server>/api/app/handshake` (P0-6) before anything else.
