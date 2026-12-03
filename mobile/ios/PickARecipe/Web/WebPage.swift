@@ -15,7 +15,8 @@ enum WebNavigationDecision: Sendable, Equatable {
 /// The screen side of a page; ShellHost (slice 4) implements it.
 @MainActor
 protocol WebPageHost: AnyObject {
-    /// Every accepted envelope, after the page has read its own state from it. The host replies.
+    /// Every accepted envelope, after the page has read its own state from it. The host replies
+    /// synchronously in here; nothing the web page can see happens before that reply.
     func page(_ page: WebPage, received envelope: Envelope)
     func page(_ page: WebPage, decide url: URL) async -> WebNavigationDecision
     /// The navigation is cancelled; carry out `.rehandoff` or `.signOut`.
@@ -199,7 +200,9 @@ final class WebPage: NSObject {
 }
 
 extension WebPage: ParMessageReceiver {
+    /// State first, then the host's reply, then anything the web page sees (plan section 1).
     func received(_ envelope: Envelope) {
+        var flush: [String] = []
         switch (envelope.component, envelope.event) {
         case (BridgeCodec.app, "visitStarted"):
             confirmVisit(envelope)
@@ -208,7 +211,7 @@ extension WebPage: ParMessageReceiver {
             if let path = envelope.string("path"), let route = mount.route(bridgePath: path) {
                 committedRoute = String(route.prefix { $0 != "#" })
             }
-            gate.render().forEach(emitQueued)
+            flush = gate.render()
         case (BridgeCodec.app, "overlayState"):
             overlayOpen = (envelope.data["open"] as? Bool) == true
         case ("page", "title"):
@@ -217,5 +220,6 @@ extension WebPage: ParMessageReceiver {
             break
         }
         host?.page(self, received: envelope)
+        flush.forEach(emitQueued)
     }
 }
