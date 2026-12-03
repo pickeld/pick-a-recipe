@@ -8,17 +8,7 @@ import { JobCard } from '@/components/job-card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { api } from '@/lib/api'
 import { appNavigate } from '@/lib/native/navigation'
 import { hasNativeToast } from '@/lib/platform'
@@ -38,6 +28,7 @@ export function JobPage() {
   const queryClient = useQueryClient()
   const [cancelling, setCancelling] = useState(false)
   const [retrying, setRetrying] = useState(false)
+  const [confirm, confirmDialog] = useNativeConfirm()
 
   const queryKey = ['job', jobId]
 
@@ -213,41 +204,32 @@ export function JobPage() {
 
       {job && (
         <>
-          <AlertDialog>
-            <JobCard
-              job={job}
-              onCancel={
-                cancelling
-                  ? undefined
-                  : () => {
-                      document.getElementById('cancel-trigger')?.click()
-                    }
-              }
-              onRetry={
-                (job.status === 'failed' || job.status === 'expired') && !retrying
-                  ? () => {
-                      void handleRetry()
-                    }
-                  : undefined
-              }
-            />
-            <AlertDialogTrigger id="cancel-trigger" className="sr-only" />
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Cancel this job?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  The job will be stopped and cannot be resumed. You can start a new job from the
-                  same URL if needed.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Keep running</AlertDialogCancel>
-                <AlertDialogAction variant="destructive" onClick={() => void handleCancel()}>
-                  Cancel job
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <JobCard
+            job={job}
+            onCancel={
+              cancelling
+                ? undefined
+                : async () => {
+                    const confirmed = await confirm({
+                      title: 'Cancel this job?',
+                      message:
+                        'The job will be stopped and cannot be resumed. You can start a new job from the same URL if needed.',
+                      confirmLabel: 'Cancel job',
+                      cancelLabel: 'Keep running',
+                      destructive: true,
+                    })
+                    if (confirmed) await handleCancel()
+                  }
+            }
+            onRetry={
+              (job.status === 'failed' || job.status === 'expired') && !retrying
+                ? () => {
+                    void handleRetry()
+                  }
+                : undefined
+            }
+          />
+          {confirmDialog}
 
           <p className="text-xs text-muted-foreground text-center">
             Created {formatTimestamp(job.created_at)}

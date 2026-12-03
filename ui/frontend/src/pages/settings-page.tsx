@@ -34,17 +34,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 
 type Draft = Partial<AppConfig>
 
@@ -122,6 +112,7 @@ export function SettingsPage() {
 
   const [saving, setSaving] = useState(false)
   const [cookiesUploading, setCookiesUploading] = useState(false)
+  const [confirm, confirmDialog] = useNativeConfirm()
   const cookiesFileRef = useRef<HTMLInputElement>(null)
   const importFileRef = useRef<HTMLInputElement>(null)
 
@@ -165,6 +156,13 @@ export function SettingsPage() {
   }
 
   async function handleDeleteCookies() {
+    const confirmed = await confirm({
+      title: 'Delete cookies file?',
+      message: 'This will remove the uploaded cookies file. Downloads that required authentication may start failing.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    })
+    if (!confirmed) return
     try {
       const result = await api.deleteCookies()
       toast.success(result.message)
@@ -242,6 +240,7 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 pb-24 flex flex-col gap-6">
+      {confirmDialog}
       <div>
         <h1 className="text-xl font-semibold">Settings</h1>
         <p className="text-sm text-muted-foreground mt-1">Configure your Pick-a-Recipe application</p>
@@ -484,28 +483,10 @@ export function SettingsPage() {
                 {cookiesUploading ? 'Uploading…' : 'Choose cookies.txt file'}
               </Button>
               {hasCookiesFile && (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="destructive" size="sm">
-                      <Trash2Icon />
-                      Delete cookies
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Delete cookies file?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This will remove the uploaded cookies file. Downloads that required authentication may start failing.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction variant="destructive" onClick={handleDeleteCookies}>
-                        Delete
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <Button variant="destructive" size="sm" onClick={() => void handleDeleteCookies()}>
+                  <Trash2Icon />
+                  Delete cookies
+                </Button>
               )}
               <span className="text-sm text-muted-foreground">
                 {hasCookiesFile ? 'Cookies file configured' : 'No cookies file uploaded'}
