@@ -240,12 +240,21 @@ def update_item(item_id: int, patch: dict) -> dict:
     return _item(row)
 
 
-def delete_item(item_id: int) -> None:
+def delete_item(item_id: int, client_ts: Any = None) -> bool:
+    """Delete an item; False (stale) when it was edited after ``client_ts``.
+
+    Without ``client_ts`` (a live delete) it always deletes. A replayed offline
+    delete passes the time it was queued, so it cannot erase an edit made since.
+    """
     with connect() as conn:
-        cur = conn.execute("DELETE FROM shopping_items WHERE id = ?", (item_id,))
-        if cur.rowcount == 0:
+        row = conn.execute("SELECT updated_at FROM shopping_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
             raise RecipeNotFound(str(item_id))
+        if client_ts and row["updated_at"] and row["updated_at"] > _client_ts(client_ts):
+            return False
+        conn.execute("DELETE FROM shopping_items WHERE id = ?", (item_id,))
         conn.commit()
+        return True
 
 
 def clear(list_id: int, *, checked_only: bool = True) -> int:
