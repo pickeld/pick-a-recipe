@@ -46,9 +46,12 @@ fun signerCertificate(file: File, password: String, alias: String): Certificate?
 fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(":") { "%02X".format(it) }
 
-// The Play upload key's certificate (public). The AAB must be signed with it,
-// never with the app signing key that signs the GitHub APK.
+// The two pinned signing certificates (public). The Play AAB is signed with
+// the upload key; the GitHub APK with the app signing key, which Play App
+// Signing also uses, so the two installs update each other. Never swap them.
 val uploadCertSha256 = "F3:80:A3:D1:25:43:01:0F:37:9A:40:16:56:A6:DD:20:92:B4:22:D3:86:38:1F:7C:14:BB:00:6A:1E:41:3A:C3"
+val appSigningCertSha256 = "6B:F7:F4:A5:22:33:A0:8D:5F:DE:B9:ED:79:A1:46:F5:1B:AF:14:BB:C0:90:BC:AB:B0:36:BB:9D:8C:6B:38:06"
+val pinnedCertSha256 = mapOf("apk" to appSigningCertSha256, "upload" to uploadCertSha256)
 
 // P1-11: -Ppar.signingKey picks the key set in key.properties: `apk` (the
 // GitHub APK, ANDROID_KEYSTORE_*) or `upload` (the Play AAB, PLAY_UPLOAD_*).
@@ -86,8 +89,8 @@ val missingReleaseInputs = buildList {
                 cert.publicKey.encoded.contentEquals(
                     signerCertificate(debugKeystore, "android", "androiddebugkey")?.publicKey?.encoded,
                 ) -> add("key.properties:$signingKey.storeFile (signs with the public debug key)")
-                signingKey == "upload" && sha256(cert.encoded) != uploadCertSha256 ->
-                    add("key.properties:upload.storeFile (not the Play upload key)")
+                sha256(cert.encoded) != pinnedCertSha256.getValue(signingKey) ->
+                    add("key.properties:$signingKey.storeFile (not the ${if (signingKey == "apk") "app signing" else "Play upload"} key)")
             }
         }
     }

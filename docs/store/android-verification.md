@@ -68,10 +68,12 @@ to full distribution, but not back ([FAQ](https://developer.android.com/develope
 ### 2. Signing key
 
 The release APK is signed in `.github/workflows/release-apk.yml` with the
-upload keystore held in four repository secrets: `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`. The
-Kotlin app (`mobile/android-next/key.properties.example`) must use the same
-key, or Android refuses it as an update.
+app signing keystore held in three repository secrets, `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`, and the repository
+variable `ANDROID_KEY_ALIAS`. Its certificate, SHA-256
+`6B:F7:F4:A5:22:33:A0:8D:5F:DE:B9:ED:79:A1:46:F5:1B:AF:14:BB:C0:90:BC:AB:B0:36:BB:9D:8C:6B:38:06`,
+is pinned in `mobile/android/app/build.gradle.kts` and checked on every built
+APK, so a release signed with any other key fails instead of shipping.
 
 - **Owner:** get the SHA-256 certificate fingerprint. No secret is needed:
   run `apksigner verify --print-certs <app-release.apk>` on an APK from a

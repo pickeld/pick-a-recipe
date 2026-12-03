@@ -7,8 +7,11 @@
 #           app signing key: the same key as every earlier APK and Play's app
 #           signing key, or Android refuses the update.
 #   upload  the Play AAB (release-play.yml, PLAY_UPLOAD_* secrets). The Play
-#           upload key, PKCS12, one password; the build checks its certificate
-#           against the pinned upload certificate.
+#           upload key, PKCS12, one password.
+#
+# The build checks each set's certificate against its pinned SHA-256 in
+# app/build.gradle.kts, so neither key can sign the other lane's build.
+# Values are Java properties: write a backslash in a password as \\.
 #
 # storeFile may be absolute, or relative to app/. There is no fallback: a
 # release without -Ppar.signingKey, or with a missing field or keystore, fails

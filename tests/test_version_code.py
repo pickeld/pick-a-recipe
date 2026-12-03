@@ -209,5 +209,77 @@ class WorkflowTests(unittest.TestCase):
                 self.assertNotIn("flutter", text.lower())
                 self.assertIn('version_code.py -- "$TAG"', text)
 
+    APP_SIGNING = "6B:F7:F4:A5:22:33:A0:8D:5F:DE:B9:ED:79:A1:46:F5:1B:AF:14:BB:C0:90:BC:AB:B0:36:BB:9D:8C:6B:38:06"
+    UPLOAD = "F3:80:A3:D1:25:43:01:0F:37:9A:40:16:56:A6:DD:20:92:B4:22:D3:86:38:1F:7C:14:BB:00:6A:1E:41:3A:C3"
+
+    def test_each_lane_fails_unless_signed_with_its_pinned_key(self):
+        gradle_path = os.path.join(ROOT, "mobile", "android", "app", "build.gradle.kts")
+        with open(gradle_path, encoding="utf-8") as handle:
+            gradle = handle.read()
+        self.assertIn(f'appSigningCertSha256 = "{self.APP_SIGNING}"', gradle)
+        self.assertIn(f'uploadCertSha256 = "{self.UPLOAD}"', gradle)
+        self.assertNotEqual(self.APP_SIGNING, self.UPLOAD)
+        for workflow, step, want in (
+            ("release-apk.yml", "Check the APK is signed with the app signing key",
+             self.APP_SIGNING.replace(":", "")),
+            ("release-play.yml", "Check the bundle is signed with the upload key", self.UPLOAD),
+        ):
+            with self.subTest(workflow=workflow):
+                _, check = self.build_step(workflow, step)
+                self.assertIn(f"want={want}\n", check)
+                self.assertIn("exit 1", check)
+
+    def test_the_apk_signer_check_reads_every_apksigner_format(self):
+        _, check = self.build_step("release-apk.yml", "Check the APK is signed with the app signing key")
+        start = check.index("got=$(")
+        got = check[start:check.index("sort -u)", start) + len("sort -u)")]
+        script = 'certs=$(cat); ' + got.replace("\\\n", " ") + '; printf "%s" "$got"'
+        mine = self.APP_SIGNING.replace(":", "").lower()
+        other = "ab" * 32
+        for output, want in (
+            (f"V2 Signer: certificate DN: CN=x\nV2 Signer: certificate SHA-256 digest: {mine}\n", mine.upper()),
+            (f"Signer #1 certificate DN: CN=x\nSigner #1 certificate SHA-256 digest: {mine}\n", mine.upper()),
+            (f"V2 Signer: certificate SHA-256 digest: {mine}\nV3 Signer: certificate SHA-256 digest: {mine}\n", mine.upper()),
+            (f"V2 Signer: certificate SHA-256 digest: {mine}\nV2 Signer: certificate SHA-256 digest: {other}\n",
+             f"{mine.upper()}\n{other.upper()}"),
+            ("Verifies\n", ""),
+        ):
+            with self.subTest(output=output[:30]):
+                out = subprocess.run(["bash", "-c", script], input=output,
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out, want)
+
+    def test_key_aliases_are_repository_variables(self):
+        # As secrets their value ("upload") was masked in every log line.
+        for workflow in ("release-apk.yml", "release-play.yml", "play-signing-export.yml"):
+            with self.subTest(workflow=workflow):
+                with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as handle:
+                    text = handle.read()
+                self.assertNotRegex(text, r"secrets\.\w*KEY_ALIAS")
+                self.assertRegex(text, r"vars\.(ANDROID|PLAY_UPLOAD)_KEY_ALIAS")
+
+    def test_key_properties_values_survive_java_properties_load(self):
+        for workflow, step in (
+            ("release-apk.yml", "Restore signing keystore"),
+            ("release-play.yml", "Restore upload keystore"),
+        ):
+            with self.subTest(workflow=workflow):
+                _, restore = self.build_step(workflow, step)
+                esc = next(line.strip() for line in restore.splitlines() if line.strip().startswith("esc()"))
+                out = subprocess.run(["bash", "-c", esc + '; esc "$1"', "_", "a\\b\\\\c"],
+                                     capture_output=True, text=True, check=True).stdout
+                # Properties.load reads \\ back as one backslash.
+                self.assertEqual(out, "a\\\\b\\\\\\\\c")
+                self.assertNotRegex(restore, r"=%s\\n' \"\$(?!\()")
+
+    def test_play_dry_run_uploads_nothing(self):
+        for step in ("Upload to the internal track", "Write release notes", "Verify release ref"):
+            with self.subTest(step=step):
+                _, body = self.build_step("release-play.yml", step)
+                self.assertIn("if: ${{ !inputs.dry_run }}", body)
+
+    def test_the_kotlin_app_has_one_home(self):
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "mobile", "android-next")))
+
 if __name__ == "__main__":
     unittest.main()

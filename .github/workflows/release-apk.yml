@@ -22,7 +22,13 @@
 #   ANDROID_KEYSTORE_BASE64    base64 of the upload keystore (.jks)
 #   ANDROID_KEYSTORE_PASSWORD  keystore password
 #   ANDROID_KEY_PASSWORD       key password
-#   ANDROID_KEY_ALIAS          key alias (e.g. upload)
+# and the repository variable (not a secret: an alias is public, and a
+# secret's value is masked in every log line that contains the word):
+#   ANDROID_KEY_ALIAS          key alias (upload)
+#
+# The APK must be signed with the app signing key, SHA-256
+# 6B:F7:F4:A5:...:38:06 (pinned in app/build.gradle.kts and checked again on
+# the built APK below), or installed users cannot update.
 #
 # The signing identity cannot be changed once users have installed a build:
 # Android refuses an update signed with a different key. Treat the keystore as
@@ -130,11 +136,16 @@ jobs:
       - name: Check signing secrets are present
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
         run: |
           if [[ -z "$KEYSTORE" ]]; then
             echo "::error::ANDROID_KEYSTORE_BASE64 is not set. See" \
                  "mobile/android/key.properties.example. Publishing a" \
                  "debug-signed APK would lock users out of future updates."
+            exit 1
+          fi
+          if [[ -z "$KEY_ALIAS" ]]; then
+            echo "::error::The repository variable ANDROID_KEY_ALIAS is not set"
             exit 1
           fi
 
@@ -172,17 +183,19 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
         run: |
           # No shell tracing in this step: it would echo the passwords.
           umask 077
+          # Java properties: a backslash must be doubled to survive load().
+          esc() { printf '%s' "${1//\\/\\\\}"; }
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/upload.jks
           # The `apk` key set; storeFile is resolved relative to app/.
           {
             printf 'apk.storeFile=upload.jks\n'
-            printf 'apk.storePassword=%s\n' "$STORE_PASSWORD"
-            printf 'apk.keyPassword=%s\n' "$KEY_PASSWORD"
-            printf 'apk.keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'apk.storePassword=%s\n' "$(esc "$STORE_PASSWORD")"
+            printf 'apk.keyPassword=%s\n' "$(esc "$KEY_PASSWORD")"
+            printf 'apk.keyAlias=%s\n' "$(esc "$KEY_ALIAS")"
           } > key.properties
           echo "Keystore restored ($(stat -c%s app/upload.jks) bytes)"
 
@@ -235,15 +248,28 @@ jobs:
             exit 1
           fi
 
-      - name: Report signing certificate
+      - name: Check the APK is signed with the app signing key
         working-directory: mobile/android
         run: |
-          # Printed so a key change between releases is noticeable: a differing
-          # fingerprint means installed users cannot update in place.
+          # The pinned app signing certificate (public), the same value
+          # app/build.gradle.kts checks. Any other signer locks installed users
+          # out of updates, so this fails the release instead of printing it.
+          want=6BF7F4A52233A08D5FDEB9ED79A146F51BAF14BBC090BCABB036BB9D8C6B3806
           APKSIGNER=$(find "$ANDROID_HOME"/build-tools -name apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs \
-            app/build/outputs/apk/release/app-release.apk \
-            | grep -iE 'certificate DN|SHA-256' || true
+          certs=$("$APKSIGNER" verify --print-certs \
+            app/build/outputs/apk/release/app-release.apk)
+          echo "$certs" | grep -iE 'certificate DN|SHA-256' || true
+          # apksigner prints lower-case hex without colons, one line per signer
+          # and scheme: "V2 Signer: certificate SHA-256 digest: <hex>" (newer
+          # build-tools) or "Signer #1 certificate SHA-256 digest: <hex>". All
+          # must be the one pinned key; a second signer leaves two values.
+          got=$(echo "$certs" \
+            | sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' \
+            | tr -d ': ' | tr 'a-f' 'A-F' | sort -u)
+          if [[ $got != "$want" ]]; then
+            echo "::error::The APK is not signed with the app signing key (want SHA-256 $want)"
+            exit 1
+          fi
 
       - name: Name the asset after the release
         id: asset

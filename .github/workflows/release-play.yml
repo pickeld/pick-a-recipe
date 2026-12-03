@@ -19,9 +19,11 @@
 # OpenBao, op://homelab/google-play/upload_*, copied into these secrets:
 #   PLAY_UPLOAD_KEYSTORE_BASE64  base64 PKCS12 upload keystore
 #   PLAY_UPLOAD_STORE_PASSWORD   password of the keystore and of its key
-#   PLAY_UPLOAD_KEY_ALIAS        key alias (upload)
 #   PLAY_SERVICE_ACCOUNT_JSON    Play Developer API service account key
 #                                (op://homelab/google-play/service_account)
+# and the repository variable (an alias is public; as a secret its value
+# was masked in every log line containing the word):
+#   PLAY_UPLOAD_KEY_ALIAS        key alias (upload)
 # Without PLAY_SERVICE_ACCOUNT_JSON the bundle is built and kept as a run
 # artifact, and the upload is skipped with a notice. Play wants the app's
 # first bundle uploaded by hand in Play Console anyway; use that artifact.
@@ -55,6 +57,10 @@ on:
       fraction:
         description: 'Share of users for a staged rollout (status inProgress), e.g. 0.2'
         required: false
+      dry_run:
+        description: 'track internal only: build, sign, check and keep the artifact; upload nothing. May start from main with any calendar tag'
+        type: boolean
+        default: false
 
 # Serial: two releases landing together must both upload, in order. queue:
 # max keeps every pending run; the default keeps one and cancels the rest.
@@ -97,6 +103,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify release ref
+        # Unset for `release` events, so a published release is checked too.
+        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
@@ -127,9 +135,14 @@ jobs:
       - name: Check signing secrets are present
         env:
           KEYSTORE: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ vars.PLAY_UPLOAD_KEY_ALIAS }}
         run: |
           if [[ -z "$KEYSTORE" ]]; then
             echo "::error::PLAY_UPLOAD_KEYSTORE_BASE64 is not set (source: op://homelab/google-play/upload_keystore)"
+            exit 1
+          fi
+          if [[ -z "$KEY_ALIAS" ]]; then
+            echo "::error::The repository variable PLAY_UPLOAD_KEY_ALIAS is not set (source: op://homelab/google-play/upload_key_alias)"
             exit 1
           fi
 
@@ -164,16 +177,18 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          KEY_ALIAS: ${{ vars.PLAY_UPLOAD_KEY_ALIAS }}
         run: |
           # No shell tracing in this step: it would echo the password.
           umask 077
+          # Java properties: a backslash must be doubled to survive load().
+          esc() { printf '%s' "${1//\\/\\\\}"; }
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/upload.p12
           # The `upload` key set: PKCS12, one password for the store and the key.
           {
             printf 'upload.storeFile=upload.p12\n'
-            printf 'upload.storePassword=%s\n' "$STORE_PASSWORD"
-            printf 'upload.keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'upload.storePassword=%s\n' "$(esc "$STORE_PASSWORD")"
+            printf 'upload.keyAlias=%s\n' "$(esc "$KEY_ALIAS")"
           } > key.properties
 
       - name: Build release bundle
@@ -209,12 +224,14 @@ jobs:
       - name: Keep the bundle as an artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pick-a-recipe-${{ steps.release.outputs.tag }}.aab
+          # A dry run can build any tag from any branch: never let its bundle pass for the release's.
+          name: pick-a-recipe-${{ steps.release.outputs.tag }}${{ inputs.dry_run && '-dry-run' || '' }}.aab
           path: mobile/android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 30
           if-no-files-found: error
 
       - name: Write release notes
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
@@ -225,6 +242,8 @@ jobs:
             --out play-notes.json
 
       - name: Upload to the internal track
+        # dry_run proves the lane still builds and signs, without a Play upload.
+        if: ${{ !inputs.dry_run }}
         env:
           SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           VERSION: ${{ steps.release.outputs.version }}
@@ -264,7 +283,12 @@ jobs:
           TRACK: ${{ inputs.track }}
           STATUS: ${{ inputs.status }}
           FRACTION: ${{ inputs.fraction }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          if [[ $DRY_RUN == true ]]; then
+            echo "::error::dry_run is for track internal; a promotion has nothing to dry-run"
+            exit 1
+          fi
           if [[ -z "$SA_JSON" ]]; then
             echo "::error::PLAY_SERVICE_ACCOUNT_JSON is not set (source: op://homelab/google-play/service_account)"
             exit 1
