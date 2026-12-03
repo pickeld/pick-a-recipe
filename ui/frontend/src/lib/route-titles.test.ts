@@ -28,7 +28,7 @@ describe('route titles', () => {
 
   it('resolve concrete paths, keeping cook mode apart from recipe detail', () => {
     const cases: Array<[string, string]> = [
-      ['/', 'nav.extract'],
+      ['/', 'nav.extraction'],
       ['/library', 'nav.library'],
       ['/library/', 'nav.library'],
       ['/library/1', 'nav.library'],

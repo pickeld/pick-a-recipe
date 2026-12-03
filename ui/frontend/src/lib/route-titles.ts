@@ -1,6 +1,6 @@
 // Must match the title_key of each rule in contracts/parity.yaml; route-titles.test.ts checks it.
 export const ROUTE_TITLES: Record<string, string> = {
-  '/': 'nav.extract',
+  '/': 'nav.extraction',
   '/jobs/:jobId': 'nav.jobProgress',
   '/tasks': 'nav.tasks',
   '/settings': 'nav.settings',
