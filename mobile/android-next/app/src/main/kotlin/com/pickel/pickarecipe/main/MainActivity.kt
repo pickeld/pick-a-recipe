@@ -440,6 +440,10 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         }
     }
 
+    override fun onOverlayClosed(page: WebPage) {
+        if (page === visiblePage()) updateBack() // P1-4d
+    }
+
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
         idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) }
     }

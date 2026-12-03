@@ -54,6 +54,9 @@ interface PageHost {
      * does. The page has already stopped it and gone back to its last URL.
      */
     fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {}
+
+    /** P1-4d: [page]'s document went away with its overlay open; Back is no longer the page's. */
+    fun onOverlayClosed(page: WebPage) {}
 }
 
 /**
@@ -74,8 +77,8 @@ class WebPage(
     var url: String = ""
         private set
     var title: String? = null
-    var overlayOpen = false
-        private set
+    private val overlay = OverlayState { host.onOverlayClosed(this) } // P1-4d
+    val overlayOpen: Boolean get() = overlay.open
 
     private val main = Handler(Looper.getMainLooper())
     private val gate = DocumentGate()
@@ -218,7 +221,7 @@ class WebPage(
 
     private fun resetDocument() {
         gate.reset()
-        overlayOpen = false
+        overlay.reset()
         clearVisit()
     }
 
@@ -251,7 +254,7 @@ class WebPage(
                     }
                     errors.hide() // P1-4d
                 }
-                "overlayState" -> overlayOpen = envelope.data["open"]?.toString() == "true"
+                "overlayState" -> overlay.reported(envelope.data["open"]?.toString() == "true")
             }
         }
         host.onMessage(this, envelope)
