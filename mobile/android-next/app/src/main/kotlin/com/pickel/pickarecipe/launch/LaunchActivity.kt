@@ -35,6 +35,7 @@ import com.pickel.pickarecipe.nav.feel.keepSplash
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.serverDataStore
+import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.BlockingScreen
 import com.pickel.pickarecipe.ui.ServerPickerScreen
 import com.pickel.pickarecipe.ui.SignInScreen
@@ -67,6 +68,9 @@ class LaunchActivity : ComponentActivity() {
 
     private var handedOff = false
 
+    /** P2-7: a timer tap from a cold start, held in the intent until the gate opens; only from this process. */
+    private val heldTap by lazy { TimerTap.held(intent)?.takeIf { trusted(intent) } }
+
     /** Started by [signInIntent] over a running Main: answers it instead of starting another Main. */
     // Sign-in mode needs this app's own start-for-result, not the process token: the
     // system keeps callingActivity across process death and no other app can forge it,
@@ -88,7 +92,7 @@ class LaunchActivity : ComponentActivity() {
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
-                LaunchedEffect(state) { (state as? LaunchState.Ready)?.let { handOff(it.baseUrl) } }
+                LaunchedEffect(state) { (state as? LaunchState.Ready)?.let { handOff(it.baseUrl, heldTap?.release(it)) } }
                 Surface(Modifier.fillMaxSize()) { LaunchContent(state) }
             }
         }
@@ -156,7 +160,7 @@ class LaunchActivity : ComponentActivity() {
         }
     }
 
-    private fun handOff(baseUrl: String) {
+    private fun handOff(baseUrl: String, openPath: String?) {
         if (handedOff) return
         handedOff = true
         if (signInMode) {
@@ -165,7 +169,7 @@ class LaunchActivity : ComponentActivity() {
         } else {
             // P1-4: one deadline for system splash and cover, so 4 s is never spent twice.
             val deadline = SplashHold.launch.handOffDeadline(SystemClock.elapsedRealtime())
-            startActivity(MainActivity.intent(this, baseUrl, splashDeadline = deadline))
+            startActivity(MainActivity.intent(this, baseUrl, splashDeadline = deadline, openPath = openPath))
         }
         finish()
         WebFeel.noTransition(this) // P1-4: MainActivity's splash cover takes over in place.
@@ -199,6 +203,12 @@ class LaunchActivity : ComponentActivity() {
             .putExtra(EXTRA_ENTRY, LaunchEntry.Start.name)
             .putExtra(EXTRA_TOKEN, token)
             .putExtra(EXTRA_SIGN_IN, true)
+
+        /** A plain start from MainActivity without a server, carrying a cold-start timer tap ([TimerTap.Held]) if any. */
+        fun startIntent(context: Context, tap: TimerTap.Held?): Intent {
+            val intent = Intent(context, LaunchActivity::class.java)
+            return if (tap == null) intent else tap.into(intent.putExtra(EXTRA_TOKEN, token))
+        }
 
         fun signOut(context: Context) = context.startActivity(signOutIntent(context))
 
