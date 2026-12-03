@@ -642,6 +642,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
         /** `title_key` values in contracts/parity.yaml. */
         private val TITLES = mapOf(
             "nav.extract" to R.string.nav_extract,
+            "nav.extraction" to R.string.nav_extraction,
             "nav.library" to R.string.nav_library,
             "nav.planner" to R.string.nav_planner,
             "nav.shopping" to R.string.nav_shopping,
