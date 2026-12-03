@@ -18,8 +18,6 @@ import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
@@ -47,6 +45,7 @@ import com.pickel.pickarecipe.nav.TabFragment
 import com.pickel.pickarecipe.nav.ToastDeduper
 import com.pickel.pickarecipe.nav.WebScreenFragment
 import com.pickel.pickarecipe.nav.WebSheetFragment
+import com.pickel.pickarecipe.nav.feel.InsetController
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.server.appUserAgent
@@ -91,6 +90,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
     private var foreground = false
     private var backgrounded = false
     private var splash: SplashCover? = null // P1-4
+    private var insets: InsetController? = null // P1-4 insets
 
     private val homeTab get() = tabs.first()
     private fun tag(tab: String) = "tab:$tab"
@@ -161,13 +161,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
     }
 
     private fun setUpInsets() {
-        val root = findViewById<View>(R.id.main_root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            view.setPadding(bars.left, bars.top, bars.right, if (tabBar.isVisible) ime else maxOf(ime, bars.bottom))
-            insets
-        }
+        // P1-4 insets: bars and keyboard as padding, CSS variables for fullscreen.
+        insets = InsetController(findViewById(R.id.main_root), tabBar, ::visiblePage)
     }
 
     private fun setUpBack() {
@@ -250,11 +245,9 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         pages.values.forEach { it.setShown(it === page) }
         pool.standby?.setShown(false)
         visible?.let { retention.shown(it.screenId) }
-        val fullscreen = visible?.fullscreen == true && sheet() == null
-        if (tabBar.isVisible == fullscreen) {
-            tabBar.isVisible = !fullscreen
-            ViewCompat.requestApplyInsets(findViewById(R.id.main_root))
-        }
+        // P1-4 insets: the controller derives the tab bar from fullscreen and the keyboard.
+        insets?.fullscreen = visible?.fullscreen == true && sheet() == null
+        insets?.export(force = true) // P1-4 insets
         updateBack()
     }
 
@@ -447,6 +440,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
             }
             "visitRendered" -> if (page !== pool.standby) {
                 splash?.release() // P1-4
+                if (page === visiblePage()) insets?.export(page, force = true) // P1-4 insets
                 if (pool.enabled) pool.refill() else pool.enable()
             }
             "overlayState" -> if (page === visiblePage()) updateBack()

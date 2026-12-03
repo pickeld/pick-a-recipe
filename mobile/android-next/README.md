@@ -166,3 +166,27 @@ Only the saved server address (`files/datastore/server.preferences_pb`) is
 included in cloud backup and device transfer (`data_extraction_rules.xml`,
 API 31+; `full_backup_content.xml`, API 29-30). Everything else, including
 the sign-in records and their keys, stays on the device.
+
+## Insets and keyboard
+
+targetSdk 36 draws edge to edge and `adjustResize` no longer resizes, so
+`nav/feel/InsetController.kt` pads the navigator root itself and follows the
+keyboard frame by frame (`WindowInsetsAnimationCompat`). With the tab bar the
+root pads the bars at left, top and right; the bottom navigation bar pads its
+own bottom inset, and the keyboard pads only what is above it. A fullscreen
+screen (cook mode) gets no bar padding, only the keyboard.
+
+Fullscreen is the screen's mode, kept apart from the tab bar's visibility:
+`InsetController` owns the tab bar and also hides it while the keyboard is
+open in a compact-height window (`COMPACT_HEIGHT_DP`, under 480dp: phone
+landscape or a short split-screen window), where the toolbar, the tabs and the
+keyboard would leave Shopping no page height. The root then pads the whole
+keyboard, and the page still avoids nothing.
+
+The visible page gets what it must still avoid, in CSS pixels on `<html>`:
+`--native-inset-top`, `--native-inset-right`, `--native-inset-bottom` and
+`--native-inset-left`. They are 0 on tab screens and the system bars in
+fullscreen (bottom 0 while the keyboard is open). The shell also sets the
+web's `--inset-*` to the same values, as an inline style that wins over the
+`html.native-app` rule reading `env(safe-area-inset-*)`, so `safe-insets`
+works unchanged.
