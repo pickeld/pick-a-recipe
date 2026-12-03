@@ -242,9 +242,18 @@ final class URLSessionAuthClient: AuthHTTPClient {
             if response.expectedContentLength > Int64(maxBodyBytes) {
                 body = Data(count: maxBodyBytes + 1)
             } else {
-                for try await byte in bytes {
-                    body.append(byte)
-                    if body.count > maxBodyBytes { break }
+                do {
+                    for try await byte in bytes {
+                        body.append(byte)
+                        if body.count > maxBodyBytes { break }
+                    }
+                } catch {
+                    if (error as? URLError)?.code == .cancelled || Task.isCancelled { throw CancellationError() }
+                    // A refusal is decided by its status, so a body lost mid-download must
+                    // not hide a 401 as "no answer" and keep a session the server ended.
+                    // A 2xx needs its body, so that one stays a transport failure.
+                    guard !(200..<300).contains(http.statusCode) else { throw error }
+                    body = Data()
                 }
             }
             // The path only: a query may carry a PKCE challenge.
