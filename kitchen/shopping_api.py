@@ -103,7 +103,14 @@ def sync():
         kind = op.get("op")
         try:
             if kind == "update":
-                item = shopping.update_item(int(op["id"]), op.get("patch") or {})
+                # The web outbox stamps each edit when it is queued, on the op
+                # itself (QueuedOp.client_ts in shopping-queue.ts), not in its
+                # patch. Without this a replay counts as "now" and can beat a
+                # newer edit made elsewhere, e.g. a native offline check-off.
+                patch = dict(op.get("patch") or {})
+                if "client_ts" not in patch and op.get("client_ts"):
+                    patch["client_ts"] = op["client_ts"]
+                item = shopping.update_item(int(op["id"]), patch)
                 results.append({"id": op["id"], "ok": True, "stale": bool(item.get("stale"))})
             elif kind == "delete":
                 shopping.delete_item(int(op["id"]))
