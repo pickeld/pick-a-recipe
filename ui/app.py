@@ -33,6 +33,7 @@ import app_contract
 import app_login_codes
 import mobile_auth
 import passwords
+import job_intake
 import login_throttle
 import push
 from helpers import apply_log_level, setup_logger
@@ -1809,7 +1810,37 @@ def create_job():
         if not url:
             return jsonify({'error': 'No link found in the shared text'}), 400
 
-    result = _start_job_for_url(url)
+    # Duplicate and rate guards (job_intake). Checked after validation, so a
+    # malformed request neither spends a key nor counts against the limit.
+    user = _current_username() or ''
+    key = request.headers.get('Idempotency-Key', '').strip()
+    if key and not job_intake.valid_key(key):
+        return jsonify({'error': 'Idempotency-Key must be 8-128 letters, digits, - or _'}), 400
+    if key:
+        state, earlier = job_intake.claim(user, key)
+        if state == 'replay':
+            response = jsonify(earlier)
+            response.headers['Idempotent-Replayed'] = 'true'
+            return response
+        if state == 'busy':
+            response = jsonify({'error': 'A request with this Idempotency-Key is still running'})
+            response.headers['Retry-After'] = '5'
+            return response, 409
+    wait = job_intake.rate_retry_after(user)
+    if wait:
+        if key:
+            job_intake.release(user, key)
+        response = jsonify({'error': 'Too many imports at once; try again shortly'})
+        response.headers['Retry-After'] = str(int(wait + 0.999))
+        return response, 429
+    try:
+        result = _start_job_for_url(url)
+    except BaseException:
+        if key:
+            job_intake.release(user, key)
+        raise
+    if key:
+        job_intake.finish(user, key, result)
     return jsonify(result)
 
 
