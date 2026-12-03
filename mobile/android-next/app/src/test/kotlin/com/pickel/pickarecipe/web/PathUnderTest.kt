@@ -1,6 +1,9 @@
 package com.pickel.pickarecipe.web
 
+import com.pickel.pickarecipe.nav.feel.FailureKind
+import com.pickel.pickarecipe.nav.feel.LoadFailure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PathUnderTest {
@@ -11,5 +14,20 @@ class PathUnderTest {
         assertEquals("/?q", pathUnder("https://r.example", "https://r.example?q"))
         assertEquals("/library", pathUnder("https://r.example/recipes", "https://r.example/recipes/library"))
         assertEquals("/x", pathUnder("https://r.example", "https://r.example:8443/x"))
+    }
+
+    @Test
+    fun aNetworkRecoveryNeverResendsAHandoffCode() {
+        val server = "https://r.example/recipes"
+        val code = "$server/auth/app-session?code=SYNTHETIC-code&next=/library"
+        val restart = restartTarget(server, code, "$server/library")
+        assertEquals("$server/library", restart)
+        // Connectivity dropped while the code was being redeemed; back online, the content path loads instead.
+        assertEquals("$server/library", networkRetry(server, LoadFailure(FailureKind.NETWORK, "-2", code), restart))
+        assertEquals("$server/", restartTarget(server, code, null))
+        assertEquals("$server/planner", networkRetry(server, LoadFailure(FailureKind.NETWORK, "-2", "$server/planner"), restart))
+        assertNull(networkRetry(server, LoadFailure(FailureKind.HTTP, "500", "$server/planner"), restart))
+        assertNull(networkRetry(server, null, restart))
+        assertEquals("$server/planner", restartTarget(server, "$server/planner", "$server/library"))
     }
 }

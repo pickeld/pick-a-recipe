@@ -2,13 +2,70 @@ package com.pickel.pickarecipe.auth
 
 import okhttp3.OkHttpClient
 
-/** An access/refresh pair from the server. Opaque: never decoded, never printed. */
-data class TokenPair(val accessToken: String, val refreshToken: String) {
+/**
+ * An access/refresh pair from the server. Opaque: never decoded, never printed.
+ * [accountId] is the server's opaque, stable id for the account (#204); an
+ * older server sends none.
+ */
+data class TokenPair(val accessToken: String, val refreshToken: String, val accountId: String? = null) {
     override fun toString() = "TokenPair(***)"
 }
 
-/** A pair and the canonical base URL, subpath included, of the server that issued it. */
-data class Session(val server: String, val pair: TokenPair)
+/**
+ * A pair and the canonical base URL, subpath included, of the server that
+ * issued it. [profile] is the WebView profile its pages use, fixed at install
+ * (the account's current one, see `ProfileJanitor.profileFor`); null only in
+ * a record stored before profiles, which [SessionManager.load] fills in.
+ */
+data class Session(val server: String, val pair: TokenPair, val profile: String? = null)
+
+/**
+ * A durable record of sign-outs, by the WebView profile each one retires.
+ * While it names the stored session's profile, a [SessionManager.load] in a
+ * process that holds no session clears that session before restoring
+ * anything. A name stays until the session is cleared and its retirement is
+ * durably queued. Implementations do their disk I/O off the main thread and
+ * throw IOException when a change can't be stored.
+ */
+interface SignOutNote {
+    suspend fun read(): Set<String>
+
+    suspend fun add(profile: String)
+
+    suspend fun remove(profiles: Set<String>)
+
+    object None : SignOutNote {
+        override suspend fun read() = emptySet<String>()
+
+        override suspend fun add(profile: String) = Unit
+
+        override suspend fun remove(profiles: Set<String>) = Unit
+    }
+}
+
+/**
+ * The WebView profiles of sessions: `ProfileJanitor` in the app. [None], for
+ * tests and code that never shows a WebView, hands out none: the shell never
+ * runs a session without a profile.
+ */
+interface SessionProfiles {
+    /** The profile for a new session; stored before it returns, or IOException. */
+    suspend fun profileFor(server: String, accountId: String?): String?
+
+    /** At once, in memory: no later [profileFor] hands [profile] out again. */
+    fun retire(profile: String)
+
+    /** True once every retirement so far is stored. */
+    suspend fun stored(): Boolean
+
+    object None : SessionProfiles {
+        override suspend fun profileFor(server: String, accountId: String?): String? = null
+
+        override fun retire(profile: String) = Unit
+
+        override suspend fun stored() = true
+    }
+}
 
 /** A browser sign-in that was started and has not come back yet. */
 data class PendingSignIn(val server: String, val state: String, val verifier: String, val createdAtMillis: Long) {

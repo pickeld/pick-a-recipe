@@ -12,14 +12,22 @@ class WebViewPool(private val create: () -> WebPage, private val shellUrl: () ->
         private set
     var standby: WebPage? = null
         private set
+    private var closed = false
 
     fun enable() {
+        if (closed) return
         enabled = true
         refill()
     }
 
     fun refill() {
-        if (enabled && standby == null) standby = create().also { it.load(shellUrl()) }
+        if (enabled && !closed && standby == null) standby = create().also { it.load(shellUrl()) }
+    }
+
+    /** Drops the standby for good: its shell is leaving. */
+    fun close() {
+        closed = true
+        drop()
     }
 
     fun take(): WebPage? = standby?.takeIf { it.canEmit }?.also { standby = null }

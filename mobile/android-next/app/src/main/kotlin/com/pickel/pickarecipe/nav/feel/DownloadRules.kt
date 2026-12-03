@@ -216,22 +216,26 @@ object DownloadRules {
 }
 
 /**
- * Hands each outcome to the attached presenter, or holds the last few until one attaches. A
- * presenter detaching only detaches itself: the next activity may start before the last one stops.
+ * Hands each outcome to the attached presenter of the session that started it, or holds the last
+ * few until one attaches. An outcome of another session is dropped, held or not: a result never
+ * crosses an account change. A presenter detaching only detaches itself: the next activity may
+ * start before the last one stops.
  */
 class OutcomeRelay<T>(private val keep: Int = 3) {
-    private val held = ArrayDeque<T>()
+    private val held = ArrayDeque<Pair<String?, T>>()
     private var presenter: ((T) -> Unit)? = null
+    private var owner: String? = null
 
-    fun offer(outcome: T) {
-        presenter?.let { return it(outcome) }
-        held.addLast(outcome)
+    fun offer(session: String?, outcome: T) {
+        presenter?.let { return if (owner == session) it(outcome) else Unit }
+        held.addLast(session to outcome)
         if (held.size > keep) held.removeFirst()
     }
 
-    fun attach(show: (T) -> Unit) {
+    fun attach(session: String?, show: (T) -> Unit) {
         presenter = show
-        while (held.isNotEmpty()) show(held.removeFirst())
+        owner = session
+        while (held.isNotEmpty()) held.removeFirst().let { (from, outcome) -> if (from == session) show(outcome) }
     }
 
     fun detach(show: (T) -> Unit) {

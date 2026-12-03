@@ -18,9 +18,9 @@ private const val NOW = 1_796_212_800_000L
 private const val STATE = "SYNTHETIC-012345678901234567890123456789012"
 private const val AUTH_URL = "https://idp.example.test/authorize?client_id=synthetic-client&state=$STATE"
 private const val CODE_URI = "par://auth/callback?code=SYNTHETIC-code&state=$STATE"
-private val RETAINED = TokenPair("SYNTHETIC-a0", "SYNTHETIC-r0")
-private val ISSUED = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1")
-private val OTHER = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2")
+private val RETAINED = TokenPair("SYNTHETIC-a0", "SYNTHETIC-r0", "SYNTHETIC-account")
+private val ISSUED = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1", "SYNTHETIC-account")
+private val OTHER = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2", "SYNTHETIC-account")
 
 private class FakeAuth : AuthTransport {
     val challenges = mutableListOf<String>()

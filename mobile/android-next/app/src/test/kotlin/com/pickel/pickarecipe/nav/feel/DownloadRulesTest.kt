@@ -186,13 +186,13 @@ class DownloadRulesTest {
         val second = mutableListOf<String>()
         val showFirst: (String) -> Unit = { first += it }
         val showSecond: (String) -> Unit = { second += it }
-        relay.attach(showFirst)
-        relay.offer("saved a.json")
+        relay.attach(A, showFirst)
+        relay.offer(A, "saved a.json")
         // Recreated: the save accepted by the first activity ends while none is started.
         relay.detach(showFirst)
-        relay.offer("saved b.json")
+        relay.offer(A, "saved b.json")
         assertEquals(listOf("saved a.json"), first)
-        relay.attach(showSecond)
+        relay.attach(A, showSecond)
         assertEquals(listOf("saved b.json"), second)
     }
 
@@ -202,14 +202,38 @@ class DownloadRulesTest {
         val shown = mutableListOf<String>()
         val old: (String) -> Unit = { shown += "old:$it" }
         val new: (String) -> Unit = { shown += "new:$it" }
-        relay.attach(old)
-        relay.attach(new) // the next activity starts before the old one stops
+        relay.attach(A, old)
+        relay.attach(A, new) // the next activity starts before the old one stops
         relay.detach(old)
-        relay.offer("x")
+        relay.offer(A, "x")
         assertEquals(listOf("new:x"), shown)
         relay.detach(new)
-        listOf("1", "2", "3").forEach(relay::offer)
-        relay.attach(new)
+        listOf("1", "2", "3").forEach { relay.offer(A, it) }
+        relay.attach(A, new)
         assertEquals(listOf("new:x", "new:2", "new:3"), shown)
+    }
+
+    @Test
+    fun aResultNeverReachesAnotherAccountsShell() {
+        val relay = OutcomeRelay<String>()
+        val shown = mutableListOf<String>()
+        val a: (String) -> Unit = { shown += "a:$it" }
+        val b: (String) -> Unit = { shown += "b:$it" }
+        relay.attach(B, b)
+        // A's export finishes after B's shell opened, attached or not.
+        relay.offer(A, "a-export.json")
+        relay.detach(b)
+        relay.offer(A, "a-late.json")
+        relay.attach(B, b)
+        relay.offer(B, "b.json")
+        relay.detach(b)
+        relay.offer(A, "a-later.json")
+        relay.attach(A, a)
+        assertEquals(listOf("b:b.json", "a:a-later.json"), shown)
+    }
+
+    private companion object {
+        const val A = "p_SYNTHETIC-a"
+        const val B = "p_SYNTHETIC-b"
     }
 }

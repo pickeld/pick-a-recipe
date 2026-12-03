@@ -72,10 +72,10 @@ import org.junit.rules.TemporaryFolder
 
 private const val HANDSHAKE = "/api/app/handshake"
 private const val ME = """{"username":"cook","is_admin":false}"""
-private val OLD = TokenPair("SYNTHETIC-old-access", "SYNTHETIC-old-refresh")
+private val OLD = TokenPair("SYNTHETIC-old-access", "SYNTHETIC-old-refresh", "SYNTHETIC-account")
 
 /** contracts/fixtures/token-pair.v1.json */
-private val NEW = TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh")
+private val NEW = TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account")
 private val TOKENS = LaunchViewModelTest::class.java.classLoader!!.getResource("token-pair.v1.json")!!.readText()
 private val PAIR_B = TokenPair("SYNTHETIC-b-access", "SYNTHETIC-b-refresh")
 private val TOKENS_B = """{"access_token":"${PAIR_B.accessToken}","refresh_token":"${PAIR_B.refreshToken}","token_type":"Bearer","expires_in":900}"""

@@ -19,7 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-private val PAIR = TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh")
+private val PAIR = TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account")
 
 class AuthApiTest {
     private val server = MockWebServer()
@@ -80,6 +80,17 @@ class AuthApiTest {
         assertEquals(AuthResult.Ok(PAIR), api.exchange(base, "SYNTHETIC-code", "SYNTHETIC-verifier"))
         reply(200, "<html>")
         assertEquals(AuthResult.Malformed, api.exchange(base, "SYNTHETIC-code", "SYNTHETIC-verifier"))
+    }
+
+    @Test
+    fun theAccountIdIsOptionalAndOnlyAShortString() = runBlocking {
+        val bare = PAIR.copy(accountId = null)
+        for (value in listOf(null, JsonPrimitive(""), JsonPrimitive(7), JsonPrimitive("x".repeat(257)))) {
+            reply(200, tokenBody("account_id" to value))
+            assertEquals(value.toString(), AuthResult.Ok(bare), api.exchange(base, "SYNTHETIC-code", "SYNTHETIC-verifier"))
+        }
+        reply(200, tokenBody("account_id" to JsonPrimitive("SYNTHETIC-other")))
+        assertEquals(AuthResult.Ok(PAIR.copy(accountId = "SYNTHETIC-other")), api.refresh(base, "SYNTHETIC-refresh"))
     }
 
     @Test

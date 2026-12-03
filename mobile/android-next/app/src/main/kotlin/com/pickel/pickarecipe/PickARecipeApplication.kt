@@ -2,9 +2,22 @@ package com.pickel.pickarecipe
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class PickARecipeApplication : Application() {
     val graph by lazy { AppGraph(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Profiles a sign-out left behind, whatever stopped their deletion before. Not before the
+        // stored session is loaded: a stale ledger must not doom the account about to be restored.
+        MainScope().launch {
+            graph.sessionManager.loaded.first { it }
+            graph.profiles.sweep()
+        }
+    }
 }
 
 val Context.appGraph: AppGraph get() = (applicationContext as PickARecipeApplication).graph

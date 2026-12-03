@@ -12,6 +12,9 @@ import kotlinx.serialization.json.JsonObject
 /** The activity that owns the WebViews; it constructs [PageFiles] as a field, before onCreate. */
 interface FilesOwner {
     val files: PageFiles
+
+    /** The session download results are shown to, read when a download starts and while started; null: none. */
+    val filesSession: String? get() = null
 }
 
 /** File inputs and downloads for every WebView of one activity. */

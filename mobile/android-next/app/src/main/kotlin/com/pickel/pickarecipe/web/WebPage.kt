@@ -35,6 +35,8 @@ import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.PageFiles
 import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.WebFeel
+import com.pickel.pickarecipe.session.bindProfile
+import com.pickel.pickarecipe.session.profileCookies
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -43,6 +45,9 @@ interface PageHost {
     /** The canonical server URL from LaunchActivity, without a trailing slash. */
     val server: String
     val userAgent: String
+
+    /** The WebView profile every page of this host uses; never the default one. */
+    val profile: String
     fun onMessage(page: WebPage, envelope: Envelope)
 
     /** shouldOverrideUrlLoading for a main-frame navigation; true cancels it. */
@@ -61,6 +66,11 @@ interface PageHost {
 
     /** P1-4d: [page]'s document went away with its overlay open; Back is no longer the page's. */
     fun onOverlayClosed(page: WebPage) {}
+
+    /** Retry or a renderer rebuild loads [url] again; a host may route it through its session gate. */
+    fun reload(page: WebPage, url: String, scroll: Int) {
+        page.load(url, scroll = scroll)
+    }
 }
 
 /**
@@ -76,6 +86,11 @@ class WebPage(
     val view = FrameLayout(context).also(WebFeel::container) // P1-4
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
+    private val profile = host.profile
+    private val cookies: CookieManager by lazy { profileCookies(profile) }
+
+    /** The content URL a one-time handoff load stands for, so a retry never replays its code. */
+    private var handoffFallback: String? = null
 
     /** The committed URL; never one outside the mount. */
     var url: String = ""
@@ -113,8 +128,16 @@ class WebPage(
 
     val scrollY: Int get() = webView?.scrollY ?: lastScroll
 
-    fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null) {
+    /** What to load to show this page again: [url], unless that is still a handoff's one-time URL. */
+    val restartUrl: String get() = restartTarget(host.server, url, handoffFallback)
+
+    /**
+     * [fallback] marks a handoff load: the content URL to retry instead of [target].
+     * False when nothing was loaded, because the renderer budget parked the page.
+     */
+    fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null, fallback: String? = null): Boolean {
         url = target
+        handoffFallback = fallback
         mainFrame.loading()
         resetDocument()
         dropRestore()
@@ -124,11 +147,13 @@ class WebPage(
         if (budget.parked) webView?.let { webView = null; discard(it) }
         val web = webView ?: run {
             scroll?.takeIf { it > 0 }?.let { lastScroll = it }
-            return errors.show(LoadErrorPolicy.renderer(target))
+            errors.show(LoadErrorPolicy.renderer(target))
+            return false
         }
         errors.hide() // P1-4d
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
         web.loadUrl(target, headers)
+        return true
     }
 
     fun emit(event: String, data: JsonObject = JsonObject(emptyMap())): Boolean {
@@ -189,7 +214,7 @@ class WebPage(
         discard(dead)
         if (budget.onDeath()) {
             webView = build()
-            load(url, scroll = lastScroll)
+            host.reload(this, restartUrl, lastScroll)
         } else {
             errors.show(LoadErrorPolicy.renderer(url))
         }
@@ -198,7 +223,8 @@ class WebPage(
     /** P1-4d: back online, the cache stops winning and a network failure retries itself. */
     fun networkBack() {
         webView?.settings?.cacheMode = LoadErrorPolicy.startCacheMode(offline = false)
-        errors.failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { load(it.url, scroll = lastScroll) }
+        // Through the host, as Retry does: a handoff's one-time URL is never loaded again.
+        networkRetry(host.server, errors.failure, restartUrl)?.let { host.reload(this, it, lastScroll) }
     }
 
     fun destroy() {
@@ -214,7 +240,7 @@ class WebPage(
             budget.reset()
             webView = build()
         }
-        load(target, scroll = lastScroll)
+        host.reload(this, retryTarget(host.server, target, restartUrl), lastScroll)
     }
 
     private fun discard(old: WebView) {
@@ -307,6 +333,8 @@ class WebPage(
     // The web app is the UI; only the server's own origin gets the bridge. The touch listener only watches.
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun build(): WebView = WebView(context).apply {
+        // Before anything else touches it: this WebView never uses the default profile.
+        bindProfile(this, profile)
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -315,8 +343,8 @@ class WebPage(
         settings.setSupportMultipleWindows(false)
         settings.userAgentString = host.userAgent
         WebFeel.install(this) // P1-4: background, text zoom, long-press
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
         PageFiles.attach(this, context) { generation } // P1-4e: file chooser and downloads
         // The user took over: a saved offset no longer applies.
@@ -353,7 +381,7 @@ class WebPage(
         override fun onPageFinished(view: WebView, url: String?) {
             if (view !== webView) return
             gate.finished().forEach(::emitQueued)
-            CookieManager.getInstance().flush()
+            cookies.flush()
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 
@@ -413,6 +441,18 @@ class WebPage(
         const val SCROLL_RETRY_MS = 100L
     }
 }
+
+/** What shows [url] again: never a handoff's one-time `/auth/` URL, but its content [fallback], or the root. */
+fun restartTarget(server: String, url: String, fallback: String?): String =
+    if (pathUnder(server, url).startsWith("/auth/")) fallback ?: "$server/" else url
+
+/** What a retry of [target] loads: [restart] instead of any `/auth/` URL. */
+fun retryTarget(server: String, target: String, restart: String): String =
+    if (pathUnder(server, target).startsWith("/auth/")) restart else target
+
+/** P1-4d: what a network [failure] retries once back online, as Retry would; null when there is none. */
+fun networkRetry(server: String, failure: LoadFailure?, restart: String): String? =
+    failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { retryTarget(server, it.url, restart) }
 
 /** The path, query and nothing else of a same-origin [url], relative to a [server] that may have a subpath. */
 fun pathUnder(server: String, url: String): String {

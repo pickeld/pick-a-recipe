@@ -20,6 +20,7 @@ import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
+import com.pickel.pickarecipe.session.profileCookies
 import com.pickel.pickarecipe.web.PageHost
 import java.io.IOException
 import java.io.OutputStream
@@ -46,18 +47,18 @@ sealed interface SaveOutcome {
 /**
  * The saving half of downloads, one per process on the app graph. An accepted save runs in this
  * scope, not an activity's, so recreating the activity never cancels it; its outcome goes through
- * [relay] to whichever activity is started, now or next. http(s) URLs are fetched by hand, hop by
- * hop, and the WebView's cookies ride only on hops to the server's own origin
- * ([DownloadRules.sendsCookies]). Files go to MediaStore Downloads (API 29+, no permission).
+ * [relay] to whichever activity of the same session is started, now or next, and never to
+ * another session's. http(s) URLs are fetched by hand, hop by hop, and the WebView's cookies
+ * ride only on hops to the server's own origin ([DownloadRules.sendsCookies]). Files go to MediaStore Downloads (API 29+, no permission).
  */
 class DownloadSaver(private val app: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val client by lazy { OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build() }
     val relay = OutcomeRelay<SaveOutcome>()
 
-    /** Runs [work] on the main thread; a non-null outcome is shown. */
-    fun run(work: suspend () -> SaveOutcome?) {
-        scope.launch { work()?.let(relay::offer) }
+    /** Runs [work] on the main thread; a non-null outcome is shown to [session] only. */
+    fun run(session: String?, work: suspend () -> SaveOutcome?) {
+        scope.launch { work()?.let { relay.offer(session, it) } }
     }
 
     /**
@@ -65,7 +66,14 @@ class DownloadSaver(private val app: Context) {
      * carries its cookies and fails on a redirect to any other origin; one that starts elsewhere
      * never carries cookies, on any hop ([DownloadRules.redirectAllowed]).
      */
-    suspend fun fetch(start: String, userAgent: String, disposition: String?, hint: String?, server: String?): SaveOutcome =
+    suspend fun fetch(
+        start: String,
+        userAgent: String,
+        disposition: String?,
+        hint: String?,
+        server: String?,
+        jar: CookieManager?,
+    ): SaveOutcome =
         withContext(Dispatchers.IO) {
             if (Origins.of(start) == null) return@withContext SaveOutcome.Failed
             val cookies = DownloadRules.sendsCookies(server, start)
@@ -74,7 +82,7 @@ class DownloadSaver(private val app: Context) {
                 val request = Request.Builder().url(url).apply {
                     if (userAgent.isNotEmpty()) header("User-Agent", userAgent)
                     if (cookies && DownloadRules.sendsCookies(server, url)) {
-                        CookieManager.getInstance().getCookie(url)?.let { header("Cookie", it) }
+                        jar?.getCookie(url)?.let { header("Cookie", it) }
                     }
                 }.build()
                 try {
@@ -166,6 +174,12 @@ class Downloads(private val activity: FragmentActivity) {
     /** The server origin, the only one that gets cookies; null leaves every download cookieless. */
     private val server: String? get() = (activity as? PageHost)?.server?.let { Origins.of(it) }
 
+    /** The cookies of the pages' own profile, read on the main thread; never the default profile's. */
+    private val jar: CookieManager? get() = (activity as? PageHost)?.profile?.let { profileCookies(it) }
+
+    /** Whose results these are: an outcome reaches only a started activity of the same session. */
+    private val session: String? get() = (activity as? FilesOwner)?.filesSession
+
     private val presenter: (SaveOutcome) -> Unit = { outcome ->
         when (outcome) {
             is SaveOutcome.Saved -> snackbar(activity.getString(R.string.download_saved, outcome.name), R.string.download_open) { open(outcome) }
@@ -175,7 +189,7 @@ class Downloads(private val activity: FragmentActivity) {
 
     init {
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = saver.relay.attach(presenter)
+            override fun onStart(owner: LifecycleOwner) = saver.relay.attach(session, presenter)
             override fun onStop(owner: LifecycleOwner) = saver.relay.detach(presenter)
         })
     }
@@ -186,9 +200,10 @@ class Downloads(private val activity: FragmentActivity) {
         when (url.toUri().scheme?.lowercase()) {
             "http", "https" -> {
                 val origin = server
-                saver.run { saver.fetch(url, userAgent, contentDisposition, mimeType, origin) }
+                val jar = jar
+                saver.run(session) { saver.fetch(url, userAgent, contentDisposition, mimeType, origin, jar) }
             }
-            "data" -> saver.run {
+            "data" -> saver.run(session) {
                 val decoded = withContext(Dispatchers.Default) { DownloadRules.decodeDataUrl(url) } ?: return@run SaveOutcome.Failed
                 val (mime, bytes) = decoded
                 saver.write(DownloadRules.sanitize(DownloadRules.contentDispositionName(contentDisposition), mime, extOf), mime) { it.write(bytes) }
@@ -219,12 +234,13 @@ class Downloads(private val activity: FragmentActivity) {
                 if (!Origins.same(origin, url)) return answer("invalidUrl")
                 answer(null)
                 val userAgent = (activity as? PageHost)?.userAgent.orEmpty()
-                saver.run { saver.fetch(url, userAgent, null, null, origin) }
+                val jar = jar
+                saver.run(session) { saver.fetch(url, userAgent, null, null, origin, jar) }
             }
             base64 != null && url == null -> {
                 val name = DownloadRules.sanitize(envelope.string("filename"), envelope.string("mimeType"), extOf)
                 val mime = DownloadRules.effectiveMime(envelope.string("mimeType"), name, mimeOf)
-                saver.run {
+                saver.run(session) {
                     val bytes = withContext(Dispatchers.Default) { DownloadRules.decodeInline(base64, MAX_INLINE_BYTES) }
                     answer(if (bytes == null) "invalidPayload" else null)
                     bytes?.let { saver.write(name, mime) { out -> out.write(it) } }

@@ -23,8 +23,9 @@ import org.junit.Test
 private const val A = "https://a.example.test/recipes"
 private const val B = "https://b.example.test"
 private const val NOW = 1_796_212_800_000L
-private val FIRST = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1")
-private val SECOND = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2")
+private const val ACCOUNT = "SYNTHETIC-account"
+private val FIRST = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1", ACCOUNT)
+private val SECOND = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2", ACCOUNT)
 
 /** Records logouts; [onLogout] runs inside each, before it answers. Like AuthApi, a cancelled caller sends nothing. */
 private class FakeTransport : AuthTransport {
@@ -59,6 +60,104 @@ class SessionManagerTest {
 
     private fun attempt(state: String = "SYNTHETIC-state", server: String = A) =
         PendingSignIn(server, state, "SYNTHETIC-verifier", NOW)
+
+    @Test
+    fun aSessionGetsItsAccountsProfileAndARotationKeepsIt() = runBlocking {
+        val profiles = MemoryProfiles()
+        val local = SessionManager(sessions, pending, transport, profiles = profiles) { NOW }
+        local.selectServer(A)
+        val installed = (local.install(local.beginSignIn(A), TokenPair("SYNTHETIC-a", "SYNTHETIC-r")) as InstallResult.Installed).snapshot
+        assertEquals("p_0", sessions.value?.profile)
+        local.replace(installed, TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2", ACCOUNT))
+        assertEquals(Session(A, TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2"), "p_0"), sessions.value)
+        // The account's profile, and a rotation never drops the id.
+        local.install(local.beginSignIn(A), FIRST)
+        local.replace(local.state.value, TokenPair("SYNTHETIC-a3", "SYNTHETIC-r3"))
+        assertEquals(Session(A, TokenPair("SYNTHETIC-a3", "SYNTHETIC-r3", ACCOUNT), "p_1"), sessions.value)
+    }
+
+    @Test
+    fun aSessionStoredBeforeProfilesGetsOneOnLoad() = runBlocking {
+        sessions.value = Session(A, TokenPair("SYNTHETIC-a", "SYNTHETIC-r", ACCOUNT))
+        val local = SessionManager(sessions, pending, transport, profiles = MemoryProfiles()) { NOW }
+        assertEquals("p_0", local.load().session?.profile)
+        assertEquals("p_0", sessions.value?.profile)
+    }
+
+    @Test
+    fun anExpiryKeepsTheProfileButASignOutRetiresItBeforeTheNextSignIn() = runBlocking {
+        val profiles = MemoryProfiles()
+        val live = SessionManager(sessions, pending, transport, MemorySignOutNote(), profiles) { NOW }
+        live.selectServer(A)
+        live.install(live.beginSignIn(A), FIRST)
+        // A refused refresh: the account gets its profile back.
+        assertTrue(live.clearIf(live.state.value))
+        live.install(live.beginSignIn(A), SECOND)
+        assertEquals("p_0", sessions.value?.profile)
+        assertEquals(emptySet<String>(), profiles.retired)
+        // Signed out and straight back in, in the same process: a profile never used before.
+        live.signOut()
+        assertEquals(setOf("p_0"), profiles.storedRetired)
+        live.install(live.beginSignIn(A), FIRST)
+        assertEquals("p_1", sessions.value?.profile)
+    }
+
+    @Test
+    fun aNotedSignOutIsFinishedByTheNextProcessBeforeAnythingIsRestored() = runBlocking {
+        val note = MemorySignOutNote()
+        val before = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }
+        before.selectServer(A)
+        before.install(before.beginSignIn(A), FIRST)
+        before.noteSignOut("p_0")
+        // This process still holds the session: its sign-out, not a load, finishes it.
+        assertEquals(FIRST, before.load().session?.pair)
+        assertEquals(setOf("p_0"), note.value)
+
+        val profiles = MemoryProfiles()
+        val after = SessionManager(sessions, pending, transport, note, profiles) { NOW }
+        assertNull(after.load().session)
+        assertNull(sessions.value)
+        assertEquals(setOf("p_0"), profiles.storedRetired)
+        assertEquals(emptySet<String>(), note.value)
+        assertEquals(emptyList<Pair<String, String>>(), transport.logouts)
+    }
+
+    @Test
+    fun aNoteKeepsItsProfileUntilTheRetirementIsStoredEvenIfTheProcessDiesBetween() = runBlocking {
+        val note = MemorySignOutNote()
+        val first = MemoryProfiles().apply { storeFails = true }
+        val live = SessionManager(sessions, pending, transport, note, first) { NOW }
+        live.selectServer(A)
+        live.install(live.beginSignIn(A), FIRST)
+        live.signOut()
+        // The session is gone, but its retirement isn't stored: the note still names the profile.
+        assertNull(sessions.value)
+        assertEquals(setOf("p_0"), note.value)
+
+        // A process that died before the ledger write: the next one still retires it.
+        val failing = MemoryProfiles().apply { storeFails = true }
+        SessionManager(sessions, pending, transport, note, failing) { NOW }.load()
+        assertEquals(setOf("p_0"), note.value)
+        val next = MemoryProfiles()
+        SessionManager(sessions, pending, transport, note, next) { NOW }.load()
+        assertEquals(setOf("p_0"), next.storedRetired)
+        assertEquals(emptySet<String>(), note.value)
+    }
+
+    @Test
+    fun aNoteNeverClearsANewerSessionAndAnExpiryNotesNothing() = runBlocking {
+        val note = MemorySignOutNote(setOf("p_old"))
+        val profiles = MemoryProfiles()
+        val live = SessionManager(sessions, pending, transport, note, profiles) { NOW }
+        live.selectServer(A)
+        live.install(live.beginSignIn(A), FIRST)
+        assertTrue(live.clearIf(live.state.value))
+        assertEquals(setOf("p_old"), note.value)
+        live.install(live.beginSignIn(A), SECOND)
+        val restored = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }.load()
+        assertEquals(SECOND, restored.session?.pair)
+        assertEquals(emptySet<String>(), note.value)
+    }
 
     @Test
     fun conditionalWritesTouchOnlyTheSnapshotTheyExpect() = runBlocking {

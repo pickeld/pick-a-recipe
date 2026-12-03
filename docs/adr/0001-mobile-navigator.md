@@ -355,6 +355,70 @@ false without a transport, and native is ready before the page can post.
   retained screen and the standby that landed on `/login` reloads. A load of
   `/logout` is native sign-out.
 
+### WebView storage isolation: per-account profiles (2026-12-03)
+
+- **Decision.** Every app WebView (tab screens, the standby, sheets, pages
+  rebuilt after a renderer death) is bound with `WebViewCompat.setProfile`
+  before first use to its session's profile (androidx.webkit 1.18
+  `MULTI_PROFILE`), never the default one. Cookies, Web Storage, IndexedDB,
+  Cache Storage and the HTTP cache all live in the profile, and the app reads
+  cookies only through the profile's own `CookieManager`.
+- **Incarnations.** A profile name is `p_` plus 32 random hex digits, fixed
+  in the session record at install. A small persisted ledger maps each
+  account (32 hex digits of SHA-256(server origin, newline, `account_id`), so
+  it holds no id) to its current profile. A sign-in after an expiry gets the
+  account's current profile back; a retirement (the sign-out tap, `/logout`,
+  a revoked device, a server switch, another account's shell) drops the
+  mapping at once, in memory, so the account's next sign-in, even in the same
+  process, gets a profile never used before. A session without an
+  `account_id` (a server before
+  [#204](https://github.com/pickeld/pick-a-recipe/pull/204)) always gets a
+  new one.
+- **Deletion is housekeeping, not isolation.** Chromium keeps a profile
+  loaded until the process ends, and `ProfileStore.deleteProfile` throws for
+  any profile this process loaded (a WebView, `getOrCreateProfile` or
+  `getProfile`), even after its WebViews are destroyed. A retired profile
+  therefore stays in the ledger's delete set and is deleted at a later cold
+  start, before anything loads it; it is never handed out again, so a delay
+  only leaves data at rest. Deletion never blocks a load or a sign-in, and
+  never touches the current, last-bound, stored session's or default
+  profile.
+- **Sign-out record.** Every sign-out notes the profile it retires on disk
+  before the remote logout. The note stays until the stored session is
+  cleared and the retirement is in the stored ledger; while it names the
+  stored session's profile, the next process's load clears that session
+  instead of restoring it, and retires the profile.
+- **Expiry keeps the profile.** A refused refresh retires nothing: the
+  server answers an expired and a revoked family with the same 401, so the
+  app treats both as an expiry and keeps the profile for the account's next
+  sign-in.
+- **Why.** The deletion-ordered purge gate (wipe the shared store before the
+  next account loads) took three review rounds of ordering bugs, each a way
+  for one account's data to reach the next. `account_id` lets the same account
+  on the same server map to the same profile, so a re-sign-in after an expiry
+  keeps the P2-11 offline queue, which a wipe on every session change lost.
+- **Fail closed.** A WebView without `MULTI_PROFILE` (WebView 110 and older on
+  most devices) loads nothing: startup blocks with "Update Android System
+  WebView", and MainActivity checks again before any WebView exists.
+- **Handoff.** The first handoff of a session (server and generation) counts
+  only once its page lands on content (`onPageFinished` on a non-login URL,
+  or `visitRendered`). Until then other pages wait for that page, share one
+  mint, and mint again if it fails, parks or lands on `/login`; a retry, and
+  the automatic retry once back online, load the content path, never the
+  one-time code URL. Each shell's gate is bound to the session generation it
+  started with: a code minted after another sign-in is discarded, never
+  carried into this profile.
+- **No web login.** A main-frame `/login` in an app WebView never loads: it
+  re-hands off, or within the 30 s window (or without a native session) it
+  is cancelled and native sign-in shows. A web sign-in there would put
+  another account into this account's profile.
+- **Downloads.** A finished download is shown only to a shell of the profile
+  that started it; one whose shell was replaced by another account's is
+  dropped.
+- **iOS mirror.** `WKWebsiteDataStore(forIdentifier:)` (iOS 17) with a random
+  UUID per incarnation, mapped per account the same way, and
+  `WKWebsiteDataStore.remove(forIdentifier:)` once no web view uses it.
+
 ### `api_level` impact
 
 Level 1 is open (`SHIPPED_API_LEVEL = 0`). P1-3 adds the event to level 1 and
@@ -389,7 +453,7 @@ plus the production gaps below. Packages under `com.pickel.pickarecipe`:
 | `auth/WebSessionHandoff` | P1-3 | P0-9 code, `loadUrl` with `X-PAR-Handoff`, re-handoff, `/logout`, reloads after a re-handoff | 150–250 |
 | `web/WebScreen` | P1-3 | Screen fragment, title and toolbar from `title_key`, state restore | 200–300 |
 | `web/WebPage` | P1-4 | WebView setup, client, error view and Retry, renderer recovery | 250–350 |
-| `web/WebViewPool` | P1-4 | One standby, lifetime, retained-WebView cap, memory-pressure trim, purge on logout | 150–220 |
+| `web/WebViewPool` | P1-4 | One standby, lifetime, retained-WebView cap, memory-pressure trim, closed on logout | 150–220 |
 | `nav/Presentation` | P1-3 | Modal and sheet presentation | 120–180 |
 
 Total about **1.9–2.8k lines of Kotlin** plus 0.8–1k of tests, in PRs of

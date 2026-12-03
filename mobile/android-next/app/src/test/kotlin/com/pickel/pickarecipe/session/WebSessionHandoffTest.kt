@@ -36,8 +36,11 @@ class WebSessionHandoffTest {
 
     private inner class FakeSession : SessionAccess {
         var signOuts = 0
+        var gen = 1L
+        var client = OkHttpClient()
         override val server get() = base
-        override fun authorizedClient() = OkHttpClient()
+        override val generation get() = gen
+        override fun authorizedClient() = client
         override val signedOut = MutableSharedFlow<Unit>()
         override suspend fun signOut() {
             signOuts++
@@ -70,6 +73,47 @@ class WebSessionHandoffTest {
         assertEquals("POST", request.method)
         assertEquals("/recipes/api/mobile/web-session", request.url.encodedPath)
         assertNull(request.headers["X-PAR-Handoff"])
+    }
+
+    @Test
+    fun theFirstHandoffCountsOnlyOnceItLandsOnContent() {
+        repeat(2) { server.enqueue(minted()) }
+        runBlocking {
+            val owner = firstLoad("/library")!!
+            val waiter = async { handoff.prepareFirstLoad(base, "/shopping") }
+            yield()
+            assertFalse(handoff.webSignedIn(base))
+            // A redirect to the login page, or a load that failed, is not a landing.
+            handoff.handoffFinished(base, "$base/login?next=/library", ok = true)
+            val again = waiter.await()!!
+            assertTrue(again.headers.isNotEmpty())
+            assertEquals("/shopping", again.url.toHttpUrl().queryParameter("next"))
+            assertTrue(owner.headers.isNotEmpty())
+            val third = async { handoff.prepareFirstLoad(base, "/planner") }
+            yield()
+            handoff.handoffFinished(base, "$base/shopping", ok = true)
+            // Landed: a plain load for everyone else, without a third mint.
+            assertNull(third.await())
+        }
+        assertTrue(handoff.webSignedIn(base))
+        assertNull(firstLoad("/"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aHandoffThatNeverLandsLetsTheNextPageMintAndANewSessionNeedsItsOwn() {
+        repeat(3) { server.enqueue(minted()) }
+        assertTrue(firstLoad("/library")!!.headers.isNotEmpty())
+        handoff.handoffFinished(base, null, ok = false)
+        assertTrue(firstLoad("/library")!!.headers.isNotEmpty())
+        handoff.handoffFinished(base, "$base/library", ok = false)
+        assertFalse(handoff.webSignedIn(base))
+        assertTrue(firstLoad("/library")!!.headers.isNotEmpty())
+        handoff.handoffFinished(base, "$base/library", ok = true)
+        assertTrue(handoff.webSignedIn(base))
+        session.gen++
+        assertFalse(handoff.webSignedIn(base))
+        assertEquals(3, server.requestCount)
     }
 
     @Test
@@ -117,6 +161,18 @@ class WebSessionHandoffTest {
         server.enqueue(MockResponse.Builder().code(401).body("""{"error":"Authentication required"}""").build())
         assertNull(firstLoad("/"))
         assertEquals(1, session.signOuts)
+    }
+
+    @Test
+    fun aMintsRefusedRefreshIsAnExpiryAndKeepsTheProfile() {
+        // As RefreshAuthenticator does: the refused refresh ends the session (clearIf), then the 401 surfaces.
+        session.client = OkHttpClient.Builder()
+            .addInterceptor { chain -> chain.proceed(chain.request()).also { if (it.code == 401) session.gen++ } }
+            .build()
+        repeat(2) { server.enqueue(MockResponse.Builder().code(401).build()) }
+        assertEquals(AuthExpiredResult.NeedsSignIn, runBlocking { handoff.onAuthExpired(base, "/shopping") })
+        assertNull(firstLoad("/"))
+        assertEquals(0, session.signOuts)
     }
 
     @Test
@@ -185,7 +241,7 @@ class WebSessionHandoffTest {
     }
 
     @Test
-    fun aLoginDuringAMintProceedsWithoutSigningOut() {
+    fun aLoginDuringAMintJoinsItWithoutSigningOut() {
         server.enqueue(busy("1"))
         server.enqueue(minted())
         val gate = CompletableDeferred<Unit>()
@@ -193,7 +249,7 @@ class WebSessionHandoffTest {
         runBlocking {
             val owner = async { waiting.onAuthExpired(base, "/planner") }
             while (server.requestCount == 0) yield()
-            assertEquals(NavIntercept.Proceed, waiting.classify(base, "$base/login"))
+            assertEquals(NavIntercept.Rehandoff("/planner"), waiting.classify(base, "$base/login"))
             gate.complete(Unit)
             assertTrue(owner.await().load()!!.headers.isNotEmpty())
         }
@@ -212,7 +268,7 @@ class WebSessionHandoffTest {
         }
         assertEquals(plain("/shopping"), waiter)
         now += 1
-        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login?next=/shopping"))
+        assertEquals(NavIntercept.NeedsSignIn, handoff.classify(base, "$base/login?next=/shopping"))
         assertNull(expired("/shopping"))
         assertEquals(1, server.requestCount)
         assertEquals(0, session.signOuts)
@@ -229,7 +285,7 @@ class WebSessionHandoffTest {
         assertEquals(AuthExpiredResult.NeedsSignIn, owner)
         assertEquals(AuthExpiredResult.NeedsSignIn, waiter)
         now += 1
-        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login"))
+        assertEquals(NavIntercept.NeedsSignIn, handoff.classify(base, "$base/login"))
         assertNull(expired("/planner"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
         assertEquals(NavIntercept.Rehandoff("/planner"), handoff.classify(base, "$base/login"))
@@ -274,7 +330,7 @@ class WebSessionHandoffTest {
         assertTrue(load.headers.isNotEmpty())
         now += 1
         assertNull(runBlocking { handoff.rehandoff(base, "/library/1?x=2") })
-        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/login"))
+        assertEquals(NavIntercept.NeedsSignIn, handoff.classify(base, "$base/login"))
         now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
         assertEquals(NavIntercept.Rehandoff("/library/1?x=2"), handoff.classify(base, "$base/login/"))
     }
@@ -316,7 +372,7 @@ class WebSessionHandoffTest {
     }
 
     @Test
-    fun withoutANativeSessionTheWebSignsInItself() {
+    fun withoutANativeSessionOnlyLoginIsRefused() {
         val anonymous = WebSessionHandoff(
             object : SessionAccess {
                 override val server: String? = null
@@ -325,7 +381,8 @@ class WebSessionHandoffTest {
                 override suspend fun signOut() = Unit
             },
         )
-        assertEquals(NavIntercept.Proceed, anonymous.classify(base, "$base/login"))
+        // Never the web login page: it would sign some account into this WebView's profile.
+        assertEquals(NavIntercept.NeedsSignIn, anonymous.classify(base, "$base/login"))
         assertEquals(NavIntercept.Proceed, anonymous.classify(base, "$base/logout"))
         assertEquals(AuthExpiredResult.NeedsSignIn, runBlocking { anonymous.onAuthExpired(base, "/") })
         assertNull(runBlocking { anonymous.rehandoff(base, "/") })
@@ -345,5 +402,41 @@ class WebSessionHandoffTest {
         assertFalse(handoff.acceptsAppLink(base, "$base/auth/app-session?code=x"))
         assertFalse(handoff.acceptsAppLink(base, "$base/auth"))
         assertFalse(handoff.acceptsAppLink(base, "https://elsewhere.example/recipes/library"))
+    }
+
+    @Test
+    fun theWebLoginPageNeverLoadsEvenInsideTheCooldown() {
+        server.enqueue(minted())
+        assertTrue(expired("/planner")!!.headers.isNotEmpty())
+        // The code was refused (the family was revoked meanwhile): the server redirects to /login.
+        now += 1
+        listOf("/login", "/login?next=/planner", "/%6Cogin", "/library%2F..%2Flogin").forEach {
+            assertEquals(it, NavIntercept.NeedsSignIn, handoff.classify(base, "$base$it"))
+        }
+        now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
+        assertEquals(NavIntercept.Rehandoff("/planner"), handoff.classify(base, "$base/library%2F..%2Flogin"))
+        assertEquals(1, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun aShellsGateNeverCarriesAnotherSessionsCode() {
+        val shell = handoff.bound(session.gen)
+        // Another account signs in while the mint is out: its bearer minted this code.
+        session.client = OkHttpClient.Builder().addInterceptor { chain -> chain.proceed(chain.request()).also { session.gen++ } }.build()
+        server.enqueue(minted())
+        assertNull(runBlocking { shell.prepareFirstLoad(base, "/library") })
+        assertEquals(AuthExpiredResult.NeedsSignIn, runBlocking { shell.onAuthExpired(base, "/library") })
+        assertNull(runBlocking { shell.rehandoff(base, "/library") })
+        assertEquals(NavIntercept.NeedsSignIn, shell.classify(base, "$base/login"))
+        shell.handoffFinished(base, "$base/library", ok = true)
+        assertFalse(shell.webSignedIn(base))
+        // Only the one request: a stale shell mints nothing more.
+        assertEquals(1, server.requestCount)
+        // The current session's own shell still signs in.
+        session.client = OkHttpClient()
+        now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
+        server.enqueue(minted())
+        assertTrue(runBlocking { handoff.bound(session.gen).prepareFirstLoad(base, "/library") }!!.headers.isNotEmpty())
     }
 }

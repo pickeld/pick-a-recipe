@@ -30,6 +30,7 @@
     <string name="startup_storage_title">Could not access the saved address</string>
     <string name="startup_storage_body">The app could not read or save the server address. Try again.</string>
     <string name="startup_webview_title">Update Android System WebView</string>
+    <string name="webview_profiles_title">Update Android System WebView to continue</string>
     <string name="startup_webview_body">This app needs a newer WebView. Update it, return here, and try again.</string>
     <string name="startup_open_play">Open Google Play</string>
     <string name="startup_open_play_failed">Could not open Google Play. Check for a WebView update on your device.</string>

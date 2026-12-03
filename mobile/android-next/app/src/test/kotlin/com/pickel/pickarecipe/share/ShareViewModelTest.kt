@@ -31,7 +31,7 @@ import org.junit.rules.TemporaryFolder
 
 private const val SERVER = "https://recipes.example.com"
 private const val LINK = "https://example.com/r"
-private val SESSION = Session(SERVER, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh"))
+private val SESSION = Session(SERVER, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account"))
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ShareViewModelTest {

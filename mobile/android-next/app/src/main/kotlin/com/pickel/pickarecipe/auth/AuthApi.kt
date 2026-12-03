@@ -35,6 +35,7 @@ const val AUTH_STATUS_PATH = "/api/auth/status"
 
 private const val PLATFORM = "android"
 private const val MAX_BODY_BYTES = 64L * 1024
+private const val MAX_ACCOUNT_ID_LENGTH = 256
 private const val DEVICE_LABEL_MAX = 64
 private const val SERVER_TEXT_MAX = 200
 private const val PROVIDER_NAME_MAX = 64
@@ -218,7 +219,11 @@ private suspend fun <T> send(
 private fun tokenReply(response: Response): AuthResult<TokenPair> =
     if (response.code == 200) tokenPair(response) else AuthResult.Rejected(response.code)
 
-/** Nonempty tokens, `token_type` "Bearer" and a positive integer `expires_in`; extra fields are fine. */
+/**
+ * Nonempty tokens, `token_type` "Bearer" and a positive integer `expires_in`;
+ * extra fields are fine. `account_id` is optional: anything but a short
+ * nonempty string counts as absent.
+ */
 private fun tokenPair(response: Response): AuthResult<TokenPair> {
     val body = response.json() ?: return AuthResult.Malformed
     val access = body.string("access_token")
@@ -226,7 +231,8 @@ private fun tokenPair(response: Response): AuthResult<TokenPair> {
     val expiresIn = (body["expires_in"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
     if (access.isNullOrEmpty() || refresh.isNullOrEmpty()) return AuthResult.Malformed
     val valid = body.string("token_type") == "Bearer" && expiresIn != null && expiresIn > 0
-    return if (valid) AuthResult.Ok(TokenPair(access, refresh)) else AuthResult.Malformed
+    val account = body.string("account_id")?.takeIf { it.isNotEmpty() && it.length <= MAX_ACCOUNT_ID_LENGTH }
+    return if (valid) AuthResult.Ok(TokenPair(access, refresh, account)) else AuthResult.Malformed
 }
 
 /** The body as a JSON object, or null when it's larger than the limit or isn't one. */
