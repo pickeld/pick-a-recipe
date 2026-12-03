@@ -8,4 +8,6 @@
     <item name="tab_planner" type="id" />
     <item name="tab_shopping" type="id" />
     <item name="tab_more" type="id" />
+    <!-- P2-6: the activity's WakeLock, kept on its decor view. -->
+    <item name="wake_lock" type="id" />
 </resources>
