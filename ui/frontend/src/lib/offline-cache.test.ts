@@ -4,6 +4,7 @@ import type { PersistedClient } from '@tanstack/react-query-persist-client'
 
 import {
   activateScope,
+  adoptLegacyShopping,
   cacheBuster,
   lastGoodData,
   lastUserKey,
@@ -37,6 +38,14 @@ class MemoryKv implements KeyValueStore {
       if (what.prefixes.some((prefix) => key.startsWith(prefix)) && !what.keep?.(key)) this.data.delete(key)
     }
     if (marker !== undefined) this.data.set(marker, token)
+  }
+  async adopt(from: string, to: string, guard: string, expected: unknown) {
+    const source = this.data.get(from)
+    if (this.data.get(guard) !== expected || !Array.isArray(source)) return false
+    const target = this.data.get(to)
+    this.data.set(to, [...(Array.isArray(target) ? target : []), ...source])
+    this.data.delete(from)
+    return true
   }
 }
 
@@ -160,6 +169,30 @@ describe('scoped writes', () => {
   })
 })
 
+describe('adoptLegacyShopping', () => {
+  it('moves the unscoped queue behind the user’s own, and drops the unscoped list copies', async () => {
+    const kv = new MemoryKv()
+    const storage = new MemoryStorage()
+    const active = await activateScope(kv, ORIGIN, 'cook')
+    kv.data.set('shopping:queue', [{ op: 'delete', id: 2 }])
+    kv.data.set('shopping:payload:1', {})
+    kv.data.set(scopedKey(active.scope, 'shopping:queue'), [{ op: 'delete', id: 1 }])
+    storage.setItem('shopping:list', '1')
+    await adoptLegacyShopping(kv, storage, active)
+    assert.deepEqual([...kv.data.entries()], [[scopedKey(active.scope, 'shopping:queue'), [{ op: 'delete', id: 1 }, { op: 'delete', id: 2 }]]])
+    assert.equal(storage.length, 0)
+  })
+
+  it('leaves the queue alone once another tab has purged', async () => {
+    const kv = new MemoryKv()
+    const active = await activateScope(kv, ORIGIN, 'cook')
+    await purgeOffline({ kv, storage: undefined, caches: undefined, origin: ORIGIN, token: 't', user: 'cook' })
+    kv.data.set('shopping:queue', [{ op: 'delete', id: 2 }])
+    await adoptLegacyShopping(kv, undefined, active)
+    assert.deepEqual(kv.data.get('shopping:queue'), [{ op: 'delete', id: 2 }])
+  })
+})
+
 describe('purgeOffline', () => {
   function seed() {
     const kv = new MemoryKv()
@@ -177,6 +210,9 @@ describe('purgeOffline', () => {
       storage.setItem(scopedKey(scope, 'shopping:list'), '1')
     }
     kv.data.set(persistKey(userScope('http://other.example', 'ann')), '{}')
+    kv.data.set('shopping:queue', [])
+    kv.data.set('shopping:payload:default', {})
+    storage.setItem('shopping:list', '2')
     storage.setItem('pick-a-recipe-theme', 'light')
     rememberUser(storage, ORIGIN, 'ann')
     return { kv, storage, caches, names }
@@ -194,6 +230,8 @@ describe('purgeOffline', () => {
       'rq:v1:http://other.example|ann',
       'rq:v1:https://recipes.example|anna',
       'rq:v1:https://recipes.example|bob',
+      'shopping:payload:default',
+      'shopping:queue',
     ])
     assert.equal(storage.getItem(lastUserKey(ORIGIN)), null)
     assert.equal(storage.getItem(scopedKey(userScope(ORIGIN, 'anna'), 'shopping:list')), '1')

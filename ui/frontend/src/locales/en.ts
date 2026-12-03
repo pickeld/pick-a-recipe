@@ -22,6 +22,9 @@ const en = {
     darkMode: 'Switch to dark mode',
     lightMode: 'Switch to light mode',
     logout: 'Log out',
+    unsyncedTitle: 'Log out with unsynced changes?',
+    ...pl('unsyncedBody', '1 shopping list change has not reached the server yet. Logging out discards it.', '{{count}} shopping list changes have not reached the server yet. Logging out discards them.'),
+    discardAndLogout: 'Discard and log out',
     admin: 'admin',
   },
   languages: {

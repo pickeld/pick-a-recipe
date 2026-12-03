@@ -207,6 +207,22 @@ export const offlineStore = (page: Page) => page.evaluate(() => new Promise<Reco
 export const persistedQueries = async (page: Page, user = 'cook') =>
   (await offlineStore(page))[`rq:v1:${new URL(page.url()).origin}|${user}`] ?? ''
 
+/** Writes entries into the app's IndexedDB store; the page must already be on the app's origin. */
+export const seedOfflineStore = (page: Page, entries: Record<string, unknown>) => page.evaluate((values) => new Promise<void>((resolve, reject) => {
+  const opened = indexedDB.open('pick-a-recipe', 1)
+  opened.onupgradeneeded = () => opened.result.createObjectStore('kv')
+  opened.onerror = () => reject(opened.error)
+  opened.onsuccess = () => {
+    const tx = opened.result.transaction('kv', 'readwrite')
+    Object.entries(values).forEach(([key, value]) => tx.objectStore('kv').put(value, key))
+    tx.oncomplete = () => {
+      opened.result.close()
+      resolve()
+    }
+    tx.onabort = () => reject(tx.error)
+  }
+}), entries)
+
 /**
  * A one-item shopping list ("Oat milk", id 1). Returns the batches the page syncs; `sync` says whether the
  * server is reachable for each one.

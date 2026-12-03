@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 // oxlint-disable-next-line no-restricted-imports -- browser-only: AppShell omits the sidebar in app mode, where native tabs navigate
 import { NavLink } from 'react-router-dom'
@@ -12,9 +13,14 @@ import { kitchen } from '@/lib/kitchen'
 import { purgeBeforeSignOut } from '@/lib/offline-data'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/hooks/use-session'
+import { useShoppingOutbox } from '@/hooks/use-shopping-outbox'
 import { useSocketEvent } from '@/lib/socket'
 import { LANGUAGES, useDirection } from '@/i18n'
 import { useTheme } from '@/components/theme-provider'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
@@ -34,12 +40,10 @@ const NAV_ITEMS = [
   { key: 'settings', to: '/settings', icon: Settings },
 ] as const
 
-async function signOut(event: React.MouseEvent<HTMLAnchorElement>) {
-  event.preventDefault()
-  const href = event.currentTarget.href
+async function leave() {
   await purgeBeforeSignOut()
   // oxlint-disable-next-line no-restricted-properties -- /logout is a server route, loaded once the offline data is gone
-  window.location.assign(href)
+  window.location.assign('/logout')
 }
 
 export function AppSidebar() {
@@ -48,6 +52,22 @@ export function AppSidebar() {
   const dir = useDirection()
   const { data: session } = useSession()
   const { theme, toggleTheme } = useTheme()
+  const outbox = useShoppingOutbox()
+  const [unsynced, setUnsynced] = useState(0)
+
+  // Shopping edits not on the server yet go out first; what cannot is discarded only once the user agrees.
+  const signOut = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault()
+    if (outbox) {
+      await outbox.ready
+      if (outbox.ops.length) await outbox.flush()
+      if (outbox.ops.length) {
+        setUnsynced(outbox.ops.length)
+        return
+      }
+    }
+    await leave()
+  }
 
   // Approvals badge count, refreshed on socket pings + every 30s
   const { data: pending } = useQuery({
@@ -160,6 +180,18 @@ export function AppSidebar() {
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
+      <AlertDialog open={unsynced > 0} onOpenChange={(open) => { if (!open) setUnsynced(0) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('nav.unsyncedTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('nav.unsyncedBody', { count: unsynced })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => void leave()}>{t('nav.discardAndLogout')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </TooltipProvider>
   )
 }
