@@ -1,0 +1,241 @@
+"""Video files uploaded for import: POST /api/jobs/upload.
+
+The Android share sheet can hand the app a video file instead of a link. The
+file comes here as multipart/form-data and runs through the same transcribe
+and vision pipeline as a downloaded video. contracts/fixtures/job-upload.v1.json
+is the endpoint's contract.
+
+Every step treats the file as hostile:
+
+- Size: the body is read in chunks and the file part is written to disk as it
+  arrives. Reading stops once the file passes MAX_BYTES (or the whole body
+  passes MAX_BYTES plus a small allowance for the text fields), with or
+  without a Content-Length. Nothing is buffered whole in memory.
+- Type: the client's file name is never used, not even for the extension. The
+  declared part type must be a video type (or absent / octet-stream), and the
+  first bytes must be an ISO-BMFF video (MP4, MOV, 3GP; not HEIF/AVIF images)
+  or Matroska/WebM. That sniff, not the client, picks the demuxer.
+- ffmpeg: ffprobe and ffmpeg get only paths this module made, as list
+  arguments (no shell), with the demuxer forced (`-f mov` or `-f matroska`),
+  `-protocol_whitelist file` and a `file:` input, so a crafted file cannot be
+  read as an HLS or concat playlist or reach another protocol. MOV external
+  data references stay off (`-enable_drefs 0`). The worker remuxes the stored
+  upload into a Matroska file of our own before the pipeline's own ffmpeg
+  calls see it.
+- Duration: ffprobe must find a video stream and a duration within
+  MAX_SECONDS before a job is created.
+- Files: the upload lands in DATA_DIR/uploads under a random name with a JSON
+  sidecar recording its owner. The worker only takes a file whose sidecar
+  names the job's own user. Temp files go on every error path, the worker
+  deletes the upload and its remux when the pipeline ends, and prune() (run
+  hourly) removes anything a crash left behind.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.http import parse_options_header
+from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
+
+from config import DATA_DIR
+
+MAX_BYTES = 300 * 1024 * 1024
+MAX_SECONDS = 20 * 60
+FIELD_MAX = {'title': 1024, 'text': 16 * 1024}
+FILE_FIELD = 'video'
+# Allowance for the boundary lines, part headers and the text fields.
+_FORM_SLACK = 64 * 1024
+_CHUNK = 64 * 1024
+_RECEIVE_DEADLINE = 30 * 60
+_RECEIVING = threading.BoundedSemaphore(2)
+# Keep this much free on the uploads volume after a full-size upload.
+_FREE_SPACE_MARGIN = 512 * 1024 * 1024
+_ALLOWED_PART_TYPES = ('application/octet-stream', '')
+# ISO-BMFF major brands that are still images, not video.
+_IMAGE_BRANDS = {b'avif', b'avis', b'heic', b'heix', b'heim', b'heis', b'hevc', b'hevx',
+                 b'mif1', b'msf1', b'jpeg', b'jpgs', b'avci', b'crx '}
+_DEMUXERS = ('mov', 'matroska')
+_PROBE_TIMEOUT = 30
+
+
+class UploadRejected(Exception):
+    """An upload the endpoint refuses: HTTP status, stable code, message."""
+
+    def __init__(self, status: int, code: str, message: str, retry_after: int | None = None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.retry_after = retry_after
+
+
+@dataclass
+class Received:
+    path: str
+    demuxer: str
+    title: str
+    text: str
+    size: int
+
+
+def uploads_dir() -> str:
+    path = os.path.join(DATA_DIR, 'uploads')
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def _unlink(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+def _ffmpeg_input(demuxer: str, path: str) -> list[str]:
+    """Input options that pin the demuxer and the file protocol."""
+    if demuxer not in _DEMUXERS:
+        raise ValueError(demuxer)
+    opts = ['-protocol_whitelist', 'file', '-f', demuxer]
+    if demuxer == 'mov':
+        opts += ['-enable_drefs', '0']
+    return opts + ['-i', 'file:' + os.path.abspath(path)]
+
+
+# ===== Receiving =====
+
+def check_capacity(path: str | None = None) -> None:
+    """Refuse up front when the volume cannot hold another full-size upload."""
+    free = shutil.disk_usage(path or uploads_dir()).free
+    if free < MAX_BYTES + _FREE_SPACE_MARGIN:
+        raise UploadRejected(503, 'storage_full', 'The server is low on disk space; try again later', 600)
+
+
+def receive(stream, content_type: str | None, content_length: int | None) -> Received:
+    """Read a multipart body into a temp file under uploads_dir().
+
+    Raises UploadRejected; the temp file is gone by then.
+    """
+    mimetype, options = parse_options_header(content_type or '')
+    boundary = options.get('boundary', '')
+    if mimetype != 'multipart/form-data' or not boundary:
+        raise UploadRejected(400, 'bad_request', 'Send the video as multipart/form-data')
+    body_max = MAX_BYTES + _FORM_SLACK
+    if content_length is not None and content_length > body_max:
+        raise UploadRejected(413, 'too_large', 'The video is larger than the upload limit')
+    if not _RECEIVING.acquire(blocking=False):
+        raise UploadRejected(503, 'busy', 'Other uploads are still arriving; try again shortly', 30)
+    fd, tmp = tempfile.mkstemp(prefix='recv-', suffix='.part', dir=uploads_dir())
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            fields, size = _decode(stream, boundary.encode('latin-1'), out, body_max)
+        if size == 0:
+            raise UploadRejected(400, 'bad_request', 'The video file is missing or empty')
+        demuxer = sniff(tmp)
+        return Received(path=tmp, demuxer=demuxer, title=fields.get('title', ''),
+                        text=fields.get('text', ''), size=size)
+    except BaseException:
+        _unlink(tmp)
+        raise
+    finally:
+        _RECEIVING.release()
+
+
+def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str], int]:
+    decoder = MultipartDecoder(boundary, max_form_memory_size=_FORM_SLACK, max_parts=8)
+    fields: dict[str, str] = {}
+    part: tuple[str, str, bytearray] | None = None  # (kind, name, text buffer)
+    seen_file = False
+    total = written = 0
+    deadline = time.monotonic() + _RECEIVE_DEADLINE
+    try:
+        while True:
+            chunk = stream.read(_CHUNK)
+            total += len(chunk)
+            if total > body_max:
+                raise UploadRejected(413, 'too_large', 'The video is larger than the upload limit')
+            if time.monotonic() > deadline:
+                raise UploadRejected(408, 'timeout', 'The upload took too long')
+            decoder.receive_data(chunk or None)
+            event = decoder.next_event()
+            while not isinstance(event, (NeedData, Epilogue)):
+                if isinstance(event, File):
+                    if event.name != FILE_FIELD or seen_file:
+                        raise UploadRejected(400, 'bad_request', 'Send exactly one file, in the "video" field')
+                    declared = parse_options_header(event.headers.get('Content-Type', ''))[0].lower()
+                    if not (declared.startswith('video/') or declared in _ALLOWED_PART_TYPES):
+                        raise UploadRejected(415, 'unsupported_type', 'Only video files can be imported')
+                    seen_file = True
+                    part = ('file', event.name, bytearray())
+                elif isinstance(event, Field):
+                    part = ('field' if event.name in FIELD_MAX else 'skip', event.name, bytearray())
+                elif isinstance(event, Data) and part is not None:
+                    kind, name, buf = part
+                    if kind == 'file':
+                        written += len(event.data)
+                        if written > MAX_BYTES:
+                            raise UploadRejected(413, 'too_large', 'The video is larger than the upload limit')
+                        out.write(event.data)
+                    elif kind == 'field':
+                        buf += event.data
+                        if len(buf) > FIELD_MAX[name]:
+                            raise UploadRejected(413, 'too_large', f'{name} is too long')
+                    if not event.more_data:
+                        if kind == 'field':
+                            try:
+                                fields[name] = buf.decode('utf-8').strip()
+                            except UnicodeDecodeError:
+                                raise UploadRejected(400, 'bad_request', f'{name} must be UTF-8 text')
+                        part = None
+                event = decoder.next_event()
+            if isinstance(event, Epilogue):
+                break
+            if not chunk:
+                raise UploadRejected(400, 'bad_request', 'The upload ended early')
+    except RequestEntityTooLarge:
+        raise UploadRejected(413, 'too_large', 'A form field is too large')
+    except ValueError:
+        raise UploadRejected(400, 'bad_request', 'The multipart body is malformed')
+    if not seen_file:
+        raise UploadRejected(400, 'bad_request', 'The "video" file field is missing')
+    return fields, written
+
+
+def sniff(path: str) -> str:
+    """The demuxer for this file's first bytes: 'mov' or 'matroska'."""
+    with open(path, 'rb') as fh:
+        head = fh.read(16)
+    if head[:4] == b'\x1a\x45\xdf\xa3':
+        return 'matroska'
+    if len(head) >= 12 and head[4:8] == b'ftyp' and head[8:12] not in _IMAGE_BRANDS:
+        return 'mov'
+    raise UploadRejected(415, 'unsupported_type', 'Only MP4, MOV, 3GP, WebM and MKV videos can be imported')
+
+
+def probe(path: str, demuxer: str) -> float:
+    """The video's duration in seconds; UploadRejected when it is unreadable or too long."""
+    cmd = ['ffprobe', '-v', 'error', *_ffmpeg_input(demuxer, path),
+           '-show_entries', 'format=duration:stream=codec_type', '-of', 'json']
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=_PROBE_TIMEOUT, check=False)
+        info = json.loads(done.stdout or '{}') if done.returncode == 0 else {}
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        info = {}
+    streams = {s.get('codec_type') for s in info.get('streams') or [] if isinstance(s, dict)}
+    try:
+        duration = float((info.get('format') or {}).get('duration'))
+    except (TypeError, ValueError):
+        duration = 0.0
+    if 'video' not in streams or not duration > 0:
+        raise UploadRejected(422, 'unreadable', 'The file could not be read as a video')
+    if duration > MAX_SECONDS:
+        raise UploadRejected(422, 'too_long', f'The video is longer than {MAX_SECONDS // 60} minutes')
+    return duration
