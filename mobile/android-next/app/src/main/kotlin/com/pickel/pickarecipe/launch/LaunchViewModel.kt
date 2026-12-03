@@ -18,6 +18,7 @@ import com.pickel.pickarecipe.server.hasServerSubPath
 import com.pickel.pickarecipe.server.normaliseServerUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Authenticator
 import okhttp3.OkHttpClient
 
 sealed interface LaunchState {
@@ -284,28 +287,19 @@ class LaunchViewModel(
                 loaded
             }
         } ?: return
-        if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation, fresh = false)
+        if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation)
     }
 
-    /**
-     * `/me` for the session of [generation]. A stored pair that can't be
-     * checked stays, with Try again; a [fresh] pair `/me` won't vouch for is
-     * revoked and dropped.
-     */
-    private suspend fun verify(url: String, options: AuthOptions, generation: Long, fresh: Boolean) {
-        if (!fresh) mutableState.value = LaunchState.Working()
+    /** `/me` for the stored session of [generation]. A pair that can't be checked stays, with Try again. */
+    private suspend fun verify(url: String, options: AuthOptions, generation: Long) {
+        mutableState.value = LaunchState.Working()
         val result = auth.me(url, authorized)
         val now = sessions.state.value
-        val failed = if (fresh) SignInProblem.Failed else null
         when {
             // Expired during the check, or signed out or replaced meanwhile.
-            now.generation != generation || now.session == null -> showSignIn(url, options, failed)
+            now.generation != generation || now.session == null -> showSignIn(url, options)
             result is AuthResult.Ok -> mutableState.value = LaunchState.Ready(url)
-            fresh -> {
-                storage({ showSignIn(url, options, failed) }) { sessions.signOut(expected = generation) } ?: return
-                showSignIn(url, options, failed)
-            }
-            else -> showSignIn(url, options, SignInProblem.RestoreFailed) { start { verify(url, options, generation, false) } }
+            else -> showSignIn(url, options, SignInProblem.RestoreFailed) { start { verify(url, options, generation) } }
         }
     }
 
@@ -331,12 +325,32 @@ class LaunchViewModel(
         }
     }
 
-    /** Installs a newly issued pair, then checks it with `/me`: the one path for every sign-in mode. */
+    /**
+     * Checks a newly issued pair with `/me` under its own bearer, then installs
+     * it: the one path for every sign-in mode. A retained pair is untouched
+     * until the new one is vouched for; a pair that isn't, or whose check is
+     * cancelled, is revoked on its own.
+     */
     private suspend fun acceptPair(ticket: AuthTicket, pair: TokenPair, options: AuthOptions) {
         val url = ticket.server
+        val checked = try {
+            auth.me(url, pairClient(authorized, pair))
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { auth.logout(url, pair.refreshToken) }
+            throw e
+        }
+        if (checked !is AuthResult.Ok) {
+            auth.logout(url, pair.refreshToken)
+            return showSignIn(url, options, SignInProblem.Failed)
+        }
         when (val installed = storage({ restore(url, options) }) { sessions.install(ticket, pair) } ?: return) {
             InstallResult.Superseded -> showSignIn(url, options, SignInProblem.Failed)
-            is InstallResult.Installed -> verify(url, options, installed.snapshot.generation, fresh = true)
+            is InstallResult.Installed ->
+                if (sessions.state.value.generation == installed.snapshot.generation) {
+                    mutableState.value = LaunchState.Ready(url)
+                } else {
+                    showSignIn(url, options, SignInProblem.Failed)
+                }
         }
     }
 
@@ -383,3 +397,15 @@ class LaunchViewModel(
         const val TAG = "LaunchViewModel"
     }
 }
+
+/** [base] without the shared session's bearer, guard or refresh: every request carries [pair]'s bearer, and nothing refreshes it. */
+private fun pairClient(base: OkHttpClient, pair: TokenPair): OkHttpClient = base.newBuilder()
+    .apply {
+        interceptors().clear()
+        networkInterceptors().clear()
+    }
+    .authenticator(Authenticator.NONE)
+    .addInterceptor { chain ->
+        chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer ${pair.accessToken}").build())
+    }
+    .build()

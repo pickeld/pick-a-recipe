@@ -616,6 +616,24 @@ class LaunchViewModelTest {
     }
 
     @Test
+    fun aNewPairMeWontVouchForIsRevokedAloneAndTheRetainedPairStays() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(503))
+        on("a", LOGIN_PATH, reply(200, TOKENS))
+        on("a", LOGOUT_PATH, reply(200))
+        val vm = viewModel(savedStore(a))
+        assertEquals(SignInProblem.RestoreFailed, vm.awaitForm(a).problem)
+
+        onMain { vm.submitPassword("cook", "pass") }
+        assertEquals(SignInProblem.Failed, vm.awaitForm(a).problem)
+        assertEquals("Bearer ${NEW.accessToken}", sent("a", ME_PATH).last().headers["Authorization"])
+        assertEquals(listOf("""{"refresh_token":"${NEW.refreshToken}"}"""), sent("a", LOGOUT_PATH).map { it.body!!.utf8() })
+        assertEquals(Session(a, OLD), sessions.value)
+        assertEquals(Session(a, OLD), manager.state.value.session)
+    }
+
+    @Test
     fun aFailedLoginKeepsTheRetainedPair() {
         val a = base("a")
         sessions.value = Session(a, OLD)
