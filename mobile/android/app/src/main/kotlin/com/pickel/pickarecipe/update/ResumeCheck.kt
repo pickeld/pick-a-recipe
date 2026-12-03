@@ -26,6 +26,9 @@ sealed interface ResumeOutcome {
     /** The banner should show [offer] (the first pending one). */
     data class Show(val offer: Offer) : ResumeOutcome
 
+    /** The offer the banner showed was withdrawn and none is left: hide the banner. */
+    data object Hide : ResumeOutcome
+
     /** The startup gate refuses this server now: show the screen startup shows for [reason]. */
     data class Block(val reason: BlockReason) : ResumeOutcome
 
@@ -36,7 +39,8 @@ sealed interface ResumeOutcome {
 /**
  * P3-2: the handshake again when the app comes back to the foreground. Main thread only.
  *
- * [started] records the handshake the session's startup check passed. A check is
+ * [started] records the handshake the session's startup check passed; a sign-in
+ * over the running shell (`keepPages`) keeps the open pages' build and offers. A check is
  * [due] only after the app was in the background, and at most once per
  * [MIN_INTERVAL_MS] (the startup check counts). A reply that fails or can't be
  * read is silent and keeps the session; a 404 too, since a server mid-deploy can
@@ -62,7 +66,17 @@ class ResumeCheck(
     /** The first offer the banner should show, if any. */
     val current: Offer? get() = pending.firstOrNull()
 
-    fun started(server: String, handshake: Handshake, now: Long) {
+    /**
+     * The startup gate passed [handshake]. With [keepPages] (a sign-in over the
+     * running shell, whose pages stay open) the same server's pages keep their
+     * build, so a pending Reload stays or is offered.
+     */
+    fun started(server: String, handshake: Handshake, now: Long, keepPages: Boolean = false) {
+        if (keepPages && server == this.server && pagesBuild != null) {
+            lastCheckAt = now
+            compare(handshake)
+            return
+        }
         reset(server)
         pagesBuild = handshake.webBuild
         serverBuild = handshake.webBuild
@@ -89,6 +103,16 @@ class ResumeCheck(
         val verdict = StartupGate.compatibility(handshake, versionCode, debug)
         if (verdict is GateVerdict.Blocked) return ResumeOutcome.Block(verdict.reason)
         val before = current
+        compare(handshake)
+        val now = current
+        return when {
+            now != before -> if (now != null) ResumeOutcome.Show(now) else ResumeOutcome.Hide
+            (verdict as GateVerdict.Compatible).skippedMinBuild -> ResumeOutcome.SkippedMinBuild
+            else -> ResumeOutcome.Quiet
+        }
+    }
+
+    private fun compare(handshake: Handshake) {
         val build = handshake.webBuild
         // Without a startup handshake (a shell started another way) the first reply becomes the pages' build.
         if (pagesBuild == null) pagesBuild = build
@@ -100,12 +124,6 @@ class ResumeCheck(
         if (level > offeredLevel) {
             offeredLevel = level
             pending += Offer.AppUpdate
-        }
-        val now = current
-        return when {
-            now != null && now != before -> ResumeOutcome.Show(now)
-            (verdict as GateVerdict.Compatible).skippedMinBuild -> ResumeOutcome.SkippedMinBuild
-            else -> ResumeOutcome.Quiet
         }
     }
 

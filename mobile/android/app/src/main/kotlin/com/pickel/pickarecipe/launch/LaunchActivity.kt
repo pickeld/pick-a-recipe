@@ -72,7 +72,8 @@ class LaunchActivity : AppCompatActivity() {
                     onReady = graph.offlineShopping::ready,
                     signOutGuard = graph.offlineShopping,
                     legacy = graph.flutterImport,
-                    onCompatible = SessionUpdates::started,
+                    // A sign-in over the running Main keeps its pages, so their build and offers stay.
+                    onCompatible = { server, handshake -> SessionUpdates.started(server, handshake, keepPages = signInMode) },
                 )
             }
         }

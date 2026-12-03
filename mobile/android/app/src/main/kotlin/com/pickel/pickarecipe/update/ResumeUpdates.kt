@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
 object SessionUpdates {
     val check = ResumeCheck(BuildConfig.VERSION_CODE, BuildConfig.DEBUG)
 
-    fun started(server: String, handshake: Handshake) = check.started(server, handshake, SystemClock.elapsedRealtime())
+    fun started(server: String, handshake: Handshake, keepPages: Boolean = false) =
+        check.started(server, handshake, SystemClock.elapsedRealtime(), keepPages)
 }
 
 /**
@@ -57,12 +58,10 @@ class ResumeUpdates(
     fun foregrounded(backgrounded: Boolean) {
         if (!check.due(server, backgrounded, SystemClock.elapsedRealtime())) return
         scope.launch {
-            when (val outcome = check.apply(server, client.fetch(server))) {
-                is ResumeOutcome.Show -> banner.show(outcome.offer)
-                is ResumeOutcome.Block -> onBlocked()
-                ResumeOutcome.SkippedMinBuild -> Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
-                ResumeOutcome.Quiet -> Unit
-            }
+            val outcome = check.apply(server, client.fetch(server))
+            if (outcome is ResumeOutcome.Block) return@launch onBlocked()
+            if (outcome == ResumeOutcome.SkippedMinBuild) Log.i(TAG, "Debug build: ignoring the server's minimum Android build")
+            banner.show(check.current) // Also hides a withdrawn offer.
         }
     }
 

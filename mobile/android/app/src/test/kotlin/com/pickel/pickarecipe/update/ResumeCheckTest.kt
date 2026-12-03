@@ -103,9 +103,10 @@ class ResumeCheckTest {
     @Test
     fun aRollbackToThePagesBuildWithdrawsTheOffer() {
         val check = started()
-        check.apply(server, body(build("b")))
-        assertEquals(ResumeOutcome.Quiet, check.apply(server, body(build("a"))))
+        assertEquals(ResumeOutcome.Show(Offer.Reload), check.apply(server, body(build("b"))))
+        assertEquals("the shown banner must hide", ResumeOutcome.Hide, check.apply(server, body(build("a"))))
         assertNull(check.current)
+        assertEquals(ResumeOutcome.Quiet, check.apply(server, body(build("a"))))
     }
 
     @Test
@@ -127,12 +128,45 @@ class ResumeCheckTest {
     }
 
     @Test
-    fun startingAgainClearsWhatWasOffered() {
+    fun aWithdrawnReloadUncoversTheAppUpdate() {
+        val check = started()
+        check.apply(server, body(build("b"), "bridge_api" to range(1, 3)))
+        assertEquals(ResumeOutcome.Show(Offer.AppUpdate), check.apply(server, body(build("a"), "bridge_api" to range(1, 3))))
+    }
+
+    @Test
+    fun aFreshStartClearsWhatWasOffered() {
         val check = started()
         check.apply(server, body(build("b"), "bridge_api" to range(1, 3)))
         check.started(server, handshake(build("b")), now = 10)
         assertNull(check.current)
         assertFalse(check.due(server, backgrounded = true, now = 10 + minute - 1))
+    }
+
+    @Test
+    fun aSignInOverTheShellKeepsThePagesBuild() {
+        val check = started()
+        assertEquals(ResumeOutcome.Show(Offer.Reload), check.apply(server, body(build("b"))))
+        check.started(server, handshake(build("b")), now = 10, keepPages = true)
+        assertEquals("the open pages still run a", Offer.Reload, check.current)
+        assertFalse("the sign-in's check counts", check.due(server, backgrounded = true, now = 10 + minute - 1))
+        assertNull(check.done(Offer.Reload))
+        assertEquals(ResumeOutcome.Quiet, check.apply(server, body(build("b"))))
+    }
+
+    @Test
+    fun aSignInOverTheShellOffersANewBuild() {
+        val check = started()
+        check.started(server, handshake(build("b")), now = 10, keepPages = true)
+        assertEquals(Offer.Reload, check.current)
+    }
+
+    @Test
+    fun aSignInOnAnotherServerStartsOver() {
+        val check = started()
+        check.apply(server, body(build("b")))
+        check.started("https://other.example", handshake(build("c")), now = 10, keepPages = true)
+        assertNull(check.current)
     }
 
     @Test
