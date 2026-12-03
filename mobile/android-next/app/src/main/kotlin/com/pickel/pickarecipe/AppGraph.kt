@@ -1,0 +1,50 @@
+package com.pickel.pickarecipe
+
+import android.content.Context
+import android.os.Build
+import com.pickel.pickarecipe.auth.AuthApi
+import com.pickel.pickarecipe.auth.AuthTransport
+import com.pickel.pickarecipe.auth.PendingSignInStore
+import com.pickel.pickarecipe.auth.SessionManager
+import com.pickel.pickarecipe.auth.SessionStore
+import com.pickel.pickarecipe.auth.authorizedClient
+import com.pickel.pickarecipe.auth.deviceLabel
+import com.pickel.pickarecipe.server.appUserAgent
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
+
+/**
+ * One per process, owned by [PickARecipeApplication]: every activity, and the
+ * P2-5 share activity, use this graph's [sessionManager] as the only writer of
+ * the stored session. Never run a component in another process.
+ */
+class AppGraph(context: Context) {
+    private val app = context.applicationContext
+    private val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val revokeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    val userAgent = appUserAgent(BuildConfig.VERSION_CODE)
+    val authApi: AuthTransport = AuthApi(userAgent, deviceLabel(Build.MANUFACTURER, Build.MODEL))
+    val sessionManager = SessionManager(
+        SessionStore.create(app, storeScope),
+        PendingSignInStore.create(app, storeScope),
+        authApi,
+    )
+
+    private val authorized by lazy {
+        val base = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+        authorizedClient(base, sessionManager, authApi, revokeScope)
+    }
+
+    /**
+     * For API calls to the selected server: bearer attached, refreshed once on a
+     * 401. Derive other clients from it with `newBuilder()` so they share its refresh.
+     */
+    fun authorizedClient(): OkHttpClient = authorized
+}
