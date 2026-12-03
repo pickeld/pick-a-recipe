@@ -2,6 +2,7 @@ package com.pickel.pickarecipe.session
 
 import com.pickel.pickarecipe.nav.AuthExpiredResult
 import com.pickel.pickarecipe.nav.FirstLoad
+import com.pickel.pickarecipe.nav.MintWait
 import com.pickel.pickarecipe.nav.NavIntercept
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -275,7 +276,7 @@ class WebSessionHandoffTest {
     }
 
     @Test
-    fun aFailedMintThenLoginNeverSignsOut() {
+    fun aFailedMintNeverSignsOutAndARetryMintsAtOnce() {
         server.enqueue(MockResponse.Builder().code(500).build())
         val (owner, waiter) = runBlocking {
             val a = async { handoff.onAuthExpired(base, "/planner") }
@@ -284,13 +285,85 @@ class WebSessionHandoffTest {
         }
         assertEquals(AuthExpiredResult.NeedsSignIn, owner)
         assertEquals(AuthExpiredResult.NeedsSignIn, waiter)
+        // Nothing was minted, so nothing throttles the retry.
         now += 1
-        assertEquals(NavIntercept.NeedsSignIn, handoff.classify(base, "$base/login"))
-        assertNull(expired("/planner"))
-        now += WebSessionHandoff.REHANDOFF_INTERVAL_MS
-        assertEquals(NavIntercept.Rehandoff("/planner"), handoff.classify(base, "$base/login"))
-        assertEquals(1, server.requestCount)
+        assertEquals(NavIntercept.Rehandoff("/shopping"), handoff.classify(base, "$base/login"))
+        server.enqueue(minted())
+        assertTrue(expired("/planner")!!.headers.isNotEmpty())
+        assertEquals(2, server.requestCount)
         assertEquals(0, session.signOuts)
+    }
+
+    private fun expiredWaiting(path: String, gate: WebSessionHandoff = handoff, onWait: (MintWait) -> Unit) =
+        runBlocking { gate.onAuthExpired(base, path, onWait) }.load()
+
+    @Test
+    fun aRecoveryWaitsOutRetryAfterUpToAMinuteAndSaysSo() {
+        server.enqueue(busy("55"))
+        server.enqueue(minted())
+        val waits = mutableListOf<Long>()
+        assertTrue(expiredWaiting("/planner") { waits += it.ms }!!.headers.isNotEmpty())
+        assertEquals(listOf(55_000L), waits)
+        assertEquals(listOf(55_000L), sleeps)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aRecoveryGivesUpAtOncePastAMinuteAndNeverSignsOut() {
+        server.enqueue(busy("61"))
+        val waits = mutableListOf<Long>()
+        assertNull(expiredWaiting("/planner") { waits += it.ms })
+        assertEquals(emptyList<Long>(), waits)
+        assertEquals(emptyList<Long>(), sleeps)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun retryMintsNowAndCancelGivesUpWithoutThrottling() {
+        val stuck = WebSessionHandoff(session, clock = { now }, sleep = { CompletableDeferred<Unit>().await() })
+        server.enqueue(busy("30"))
+        assertNull(expiredWaiting("/planner", stuck) { it.cancel() })
+        assertEquals(1, server.requestCount)
+        // A cancelled wait minted nothing, so nothing throttles the next recovery, and Retry doesn't wait.
+        server.enqueue(busy("30"))
+        server.enqueue(minted())
+        assertTrue(expiredWaiting("/planner", stuck) { it.retryNow() }!!.headers.isNotEmpty())
+        assertEquals(3, server.requestCount)
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun aCallerJoiningAWaitingMintIsToldOfTheWait() {
+        server.enqueue(busy("20"))
+        server.enqueue(minted())
+        val gate = CompletableDeferred<Unit>()
+        val waiting = WebSessionHandoff(session, clock = { now }, sleep = { gate.await() })
+        val joined = mutableListOf<MintWait>()
+        runBlocking {
+            val owner = async { waiting.onAuthExpired(base, "/planner") }
+            while (server.requestCount == 0) yield()
+            yield()
+            val waiter = async { waiting.onAuthExpired(base, "/shopping") { joined += it } }
+            while (joined.isEmpty()) yield()
+            assertEquals(20_000L, joined.single().ms)
+            joined.single().retryNow()
+            assertTrue(owner.await().load()!!.headers.isNotEmpty())
+            assertEquals(plain("/shopping"), waiter.await().load())
+        }
+    }
+
+    @Test
+    fun theThrottleAndTheLastPathBelongToOneSession() {
+        server.enqueue(minted())
+        assertEquals(NavIntercept.Proceed, handoff.classify(base, "$base/library/7"))
+        assertTrue(expired("/library/7")!!.headers.isNotEmpty())
+        // Signed out and in again within 30 s: the new session neither inherits the throttle nor the old path.
+        session.gen++
+        now += 1
+        assertEquals(NavIntercept.Rehandoff("/"), handoff.classify(base, "$base/login"))
+        server.enqueue(minted())
+        assertTrue(expired("/shopping")!!.headers.isNotEmpty())
+        assertEquals(2, server.requestCount)
     }
 
     @Test
@@ -340,7 +413,8 @@ class WebSessionHandoffTest {
         listOf("/%6Cogout", "/%6cogout", "//logout", "/%2Flogout", "/%2flogout", "/library%2F..%2Flogout", "/a%5C..%5Clogout")
             .forEach { assertEquals(it, NavIntercept.SignOut, handoff.classify(base, "$base$it")) }
         // OkHttp sends a stray % as %25, so the server routes /logout%zz literally.
-        listOf("/library%2F..%2Fauth", "/library%5Cx", "/logout%zz")
+        // Flask routes only /logout itself: a trailing slash or a decoded %3F is a 404 there, never a sign-out.
+        listOf("/library%2F..%2Fauth", "/library%5Cx", "/logout%zz", "/logout/", "/logout%3Fall=1", "/logout%3f", "/logout/x")
             .forEach { assertEquals(it, NavIntercept.Proceed, handoff.classify(base, "$base$it")) }
         assertEquals(NavIntercept.Rehandoff("/"), handoff.classify(base, "$base/%6Cogin"))
     }

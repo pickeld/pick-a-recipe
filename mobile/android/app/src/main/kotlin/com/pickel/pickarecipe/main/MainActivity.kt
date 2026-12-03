@@ -96,6 +96,7 @@ import com.pickel.pickarecipe.web.ServerMount
 import com.pickel.pickarecipe.web.WebPage
 import com.pickel.pickarecipe.web.WebViewPool
 import com.pickel.pickarecipe.web.pathUnder
+import com.pickel.pickarecipe.web.rehandoffNext
 import com.pickel.pickarecipe.webview.WebViewVersion
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -122,6 +123,12 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private lateinit var homeBack: OnBackPressedCallback
     private lateinit var gate: WebSessionGate
     private lateinit var session: SessionAccess
+
+    /** The native session this shell started with. */
+    private var generation = 0L
+
+    /** Screens whose session handoff failed, for the "Couldn't reconnect" toast's Retry to reload. */
+    private val reconnectScreens = LinkedHashSet<String>()
     private val moreScreens: MoreScreenFactory = MoreFragment.Factory
 
     override val files = PageFiles(this) // P1-4e: restores its picker launches in onCreate
@@ -171,7 +178,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         // P1-4d: before super.onCreate restores any tab, so the first start load sees offline.
         NetworkState.seed(this)
         session = appGraph.session
-        val generation = session.generation
+        generation = session.generation
         val start = shellStart(intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/'), session.server, session.profile, multiProfile())
             .takeIf { session.generation == generation } ?: ShellStart.Relaunch
         // Nothing restored unless this shell runs: a blocked or relaunched one has no tabs to put them in.
@@ -516,13 +523,35 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     /** A navigation the gate wants signed in again; the page stays where it was if it can't be. */
     private fun rehandoff(page: WebPage, next: String) {
         lifecycleScope.launch {
-            val load = gate.rehandoff(server, next)
+            val load = gate.rehandoff(server, next) { wait -> if (idOf(page) != null) page.showReconnecting(wait) }
+            page.hideReconnecting()
             when {
                 closing -> Unit
-                load == null -> nativeAuth(next)
+                load == null -> noHandoff(next, setOfNotNull(idOf(page)))
                 idOf(page) != null -> carry(page, load, server + safeNext(next), scroll = null)
             }
         }
+    }
+
+    private fun sessionCurrent() = session.server == server && session.generation == generation
+
+    /**
+     * The gate has no handoff. While the native session is still current that
+     * is a failed reconnect (offline, a 5xx, a long 429 or the 30 s throttle),
+     * never a sign-out: Retry reloads [screens], and their next expiry
+     * recovers again. Otherwise the session is gone and sign-in is needed.
+     */
+    private fun noHandoff(path: String, screens: Set<String>) {
+        if (!sessionCurrent()) return nativeAuth(path)
+        reconnectScreens += screens
+        offerToast(Toast(KEY_RECONNECT, getString(R.string.reconnect_failed), error = true, action = R.string.error_retry, onAction = ::reconnect))
+    }
+
+    private fun reconnect() {
+        if (closing) return
+        val ids = reconnectScreens.toList()
+        reconnectScreens.clear()
+        ids.forEach(::reload)
     }
 
     /** See [AuthRecovery]: each WebView recovers in place, and one burst shares one recovery. */
@@ -533,12 +562,20 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         when (recovery.expired(id)) {
             AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
                 val attempt = recovery.attempt
-                val result = gate.onAuthExpired(server, path)
+                val result = gate.onAuthExpired(server, path) { wait ->
+                    // A wait for Retry-After shows in this tab, and the burst doesn't time out under it.
+                    if (recovery.isCurrent(attempt)) {
+                        recovery.gateWaiting(wait.ms)
+                        if (pages[id] === page) page.showReconnecting(wait)
+                    }
+                }
+                page.hideReconnecting()
                 // The mint's 401 on a current session: the device was revoked, and its sign-out retired the profile.
                 if (result == AuthExpiredResult.SignedOut) return@launch signOut()
                 if (closing || !recovery.isCurrent(attempt)) return@launch
                 when {
-                    result !is AuthExpiredResult.Load -> if (recovery.gateEmpty()) nativeAuth(path)
+                    result !is AuthExpiredResult.Load ->
+                        if (sessionCurrent()) noHandoff(path, recovery.failed()) else if (recovery.gateEmpty()) nativeAuth(path)
                     pages[id] === page -> {
                         // Done once the load, or the server's redirect from the handoff, lands on the content path.
                         recovery.gateLoaded(setOf(server + path, server + safeNext(path)))
@@ -547,7 +584,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
                     else -> recovery.gateLoaded(emptySet()).forEach(::reload)
                 }
             }
-            AuthRecovery.Step.SIGN_IN -> nativeAuth(path)
+            // The gate's load didn't hold.
+            AuthRecovery.Step.SIGN_IN -> if (sessionCurrent()) noHandoff(path, recovery.failed()) else nativeAuth(path)
             AuthRecovery.Step.WAIT -> Unit
         }
     }
@@ -592,9 +630,10 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
                 if (external) openExternal(url)
                 external
             }
-            is NavIntercept.Rehandoff -> true.also { rehandoff(page, decision.next) }
+            // To this tab's own page, pushState included: the gate's path is the last real navigation of any tab.
+            is NavIntercept.Rehandoff -> true.also { rehandoff(page, rehandoffNext(server, page.restartUrl, decision.next)) }
             // Never the web login page: a web sign-in here would put another account in this profile.
-            NavIntercept.NeedsSignIn -> true.also { nativeAuth(page.path) }
+            NavIntercept.NeedsSignIn -> true.also { noHandoff(page.path, setOfNotNull(idOf(page))) }
             NavIntercept.SignOut -> true.also { signOut() }
         }
     }
@@ -856,6 +895,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         private const val KEY_TAB = "selected_tab"
         private const val BUNDLED_PATH_CONFIG = "json/path-configuration.json"
         private const val KEY_SIGNED_OUT = "native:signedOut"
+        private const val KEY_RECONNECT = "native:reconnect"
         private const val KEY_FOREIGN = "native:foreignDocument"
 
         /** ADR 0001: four tab roots and four deeper screens, plus the standby. */

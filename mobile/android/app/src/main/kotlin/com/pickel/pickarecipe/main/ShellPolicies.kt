@@ -42,7 +42,9 @@ fun rootReply(event: String): JsonObject =
  * dropped, so a later expiry starts a new one, and the old gate call's result
  * is ignored. When the gate has nothing, the burst needs
  * a sign-in: nothing reloads until one really happens. The expired path
- * itself is never reloaded before a sign-in.
+ * itself is never reloaded before a sign-in. While the native session is
+ * still current, the caller ends the burst with [failed] instead and offers a
+ * retry, so a burst never waits for a sign-in that can't come.
  */
 class AuthRecovery<K>(private val timeoutMs: Long = 10_000, private val now: () -> Long) {
     enum class Step { RECOVER, WAIT, SIGN_IN }
@@ -88,6 +90,18 @@ class AuthRecovery<K>(private val timeoutMs: Long = 10_000, private val now: () 
         enter(State.LOADING)
         return emptySet()
     }
+
+    /** The gate waits [ms] for a 429's Retry-After, and shows it: no timeout before that is over. */
+    fun gateWaiting(ms: Long) {
+        if (state == State.GATE) since = now() + ms
+    }
+
+    /**
+     * The gate couldn't reconnect, or its load didn't hold, while the native
+     * session is still current: the burst ends, so a later expiry starts a new
+     * one. Returns its screens, origin first, for the caller's Retry to reload.
+     */
+    fun failed(): Set<K> = if (state == State.GATE || state == State.SIGN_IN) finish(withOrigin = true) else emptySet()
 
     /** The gate had nothing; true when the caller should show that sign-in is needed. */
     fun gateEmpty(): Boolean = (state == State.GATE).also { if (it) enter(State.SIGN_IN) }

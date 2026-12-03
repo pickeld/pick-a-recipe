@@ -2,12 +2,15 @@ package com.pickel.pickarecipe.session
 
 import com.pickel.pickarecipe.nav.AuthExpiredResult
 import com.pickel.pickarecipe.nav.FirstLoad
+import com.pickel.pickarecipe.nav.MintWait
 import com.pickel.pickarecipe.nav.NavIntercept
 import com.pickel.pickarecipe.nav.WebSessionGate
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -41,6 +44,11 @@ import okhttp3.Response
  * once a page reports it landed on content ([handoffFinished]). Until then
  * every [prepareFirstLoad] waits for the page carrying the code, and mints
  * again if that page fails, parks, lands on `/login` or never reports.
+ *
+ * The 30 s throttle and the last content path belong to one native session:
+ * only a mint that produced a code starts the throttle, and another session
+ * starts with neither. A recovery waits out a 429's `Retry-After` (up to
+ * [RECOVER_MAX_WAIT_MS]) and tells its caller, which can try now or give up.
  */
 class WebSessionHandoff(
     private val session: SessionAccess,
@@ -49,9 +57,15 @@ class WebSessionHandoff(
     private val lang: () -> String? = { null }, // P1-9: the app's language for the handoff's `next`
 ) : WebSessionGate {
     private val lock = Any()
-    private var lastContentPath = "/"
+    /** The session key and the last content path it showed. */
+    private var lastContent: Pair<String, String>? = null
     private var inFlight: CompletableDeferred<Outcome>? = null
+    private var waiters = ArrayList<(MintWait) -> Unit>()
+    private var waitNow: Pause? = null
+
+    /** When the last code was minted, and for which session key. */
     private var finishedAt: Long? = null
+    private var finishedFor: String? = null
     private var landedFor: String? = null
 
     /** Completes true when the code minted last for [carriedFor] lands on content, false when it won't. */
@@ -72,9 +86,11 @@ class WebSessionHandoff(
 
         override fun classify(server: String, url: String) = classify(server, url, generation)
 
-        override suspend fun rehandoff(server: String, next: String) = (recover(server, next, generation) as? Outcome.Minted)?.load
+        override suspend fun rehandoff(server: String, next: String, waiting: (MintWait) -> Unit) =
+            (recover(server, next, generation, waiting) as? Outcome.Minted)?.load
 
-        override suspend fun onAuthExpired(server: String, currentPath: String) = expired(server, currentPath, generation)
+        override suspend fun onAuthExpired(server: String, currentPath: String, waiting: (MintWait) -> Unit) =
+            expired(server, currentPath, generation, waiting)
 
         override fun webSignedIn(server: String) = signedIn(server, generation)
 
@@ -103,14 +119,14 @@ class WebSessionHandoff(
 
     private suspend fun prepare(server: String, next: String, gen: Long?): FirstLoad? {
         val target = safeNext(next)
-        remember(target)
+        remember(sessionKey(server, gen), target)
         while (true) {
             val key = sessionKey(server, gen) ?: return null
             val (flight, landing) = synchronized(lock) {
                 when {
                     landedFor == key -> return null
                     carriedFor == key && carried != null -> null to carried
-                    else -> board(gen) to null
+                    else -> board(gen, null) to null
                 }
             }
             if (landing != null) {
@@ -119,7 +135,7 @@ class WebSessionHandoff(
                 synchronized(lock) { if (carried === landing) carried = null }
                 continue
             }
-            val outcome = fly(flight!!, server, target, gen)
+            val outcome = fly(flight!!, server, target, gen, FIRST_LOAD_MAX_WAIT_MS)
             if (outcome !is Outcome.Minted) return null
             if (flight.owner) return outcome.load
         }
@@ -131,8 +147,9 @@ class WebSessionHandoff(
      * it. A `/login` answers [NavIntercept.Rehandoff], on which the navigator
      * calls [rehandoff] with its `next` (joining a mint in flight), or
      * [NavIntercept.NeedsSignIn] within 30 s of the last mint or without a
-     * native session for [server]. Only `/logout` answers
-     * [NavIntercept.SignOut]; without a native session anything else proceeds.
+     * native session for [server]. Only `/logout` itself, with or without a
+     * query, answers [NavIntercept.SignOut], as Flask routes only that;
+     * without a native session anything else proceeds.
      *
      * Paths match as the server routes them. One that hides its route behind an
      * encoded slash or a bad escape signs out if it could reach `/logout`, is
@@ -148,56 +165,62 @@ class WebSessionHandoff(
             is Route.Unsafe -> route.path
             is Route.Path -> route.path
         }
-        val native = sessionKey(server, gen) != null
+        val key = sessionKey(server, gen)
         if (path.isUnder("/login")) {
             return synchronized(lock) {
-                if (native && (inFlight != null || !mintedRecently())) NavIntercept.Rehandoff(lastContentPath) else NavIntercept.NeedsSignIn
+                if (key != null && (inFlight != null || !mintedRecently(key))) NavIntercept.Rehandoff(lastContentPath(key)) else NavIntercept.NeedsSignIn
             }
         }
-        if (!native) return NavIntercept.Proceed
-        if (route is Route.Unsafe) return if (path.isUnder("/logout")) NavIntercept.SignOut else NavIntercept.Proceed
-        return when {
-            path.isUnder("/logout") -> NavIntercept.SignOut
-            else -> {
-                contentPathOf(server, url)?.let(::remember)
-                NavIntercept.Proceed
-            }
-        }
+        if (key == null) return NavIntercept.Proceed
+        // The route alone, never its query: a decoded `%3F` or a trailing slash is another path, a 404 on the server.
+        if (path == "/logout") return NavIntercept.SignOut
+        // Nor are those 404s a page to come back to.
+        if (route is Route.Path && !path.isUnder("/logout")) contentPathOf(server, url)?.let { remember(key, it) }
+        return NavIntercept.Proceed
     }
 
     /** As [onAuthExpired]; null unless it has a load. */
-    override suspend fun rehandoff(server: String, next: String): FirstLoad? =
-        (recover(server, next, null) as? Outcome.Minted)?.load
+    override suspend fun rehandoff(server: String, next: String, waiting: (MintWait) -> Unit): FirstLoad? =
+        (recover(server, next, null, waiting) as? Outcome.Minted)?.load
 
     /**
-     * Joins or starts a mint; within 30 s of the last one finishing it needs
-     * sign-in. [AuthExpiredResult.SignedOut] only when the mint's 401 ended a
+     * Joins or starts a mint; within 30 s of this session's last code it has
+     * no load. [AuthExpiredResult.SignedOut] only when the mint's 401 ended a
      * native session that was still current.
      */
-    override suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult = expired(server, currentPath, null)
+    override suspend fun onAuthExpired(server: String, currentPath: String, waiting: (MintWait) -> Unit): AuthExpiredResult =
+        expired(server, currentPath, null, waiting)
 
-    private suspend fun expired(server: String, currentPath: String, gen: Long?): AuthExpiredResult =
-        when (val outcome = recover(server, currentPath, gen)) {
+    private suspend fun expired(server: String, currentPath: String, gen: Long?, waiting: (MintWait) -> Unit): AuthExpiredResult =
+        when (val outcome = recover(server, currentPath, gen, waiting)) {
             is Outcome.Minted -> AuthExpiredResult.Load(outcome.load)
             Outcome.SignedOut -> AuthExpiredResult.SignedOut
             null, Outcome.Failed -> AuthExpiredResult.NeedsSignIn
         }
 
-    private suspend fun recover(server: String, path: String, gen: Long?): Outcome? {
+    private suspend fun recover(server: String, path: String, gen: Long?, waiting: (MintWait) -> Unit): Outcome? {
         val target = safeNext(path)
-        remember(target)
-        if (sessionKey(server, gen) == null) return null
-        val flight = synchronized(lock) { if (inFlight == null && mintedRecently()) null else board(gen) } ?: return null
-        return fly(flight, server, target, gen)
+        val key = sessionKey(server, gen) ?: return null
+        remember(key, target)
+        val (flight, pause) = synchronized(lock) {
+            if (inFlight == null && mintedRecently(key)) return null
+            board(gen, waiting) to waitNow
+        }
+        // Joined a mint that already waits: this caller shows it too.
+        if (pause != null && !flight.owner) waiting(pause)
+        return fly(flight, server, target, gen, RECOVER_MAX_WAIT_MS)
     }
 
     /** True when an app link may open in the WebView: same origin, never under `/auth`, and nothing encoded to hide where it goes. */
     fun acceptsAppLink(server: String, url: String): Boolean =
         (routeOf(server, url) as? Route.Path)?.path?.isUnder("/auth") == false
 
-    private fun remember(path: String) {
-        if (safeNext(path) == path) synchronized(lock) { lastContentPath = path }
+    private fun remember(key: String?, path: String) {
+        if (key != null && safeNext(path) == path) synchronized(lock) { lastContent = key to path }
     }
+
+    // Call under [lock].
+    private fun lastContentPath(key: String): String = lastContent?.takeIf { it.first == key }?.second ?: "/"
 
     private sealed interface Outcome {
         data class Minted(val load: FirstLoad) : Outcome
@@ -211,11 +234,13 @@ class WebSessionHandoff(
     private class Flight(val done: CompletableDeferred<Outcome>, val owner: Boolean, val generation: Long)
 
     // Call under [lock].
-    private fun mintedRecently(): Boolean = finishedAt?.let { clock() - it < REHANDOFF_INTERVAL_MS } == true
+    private fun mintedRecently(key: String): Boolean =
+        finishedFor == key && finishedAt?.let { clock() - it < REHANDOFF_INTERVAL_MS } == true
 
-    // Call under [lock].
-    private fun board(gen: Long?): Flight {
+    // Call under [lock]. [waiting] hears of every Retry-After pause of this flight.
+    private fun board(gen: Long?, waiting: ((MintWait) -> Unit)?): Flight {
         val generation = gen ?: session.generation
+        waiting?.let(waiters::add)
         return inFlight?.let { Flight(it, owner = false, generation) } ?: CompletableDeferred<Outcome>().let {
             inFlight = it
             Flight(it, owner = true, generation)
@@ -223,7 +248,7 @@ class WebSessionHandoff(
     }
 
     /** A waiter gets a plain reload of its own [next] once the owner's cookie landed. */
-    private suspend fun fly(flight: Flight, server: String, next: String, gen: Long?): Outcome {
+    private suspend fun fly(flight: Flight, server: String, next: String, gen: Long?, maxWaitMs: Long): Outcome {
         if (!flight.owner) {
             val outcome = flight.done.await()
             // Its cookie went to that session's pages only.
@@ -233,12 +258,18 @@ class WebSessionHandoff(
         var outcome: Outcome = Outcome.Failed
         var finished = false
         try {
-            outcome = mint(server, next, flight.generation)
+            outcome = mint(server, next, flight.generation, maxWaitMs)
             finished = true
         } finally {
             synchronized(lock) {
                 inFlight = null
-                if (finished) finishedAt = clock()
+                waiters = ArrayList()
+                waitNow = null
+                // Only a code counts: a failed mint loaded nothing, so a retry may mint at once.
+                if (finished && outcome is Outcome.Minted) {
+                    finishedAt = clock()
+                    finishedFor = sessionKey(server, flight.generation)
+                }
                 // The page this code goes to reports its landing; until then nobody else loads plainly.
                 if (outcome is Outcome.Minted) {
                     carried?.complete(false)
@@ -252,7 +283,7 @@ class WebSessionHandoff(
     }
 
     /** A code only for session [generation]: the bearer is whatever session is current when the request goes out. */
-    private suspend fun mint(server: String, next: String, generation: Long): Outcome {
+    private suspend fun mint(server: String, next: String, generation: Long, maxWaitMs: Long): Outcome {
         var waited = 0L
         while (true) {
             if (session.generation != generation || session.server != server) return Outcome.Failed
@@ -264,9 +295,10 @@ class WebSessionHandoff(
                     return Outcome.Minted(FirstLoad(url, mapOf(HANDOFF_HEADER to "1")))
                 }
                 is Mint.Busy -> {
-                    val wait = reply.retryAfterSeconds.coerceIn(1, MAX_WAIT_MS) * 1000
-                    if (waited + wait > MAX_WAIT_MS) return Outcome.Failed
-                    sleep(wait)
+                    // Seconds on the wire, clamped just past the budget so the product can't overflow. Past the
+                    // budget it fails at once, so the caller can offer a retry.
+                    val wait = reply.retryAfterSeconds.coerceIn(1, maxWaitMs / 1000 + 1) * 1000
+                    if (waited + wait > maxWaitMs || !pause(wait)) return Outcome.Failed
                     waited += wait
                 }
                 Mint.Unauthorized -> {
@@ -277,6 +309,39 @@ class WebSessionHandoff(
                 }
                 Mint.Failed -> return Outcome.Failed
             }
+        }
+    }
+
+    /** Waits [ms], or until a caller tries now (true) or gives up (false). */
+    private suspend fun pause(ms: Long): Boolean {
+        val pause = Pause(ms)
+        val tell = synchronized(lock) {
+            waitNow = pause
+            waiters.toList()
+        }
+        tell.forEach { it(pause) }
+        return try {
+            coroutineScope {
+                val timer = launch {
+                    sleep(ms)
+                    pause.wake.complete(true)
+                }
+                pause.wake.await().also { timer.cancel() }
+            }
+        } finally {
+            synchronized(lock) { if (waitNow === pause) waitNow = null }
+        }
+    }
+
+    private class Pause(override val ms: Long) : MintWait {
+        val wake = CompletableDeferred<Boolean>()
+
+        override fun retryNow() {
+            wake.complete(true)
+        }
+
+        override fun cancel() {
+            wake.complete(false)
         }
     }
 
@@ -341,7 +406,11 @@ class WebSessionHandoff(
 
     companion object {
         const val REHANDOFF_INTERVAL_MS = 30_000L
-        const val MAX_WAIT_MS = 10_000L
+        /** A first load waits behind the splash, so it gives up sooner. */
+        const val FIRST_LOAD_MAX_WAIT_MS = 10_000L
+
+        /** A recovery shows that it waits; a code lives 60 s, so no Retry-After is longer. */
+        const val RECOVER_MAX_WAIT_MS = 60_000L
         const val LANDING_WAIT_MS = 20_000L
         private const val HANDOFF_HEADER = "X-PAR-Handoff"
         private const val MAX_BODY_BYTES = 4L * 1024

@@ -25,8 +25,10 @@ import com.pickel.pickarecipe.bridge.Origins
 import com.pickel.pickarecipe.bridge.ParBridge
 import com.pickel.pickarecipe.cook.WakeLock
 import com.pickel.pickarecipe.diagnostics.AppLog
+import com.pickel.pickarecipe.nav.MintWait
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.nav.feel.ErrorOverlay
+import com.pickel.pickarecipe.nav.feel.ReconnectBanner
 import com.pickel.pickarecipe.nav.feel.FailureKind
 import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.LoadErrorPolicy
@@ -119,6 +121,12 @@ class WebPage(
     // P1-4d errors: the native error view over this page.
     private val errors = ErrorOverlay(view, { retry(it.url) }, { (host as? ShellHost)?.changeServer() })
     private var lastScroll = 0
+    private val reconnect = ReconnectBanner(view)
+
+    /** The session gate waits for the server on this page's behalf; [hideReconnecting] once it answered. */
+    fun showReconnecting(wait: MintWait) = reconnect.show(wait)
+
+    fun hideReconnecting() = reconnect.hide()
 
     /** The path and query under the server, for routing. */
     val path: String get() = pathUnder(host.server, url)
@@ -453,6 +461,10 @@ fun retryTarget(server: String, target: String, restart: String): String =
 /** P1-4d: what a network [failure] retries once back online, as Retry would; null when there is none. */
 fun networkRetry(server: String, failure: LoadFailure?, restart: String): String? =
     failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { retryTarget(server, it.url, restart) }
+
+/** Where a tab's re-handoff returns: its own page from [restartUrl] (pushState included), or [fallback] before it has one. */
+fun rehandoffNext(server: String, restartUrl: String, fallback: String): String =
+    if (restartUrl.isEmpty()) fallback else pathUnder(server, restartUrl)
 
 /** The path, query and nothing else of a same-origin [url], relative to a [server] that may have a subpath. */
 fun pathUnder(server: String, url: String): String {
