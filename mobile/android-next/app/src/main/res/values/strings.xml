@@ -121,6 +121,9 @@
     <string name="auth_rate_limited">Too many attempts. Try again later.</string>
     <string name="auth_sign_in_failed">Sign-in failed. Please try again.</string>
     <!-- P2-5: share to import. -->
+    <string name="share_confirm_title">Import this recipe?</string>
+    <string name="share_confirm_body">Pick-a-Recipe will extract the recipe from this link on your server.</string>
+    <string name="share_import">Import</string>
     <string name="share_working">Starting the import…</string>
     <string name="share_started_title">Extracting…</string>
     <string name="share_started_body">Your server is extracting this recipe. Open Pick-a-Recipe to follow it.</string>

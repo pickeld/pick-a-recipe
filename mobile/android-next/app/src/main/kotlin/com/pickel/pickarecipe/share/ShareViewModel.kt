@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 
 /** What the share sheet shows. [url] is the link being imported, shown so the user sees what was sent. */
 sealed interface ShareState {
+    /** The link is shown; nothing is sent until the user taps Import. */
+    data class Confirm(val url: String) : ShareState
+
     data class Working(val url: String) : ShareState
 
     data class Started(val url: String) : ShareState
@@ -32,8 +35,10 @@ sealed interface ShareState {
 }
 
 /**
- * One import per share: a recreated activity keeps this model, and a started
- * import is remembered in [saved] so a restored one never posts twice.
+ * One import per share, and only after the user confirms it: the activity is
+ * exported, so another app could launch it with a link of its choosing. A
+ * recreated activity keeps this model, and a started import is remembered in
+ * [saved] so a restored one never posts twice.
  * [session] resolves the session of the selected server and throws
  * [IOException] when it cannot be read.
  */
@@ -46,8 +51,9 @@ class ShareViewModel(
     private val mutableState = MutableStateFlow(initial())
     val state: StateFlow<ShareState> = mutableState.asStateFlow()
 
-    init {
-        (state.value as? ShareState.Working)?.let { run(it.url) }
+    /** The user tapped Import. A second tap, or one after the import started, does nothing. */
+    fun confirm() {
+        (state.value as? ShareState.Confirm)?.let { run(it.url) }
     }
 
     /** Only after a failure worth repeating. */
@@ -61,7 +67,7 @@ class ShareViewModel(
 
     private fun initial(): ShareState {
         val url = (link as? SharedLink.Found)?.url ?: return ShareState.NoLink
-        return if (saved.get<Boolean>(KEY_STARTED) == true) ShareState.Started(url) else ShareState.Working(url)
+        return if (saved.get<Boolean>(KEY_STARTED) == true) ShareState.Started(url) else ShareState.Confirm(url)
     }
 
     private fun run(url: String) {

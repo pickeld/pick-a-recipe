@@ -113,6 +113,9 @@
     <string name="auth_setup_open_failed">לא ניתן לפתוח את הגדרת השרת בדפדפן.</string>
     <string name="auth_rate_limited">יותר מדי ניסיונות. אפשר לנסות שוב מאוחר יותר.</string>
     <string name="auth_sign_in_failed">הכניסה נכשלה. אפשר לנסות שוב.</string>
+    <string name="share_confirm_title">לייבא את המתכון?</string>
+    <string name="share_confirm_body">Pick-a-Recipe יחלץ את המתכון מהקישור הזה בשרת שלך.</string>
+    <string name="share_import">ייבוא</string>
     <string name="share_working">הייבוא מתחיל…</string>
     <string name="share_started_title">המתכון מחולץ…</string>
     <string name="share_started_body">השרת שלך מחלץ את המתכון. אפשר לפתוח את Pick-a-Recipe כדי לעקוב.</string>

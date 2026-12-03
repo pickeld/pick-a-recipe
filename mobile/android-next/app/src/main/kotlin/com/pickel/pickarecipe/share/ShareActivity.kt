@@ -32,8 +32,8 @@ import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 
 /**
  * P2-5: the `ACTION_SEND` target. A translucent sheet over the sharing app
- * that starts the import in this process, with the app's own session, and
- * never loads a WebView. It replaces the PWA share target inside the app.
+ * that shows the link and, once the user taps Import, starts the import in
+ * this process with the app's own session. It never loads a WebView. It replaces the PWA share target inside the app.
  */
 class ShareActivity : ComponentActivity() {
     private val viewModel: ShareViewModel by viewModels {
@@ -57,7 +57,13 @@ class ShareActivity : ComponentActivity() {
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
-                ShareSheet(state, onRetry = viewModel::retry, onOpenApp = ::openApp, onClose = ::finish)
+                ShareSheet(
+                    state,
+                    onConfirm = viewModel::confirm,
+                    onRetry = viewModel::retry,
+                    onOpenApp = ::openApp,
+                    onClose = ::finish,
+                )
             }
         }
     }
@@ -70,8 +76,18 @@ class ShareActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ShareSheet(state: ShareState, onRetry: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit) {
+private fun ShareSheet(
+    state: ShareState,
+    onConfirm: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenApp: () -> Unit,
+    onClose: () -> Unit,
+) {
     when (state) {
+        is ShareState.Confirm -> Sheet(R.string.share_confirm_title, R.string.share_confirm_body, state.url, onClose = onClose) {
+            Action(R.string.auth_cancel, onClose)
+            Action(R.string.share_import, onConfirm)
+        }
         is ShareState.Working -> Sheet(null, R.string.share_working, state.url, progress = true, onClose = onClose) {
             Action(R.string.auth_cancel, onClose)
         }
