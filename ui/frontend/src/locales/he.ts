@@ -50,6 +50,10 @@ const he = {
     linkCopied: 'הקישור הועתק. אפשר לפתוח אותו בדפדפן.',
     downloadFailed: 'לא ניתן לשמור את הקובץ.',
   },
+  appUpdate: {
+    available: 'גרסה חדשה של Pick a Recipe זמינה.',
+    reload: 'טעינה מחדש',
+  },
   time: {
     hm: '{{h}} שע׳ {{m}} דק׳',
     ...pl('h', 'שעה', 'שעתיים', '{{count}} שעות'),
