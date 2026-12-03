@@ -27,7 +27,16 @@ final class AppCoordinator {
     }
 
     func start() {
-        if let saved = store.read() { check(saved) } else { window.rootViewController = picker(prefill: nil) }
+        guard let saved = store.read() else {
+            window.rootViewController = picker(prefill: nil)
+            return
+        }
+        // A sub-path address saved by an earlier build is refused without a request.
+        if ServerURL.hasSubPath(saved) {
+            window.rootViewController = picker(prefill: saved, refusedSubPath: true)
+        } else {
+            check(saved)
+        }
     }
 
     func stop() { cancelAttempt() }
@@ -89,7 +98,7 @@ final class AppCoordinator {
         }
     }
 
-    private func picker(prefill: String?) -> UIViewController {
-        ServerPickerViewController(prefill: prefill) { [weak self] in self?.check($0) }
+    private func picker(prefill: String?, refusedSubPath: Bool = false) -> UIViewController {
+        ServerPickerViewController(prefill: prefill, refusedSubPath: refusedSubPath) { [weak self] in self?.check($0) }
     }
 }
