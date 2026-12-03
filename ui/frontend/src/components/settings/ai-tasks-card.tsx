@@ -8,7 +8,7 @@ import { useCatalogFor } from '@/components/settings/use-catalog-for'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 
 // The dialects that expose an OpenAI-compatible /audio/transcriptions endpoint.
 const AUDIO_API_TYPES = ['openai', 'openai-compatible']
@@ -49,12 +49,7 @@ function Choice({ value, onChange, options }: {
   options: { value: string; label: string }[]
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-      <SelectContent>
-        {options.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <NativeSelect value={value} onValueChange={onChange} className="w-full" options={options} />
   )
 }
 

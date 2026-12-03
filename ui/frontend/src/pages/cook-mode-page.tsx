@@ -125,7 +125,13 @@ export function CookModePage() {
   const total = recipe?.steps.length ?? 0
   const finished = index >= total
 
-  const go = useCallback((delta: number) => setIndex((i) => Math.max(0, Math.min(total, i + delta))), [total])
+  const moveTo = useCallback((next: number) => {
+    const clamped = Math.max(0, Math.min(total, next))
+    if (clamped === index) return
+    setIndex(clamped)
+    void platform.haptic.play('selection')
+  }, [index, total])
+  const go = useCallback((delta: number) => moveTo(index + delta), [index, moveTo])
   // Back to the recipe below, never a new copy of it on top: Back would then return to this finished screen.
   // Once per recipe: a second exit before this screen goes away would leave the recipe too.
   const exit = useMemo(() => {
@@ -241,7 +247,7 @@ export function CookModePage() {
         </Button>
         <div className="hidden gap-1 sm:flex">
           {recipe.steps.map((s, i) => (
-            <button key={s.position} type="button" aria-label={t('cook.stepOf', { n: i + 1, total })} onClick={() => setIndex(i)}
+            <button key={s.position} type="button" aria-label={t('cook.stepOf', { n: i + 1, total })} onClick={() => moveTo(i)}
               className={`size-2 rounded-full ${i === index ? 'bg-primary' : i < index ? 'bg-primary/40' : 'bg-muted-foreground/30'}`} />
           ))}
         </div>

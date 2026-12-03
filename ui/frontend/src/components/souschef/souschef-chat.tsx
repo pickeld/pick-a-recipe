@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import { ChipsInput, Minutes, RecipeImage, errorText } from '@/components/kitchen/bits'
 import { RecipeEditor, valuesFromSchema, valuesToSchema } from '@/components/kitchen/recipe-editor'
@@ -220,14 +220,12 @@ export function SousChefChat({ open, onClose, onVisitProposed }: { open: boolean
           </div>
           <div className="grid gap-1.5">
             <Label>{t('souschef.maxTime')}</Label>
-            <Select value={maxTime} onValueChange={setMaxTime}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {TIME_OPTIONS.map((o) => (
-                  <SelectItem key={o} value={o}>{o === 'any' ? t('souschef.anyTime') : t('time.m', { count: Number(o) })}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <NativeSelect
+              value={maxTime}
+              onValueChange={setMaxTime}
+              title={t('souschef.maxTime')}
+              options={TIME_OPTIONS.map((o) => ({ value: o, label: o === 'any' ? t('souschef.anyTime') : t('time.m', { count: Number(o) }) }))}
+            />
           </div>
           {dietData && dietData.diets.length > 0 && (
             <div className="grid gap-1.5">
