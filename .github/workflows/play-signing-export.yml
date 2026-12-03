@@ -1,0 +1,124 @@
+# One-off: enrol the existing release key in Play App Signing.
+#
+# The key that signs the GitHub APK (release-apk.yml) lives only in the
+# ANDROID_KEYSTORE_* repository secrets. Google Play must re-sign bundles with
+# that same key, or Play installs and GitHub installs cannot update each
+# other. Play Console takes it through PEPK: the private key encrypted with
+# Google's public key, which only Google can decrypt.
+#
+# Steps:
+# 1. Play Console > the app > Test and release > App integrity > App signing
+#    > Change app signing key > "Export and upload a key from Java keystore".
+#    Download "encryption public key" (encryption_public_key.pem).
+# 2. Run this workflow with encryption_key set to the base64 of that file
+#    (base64 -w0 encryption_public_key.pem, or base64 -i on macOS).
+# 3. Download the artifact (kept 1 day), unzip it, and upload the inner
+#    zip in that same Play Console dialog. Also upload the upload key's
+#    certificate (op://homelab/google-play/upload_certificate, saved as upload_certificate.pem).
+#
+# Safety: the raw keystore never leaves the runner and nothing secret is
+# printed. The artifact holds only encryptedPrivateKey and certificate.pem,
+# checked below before upload. pepk.jar is pinned by SHA-256 because Google
+# publishes it at an unversioned URL.
+#
+# workflow_dispatch only (write access), never pull_request: it reads the
+# signing secrets in a public repo.
+name: Play signing export (one-off)
+
+on:
+  workflow_dispatch:
+    inputs:
+      encryption_key:
+        description: 'base64 of encryption_public_key.pem from Play Console (public, not secret)'
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PEPK_URL: https://www.gstatic.com/play-apps-publisher-rapid/signing-tool/prod/pepk.jar
+  # Read 2026-12-03 (Last-Modified 2022-08-15). A changed jar fails the run:
+  # check Google's new copy, then update this pin.
+  PEPK_SHA256: aaccc0774b240aa5304bdad2a49865e92f229ca73209ecb6eaafe75dc858e24e
+  # The app signing certificate: release-apk.yml's key (CN=Pick-a-Recipe
+  # Upload Key, valid to 2054). The export must carry exactly this one.
+  EXPECTED_CERT_SHA256: 6B:F7:F4:A5:22:33:A0:8D:5F:DE:B9:ED:79:A1:46:F5:1B:AF:14:BB:C0:90:BC:AB:B0:36:BB:9D:8C:6B:38:06
+
+jobs:
+  export:
+    name: Export the encrypted app signing key
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Fetch and check PEPK
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/pepk.jar" "$PEPK_URL"
+          echo "$PEPK_SHA256  $RUNNER_TEMP/pepk.jar" | sha256sum -c -
+
+      - name: Decode the encryption key
+        env:
+          KEY_B64: ${{ inputs.encryption_key }}
+        run: |
+          printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/encryption_public_key.pem"
+          if ! openssl pkey -pubin -in "$RUNNER_TEMP/encryption_public_key.pem" -noout 2>/dev/null; then
+            echo "::error::encryption_key is not the base64 of a PEM public key"
+            exit 1
+          fi
+
+      - name: Export with PEPK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          # No shell tracing here. PEPK takes passwords only as arguments
+          # (its stdin prompt needs a terminal); this runner is single-use.
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          mkdir -p out
+          java -jar "$RUNNER_TEMP/pepk.jar" \
+            --keystore="$RUNNER_TEMP/release.jks" \
+            --alias="$KEY_ALIAS" \
+            --keystore-pass="$STORE_PASSWORD" \
+            --key-pass="$KEY_PASSWORD" \
+            --output=out/pepk-output.zip \
+            --include-cert \
+            --rsa-aes-encryption \
+            --encryption-key-path="$RUNNER_TEMP/encryption_public_key.pem" > /dev/null
+
+      - name: Check the export holds only the encrypted key and the certificate
+        working-directory: out
+        run: |
+          entries=$(python3 -c "import zipfile,sys; print(' '.join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))" pepk-output.zip)
+          if [[ $entries != "certificate.pem encryptedPrivateKey" ]]; then
+            echo "::error::Unexpected entries in the export: $entries"
+            rm -f pepk-output.zip
+            exit 1
+          fi
+          python3 -c "import zipfile,sys; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('certificate.pem'))" pepk-output.zip > cert.pem
+          got=$(openssl x509 -in cert.pem -noout -fingerprint -sha256 | cut -d= -f2)
+          rm -f cert.pem
+          echo "App signing certificate SHA-256: $got"
+          if [[ $got != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::The exported certificate is not the GitHub APK key ($EXPECTED_CERT_SHA256)"
+            rm -f pepk-output.zip
+            exit 1
+          fi
+
+      - name: Keep the export for Play Console
+        uses: actions/upload-artifact@v4
+        with:
+          name: pepk-output
+          path: out/pepk-output.zip
+          retention-days: 1
+          if-no-files-found: error
