@@ -26,6 +26,7 @@ import { isNativeApp } from '@/lib/native/app-mode'
 const SUBSCRIBE_ERRORS = new Set([
   'invalid_subscription',
   'push_endpoint_not_allowed',
+  'push_endpoint_taken',
   'push_store_failed',
 ])
 

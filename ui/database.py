@@ -1696,7 +1696,15 @@ def cleanup_expired_pending_uploads() -> int:
     return 0
 
 
-def save_push_subscription(username: str, endpoint: str, p256dh: str, auth_key: str) -> bool:
+def save_push_subscription(username: str, endpoint: str, p256dh: str, auth_key: str) -> Optional[bool]:
+    """Store a subscription. True when saved, None when another user holds it, False on error.
+
+    The endpoint comes from the client, so it is no proof of ownership: an
+    existing row moves to another user only when the posted keys match the
+    stored ones. The auth secret is known only to the subscribing browser and
+    this server, so matching keys mean the caller has that browser's
+    subscription. Otherwise the row stays put, and its owner keeps receiving.
+    """
     try:
         with get_db() as conn:
             cursor = conn.cursor()
@@ -1707,9 +1715,12 @@ def save_push_subscription(username: str, endpoint: str, p256dh: str, auth_key: 
                     username = excluded.username,
                     p256dh = excluded.p256dh,
                     auth = excluded.auth
+                WHERE push_subscriptions.username = excluded.username
+                   OR (push_subscriptions.p256dh = excluded.p256dh
+                       AND push_subscriptions.auth = excluded.auth)
             ''', (username, endpoint, p256dh, auth_key))
             conn.commit()
-            return True
+            return True if cursor.rowcount > 0 else None
     except sqlite3.Error:
         return False
 
