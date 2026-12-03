@@ -52,18 +52,36 @@ async function registration(): Promise<ServiceWorkerRegistration> {
   return existing
 }
 
+let wantedLanguage: string | null = null
+let syncing: Promise<void> | null = null
+
 /**
  * Tell the server this browser's notifications should now arrive in `lang`.
- * Best effort: the same endpoint and keys re-register under the same user, and
- * a failure only leaves notifications in the old language.
+ *
+ * Owner-only on the server, so on a shared browser it can never move another
+ * account's subscription. One request at a time, always the latest choice, so
+ * a quick he → en switch cannot end on he. Best effort: a failure only leaves
+ * notifications in the old language.
  */
-export async function syncPushLanguage(lang: string): Promise<void> {
-  try {
-    const subscription = await currentSubscription()
-    if (subscription) await api.pushSubscribe(subscription.toJSON(), lang)
-  } catch {
-    // Signed out, offline or no worker: the next subscribe sends it again.
-  }
+export function syncPushLanguage(lang: string): Promise<void> {
+  wantedLanguage = lang
+  syncing ??= (async () => {
+    try {
+      while (wantedLanguage !== null) {
+        const next = wantedLanguage
+        wantedLanguage = null
+        try {
+          const subscription = await currentSubscription()
+          if (subscription) await api.pushLanguage(subscription.endpoint, next)
+        } catch {
+          // Signed out, offline, someone else's row or no worker.
+        }
+      }
+    } finally {
+      syncing = null
+    }
+  })()
+  return syncing
 }
 
 /** The active subscription for this browser, if it has one. */

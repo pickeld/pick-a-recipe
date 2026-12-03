@@ -4,6 +4,7 @@ import { initReactI18next, useTranslation } from 'react-i18next'
 import en from '@/locales/en'
 import he from '@/locales/he'
 import { pickLanguage } from '@/lib/language'
+import { syncPushLanguage } from '@/lib/push'
 
 export const LANGUAGES = [
   { code: 'he', label: 'עברית', dir: 'rtl' },
@@ -43,8 +44,7 @@ void i18n.use(initReactI18next).init({
 applyDocument(i18n.language)
 i18n.on('languageChanged', (lang) => {
   applyDocument(lang)
-  // Loaded lazily: push.ts is not needed before a language switch.
-  void import('@/lib/push').then((push) => push.syncPushLanguage(lang))
+  void syncPushLanguage(lang)
   try {
     localStorage.setItem(STORAGE_KEY, lang)
   } catch {

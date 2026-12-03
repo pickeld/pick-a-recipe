@@ -32,6 +32,19 @@ def get_db():
         conn.close()
 
 
+def _add_column(cursor, statement: str) -> None:
+    """Run an ADD COLUMN migration; only "already there" counts as done.
+
+    A busy or locked database must fail startup, not leave the column missing
+    while every later query expects it.
+    """
+    try:
+        cursor.execute(statement)
+    except sqlite3.OperationalError as exc:
+        if 'duplicate column' not in str(exc).lower():
+            raise
+
+
 def init_db():
     """Initialize the database with required tables."""
     with get_db() as conn:
@@ -193,11 +206,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         )
     ''')
 
-    try:
-        # The language a device asked for its notifications in; NULL is English.
-        cursor.execute('ALTER TABLE push_subscriptions ADD COLUMN lang TEXT')
-    except sqlite3.OperationalError:
-        pass
+    # The language a device asked for its notifications in; NULL is English.
+    _add_column(cursor, 'ALTER TABLE push_subscriptions ADD COLUMN lang TEXT')
 
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS mobile_auth_nonces (
@@ -1732,6 +1742,18 @@ def save_push_subscription(
             return True if cursor.rowcount > 0 else None
     except sqlite3.Error:
         return False
+
+
+def set_push_subscription_language(username: str, endpoint: str, lang: Optional[str]) -> bool:
+    """Change a device's notification language; only its owner can, and nothing moves."""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            'UPDATE push_subscriptions SET lang = ? WHERE endpoint = ? AND username = ?',
+            (lang, endpoint, username),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
 
 
 def get_push_subscriptions(username: str) -> List[Dict[str, Any]]:

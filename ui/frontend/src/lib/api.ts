@@ -291,6 +291,14 @@ export const api = {
       json: { subscription, lang },
     }),
 
+  /** Owner-only, and never a sign-in redirect: a language switch is best effort. */
+  pushLanguage: (endpoint: string, lang: string) =>
+    request<{ status: string }>('/api/push/language', {
+      method: 'POST',
+      json: { endpoint, lang },
+      handle401: true,
+    }),
+
   pushUnsubscribe: (endpoint: string) =>
     request<{ status: string }>('/api/push/unsubscribe', {
       method: 'POST',

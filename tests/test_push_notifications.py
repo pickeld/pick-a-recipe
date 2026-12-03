@@ -161,6 +161,28 @@ class TestSubscriptionOwnership(unittest.TestCase):
         self.assertEqual(get_push_subscriptions('alice'),
                          [{'endpoint': endpoint, 'p256dh': 'p2', 'auth': 'a2', 'lang': None}])
 
+class TestAddColumnMigration(unittest.TestCase):
+    """A migration that could not run must stop startup, not be skipped."""
+
+    def _cursor(self, message):
+        import sqlite3
+
+        class _Cursor:
+            def execute(self, statement):
+                raise sqlite3.OperationalError(message)
+        return _Cursor()
+
+    def test_an_existing_column_counts_as_done(self):
+        from database import _add_column
+        _add_column(self._cursor('duplicate column name: lang'), 'ALTER TABLE t ADD COLUMN lang TEXT')
+
+    def test_a_locked_database_fails_startup(self):
+        import sqlite3
+
+        from database import _add_column
+        with self.assertRaises(sqlite3.OperationalError):
+            _add_column(self._cursor('database is locked'), 'ALTER TABLE t ADD COLUMN lang TEXT')
+
 class TestDelivery(unittest.TestCase):
     """Fan-out, pruning, and the guarantee that a push never breaks a recipe."""
 
@@ -235,7 +257,7 @@ class TestDelivery(unittest.TestCase):
         self.assertEqual((by_endpoint['one']['title'], by_endpoint['one']['body']),
                          ('Recipe saved', 'שקשוקה was added to Library & Mealie.'))
         self.assertEqual((by_endpoint['two']['title'], by_endpoint['two']['body']),
-                         ('המתכון נשמר', 'שקשוקה נוסף ל־ספריית המתכונים & Mealie.'))
+                         ('המתכון נשמר', 'המתכון שקשוקה נוסף ל־ספריית המתכונים ו־Mealie.'))
 
     def test_every_message_renders_in_every_language(self):
         params = {'recipe': '', 'target': 'Library', 'error': 'boom {recipe}'}
@@ -246,7 +268,8 @@ class TestDelivery(unittest.TestCase):
                     self.assertTrue(title and body)
                     self.assertNotIn('{', title + body.replace('boom {recipe}', ''))
         # The fallback recipe name is localized, and params are never templates.
-        self.assertEqual(self.push._render('recipe_needs_approval', 'he', params)[1], 'המתכון שלך מוכן לבדיקה.')
+        self.assertEqual(' '.join(self.push._render('recipe_needs_approval', 'he', params)[1].split()),
+                         'המתכון מוכן לבדיקה.')
         self.assertEqual(self.push._render('recipe_failed', 'en', params)[1], 'boom {recipe}')
 
     def test_gone_endpoint_is_pruned(self):
@@ -476,6 +499,28 @@ class TestPushEndpoints(unittest.TestCase):
         """)
         self.assertEqual(out['he'], ['he'])
         self.assertEqual(out['other'], [None])
+
+    def test_language_changes_only_the_callers_own_row(self):
+        # Re-posting the subscription would move a shared browser's row to
+        # whoever switched language; the language route never moves a row.
+        out = _run_app("""
+            client = app.test_client()
+            client.post('/api/push/subscribe', json={'subscription': SUB},
+                        headers=bearer('alice'))
+            bob = client.post('/api/push/language', json={'endpoint': SUB['endpoint'], 'lang': 'he'},
+                              headers=bearer('bob'))
+            after_bob = database.get_push_subscriptions('alice')
+            alice = client.post('/api/push/language', json={'endpoint': SUB['endpoint'], 'lang': 'he'},
+                                headers=bearer('alice'))
+            bad = client.post('/api/push/language', json={'endpoint': SUB['endpoint'], 'lang': 'xx'},
+                              headers=bearer('alice'))
+            emit(bob=bob.status_code, after_bob=[s['lang'] for s in after_bob],
+                 bob_rows=len(database.get_push_subscriptions('bob')),
+                 alice=alice.status_code, bad=bad.status_code,
+                 lang=[s['lang'] for s in database.get_push_subscriptions('alice')])
+        """)
+        self.assertEqual((out['bob'], out['after_bob'], out['bob_rows']), (404, [None], 0))
+        self.assertEqual((out['alice'], out['bad'], out['lang']), (200, 400, ['he']))
 
     def test_subscribe_answers_409_for_another_users_endpoint(self):
         out = _run_app("""

@@ -47,18 +47,43 @@ afterEach(() => {
 })
 
 describe('syncPushLanguage', () => {
-  it('re-registers an existing subscription in the new language', async () => {
-    const calls = stubBrowser({ status: 200, body: { status: 'subscribed' } }, async () => true)
+  it('updates the language of the existing subscription only', async () => {
+    const calls = stubBrowser({ status: 200, body: { status: 'updated' } }, async () => true)
     set('window', { location: { href: '/' }, PushManager: {}, Notification: {} })
     calls.existing = true
 
     await syncPushLanguage('he')
 
-    assert.deepEqual(calls.posted, ['/api/push/subscribe'])
-    assert.equal((calls.bodies[0] as { lang: string }).lang, 'he')
+    assert.deepEqual(calls.posted, ['/api/push/language'])
+    assert.deepEqual(calls.bodies[0], { endpoint: 'https://fcm.googleapis.com/fcm/send/new', lang: 'he' })
   })
 
-  it('does nothing without a subscription and never throws', async () => {
+  it('sends one request at a time and ends on the latest choice', async () => {
+    const calls = stubBrowser({ status: 200, body: { status: 'updated' } }, async () => true)
+    set('window', { location: { href: '/' }, PushManager: {}, Notification: {} })
+    calls.existing = true
+
+    const first = syncPushLanguage('he')
+    void syncPushLanguage('en')
+    void syncPushLanguage('he')
+    const last = syncPushLanguage('en')
+    await Promise.all([first, last])
+
+    assert.deepEqual(calls.bodies.map((b) => (b as { lang: string }).lang), ['he', 'en'])
+  })
+
+  it('never redirects to sign-in or throws', async () => {
+    const calls = stubBrowser({ status: 401, body: {} }, async () => true)
+    const location = { href: '/' }
+    set('window', { location, PushManager: {}, Notification: {} })
+    calls.existing = true
+
+    await syncPushLanguage('he')
+
+    assert.equal(location.href, '/')
+  })
+
+  it('does nothing without a subscription', async () => {
     const calls = stubBrowser({ status: 500, body: {} }, async () => true)
     set('window', { location: { href: '/' }, PushManager: {}, Notification: {} })
 

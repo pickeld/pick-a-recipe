@@ -519,30 +519,34 @@ PUSH_LANGUAGES = ('en', 'he')
 _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     'recipe_saved': {
         'en': ('Recipe saved', '{recipe} was added to {target}.'),
-        'he': ('המתכון נשמר', '{recipe} נוסף ל־{target}.'),
+        'he': ('המתכון נשמר', 'המתכון {recipe} נוסף ל־{target}.'),
     },
     'recipe_failed': {
         'en': ('Recipe failed', '{error}'),
-        'he': ('המתכון נכשל', '{error}'),
+        'he': ('חילוץ המתכון נכשל', '{error}'),
     },
     'recipe_failed_unknown': {
         'en': ('Recipe failed', 'Extraction did not finish.'),
-        'he': ('המתכון נכשל', 'החילוץ לא הסתיים.'),
+        'he': ('חילוץ המתכון נכשל', 'החילוץ לא הסתיים.'),
     },
     'recipe_needs_approval': {
         'en': ('Recipe needs your approval', '{recipe} is ready to review.'),
-        'he': ('מתכון ממתין לאישור', '{recipe} מוכן לבדיקה.'),
+        'he': ('מתכון ממתין לאישור', 'המתכון {recipe} מוכן לבדיקה.'),
     },
 }
-_DEFAULT_RECIPE_NAME = {'en': 'Your recipe', 'he': 'המתכון שלך'}
-# uploaders.format_targets labels; product names stay as they are.
+# Hebrew says "המתכון <name>", so a missing name just leaves "המתכון"
+# (_fit_payload collapses the double space).
+_DEFAULT_RECIPE_NAME = {'en': 'Your recipe', 'he': ''}
+# uploaders.format_targets labels and joiner; product names stay as they are.
 _TARGET_NAMES = {'he': {'Library': 'ספריית המתכונים', 'no target': 'שום יעד'}}
+_TARGET_JOINER = {'en': ' & ', 'he': ' ו־'}
 
 
 def _render(message: str, lang: str, params: dict[str, str]) -> tuple[str, str]:
     title, body = _MESSAGES[message][lang]
     names = _TARGET_NAMES.get(lang, {})
-    target = ' & '.join(names.get(part, part) for part in str(params.get('target') or '').split(' & '))
+    target = _TARGET_JOINER[lang].join(
+        names.get(part, part) for part in str(params.get('target') or '').split(' & '))
     values = {**params, 'target': target, 'recipe': params.get('recipe') or _DEFAULT_RECIPE_NAME[lang]}
     return title, body.format(**values)
 
