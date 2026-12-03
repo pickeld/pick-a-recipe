@@ -1,4 +1,5 @@
 import { api } from './api.ts'
+import { platform } from './platform.ts'
 
 /**
  * Browser-side Web Push subscription management.
@@ -64,6 +65,8 @@ let syncing: Promise<void> | null = null
  * notifications in the old language.
  */
 export function syncPushLanguage(lang: string): Promise<void> {
+  // In the app, the app holds this device's subscription.
+  if (platform.push.syncLanguage(lang)) return Promise.resolve()
   wantedLanguage = lang
   syncing ??= (async () => {
     try {

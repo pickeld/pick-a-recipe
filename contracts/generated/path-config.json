@@ -235,7 +235,7 @@
     }
   ],
   "settings": {
-    "bridge": 2,
+    "bridge": 3,
     "schema": 1,
     "tabs": [
       {
@@ -259,6 +259,6 @@
         "native_root": true
       }
     ],
-    "version": "b2e6fd396ba8da33143771f99325e7986cc762a1a04e74a3217ade3c0d04ae9e"
+    "version": "f559942b841de691881d22efce8781e00bc81e845a79192bcc1749d4e06e77f2"
   }
 }

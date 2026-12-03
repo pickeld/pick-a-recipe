@@ -1,6 +1,6 @@
 import { isNativeApp } from './native/app-mode.ts'
 import { NativeBridgeTimeoutError, NoNativeBridgeError, post, send, supportsComponent } from './native/bridge.ts'
-import type { HapticPlayPayload } from './native/bridge-types.ts'
+import type { HapticPlayPayload, PushEnablePayload } from './native/bridge-types.ts'
 
 export type ShareInput = { url: string; title?: string; text?: string }
 export type DownloadInput =
@@ -245,6 +245,68 @@ export function absoluteUrl(path: string): string {
   return new URL(path, window.location.origin).href
 }
 
+export type PushLanguage = PushEnablePayload['lang']
+export type AppPushPermission = 'granted' | 'denied' | 'default'
+/** What the app reports for this device: whether it can push at all, and whether it does now. */
+export type AppPushStatus = { supported: boolean; enabled: boolean; permission: AppPushPermission }
+
+/** A refused `push.enable` or `push.disable`; `code` is the app's error code, or `failed`. */
+export class AppPushError extends Error {
+  name = 'AppPushError'
+  readonly code: string
+
+  constructor(code: string, options?: ErrorOptions) {
+    super(code, options)
+    this.code = code
+  }
+}
+
+/**
+ * How long `push.enable` and `push.disable` may take: the permission prompt, a UnifiedPush
+ * distributor's own screen, the relay and the server all come before the reply.
+ */
+export const PUSH_CHANGE_TIMEOUT_MS = 2 * 60 * 1000
+const PERMISSIONS: readonly AppPushPermission[] = ['granted', 'denied', 'default']
+const ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/
+
+/** The app's notifications replace web push in app mode: its WebViews run no service worker. */
+const nativePush = () => isNativeApp() && supportsComponent('push')
+
+export function pushLanguage(lang: string): PushLanguage {
+  return lang.toLowerCase().startsWith('he') ? 'he' : 'en'
+}
+
+async function appPushStatus(): Promise<AppPushStatus> {
+  const unsupported: AppPushStatus = { supported: false, enabled: false, permission: 'default' }
+  if (!nativePush()) return unsupported
+  let reply: Reply
+  try {
+    reply = await send('push', 'status', {})
+  } catch {
+    return unsupported
+  }
+  if (reply.ok !== true) return unsupported
+  const permission = PERMISSIONS.find((value) => value === reply.permission) ?? 'default'
+  return { supported: reply.supported === true, enabled: reply.enabled === true, permission }
+}
+
+async function changeAppPush(call: () => Promise<Reply>): Promise<void> {
+  if (!nativePush()) throw new AppPushError('unsupported')
+  let reply: Reply
+  try {
+    reply = await call()
+  } catch (error) {
+    throw new AppPushError('failed', { cause: error })
+  }
+  if (reply.ok === true) return
+  throw new AppPushError(typeof reply.error === 'string' && ERROR_CODE.test(reply.error) ? reply.error : 'failed')
+}
+
+/** Best effort: the app moves its own subscription to [lang]; nothing waits for it. */
+function syncAppPushLanguage(lang: string): boolean {
+  return nativePush() && post('push', 'language', { lang: pushLanguage(lang) })
+}
+
 export const platform = {
   clipboard: { write: writeClipboard },
 
@@ -270,4 +332,14 @@ export const platform = {
   wakeLock: { isSupported: () => nativeWakeLock() || browserWakeLock() !== undefined, acquire: acquireWakeLock },
 
   haptic: { play: playHaptic },
+
+  /** The app's own notifications (bridge level 3). The browser's web push stays in lib/push.ts. */
+  push: {
+    isAvailable: nativePush,
+    status: appPushStatus,
+    enable: (lang: string) =>
+      changeAppPush(() => send('push', 'enable', { lang: pushLanguage(lang) }, { timeoutMs: PUSH_CHANGE_TIMEOUT_MS })),
+    disable: () => changeAppPush(() => send('push', 'disable', {}, { timeoutMs: PUSH_CHANGE_TIMEOUT_MS })),
+    syncLanguage: syncAppPushLanguage,
+  },
 }

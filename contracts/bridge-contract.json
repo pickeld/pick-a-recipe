@@ -1,5 +1,5 @@
 {
-  "api_level": 2,
+  "api_level": 3,
   "components": {
     "alert": {
       "since": 2,
@@ -66,6 +66,15 @@
           "properties": { "title": { "type": "string" } },
           "required": ["title"]
         }
+      }
+    },
+    "push": {
+      "since": 3,
+      "events": {
+        "status": { "type": "object" },
+        "enable": { "type": "object", "properties": { "lang": { "type": "string", "enum": ["en", "he"] } }, "required": ["lang"] },
+        "disable": { "type": "object" },
+        "language": { "type": "object", "properties": { "lang": { "type": "string", "enum": ["en", "he"] } }, "required": ["lang"] }
       }
     },
     "select": {
