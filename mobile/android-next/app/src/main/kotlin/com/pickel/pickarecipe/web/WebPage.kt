@@ -86,6 +86,7 @@ class WebPage(
 
     private val main = Handler(Looper.getMainLooper())
     private val gate = DocumentGate()
+    private val queuedData = HashMap<String, JsonObject>() // P1-9: payloads of the gate's queued events
     private val mainFrame = MainFrameLoad()
     private var generation = 0L // P1-4e: one per document, so a file picker result never reaches a later one
     private var shown = false
@@ -137,9 +138,9 @@ class WebPage(
         return true
     }
 
-    /** Sends [event] now, or once this document is ready if it is still loading. */
-    fun emitWhenReady(event: String) {
-        if (!gate.queue(event)) emit(event)
+    /** Sends [event] now, or once this document is ready if it is still loading; queued again, the last [data] wins. */
+    fun emitWhenReady(event: String, data: JsonObject = JsonObject(emptyMap())) {
+        if (gate.queue(event)) queuedData[event] = data else emit(event, data)
     }
 
     /**
@@ -229,6 +230,7 @@ class WebPage(
         generation++
         WakeLock.documentGone(context, view) // P2-6: a new document holds no lease
         gate.reset()
+        queuedData.clear()
         overlay.reset()
         clearVisit()
     }
@@ -260,7 +262,7 @@ class WebPage(
                 }
                 "visitRendered" -> {
                     confirmVisit(envelope)
-                    gate.rendered().forEach { emit(it) }
+                    gate.rendered().forEach(::emitQueued)
                     if (restore != null) {
                         main.removeCallbacks(restoreStep)
                         main.post(restoreStep)
@@ -271,6 +273,10 @@ class WebPage(
             }
         }
         host.onMessage(this, envelope)
+    }
+
+    private fun emitQueued(event: String) {
+        emit(event, queuedData.remove(event) ?: JsonObject(emptyMap()))
     }
 
     private fun confirmVisit(envelope: Envelope) {
@@ -346,7 +352,7 @@ class WebPage(
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (view !== webView) return
-            gate.finished().forEach { emit(it) }
+            gate.finished().forEach(::emitQueued)
             CookieManager.getInstance().flush()
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }

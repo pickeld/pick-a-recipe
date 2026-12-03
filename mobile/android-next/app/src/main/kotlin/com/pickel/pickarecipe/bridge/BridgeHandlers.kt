@@ -11,12 +11,21 @@ interface BridgeContext {
     val activity: FragmentActivity
     val view: View
     val visible: Boolean
+
+    /** Sends an app event to the asking page once its document can take one (P1-9). */
+    fun emit(event: String, data: JsonObject) {}
 }
 
-fun BridgeContext(activity: FragmentActivity, view: View, visible: Boolean): BridgeContext = object : BridgeContext {
+fun BridgeContext(
+    activity: FragmentActivity,
+    view: View,
+    visible: Boolean,
+    onEmit: (String, JsonObject) -> Unit = { _, _ -> },
+): BridgeContext = object : BridgeContext {
     override val activity = activity
     override val view = view
     override val visible = visible
+    override fun emit(event: String, data: JsonObject) = onEmit(event, data)
 }
 
 /**
@@ -43,8 +52,8 @@ fun interface BridgeHandler {
 
 /** P2-2: the bridge's handler registry, keyed by `component.event`. */
 class BridgeHandlers(private val handlers: Map<String, BridgeHandler>) {
-    /** Component names with at least one handler, for `data-bridge-components`. */
-    val components: List<String> get() = handlers.keys.map { it.substringBefore('.') }.distinct()
+    /** Component names with at least one handler, for `data-bridge-components`; never the reserved root `app`. */
+    val components: List<String> get() = handlers.keys.map { it.substringBefore('.') }.distinct() - BridgeCodec.APP
 
     /**
      * False when nothing handles [request], and the caller answers it. A

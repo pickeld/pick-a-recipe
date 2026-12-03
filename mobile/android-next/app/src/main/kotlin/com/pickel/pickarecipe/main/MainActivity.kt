@@ -504,6 +504,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
     override fun onMessage(page: WebPage, envelope: Envelope) {
         if (envelope.component != BridgeCodec.APP) return component(page, envelope)
+        // P1-9: a root event with a registry handler (`localeChanged`) is answered there.
+        if (handlers.dispatch(envelope, bridgeContext(page)) { page.reply(envelope, it) }) return
         // A send() waits for exactly this, so it goes out before anything the event sets off.
         page.reply(envelope, rootReply(envelope.event))
         when (envelope.event) {
@@ -521,9 +523,11 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         }
     }
 
+    private fun bridgeContext(page: WebPage) =
+        BridgeContext(this, page.view, page === visiblePage()) { event, data -> page.emitWhenReady(event, data) }
+
     private fun component(page: WebPage, envelope: Envelope) {
-        val context = BridgeContext(this, page.view, page === visiblePage())
-        if (handlers.dispatch(envelope, context) { page.reply(envelope, it) }) return // P2-2
+        if (handlers.dispatch(envelope, bridgeContext(page)) { page.reply(envelope, it) }) return // P2-2
         val handled = when ("${envelope.component}.${envelope.event}") {
             "page.title" -> true.also {
                 page.title = envelope.string("title")
