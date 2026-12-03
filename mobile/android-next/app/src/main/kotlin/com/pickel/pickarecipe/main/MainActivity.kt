@@ -29,7 +29,9 @@ import com.google.android.material.snackbar.Snackbar
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.bridge.BridgeCodec
+import com.pickel.pickarecipe.bridge.BridgeContext
 import com.pickel.pickarecipe.bridge.Envelope
+import com.pickel.pickarecipe.bridge.handlers.ChromeHandlers
 import com.pickel.pickarecipe.bridge.webViewUserAgent
 import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.nav.BackOwner
@@ -88,6 +90,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private val pages = HashMap<String, WebPage>()
     private val screens = HashMap<String, WebScreenFragment>()
     private val retention = Retention<String>(MAX_SCREENS)
+    private val handlers = ChromeHandlers.registry() // P2-2
     private val toasts = ToastDeduper { SystemClock.elapsedRealtime() }
     private val toastQueue = ToastQueue<Toast> { it.key }
     private var toastShown: Snackbar? = null
@@ -475,6 +478,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     private fun component(page: WebPage, envelope: Envelope) {
+        val context = BridgeContext(this, page.view, page === visiblePage())
+        if (handlers.dispatch(envelope, context) { page.reply(envelope, it) }) return // P2-2
         val handled = when ("${envelope.component}.${envelope.event}") {
             "page.title" -> true.also {
                 page.title = envelope.string("title")

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P2-2: native chrome for bridge requests. Kept apart from strings.xml so parallel work doesn't collide. -->
+<resources>
+    <!-- Native menu and select rows, read out with each row's check state. -->
+    <string name="chrome_checked">Checked</string>
+    <string name="chrome_not_checked">Not checked</string>
+</resources>
