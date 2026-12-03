@@ -81,7 +81,7 @@ export function TimerTray() {
 
   if (!timers.length) return null
   return (
-    <div className="no-print fixed bottom-4 start-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap justify-center gap-2 rtl:translate-x-1/2">
+    <div className="no-print fixed bottom-[calc(1rem+var(--inset-bottom))] start-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap justify-center gap-2 rtl:translate-x-1/2">
       {timers.map((timer) => (
         <div
           key={timer.id}

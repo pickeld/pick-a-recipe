@@ -91,6 +91,21 @@ test('a failed recipe share link says so, and its toast keeps copying that recip
   expect(minted).toEqual(['a', 'b'])
 })
 
+test('cook mode on a plain-HTTP LAN origin says the screen may sleep, until dismissed', async ({ page, baseURL }) => {
+  await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
+  await page.goto(`${lanOrigin(baseURL)}/library/a/cook`)
+  expect(await page.evaluate(() => [isSecureContext, 'wakeLock' in navigator])).toEqual([false, false])
+
+  const hint = page.getByRole('status').filter({ hasText: 'Browsers keep the screen on only over HTTPS or in the app.' })
+  await expect(hint).toBeVisible()
+  await expect(page.getByRole('button', { name: /Screen (stays on|may sleep)/ })).toHaveCount(0)
+  await hint.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(hint).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Exit cook mode' })).toBeVisible()
+  await expect(hint).toHaveCount(0)
+})
+
 for (const constructs of [false, true]) {
   test(`a timer that finishes while the page is hidden ${constructs ? 'notifies' : 'toasts when Notification throws'}`, async ({ page }) => {
     await page.addInitScript((ok) => {

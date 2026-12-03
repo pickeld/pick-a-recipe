@@ -166,6 +166,25 @@ input:-webkit-autofill {
     user-select: text;
   }
 }
+
+/* Safe-area insets. Only the app sets viewport-fit=cover (index.html), so they
+   stay 0 in a browser. Full-screen routes such as cook mode pad by them, since
+   the app hides the system bars there. */
+:root {
+  --inset-top: 0px;
+  --inset-right: 0px;
+  --inset-bottom: 0px;
+  --inset-left: 0px;
+}
+html.native-app {
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-right: env(safe-area-inset-right, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --inset-left: env(safe-area-inset-left, 0px);
+}
+@utility safe-insets {
+  padding: var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+}
 /* Printed recipes: just the recipe, no app chrome. */
 @media print {
   .no-print,
