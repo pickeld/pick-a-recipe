@@ -264,7 +264,7 @@ class Downloads(private val activity: FragmentActivity) {
 
     private fun snackbar(message: String, action: Int?, onAction: (() -> Unit)?) {
         val host = activity.findViewById<View>(R.id.tab_host) ?: return
-        val bar = Snackbar.make(host, message, Snackbar.LENGTH_LONG)
+        val bar = Snackbar.make(host, message, Snackbar.LENGTH_LONG).wrapLongText()
         activity.findViewById<View>(R.id.tab_bar)?.takeIf { it.isVisible }?.let { bar.anchorView = it }
         if (action != null && onAction != null) bar.setAction(action) { onAction() }
         bar.show()

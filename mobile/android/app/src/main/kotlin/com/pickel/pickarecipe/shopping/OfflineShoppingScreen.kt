@@ -39,9 +39,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.launch.BlockReason
@@ -141,7 +146,7 @@ fun OfflineShoppingScreen(stored: StoredShopping, onRetry: () -> Unit, onToggle:
         Text(
             stringResource(R.string.shopping_offline_title),
             style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).semantics { heading() },
         )
         Surface(
             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -163,7 +168,11 @@ fun OfflineShoppingScreen(stored: StoredShopping, onRetry: () -> Unit, onToggle:
                 item { Text(stringResource(R.string.shopping_offline_empty), Modifier.padding(16.dp)) }
             }
             list.groups.forEach { group ->
-                header("aisle:${group.aisle}") { "${aisleName(group.aisle)} · ${group.items.size}" }
+                header(
+                    "aisle:${group.aisle}",
+                    // P3-1: TalkBack reads "Produce, 3 items", not the visual "Produce · 3".
+                    spoken = { pluralStringResource(R.plurals.a11y_shopping_aisle_items, group.items.size, group.items.size, aisleName(group.aisle)) },
+                ) { "${aisleName(group.aisle)} · ${group.items.size}" }
                 rows(group.items, onToggle)
             }
             if (list.checked.isNotEmpty()) {
@@ -172,11 +181,15 @@ fun OfflineShoppingScreen(stored: StoredShopping, onRetry: () -> Unit, onToggle:
             }
             if (list.excluded.isNotEmpty()) {
                 item(key = "excluded") {
+                    val state = stringResource(if (showExcluded) R.string.a11y_expanded else R.string.a11y_collapsed)
                     Text(
                         stringResource(R.string.shopping_offline_already_have, list.excluded.size),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.fillMaxWidth().clickable { showExcluded = !showExcluded }.padding(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable(role = Role.Button) { showExcluded = !showExcluded }
+                            .semantics { stateDescription = state }
+                            .padding(16.dp),
                     )
                 }
                 // Excluded items have nothing to check off; the web moves them back from a menu.
@@ -186,13 +199,17 @@ fun OfflineShoppingScreen(stored: StoredShopping, onRetry: () -> Unit, onToggle:
     }
 }
 
-private fun LazyListScope.header(key: String, text: @Composable () -> String) {
+private fun LazyListScope.header(key: String, spoken: (@Composable () -> String)? = null, text: @Composable () -> String) {
     item(key = key) {
+        val description = spoken?.invoke()
         Text(
             text(),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp).semantics {
+                heading()
+                description?.let { contentDescription = it }
+            },
         )
         HorizontalDivider()
     }
@@ -226,7 +243,9 @@ private fun ItemRow(item: ShoppingItem, onToggle: ((Long, Boolean) -> Unit)?) {
                     detail.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    // P3-1: two lines and an ellipsis, so large fonts never cut a word in half.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

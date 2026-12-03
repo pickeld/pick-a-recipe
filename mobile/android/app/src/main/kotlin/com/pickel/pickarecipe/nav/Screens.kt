@@ -17,6 +17,7 @@ import androidx.fragment.app.commitNow
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.nav.feel.Motion
 import com.pickel.pickarecipe.nav.feel.PullRefreshLayout
 import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.web.WebPage
@@ -199,7 +200,10 @@ class TabFragment : Fragment() {
         val below = top
         childFragmentManager.commit {
             setReorderingAllowed(true)
-            setCustomAnimations(R.animator.screen_enter, R.animator.screen_exit, R.animator.screen_pop_enter, R.animator.screen_pop_exit)
+            // P3-1: with animations off, the screen shows in place; the pop keeps what the push recorded.
+            Motion.screenAnimations(Motion.reduced(requireContext()))?.let { (enter, exit, popEnter, popExit) ->
+                setCustomAnimations(enter, exit, popEnter, popExit)
+            }
             below?.let { hide(it) }
             add(R.id.tab_stack, screen)
             addToBackStack(null)

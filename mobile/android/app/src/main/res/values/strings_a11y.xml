@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P3-1 accessibility: what TalkBack reads for native chrome. Kept apart from strings.xml so parallel work doesn't collide. -->
+<resources>
+    <!-- The launch cover over the first page while it loads. -->
+    <string name="a11y_loading">Loading</string>
+    <!-- State of a control that shows or hides more content. -->
+    <string name="a11y_expanded">Expanded</string>
+    <string name="a11y_collapsed">Collapsed</string>
+    <!-- Offline shopping list: an aisle heading. %1$d is the number of items, %2$s the aisle's name. -->
+    <plurals name="a11y_shopping_aisle_items">
+        <item quantity="one">%2$s, %1$d item</item>
+        <item quantity="other">%2$s, %1$d items</item>
+    </plurals>
+</resources>

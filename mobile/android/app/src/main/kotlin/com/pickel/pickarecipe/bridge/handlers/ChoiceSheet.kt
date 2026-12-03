@@ -67,7 +67,8 @@ internal object ChoiceSheet {
         minHeight = dp(56)
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        setPadding(dp(24), 0, dp(24), 0)
+        // P3-1: a label that wraps at large font sizes keeps clear of the row's edges.
+        setPadding(dp(24), dp(8), dp(24), dp(8))
         compoundDrawablePadding = dp(16)
         setBackgroundResource(attr(context, android.R.attr.selectableItemBackground))
         if (row.destructive) setTextColor(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorError))
