@@ -577,7 +577,8 @@ Only `https://` on port 443 is accepted, and redirects are never followed.
 Invalid list entries are ignored with a warning in the log. A subscription
 whose host is no longer allowed is skipped and logged, never deleted, so a
 config change can be undone. Rows are deleted only when the push service
-answers `404` or `410`.
+answers `404` or `410`. Each notification is at most 2,048 bytes of JSON: long
+recipe names and errors are cut short with "…".
 
 ### Docker Compose (Using Docker Hub)
 

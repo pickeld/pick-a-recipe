@@ -7,8 +7,8 @@
  * with the bridge `auth.expired` event instead and stay on the page.
  */
 
-import { isNativeApp } from '@/lib/native/app-mode'
-import { post } from '@/lib/native/bridge'
+import { isNativeApp } from './native/app-mode.ts'
+import { post } from './native/bridge.ts'
 
 export class ApiError extends Error {
   status: number

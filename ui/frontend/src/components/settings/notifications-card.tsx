@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { BellIcon } from 'lucide-react'
 
+import { ApiError } from '@/lib/api'
 import {
   currentSubscription,
   disablePush,
@@ -20,6 +22,13 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { isNativeApp } from '@/lib/native/app-mode'
 
+/** Error codes /api/push/subscribe returns, each with a translated message. */
+const SUBSCRIBE_ERRORS = new Set([
+  'invalid_subscription',
+  'push_endpoint_not_allowed',
+  'push_store_failed',
+])
+
 /**
  * Per-browser notification opt-in. Shown to every user, admin or not — this is
  * a personal preference, not instance configuration.
@@ -37,6 +46,7 @@ export function NotificationsCard() {
  * make this device claim it is subscribed.
  */
 function BrowserNotificationsCard() {
+  const { t } = useTranslation()
   const supported = isPushSupported()
 
   const [subscribed, setSubscribed] = useState(false)
@@ -70,7 +80,11 @@ function BrowserNotificationsCard() {
       }
       await refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not change notifications')
+      if (err instanceof ApiError && SUBSCRIBE_ERRORS.has(err.message)) {
+        toast.error(t(`notifications.errors.${err.message}`))
+      } else {
+        toast.error(err instanceof Error ? err.message : 'Could not change notifications')
+      }
       // Re-read rather than assuming the toggle failed cleanly: permission may
       // have been granted even though registering the endpoint did not finish.
       await refresh()
