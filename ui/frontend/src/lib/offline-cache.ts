@@ -55,6 +55,8 @@ export const persistKey = (scope: string) => `rq:v1:${scope}`
 export const scopedKey = (scope: string, name: string) => `${scope}|${name}`
 export const lastUserKey = (origin: string) => `par:lastUser:${origin}`
 export const purgeMarkerKey = (origin: string) => `par:purge:${origin}`
+/** The confirmed user's scope, which the service worker names its image cache after (public/offline-sw.js). */
+export const imageScopeKey = (origin: string) => `par:scope:${origin}`
 
 type KeyStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
 
@@ -167,8 +169,8 @@ export async function purgeOffline({ kv, storage, caches, origin, token, user, k
     // Storage unavailable: nothing was kept there either.
   }
   const what = user === undefined
-    ? { keys: [LEGACY_QUEUE], prefixes: [persistKey(prefix), prefix, LEGACY_PAYLOADS], keep }
-    : { keys: [persistKey(userScope(origin, user))], prefixes: [prefix], keep }
+    ? { keys: [LEGACY_QUEUE, imageScopeKey(origin)], prefixes: [persistKey(prefix), prefix, LEGACY_PAYLOADS], keep }
+    : { keys: [persistKey(userScope(origin, user)), imageScopeKey(origin)], prefixes: [prefix], keep }
   await Promise.all([kv.purge(what, purgeMarkerKey(origin), token), dropCaches(caches)])
 }
 

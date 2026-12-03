@@ -31,8 +31,9 @@ window.addEventListener('vite:preloadError', (event) => {
 
 // The native app's WebViews must not run the PWA worker: the app owns
 // offline behaviour and updates. A WebView that once loaded the site as a
-// browser can still have one, so remove it and its precache, then reload once
-// to get off it if it controls this page.
+// browser can still have one, so remove it and its caches, then reload once
+// to get off it if it controls this page. The par-* caches hold the last
+// browser user's images, which this app's sign-out would never clear.
 async function removeServiceWorker(controlled: boolean): Promise<void> {
   try {
     const registrations = await navigator.serviceWorker.getRegistrations()
@@ -44,10 +45,11 @@ async function removeServiceWorker(controlled: boolean): Promise<void> {
   try {
     if (typeof caches !== 'undefined') {
       const names = await caches.keys()
-      await Promise.all(names.filter((name) => name.startsWith('workbox-precache-')).map((name) => caches.delete(name)))
+      const ours = (name: string) => name.startsWith('workbox-precache-') || name.startsWith('par-')
+      await Promise.all(names.filter(ours).map((name) => caches.delete(name)))
     }
   } catch (error) {
-    console.error('Could not delete the precache', error)
+    console.error('Could not delete the service worker caches', error)
   }
   if (controlled && claimReload()) window.location.reload()
 }

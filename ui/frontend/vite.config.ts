@@ -60,11 +60,13 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Adds the push / notificationclick listeners to the generated worker.
-        // Kept as an import so everything below stays stock Workbox output.
-        importScripts: ['/push-sw.js'],
+        // Adds the push / notificationclick listeners and the per-user recipe
+        // image cache to the generated worker. Kept as imports so everything
+        // below stays stock Workbox output.
+        importScripts: ['/push-sw.js', '/offline-sw.js'],
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        navigateFallback: 'index.html',
         navigateFallbackDenylist: [
           /^\/api\//,
           /^\/socket\.io\//,
@@ -77,16 +79,9 @@ export default defineConfig({
           // Server-rendered public page; the SPA shell has no such route.
           /^\/account-deletion/,
         ],
-        runtimeCaching: [
-          {
-            urlPattern: /\/socket\.io\//,
-            handler: 'NetworkOnly',
-          },
-          {
-            urlPattern: /^\/api\//,
-            handler: 'NetworkOnly',
-          },
-        ],
+        // No runtimeCaching: API answers, /auth and /socket.io go straight to the
+        // network. Cache Storage cannot vary on the session cookie, so the worker
+        // keeps no account's data; the per-user IndexedDB cache does that.
       },
     }),
   ],

@@ -1,7 +1,8 @@
 import { ApiError, request } from '@/lib/api'
 import { idbAdopt, idbDel, idbGet, idbPurge, idbSetIf } from '@/lib/idb'
 import {
-  adoptLegacyShopping, cacheBuster, purgeOffline, readLastUser, rememberUser, type ActiveScope, type KeyValueStore,
+  adoptLegacyShopping, cacheBuster, imageScopeKey, purgeOffline, readLastUser, rememberUser, writeScoped, type ActiveScope,
+  type KeyValueStore,
 } from '@/lib/offline-cache'
 import type { SessionUser } from '@/types'
 
@@ -22,6 +23,10 @@ function localStore(): Storage | undefined {
 export const lastUser = () => readLastUser(localStore(), ORIGIN)
 export const rememberLastUser = (user: string) => rememberUser(localStore(), ORIGIN, user)
 export const adoptLegacy = (active: ActiveScope) => adoptLegacyShopping(idbStore, localStore(), active)
+
+/** Lets the service worker cache recipe images for this user; only once the server has confirmed them. */
+export const announceScope = (active: ActiveScope) =>
+  writeScoped(idbStore, active, imageScopeKey(active.origin), active.scope).catch(() => false)
 
 export type Identity = { user: string } | 'signed-out' | 'unreachable'
 

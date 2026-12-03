@@ -68,6 +68,7 @@ test('removes a worker left from browser use, reloading once', async ({ page }) 
       await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }))
     }
     await (await caches.open('unrelated')).put('/unrelated', new Response('kept'))
+    await (await caches.open('par-img-v1:somebody')).put('/api/kitchen/images/i1', new Response('jpeg'))
   })
   const seeded = await page.evaluate(() => caches.keys())
   expect(seeded.some((name) => name.startsWith('workbox-precache-'))).toBe(true)
