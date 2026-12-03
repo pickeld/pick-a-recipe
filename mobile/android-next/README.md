@@ -84,6 +84,19 @@ credentials and following no redirects. `StartupGate` applies, in order:
 Only an address that passes is saved. Then the WebView must be major 111 or
 later, or the app sends the user to Google Play. An address without a scheme
 means HTTPS; the picker warns, with an open padlock, when an address is HTTP.
+Choosing a different server than the saved one asks first, and signs out of
+the old server before the new address is saved; Cancel rechecks the saved one.
+
+Next, sign-in. The handshake's `mobile_auth` must be `true`, and `local_auth`
+or `oidc` too (only a JSON `true` counts), or startup stops before any auth
+call. A stored pair for another server is ended on that server, never sent to
+this one. A stored pair is checked with `/api/mobile/me`; if that can't be
+answered, the pair stays and the sign-in screen offers Try again. Only a
+confirmed pair opens `MainActivity`. The password form comes next in this
+stack and the browser sign-in (OIDC) with P1-2 PR 4; until then a server that
+offers only OIDC stays blocked. Main's **Sign out** and **Change server** start
+`LaunchActivity.signOutIntent` / `changeServerIntent`, which clear the task;
+those entries work only from intents built in the app's own process.
 
 The JVM tests read their contract fixtures straight from `contracts/fixtures`,
 the same files the server's tests check, so there are no copies to keep in

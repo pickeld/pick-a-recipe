@@ -16,6 +16,9 @@ enum class BlockReason(val canChangeServer: Boolean = true) {
     UpdateApp,
     UpdateServer,
     WebView(canChangeServer = false),
+    MobileAuthUnavailable,
+    NoAuthMethods,
+    AuthStorage,
 }
 
 sealed interface GateVerdict {

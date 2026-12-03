@@ -55,6 +55,15 @@ class HandshakeTest {
     }
 
     @Test
+    fun authOptionsTakeOnlyAJsonTrue() {
+        val fixed = (parseHandshake(fixture()) as ParsedHandshake.Valid).handshake.authOptions()
+        assertEquals(AuthOptions(mobileAuth = true, localAuth = true, oidc = false), fixed)
+        val features = buildJsonObject { put("mobile_auth", "true"); put("local_auth", 1); put("new", true) }
+        val loose = (parseHandshake(fixture("features" to features)) as ParsedHandshake.Valid).handshake.authOptions()
+        assertEquals(AuthOptions(mobileAuth = false, localAuth = false, oidc = false), loose)
+    }
+
+    @Test
     fun userAgentMatchesTheWebAppPattern() {
         // APP_UA_PATTERN in ui/frontend/src/lib/native/app-mode.ts and ui/app.py.
         val pattern = Regex("""\bPickARecipeApp/(\d+(?:\.\d+)*) \((ios|android); bridge (\d+)\)""")

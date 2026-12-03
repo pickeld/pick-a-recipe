@@ -543,11 +543,11 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
 
     override fun openPath(path: String) = route(path)
 
-    /** Stub until P1-2's SessionManager: drops the web session and starts over. */
+    /** Drops the web session, then LaunchActivity ends the native one on its server and shows sign-in. */
     override fun signOut() {
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
-        startActivity(Intent(this, LaunchActivity::class.java))
+        LaunchActivity.signOut(this)
         finish()
     }
 

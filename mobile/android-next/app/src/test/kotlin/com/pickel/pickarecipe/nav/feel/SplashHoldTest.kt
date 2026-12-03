@@ -99,6 +99,7 @@ class SplashHoldTest {
         assertTrue(keepSplash(LaunchState.Reading, hold, 10))
         assertTrue(keepSplash(LaunchState.Checking("https://example.com"), hold, 10))
         assertTrue(keepSplash(LaunchState.Ready("https://example.com"), hold, 10))
+        assertTrue(keepSplash(LaunchState.Working(), hold, 10))
         assertFalse(keepSplash(LaunchState.Ready("https://example.com"), hold, 4_000))
     }
 
@@ -108,5 +109,16 @@ class SplashHoldTest {
         // Back to a waiting state after the picker: the splash does not return.
         assertFalse(keepSplash(LaunchState.Checking("https://example.com"), hold, 20))
         assertFalse(keepSplash(LaunchState.Saving, hold, 20))
+    }
+
+    @Test fun signOutAndSignInEndTheSplashBudget() {
+        for (state in listOf(
+            LaunchState.Working(signingOut = true),
+            LaunchState.ConfirmServerChange("https://a.example", "https://b.example"),
+        )) {
+            val hold = SplashHold().apply { start(0) }
+            assertFalse(keepSplash(state, hold, 10))
+            assertFalse(keepSplash(LaunchState.Working(), hold, 20))
+        }
     }
 }
