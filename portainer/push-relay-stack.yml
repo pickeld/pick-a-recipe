@@ -1,0 +1,39 @@
+# =============================================================================
+# Pick-a-Recipe push relay — Portainer stack (srv2 production)
+# =============================================================================
+# Created once through the Portainer API (push-relay/DEPLOY.md), then updated
+# by deploy-relay.yml: scripts/portainer-deploy.sh --if-exists --keep-env.
+#
+# Secrets live only in the stack's env in Portainer, filled from OpenBao.
+# Never write a value into this file. The image has its own healthcheck
+# (GET /healthz). The rate limits are the built-in defaults; to tune one, add
+# its RATE_* setting from push-relay/README.md here and to the stack env.
+# =============================================================================
+
+services:
+  push-relay:
+    image: pickeld/pick-a-recipe-push-relay:latest
+    container_name: pick-a-recipe-push-relay
+    restart: unless-stopped
+    # Reached by nginx-proxy-manager on srv1 over the LAN, so it cannot bind to
+    # localhost. Never forward this port past the LAN.
+    ports:
+      - "5130:8080"
+    environment:
+      # Changing it turns every issued endpoint into 404 unknown_endpoint.
+      RELAY_ORIGIN: ${RELAY_ORIGIN:-https://push.pickel.me}
+      RELAY_SEAL_KEYS: ${RELAY_SEAL_KEYS:?set RELAY_SEAL_KEYS in the stack env}
+      ALLOWED_APP_IDS: ${ALLOWED_APP_IDS:-com.pickel.pickarecipe}
+      # Cloudflare, then cloudflared, and only on requests from NPM on srv1:
+      # see "Proxy count" in push-relay/DEPLOY.md.
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-2}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-192.168.127.251}
+      # Both empty leaves FCM off.
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

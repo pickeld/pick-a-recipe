@@ -1,0 +1,259 @@
+# Build & Deploy — push relay
+#
+# The relay's counterpart of deploy.yml, in a workflow of its own so that it
+# has its own concurrency group: a hung relay deploy can only delay the next
+# relay deploy, never the app's. It starts the same way and follows the same
+# commit rules (see the header of deploy.yml): after CI passes on a push to
+# main, for the exact commit CI tested, and not once main has moved past it.
+#
+#   1. Build pickeld/pick-a-recipe-push-relay for linux/amd64 and linux/arm64,
+#      each on a native runner, and push both by digest.
+#   2. Join them under :<commit sha>, check both platforms are there, and only
+#      then move :latest.
+#   3. Update the "pick-a-recipe-push-relay" stack on Portainer endpoint 4 with
+#      scripts/portainer-deploy.sh --if-exists --keep-env. A stack that does
+#      not exist there yet, or is stopped, is skipped with a notice. Its env is
+#      kept, because it holds the relay's secrets and this repository never
+#      sees them. Creating the stack is a one-off: push-relay/DEPLOY.md.
+#
+# Rollback: dispatch with `sha`. Nothing is rebuilt: the run moves :latest to
+# the image already published as :<sha> and fails if there is none. The deploy
+# always runs main's script and stack file, whatever the sha.
+#
+# Secrets: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, PORTAINER_URL and
+# PORTAINER_API_KEY, the same ones deploy.yml uses.
+
+name: Build & Deploy push relay
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Roll back to the relay image published for this commit on main (full 40-character SHA). Empty rebuilds the tip of main.'
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-relay
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: pickeld/pick-a-recipe-push-relay
+
+jobs:
+  resolve:
+    name: Pick the commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      deploy: ${{ steps.pick.outputs.deploy }}
+      rollback: ${{ steps.pick.outputs.rollback }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Pick and check the commit
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          tip=$(git rev-parse HEAD)
+          rollback=false
+          if [[ $EVENT == workflow_run ]]; then
+            sha=$RUN_SHA
+          elif [[ -n $INPUT_SHA ]]; then
+            sha=$INPUT_SHA rollback=true
+          else
+            sha=$tip
+          fi
+          if [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character lowercase commit SHA, got '$sha'"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" "$tip"; then
+            echo "::error::$sha is not on main"
+            exit 1
+          fi
+          deploy=true
+          if [[ $EVENT == workflow_run && $sha != "$tip" ]]; then
+            echo "::notice::main moved past $sha (now $tip); its own CI run deploys it"
+            deploy=false
+          fi
+          {
+            echo "sha=$sha"
+            echo "deploy=$deploy"
+            echo "rollback=$rollback"
+          } >> "$GITHUB_OUTPUT"
+          printf -- '- Commit: %s (deploy: %s, rollback: %s)\n' "$sha" "$deploy" "$rollback" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build image (${{ matrix.arch }})
+    # Keep this list in step with REQUIRED_PLATFORMS in the publish job and
+    # with the build job in deploy.yml.
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    needs: resolve
+    if: needs.resolve.outputs.deploy == 'true' && needs.resolve.outputs.rollback != 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # By digest and untagged, as in deploy.yml: a tag here would name a
+      # single-architecture image.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: push-relay
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=relay-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=relay-${{ matrix.arch }}
+
+      - name: Hand the digest to the publish job
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish multi-arch image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [resolve, build]
+    # A rollback skips the build, so this cannot rely on the default success().
+    if: >-
+      !cancelled() && needs.resolve.outputs.deploy == 'true' &&
+      (needs.build.result == 'success' ||
+       (needs.resolve.outputs.rollback == 'true' && needs.build.result == 'skipped'))
+    env:
+      SHA: ${{ needs.resolve.outputs.sha }}
+      ROLLBACK: ${{ needs.resolve.outputs.rollback }}
+    steps:
+      - name: Download digests
+        if: env.ROLLBACK != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: relay-digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Join the per-architecture images
+        if: env.ROLLBACK != 'true'
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          sources=()
+          for digest in *; do
+            sources+=("$IMAGE@sha256:$digest")
+          done
+          docker buildx imagetools create --tag "$IMAGE:$SHA" "${sources[@]}"
+
+      - name: Check the image exists
+        if: env.ROLLBACK == 'true'
+        run: |
+          if ! docker buildx imagetools inspect "$IMAGE:$SHA" > /dev/null; then
+            echo "::error::$IMAGE:$SHA does not exist. Only a commit whose relay image this workflow published can be rolled back to; leaving :latest where it was"
+            exit 1
+          fi
+
+      - name: Check every platform is published
+        env:
+          REQUIRED_PLATFORMS: linux/amd64 linux/arm64
+        run: |
+          set -euo pipefail
+          # Attestation manifests are listed as unknown/unknown; skip them.
+          published=$(docker buildx imagetools inspect --raw "$IMAGE:$SHA" \
+            | jq -r '.manifests[].platform | select(.os != "unknown") | "\(.os)/\(.architecture)"' \
+            | sort -u)
+          printf 'Published platforms:\n%s\n' "$published"
+
+          missing=()
+          for platform in $REQUIRED_PLATFORMS; do
+            grep -qxF "$platform" <<<"$published" || missing+=("$platform")
+          done
+          if ((${#missing[@]})); then
+            echo "::error::$IMAGE:$SHA has no ${missing[*]} image; leaving :latest where it was"
+            exit 1
+          fi
+
+      - name: Move latest
+        run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$SHA"
+
+  deploy:
+    name: Deploy to srv2 via Portainer
+    # Self-hosted for LAN reach only, as in deploy.yml.
+    runs-on: [self-hosted]
+    timeout-minutes: 10
+    needs: [resolve, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    steps:
+      # main, not the deployed sha: the image is all a rollback takes from its
+      # commit, and older commits may predate this script and stack file.
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Update the relay stack if it exists (pull new image)
+        env:
+          PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+        run: >-
+          ./scripts/portainer-deploy.sh --pull --if-exists --keep-env --endpoint-id 4
+          --stack-name pick-a-recipe-push-relay
+          --compose portainer/push-relay-stack.yml

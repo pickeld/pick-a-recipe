@@ -57,7 +57,8 @@ jobs:
           "$RUNNER_TEMP/relay-venv/bin/python" -m pytest push-relay/tests -q
 
       - name: Build the push relay image
-        # Build only: the relay image is not published or deployed anywhere.
+        # amd64 only, as a pre-merge check; deploy-relay.yml builds and
+        # publishes both architectures after merge.
         run: docker build -t pick-a-recipe-push-relay:ci push-relay
 
   frontend:
