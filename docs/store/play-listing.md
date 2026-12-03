@@ -30,7 +30,7 @@ Character counts below were measured with Python `len()`; recount after any edit
 > on its own and there is no account to sign up for here. To set up a server,
 > see github.com/pickeld/pick-a-recipe.
 >
-> What you can do
+> What you can do\
 > • Paste a link to a cooking video or a recipe page, and get a recipe with
 > ingredients, steps, times and a photo
 > • Review the result before it is saved
@@ -44,14 +44,14 @@ Character counts below were measured with Python `len()`; recount after any edit
 > • Export recipes to Mealie or Tandoor, if your server is connected
 > • Use it in English or Hebrew
 >
-> Your data stays with your server
+> Your data stays with your server\
 > The app talks only to the server address you enter. Your recipes, account
 > and history live on that server, under the control of whoever runs it. The
 > app has no ads, no tracking and no analytics, and its developer receives
 > none of your data. How recipes are extracted (which AI service, if any) is
 > set by your server's admin.
 >
-> Signing in
+> Signing in\
 > Use the account your server admin gave you, or your server's single
 > sign-on. Plain-HTTP servers on a home network are supported; use HTTPS
 > where you can.
@@ -77,7 +77,7 @@ Latin name.
 > מישהו בבית מפעילים בעצמכם (אירוח עצמי), ואינה עובדת בלעדיו. אין כאן הרשמה
 > לחשבון. להקמת שרת: github.com/pickeld/pick-a-recipe
 >
-> מה אפשר לעשות
+> מה אפשר לעשות\
 > • להדביק קישור לסרטון בישול או לדף מתכון ולקבל מתכון מלא: מצרכים, שלבים,
 > זמנים ותמונה
 > • לעבור על התוצאה לפני השמירה
@@ -91,13 +91,13 @@ Latin name.
 > • לייצא מתכונים ל-Mealie או ל-Tandoor, אם השרת מחובר אליהם
 > • להשתמש באפליקציה בעברית או באנגלית
 >
-> המידע שלכם נשאר בשרת שלכם
+> המידע שלכם נשאר בשרת שלכם\
 > האפליקציה מתחברת רק לכתובת השרת שהזנתם. המתכונים, החשבון וההיסטוריה
 > נשמרים בשרת הזה, בשליטת מי שמפעיל אותו. אין פרסומות, אין מעקב ואין
 > אנליטיקה, והמפתח לא מקבל שום מידע שלכם. מנהל השרת קובע איך מחולצים
 > המתכונים ובאיזה שירות בינה מלאכותית, אם בכלל.
 >
-> התחברות
+> התחברות\
 > מתחברים עם החשבון שקיבלתם ממנהל השרת, או דרך הכניסה האחידה (SSO) של השרת. יש תמיכה
 > גם בשרתי HTTP ברשת הביתית, אבל עדיף HTTPS כשאפשר.
 

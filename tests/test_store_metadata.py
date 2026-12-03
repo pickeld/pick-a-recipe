@@ -9,10 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import store_metadata as sm  # noqa: E402
 
-SAMPLE = """# Listing
-
-## English (en-US)
-
+LOCALE = """
 **App name** (5): Hello
 
 **Short description** (9):
@@ -21,44 +18,50 @@ SAMPLE = """# Listing
 
 **Full description**:
 
-> The first paragraph is hard-wrapped the way the listing is, at around seventy
-> characters.
+> The first
+> paragraph, wrapped short on purpose.
 >
-> What you can do
+> What you can do\\
 > • A bullet that is
 > wrapped
 > • Second bullet
 >
-> IMPORTANT: a long first line with no final punctuation and no heading
-> continues here.
-
-## Category, tags, contact
-
-**App name** (3): not a locale
+> Signing in\\
+> Use your account.
 """
+
+SAMPLE = (
+    "# Listing\n\n## English (en-US)\n" + LOCALE
+    + "\n## Hebrew (iw-IL)\n" + LOCALE
+    + "\n## Category, tags, contact\n\n**App name** (3): not a locale\n"
+)
 
 
 class ParseTests(unittest.TestCase):
     def test_sample(self):
         listing = sm.parse(SAMPLE)
-        self.assertEqual(list(listing), ["en-US"])
+        self.assertEqual(list(listing), ["en-US", "iw-IL"])
         en = listing["en-US"]
         self.assertEqual(en["title"], "Hello")
         self.assertEqual(en["short_description"], "Short one")
         self.assertEqual(
             en["full_description"],
-            "The first paragraph is hard-wrapped the way the listing is, at around seventy characters.\n\n"
+            "The first paragraph, wrapped short on purpose.\n\n"
             "What you can do\n• A bullet that is wrapped\n• Second bullet\n\n"
-            "IMPORTANT: a long first line with no final punctuation and no heading continues here.",
+            "Signing in\nUse your account.",
         )
 
     def test_limit_enforced(self):
         with self.assertRaisesRegex(ValueError, "title is 31 characters"):
-            sm.parse(SAMPLE.replace("Hello", "x" * 31))
+            sm.parse(SAMPLE.replace("Hello", "x" * 31, 1))
 
     def test_missing_field(self):
         with self.assertRaisesRegex(ValueError, "no short_description"):
-            sm.parse(SAMPLE.replace("**Short description**", "**Short**"))
+            sm.parse(SAMPLE.replace("**Short description** (9):\n\n> Short one", "**Short description** (9):"))
+
+    def test_missing_locale(self):
+        with self.assertRaisesRegex(ValueError, "exactly the locales"):
+            sm.parse(SAMPLE.replace("## Hebrew (iw-IL)", "## Notes"))
 
 
 class RepoTests(unittest.TestCase):
