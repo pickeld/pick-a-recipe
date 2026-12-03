@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Authenticator
 import okhttp3.OkHttpClient
 
@@ -179,12 +180,19 @@ class LaunchViewModel(
 
     /**
      * Callbacks waiting to be answered, in order, one per state: those that
-     * match the stored attempt, and while it is unread at most
-     * [MAX_UNVERIFIED] others. An intent that abandons the attempts answers
-     * them as unclaimed: they belong to the flow it ends.
+     * match the stored attempt, and those that arrived before it was read,
+     * which wait for that one shared read to be judged. None is turned away
+     * for arriving late: the unread wait is bounded in time instead, by the
+     * read's [READ_WAIT_MILLIS], and one still unjudged then is left to the
+     * claim. An intent that abandons the attempts answers them as unclaimed:
+     * they belong to the flow it ends.
      */
     private val queued = ArrayList<AuthCallback>()
     private var reading = false
+
+    /** Bumped by every user intent; [running] is the value when the running operation was queued. */
+    private var intents = 0L
+    private var running = 0L
 
     /** Per server, the provider name for the SSO button; null while unknown. */
     private val ssoNames = mutableMapOf<String, String?>()
@@ -198,7 +206,11 @@ class LaunchViewModel(
         when (entry) {
             LaunchEntry.Start -> start { readSaved() }
             LaunchEntry.SignOut -> start { signOut() }
-            LaunchEntry.ChangeServer -> start { readSaved(pick = true) }
+            // Main may have restored a session while an older browser attempt was live: end it before the picker.
+            LaunchEntry.ChangeServer -> {
+                abandon()
+                start { readSaved(pick = true) }
+            }
         }
     }
 
@@ -230,12 +242,7 @@ class LaunchViewModel(
     fun changeServer() {
         abandon()
         gate = null
-        start(protected = true) {
-            // A failed clear stays fenced in memory, and the next load repeats it.
-            attempt { sessions.clearAbandoned() }
-            leaveForm()
-            mutableState.value = LaunchState.Picker(candidate, canCancel = cancelTarget != null)
-        }
+        start(protected = true) { picker(candidate) }
     }
 
     /** Picker or confirmation Cancel: recheck the saved server, revoking nothing; a refused one leaves only the picker. */
@@ -294,17 +301,17 @@ class LaunchViewModel(
     }
 
     /**
-     * A callback AuthRedirectActivity forwarded, checked at once against the
-     * stored attempt's state when that has been read: one that can't match is
-     * answered as unclaimed, so strays never crowd out the valid one. The rest
-     * wait for the gate, then are answered in order, each after the operation
-     * before it.
+     * A callback AuthRedirectActivity forwarded, judged against the stored
+     * attempt's state: at once when that has been read, else after the shared
+     * read. One that can't match is answered as unclaimed, so strays never
+     * crowd out the valid one, and how many arrived first never matters. The
+     * rest wait for the gate, then are answered in order, each after the
+     * operation before it.
      */
     fun callbackArrived(callback: AuthCallback) {
         val state = callback.state
         val match = state?.let(sessions::attemptMatches)
-        val full = match == null && queued.size >= MAX_UNVERIFIED
-        if (state == null || match == false || full || queued.any { it.state == state }) return handled(false)
+        if (state == null || match == false || queued.any { it.state == state }) return handled(false)
         queued += callback
         if (match == null) readAttempt()
         if (gate != null) enqueue { drain() }
@@ -327,13 +334,20 @@ class LaunchViewModel(
      * a later intent, which waits for it instead.
      */
     private fun start(protected: Boolean = false, work: suspend () -> Unit) {
+        intents++
         cancellable.toList().forEach(Job::cancel)
         enqueue(protected, work)
     }
 
     /** Runs [work] after every operation queued before it, never alongside one. */
     private fun enqueue(protected: Boolean = true, work: suspend () -> Unit) {
-        val op = viewModelScope.launch(start = CoroutineStart.LAZY) { serial.withLock { work() } }
+        val queuedAt = intents
+        val op = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            serial.withLock {
+                running = queuedAt
+                work()
+            }
+        }
         ops += op
         if (!protected) cancellable += op
         op.invokeOnCompletion {
@@ -350,12 +364,16 @@ class LaunchViewModel(
         queued.clear()
     }
 
-    /** Reads the stored attempt once, then answers the waiting callbacks that can't match it. */
+    /**
+     * Reads the stored attempt once for every callback waiting on it, then answers those that
+     * can't match. Waits [READ_WAIT_MILLIS] at most: the ones still unjudged then stay queued for
+     * the claim, which checks them itself, and the next arrival reads again.
+     */
     private fun readAttempt() {
         if (reading) return
         reading = true
         viewModelScope.launch {
-            attempt { sessions.readAttempt() }
+            withTimeoutOrNull(READ_WAIT_MILLIS) { attempt { sessions.readAttempt() } }
             reading = false
             val unmatched = queued.filter { sessions.attemptMatches(it.state!!) == false }
             queued.removeAll(unmatched)
@@ -381,8 +399,20 @@ class LaunchViewModel(
             null
         }
 
+    /**
+     * The picker, once the attempts [abandon] fenced are gone from disk too. A failed clear blocks
+     * with Try again instead: memory keeps the fence, but a restart would revive the record.
+     */
+    private suspend fun picker(input: String) {
+        storage({ picker(input) }) { sessions.clearAbandoned() } ?: return
+        leaveForm()
+        mutableState.value = LaunchState.Picker(input, canCancel = cancelTarget != null)
+    }
+
     private suspend fun readSaved(pick: Boolean = false) {
         mutableState.value = LaunchState.Reading
+        // Main's Change server: the attempts init fenced are cleared before any picker shows.
+        if (pick) storage({ readSaved(pick = true) }) { sessions.clearAbandoned() } ?: return
         val value = attempt { store.read() }.getOrElse { return block(BlockReason.StorageRead) { start { readSaved(pick) } } }
         saved = value
         val url = value?.let(::normaliseServerUrl)
@@ -393,7 +423,7 @@ class LaunchViewModel(
             refused(url) -> mutableState.value = LaunchState.Picker(url, subPath = true)
             pick -> {
                 candidate = url
-                mutableState.value = LaunchState.Picker(url, canCancel = true)
+                picker(url)
             }
             else -> check(url)
         }
@@ -563,7 +593,7 @@ class LaunchViewModel(
         when {
             // Expired during the check, or signed out or replaced meanwhile.
             now.generation != generation || now.session == null -> showSignIn(url, options)
-            result is AuthResult.Ok -> mutableState.value = LaunchState.Ready(url)
+            result is AuthResult.Ok -> handOff(url)
             else -> showSignIn(url, options, SignInProblem.RestoreFailed) { start { verify(url, options, generation) } }
         }
     }
@@ -620,11 +650,22 @@ class LaunchViewModel(
             InstallResult.Superseded -> showSignIn(url, options, SignInProblem.Failed)
             is InstallResult.Installed ->
                 if (sessions.state.value.generation == installed.snapshot.generation) {
-                    mutableState.value = LaunchState.Ready(url)
+                    handOff(url)
                 } else {
                     showSignIn(url, options, SignInProblem.Failed)
                 }
         }
+    }
+
+    /**
+     * Publishes [LaunchState.Ready], after which the activity finishes: only once the callbacks
+     * accepted while this operation ran are answered, since one that routes owns the screen, and
+     * only if no user intent came after it. A commit that already started still finishes, but a
+     * newer intent's operation routes instead.
+     */
+    private suspend fun handOff(url: String) {
+        if (drain() || running != intents) return
+        mutableState.value = LaunchState.Ready(url)
     }
 
     /** Main's Sign out: ends the session on its server, clears the device even offline, then starts over. */
@@ -682,8 +723,8 @@ class LaunchViewModel(
     private companion object {
         const val TAG = "LaunchViewModel"
 
-        /** Callbacks queued while the stored attempt is unread; more are answered as unclaimed at once. */
-        const val MAX_UNVERIFIED = 8
+        /** How long callbacks that arrived before the stored attempt was read wait for that read. */
+        const val READ_WAIT_MILLIS = 5_000L
     }
 }
 

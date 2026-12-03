@@ -101,8 +101,9 @@ class SessionManager(
         if (lock.withLock { attemptUncleared }) clearPending()
         val stored = sessions.read()
         val attemptRecord = pending.read()
-        val recovered = stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered ||
-            lock.withLock { attemptRecovered.also { attemptRecovered = false } }
+        // Consumed on every load, before anything short-circuits: a flag left set would reset a later sign-in.
+        val readRecovered = lock.withLock { attemptRecovered.also { attemptRecovered = false } }
+        val recovered = readRecovered || stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered
         if (recovered) {
             // Recovered is reported once: until both clears succeed, the next load repeats them.
             lock.withLock { uncleared = true; attemptUncleared = true }

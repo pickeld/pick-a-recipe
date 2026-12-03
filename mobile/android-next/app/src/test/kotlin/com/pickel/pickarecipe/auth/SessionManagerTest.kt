@@ -341,6 +341,19 @@ class SessionManagerTest {
     }
 
     @Test
+    fun aRecoveryReportedTwiceIsSpentByOneLoadAndSparesTheNextSignIn() = runBlocking {
+        // readAttempt notes a reset browser record; the load that follows also finds a reset session record.
+        pending.nextRead = StoreRead.Recovered
+        manager.readAttempt()
+        sessions.nextRead = StoreRead.Recovered
+        assertNull(manager.load().session)
+
+        val signedIn = signIn(SECOND)
+        assertEquals(signedIn, manager.load())
+        assertEquals(Session(A, SECOND), sessions.value)
+    }
+
+    @Test
     fun aRecoveryWhoseSessionClearFailsIsFinishedByTheNextLoad() = runBlocking {
         sessions.value = Session(A, FIRST)
         pending.nextRead = StoreRead.Recovered

@@ -1237,4 +1237,150 @@ class LaunchViewModelTest {
         assertEquals(Session(a, NEW), sessions.value)
         assertTrue(sent("a", TOKEN_PATH).single().body!!.utf8().contains("\"code\":\"SYNTHETIC-code\""))
     }
+
+    // Review round 3: picker fences, unread admission, hand-off order
+
+    /** A retained pair restored at startup while an older browser attempt for [a] is still stored. */
+    private fun restoredWithALiveAttempt(a: String): LaunchViewModel {
+        oidcHandshake()
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        sessions.value = Session(a, OLD)
+        pending.value = PendingSignIn(a, STATE, "SYNTHETIC-verifier", System.currentTimeMillis())
+        val vm = viewModel(savedStore(a))
+        vm.await { it is LaunchState.Ready }
+        return vm
+    }
+
+    @Test
+    fun mainsChangeServerEndsTheOldAttemptSoThePickersCancelKeepsTheRetainedPair() {
+        val a = base("a")
+        restoredWithALiveAttempt(a)
+
+        // Main's Change server: a new launch over the same process session.
+        val vm = viewModel(savedStore(a), LaunchEntry.ChangeServer)
+        vm.await { it is LaunchState.Picker }
+        assertNull(pending.value)
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        assertEquals(BrowserEffect.Handled(false), vm.nextEffect())
+        onMain { vm.cancelServerChange() }
+
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        settle()
+        assertTrue(sent("a", TOKEN_PATH).isEmpty())
+        assertEquals(Session(a, OLD), sessions.value)
+    }
+
+    @Test
+    fun mainsChangeServerBlocksWhenTheOldAttemptCantBeCleared() {
+        val a = base("a")
+        restoredWithALiveAttempt(a)
+        pending.failClears = true
+
+        val vm = viewModel(savedStore(a), LaunchEntry.ChangeServer)
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        assertEquals(STATE, pending.value?.state)
+
+        pending.failClears = false
+        onMain { vm.retry() }
+        assertEquals(LaunchState.Picker(a, canCancel = true), vm.await { it is LaunchState.Picker })
+        assertNull(pending.value)
+    }
+
+    @Test
+    fun changeServerBlocksWhenTheOldAttemptCantBeCleared() {
+        val a = base("a")
+        val vm = waitingForBrowser(a)
+        vm.nextEffect()
+        // The browser was left: the attempt waits for a late callback.
+        onMain { vm.browserReturned(BrowserOutcome.Cancelled) }
+        vm.awaitForm(a)
+        pending.failClears = true
+
+        onMain { vm.changeServer() }
+        assertEquals(LaunchState.Blocked(BlockReason.AuthStorage), vm.await { it is LaunchState.Blocked })
+        assertEquals(STATE, pending.value?.state)
+
+        pending.failClears = false
+        onMain { vm.retry() }
+        vm.await { it is LaunchState.Picker }
+        assertNull(pending.value)
+    }
+
+    @Test
+    fun callbacksThatArriveWhileTheAttemptIsBeingReadAllWaitForThatRead() {
+        val a = base("a")
+        oidcHandshake()
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        pending.value = PendingSignIn(a, STATE, "SYNTHETIC-verifier", System.currentTimeMillis())
+        hold("a")
+        val read = Hold().also { pending.holdNextRead = it }
+        val vm = viewModel(savedStore(a))
+        awaitArrival("a")
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-other-code", "SYNTHETIC-stray-0")) }
+        runBlocking { withTimeout(10_000) { read.entered.await() } }
+        // Eight distinct strays, all unjudged while the read is held, then the valid one.
+        onMain {
+            (1 until 8).forEach { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-other-code", "SYNTHETIC-stray-$it")) }
+            vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE))
+        }
+        read.release.complete(Unit)
+        release("a")
+
+        val handled = runBlocking { withTimeout(10_000) { vm.browserEffects.take(9).toList() } }
+        assertEquals(List(8) { false } + true, handled.map { (it as BrowserEffect.Handled).claimed })
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(Session(a, NEW), sessions.value)
+    }
+
+    @Test
+    fun aCallbackThatArrivesDuringTheRestoreCheckIsAnsweredBeforeTheHandOff() {
+        val a = base("a")
+        oidcHandshake()
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        on("a", LOGOUT_PATH, reply(200))
+        sessions.value = Session(a, OLD)
+        pending.value = PendingSignIn(a, STATE, "SYNTHETIC-verifier", System.currentTimeMillis())
+        hold("a$ME_PATH")
+        val vm = viewModel(savedStore(a))
+        awaitArrival("a$ME_PATH")
+        val take = Hold().also { pending.holdNextTake = it }
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        release("a$ME_PATH")
+
+        runBlocking { withTimeout(10_000) { take.entered.await() } }
+        // The claim is being taken: the retained pair's check did not hand off before it.
+        assertEquals(LaunchState.Working(), vm.state.value)
+        take.release.complete(Unit)
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(BrowserEffect.Handled(true), vm.nextEffect())
+        assertEquals(Session(a, NEW), sessions.value)
+    }
+
+    @Test
+    fun changeServerDuringACommittingInstallStopsItsHandOff() {
+        val a = base("a")
+        on("a", TOKEN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        val vm = waitingForBrowser(a)
+        vm.nextEffect()
+        onMain { vm.browserReturned(BrowserOutcome.Cancelled) }
+        vm.awaitForm(a)
+        val write = Hold().also { sessions.holdNextWrite = it }
+
+        onMain { vm.callbackArrived(AuthCallback.Code("SYNTHETIC-code", STATE)) }
+        runBlocking { withTimeout(10_000) { write.entered.await() } }
+        // The commit has started, so it finishes; the picker's clear is held to show what the commit routed.
+        val clear = Hold().also { pending.holdNextClear = it }
+        onMain { vm.changeServer() }
+        write.release.complete(Unit)
+        runBlocking { withTimeout(10_000) { clear.entered.await() } }
+
+        assertEquals(LaunchState.Working(), vm.state.value)
+        assertEquals(Session(a, NEW), sessions.value)
+        clear.release.complete(Unit)
+        vm.await { it is LaunchState.Picker }
+    }
 }
