@@ -43,6 +43,7 @@
     <string name="more_appearance_dark">כהה</string>
     <string name="more_language">שפה</string>
     <string name="more_language_unavailable">לא ניתן לפתוח את הגדרות השפה.</string>
+    <string name="more_language_system">ברירת המחדל של המערכת</string>
     <string name="more_sign_out">התנתקות</string>
     <string name="more_sign_out_confirm_title">להתנתק?</string>
     <string name="more_sign_out_confirm_body">כדי להשתמש בשרת הזה צריך יהיה להתחבר שוב.</string>
