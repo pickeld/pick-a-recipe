@@ -4,6 +4,14 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+/* Cook mode sets the ingredients beside the step from Material's expanded
+   width (840dp) up, when the window is tall enough too: a landscape phone
+   keeps the one-column screen and the ingredients sheet. Keep in step with
+   COOK_WIDE_QUERY in cook-mode-page.tsx. */
+@custom-variant cook-wide (@media (width >= 52.5rem) and (height >= 35rem));
+/* Tall enough for a panel that scrolls on its own, which a landscape phone is not.
+   Screen only: a printed page is tall too, and must not clip the panel. */
+@custom-variant tall (@media screen and (height >= 35rem));
 
 @theme inline {
     --font-heading: var(--font-sans);

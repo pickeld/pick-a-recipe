@@ -47,6 +47,8 @@ test('cook mode opened directly exits to the recipe in place of its own entry', 
 })
 
 test("Escape on cook mode's ingredients closes only the sheet", async ({ page }) => {
+  // Narrower than cook mode's wide layout, which shows the list beside the step instead of a sheet.
+  await page.setViewportSize({ width: 800, height: 720 })
   await page.goto(`${DETAIL}/cook`)
   await page.getByRole('button', { name: 'Ingredients', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: 'Ingredients' })

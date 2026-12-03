@@ -83,7 +83,10 @@ export function IngredientList({
         return (
           <li key={i.position}>
             {header && <p className="mt-3 mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{header}</p>}
-            <div className={cn('group flex items-start gap-2 rounded-md px-1 py-1', highlight?.includes(i.position) && 'bg-primary/10')}>
+            <div
+              data-highlight={highlight?.includes(i.position) || undefined}
+              className={cn('group flex items-start gap-2 rounded-md px-1 py-1', highlight?.includes(i.position) && 'bg-primary/10')}
+            >
               {onToggle && <Checkbox className="mt-0.5" checked={!!done} onChange={() => onToggle(i.position)} label={i.raw} />}
               <span className={cn('flex-1 leading-snug', done && 'text-muted-foreground line-through')} dir={dir ?? 'auto'}>
                 {amount && <span className="font-semibold tabular-nums">{amount} </span>}

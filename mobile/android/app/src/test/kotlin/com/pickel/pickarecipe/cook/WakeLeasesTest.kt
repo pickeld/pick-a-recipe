@@ -97,8 +97,14 @@ class WakeLeasesTest {
     }
 
     @Test
-    fun onlyCookModeTurnsToLandscape() {
+    fun onlyCookModeTurnsToLandscapeOnAPhone() {
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, CookChrome.orientation(cook = true))
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT, CookChrome.orientation(cook = false))
+    }
+
+    @Test
+    fun aLargeScreenTurnsEverywhere() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, CookChrome.orientation(cook = false, largeScreen = true))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, CookChrome.orientation(cook = true, largeScreen = true))
     }
 }

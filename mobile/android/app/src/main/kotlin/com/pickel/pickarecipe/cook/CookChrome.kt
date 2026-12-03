@@ -9,13 +9,21 @@ import androidx.core.view.WindowInsetsControllerCompat
 /**
  * P2-6: cook mode, the screen a `fullscreen` route opens (`/library/:recipeId/cook` in
  * parity.yaml), hides the status and navigation bars until a swipe reveals them, and is the
- * only screen that turns to landscape. Back leaves it like any pushed screen.
+ * only screen on a phone that turns to landscape. Back leaves it like any pushed screen.
  */
 object CookChrome {
-    /** Landscape follows the user's rotation setting in cook mode; everywhere else stays portrait. */
-    fun orientation(cook: Boolean): Int =
-        if (cook) ActivityInfo.SCREEN_ORIENTATION_USER else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+    /** Material's medium width class and up: tablets and unfolded foldables, either way round. */
+    const val LARGE_SCREEN_DP = 600
 
+    /**
+     * Landscape follows the user's rotation setting in cook mode, and everywhere on a large
+     * screen, whose web pages lay out for both (Android 16 ignores the lock there anyway, older
+     * releases would letterbox a tablet held landscape); a phone stays portrait elsewhere.
+     */
+    fun orientation(cook: Boolean, largeScreen: Boolean = false): Int =
+        if (cook || largeScreen) ActivityInfo.SCREEN_ORIENTATION_USER else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+
+    /** Call again when the configuration changes: a fold or unfold crosses [LARGE_SCREEN_DP]. */
     fun apply(activity: Activity, cook: Boolean) {
         val window = activity.window
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -26,7 +34,7 @@ object CookChrome {
                 show(WindowInsetsCompat.Type.systemBars())
             }
         }
-        val wanted = orientation(cook)
+        val wanted = orientation(cook, activity.resources.configuration.smallestScreenWidthDp >= LARGE_SCREEN_DP)
         if (activity.requestedOrientation != wanted) activity.requestedOrientation = wanted
     }
 }
