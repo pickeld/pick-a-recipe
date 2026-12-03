@@ -106,9 +106,35 @@ class TimerStateTest {
         val store = TimerStore(TimerFile(File(dir, "t.json")))
         var calls = 0
         store.listen { calls++ }
-        assertNull(store.update { it.remove("none") })
+        assertEquals(TimerUpdate.Unchanged, store.update { it.remove("none") })
         assertEquals(0, calls)
         assertFalse(File(dir, "t.json").exists())
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun aChangeThatCannotBeSavedIsNeitherAppliedNorHeardNorScheduled() {
+        val dir = Files.createTempDirectory("timers").toFile()
+        // A plain file where the store's directory should be: every write throws IOException.
+        val blocked = File(dir, "blocked").apply { writeText("") }
+        val store = TimerStore(TimerFile(File(blocked, "t.json")))
+        var calls = 0
+        store.listen { calls++ }
+        val update = store.update { it.start(timer()) }
+        assertTrue(update is TimerUpdate.Failed)
+        assertEquals(1, (update as TimerUpdate.Failed).attempted.timers.size)
+        assertEquals(TimerState(), store.state)
+        assertEquals(0, calls)
+        assertTrue(planUpdate(update, AlarmMode.EXACT).isEmpty())
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun aSavedChangeIsPlanned() {
+        val dir = Files.createTempDirectory("timers").toFile()
+        val store = TimerStore(TimerFile(File(dir, "t.json")))
+        val update = store.update { it.start(timer()) }
+        assertEquals(listOf(TimerAction.Schedule(store.state.timers.single(), AlarmMode.EXACT), TimerAction.HideCountdown("t1")), planUpdate(update, AlarmMode.EXACT))
         dir.deleteRecursively()
     }
 

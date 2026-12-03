@@ -34,28 +34,38 @@ class TimerFile(private val file: File) {
     }
 }
 
+/** What [TimerStore.update] did. */
+sealed interface TimerUpdate {
+    data object Unchanged : TimerUpdate
+
+    data class Changed(val before: TimerState, val after: TimerState) : TimerUpdate
+
+    /** The new list could not be saved, so it was not applied: [attempted] is what it would have been. */
+    data class Failed(val attempted: TimerState, val error: IOException) : TimerUpdate
+}
+
 /**
- * The one list of timers, on the main thread. [update] saves before it tells the listeners,
- * so every `timersChanged` describes a list a new process would also read.
+ * The one list of timers, on the main thread. [update] applies and announces a change only
+ * once it is saved, so the list in memory, every `timersChanged` and every alarm describe a
+ * list a new process would also read.
  */
 class TimerStore(private val file: TimerFile) {
     var state: TimerState = file.read()
         private set
     private val listeners = LinkedHashSet<(TimerState) -> Unit>()
 
-    /** The state before and after [change], or null when it changed nothing. */
-    fun update(change: (TimerState) -> TimerState): Pair<TimerState, TimerState>? {
+    fun update(change: (TimerState) -> TimerState): TimerUpdate {
         val old = state
         val next = change(old)
-        if (next == old) return null
+        if (next == old) return TimerUpdate.Unchanged
         try {
             file.write(next)
         } catch (e: IOException) {
-            // Still applied: the alarm and the pages follow it; only a process death forgets it.
+            return TimerUpdate.Failed(next, e)
         }
         state = next
         listeners.toList().forEach { it(next) }
-        return old to next
+        return TimerUpdate.Changed(old, next)
     }
 
     fun listen(listener: (TimerState) -> Unit) {

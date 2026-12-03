@@ -25,6 +25,10 @@ sealed interface TimerAction {
     data class Silence(val id: String) : TimerAction
 }
 
+/** The steps for one store update: none unless the change was saved. */
+fun planUpdate(update: TimerUpdate, mode: AlarmMode): List<TimerAction> =
+    if (update is TimerUpdate.Changed) planTimers(update.before, update.after, mode) else emptyList()
+
 /**
  * The steps from [old] to [new]. Running timers are always (re)scheduled, so the plan also
  * restores alarms in a new process; only a timer that becomes done here rings, so one never
