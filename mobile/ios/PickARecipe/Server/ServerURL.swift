@@ -72,6 +72,23 @@ enum ServerURL {
     /// The handshake endpoint under `baseURL`, keeping any subpath such as `/recipes`.
     static func handshakeURL(for baseURL: String) -> URL? { URL(string: baseURL + "/api/app/handshake") }
 
+    /// The host and port a canonical `baseURL` connects to, IPv6 without brackets.
+    static func endpoint(of baseURL: String) -> (host: String, port: Int)? {
+        guard let separator = baseURL.range(of: "://") else { return nil }
+        let authority = baseURL[separator.upperBound...].prefix { $0 != "/" }
+        let defaultPort = baseURL.hasPrefix("http://") ? 80 : 443
+        let host: Substring, port: Substring
+        if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
+            host = authority[authority.index(after: authority.startIndex)..<close]
+            port = authority[close...].dropFirst(2)
+        } else {
+            host = authority.prefix { $0 != ":" }
+            port = authority.drop { $0 != ":" }.dropFirst()
+        }
+        guard !host.isEmpty else { return nil }
+        return port.isEmpty ? (String(host), defaultPort) : Int(port).map { (String(host), $0) }
+    }
+
     /// RFC 3986 section 5.2.4, on a path that is empty or starts with "/".
     private static func isIPv6(_ literal: String) -> Bool {
         let halves = literal.split(separator: "::", omittingEmptySubsequences: false)

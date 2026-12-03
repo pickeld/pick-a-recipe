@@ -112,9 +112,9 @@ final class HandshakeVerdictTests: XCTestCase {
         }
     }
 
-    private func run(_ client: StubClient, base: String = "https://example.com", build: String = "1") async
-        -> ServerVerdict? {
-        await HandshakeCheck.run(baseURL: base, bundleVersion: build, client: client)
+    private func run(_ client: StubClient, base: String = "https://example.com", build: String = "1",
+                     probe: StubProbe = StubProbe(denied: false)) async -> ServerVerdict? {
+        await HandshakeCheck.run(baseURL: base, bundleVersion: build, client: client, probe: probe)
     }
 
     func testRunReportsTransportAndPackaging() async {
@@ -134,6 +134,24 @@ final class HandshakeVerdictTests: XCTestCase {
         XCTAssertEqual(badBuild.requests.value, [], "no request without a valid build")
         let cancelled = await run(StubClient(outcome: nil))
         XCTAssertNil(cancelled)
+    }
+
+    func testOnlyAPositiveDenialSuggestsSettings() async {
+        let denied = StubProbe(denied: true)
+        let timedOut = await run(StubClient(outcome: .failed(.timedOut)), base: "http://[::1]:5006", probe: denied)
+        XCTAssertEqual(timedOut, .localNetworkDenied)
+        let noHost = await run(StubClient(outcome: .failed(.cannotFindHost)), base: "https://nas.local", probe: denied)
+        XCTAssertEqual(noHost, .localNetworkDenied)
+        XCTAssertEqual(denied.calls.value, ["::1:5006", "nas.local:443"])
+
+        let inconclusive = await run(StubClient(outcome: .failed(.timedOut)))
+        XCTAssertEqual(inconclusive, .unreachable(.network))
+        let tlsProbe = StubProbe(denied: true)
+        let tls = await run(StubClient(outcome: .failed(.serverCertificateUntrusted)), probe: tlsProbe)
+        XCTAssertEqual(tls, .unreachable(.tls))
+        let other = await run(StubClient(outcome: .failed(.unknown)), probe: tlsProbe)
+        XCTAssertEqual(other, .unreachable(.network))
+        XCTAssertEqual(tlsProbe.calls.value, [], "no probe after a TLS or unrelated failure")
     }
 
     func testRunAsksTheExactEndpoint() async {
@@ -158,6 +176,18 @@ private final class StubClient: HandshakeClient {
         requests.mutate { $0.append(Request(url: url.absoluteString, userAgent: userAgent)) }
         guard let outcome else { throw CancellationError() }
         return outcome
+    }
+}
+
+private final class StubProbe: LocalNetworkProbing {
+    let denied: Bool
+    let calls = Locked<[String]>([])
+
+    init(denied: Bool) { self.denied = denied }
+
+    func isDenied(host: String, port: Int) async -> Bool {
+        calls.mutate { $0.append("\(host):\(port)") }
+        return denied
     }
 }
 

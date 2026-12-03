@@ -19,6 +19,7 @@ enum ServerVerdict: Sendable, Equatable {
     case notPickARecipe
     case appTooOld
     case unreachable(Unreachable)
+    case localNetworkDenied
 }
 
 /// What the handshake endpoint answered, before it is judged.
@@ -33,6 +34,12 @@ protocol HandshakeClient: Sendable {
     func fetch(_ url: URL, userAgent: String) async throws -> HandshakeOutcome
 }
 
+protocol LocalNetworkProbing: Sendable {
+    /// True only on iOS's positive signal that Local Network access is off for this
+    /// endpoint. Anything else, including a timeout, is false.
+    func isDenied(host: String, port: Int) async -> Bool
+}
+
 enum HandshakeCheck {
     /// The bridge levels this build speaks: `api_level` in contracts/bridge-contract.json.
     static let bridgeLevels = 1...1
@@ -41,7 +48,8 @@ enum HandshakeCheck {
     static let maxBodyBytes = 64 * 1024
 
     /// The verdict for `baseURL`, or nil if the attempt was cancelled.
-    static func run(baseURL: String, bundleVersion: String?, client: any HandshakeClient) async -> ServerVerdict? {
+    static func run(baseURL: String, bundleVersion: String?, client: any HandshakeClient,
+                    probe: any LocalNetworkProbing) async -> ServerVerdict? {
         guard let build = appBuild(bundleVersion) else { return .invalidAppBuild }
         guard let url = ServerURL.handshakeURL(for: baseURL) else { return .notPickARecipe }
         let userAgent = "PickARecipeApp/\(build) (ios; bridge \(bridgeLevels.upperBound))"
@@ -52,7 +60,13 @@ enum HandshakeCheck {
         case .notHTTP:
             return .notPickARecipe
         case let .failed(code):
-            return .unreachable(isTLSFailure(code) ? .tls : .network)
+            if isTLSFailure(code) { return .unreachable(.tls) }
+            guard isConnectivityFailure(code), let endpoint = ServerURL.endpoint(of: baseURL) else {
+                return .unreachable(.network)
+            }
+            let denied = await probe.isDenied(host: endpoint.host, port: endpoint.port)
+            if Task.isCancelled { return nil }
+            return denied ? .localNetworkDenied : .unreachable(.network)
         }
     }
 
@@ -101,5 +115,14 @@ enum HandshakeCheck {
             .clientCertificateRejected, .clientCertificateRequired,
         ]
         return tls.contains(code)
+    }
+
+    /// Failures a Local Network denial can look like, and so worth probing.
+    static func isConnectivityFailure(_ code: URLError.Code) -> Bool {
+        let connectivity: Set<URLError.Code> = [
+            .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+            .notConnectedToInternet, .dnsLookupFailed,
+        ]
+        return connectivity.contains(code)
     }
 }

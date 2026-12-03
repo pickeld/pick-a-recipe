@@ -88,6 +88,19 @@ final class ServerURLTests: XCTestCase {
                        "http://[::1]:5006/api/app/handshake")
     }
 
+    func testEndpoint() {
+        let cases: [(String, String?, Int?)] = [
+            ("https://example.com/recipes", "example.com", 443), ("http://example.com", "example.com", 80),
+            ("http://192.168.1.10:5006", "192.168.1.10", 5006), ("https://[2001:db8::1]:8443/r", "2001:db8::1", 8443),
+            ("http://[::1]", "::1", 80),
+        ]
+        for (base, host, port) in cases {
+            let endpoint = ServerURL.endpoint(of: base)
+            XCTAssertEqual(endpoint?.host, host, base)
+            XCTAssertEqual(endpoint?.port, port, base)
+        }
+    }
+
     func testInsecure() {
         XCTAssertTrue(ServerURL.isInsecure("http://192.168.1.10:5006"))
         XCTAssertFalse(ServerURL.isInsecure("https://recipes.example.com"))
