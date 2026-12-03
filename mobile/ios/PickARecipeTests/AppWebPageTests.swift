@@ -23,37 +23,37 @@ window.addEventListener('message', function (e) { if (e.data === 'framePosted') 
 </script></head><body>
 """
 
-/// Keeps the page alive (WebPage holds its host weakly) and records what it reports.
+/// Keeps the page alive (AppWebPage holds its host weakly) and records what it reports.
 @MainActor
-private final class FakeHost: WebPageHost {
-    var page: WebPage?
+private final class FakeHost: AppWebPageHost {
+    var page: AppWebPage?
     var finished = false
     var onFinish: (() -> Void)?
     var onEnvelope: ((Envelope) -> Void)?
     private(set) var envelopes: [Envelope] = []
 
-    func page(_ page: WebPage, received envelope: Envelope) {
+    func page(_ page: AppWebPage, received envelope: Envelope) {
         envelopes.append(envelope)
         onEnvelope?(envelope)
     }
-    func page(_ page: WebPage, decide url: URL) async -> WebNavigationDecision { .allow }
-    func page(_ page: WebPage, cancelledFor decision: WebNavigationDecision) {}
-    func page(_ page: WebPage, openExternally url: URL) {}
-    func page(_ page: WebPage, responded url: URL?, ok: Bool) {}
-    func page(_ page: WebPage, finished url: URL?) {
+    func page(_ page: AppWebPage, decide url: URL) async -> WebNavigationDecision { .allow }
+    func page(_ page: AppWebPage, cancelledFor decision: WebNavigationDecision) {}
+    func page(_ page: AppWebPage, openExternally url: URL) {}
+    func page(_ page: AppWebPage, responded url: URL?, ok: Bool) {}
+    func page(_ page: AppWebPage, finished url: URL?) {
         finished = true
         onFinish?()
     }
-    func pageNeedsErrorView(_ page: WebPage) {}
+    func pageNeedsErrorView(_ page: AppWebPage) {}
 }
 
 /// Simulator tests, offline: local HTML on `http://localhost`.
-final class WebPageTests: XCTestCase {
+final class AppWebPageTests: XCTestCase {
     /// A page showing `harness + body`, once its document has finished loading.
     @MainActor
-    private func open(_ body: String, host: FakeHost) async throws -> WebPage {
+    private func open(_ body: String, host: FakeHost) async throws -> AppWebPage {
         let factory = try XCTUnwrap(WebViewFactory(server: server, build: 42))
-        let page = WebPage(factory: factory, host: host)
+        let page = AppWebPage(factory: factory, host: host)
         host.page = page
         let finished = expectation(description: "didFinish")
         host.onFinish = { finished.fulfill() }
@@ -64,12 +64,12 @@ final class WebPageTests: XCTestCase {
     }
 
     @MainActor
-    private func evaluate(_ body: String, in page: WebPage) async throws -> Any? {
+    private func evaluate(_ body: String, in page: AppWebPage) async throws -> Any? {
         try await page.webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
     }
 
     @MainActor
-    private func render(_ page: WebPage, host: FakeHost) async throws {
+    private func render(_ page: AppWebPage, host: FakeHost) async throws {
         let rendered = expectation(description: "visitRendered")
         host.onEnvelope = { if $0.event == "visitRendered" { rendered.fulfill() } }
         _ = try await evaluate("post('app', 'visitRendered', { path: '/' })", in: page)

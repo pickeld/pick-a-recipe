@@ -4,7 +4,7 @@ import WebKit
 /// What the shell keeps: only http(s) documents on the origin and inside the mount. The
 /// session verdict is the host's; no header is ever added here (only `HandoffLoad.request`
 /// writes `X-PAR-Handoff`). Every callback checks it is about this page's own WebView.
-extension WebPage: WKNavigationDelegate {
+extension AppWebPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard webView === self.webView else { return .cancel }
         // No target frame: a new window, which this shell never opens.

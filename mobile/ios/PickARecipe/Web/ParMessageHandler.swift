@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// Gets the envelopes `ParMessageHandler` accepted. WebPage is the only one.
+/// Gets the envelopes `ParMessageHandler` accepted. AppWebPage is the only one.
 @MainActor
 protocol ParMessageReceiver: AnyObject {
     func received(_ envelope: Envelope)
