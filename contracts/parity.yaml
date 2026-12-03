@@ -56,7 +56,7 @@ rules:
   - {pattern: "/library/:recipeId/cook", presentation: fullscreen, tab: library,
      title_key: cook.title, pull_to_refresh: false, since: 1}
   - {pattern: "/", presentation: replace_root, tab: extract,
-     title_key: nav.extract, pull_to_refresh: true, since: 1}
+     title_key: nav.extraction, pull_to_refresh: true, since: 1}
   - {pattern: "/jobs/:jobId", presentation: push, tab: extract,
      title_key: nav.jobProgress, pull_to_refresh: true, since: 1}
   - {pattern: "/tasks", presentation: push, tab: more,

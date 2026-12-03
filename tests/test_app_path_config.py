@@ -31,7 +31,7 @@ EXPECTED_LIVE_RULES = json.loads(r"""[
   {"patterns": ["(?i)^/library/[^/?]+/cook/*(?:\\?.*)?$"],
    "properties": {"context": "modal", "modal_style": "full", "par_presentation": "fullscreen", "presentation": "default", "pull_to_refresh_enabled": false, "tab": "library", "title_key": "cook.title"}},
   {"patterns": ["(?i)^/+(?:\\?.*)?$"],
-   "properties": {"context": "default", "par_presentation": "replace_root", "presentation": "replace_root", "pull_to_refresh_enabled": true, "tab": "extract", "title_key": "nav.extract"}}
+   "properties": {"context": "default", "par_presentation": "replace_root", "presentation": "replace_root", "pull_to_refresh_enabled": true, "tab": "extract", "title_key": "nav.extraction"}}
 ]""")
 BASE_RULE = {'patterns': ['.*'], 'properties': {
     'context': 'default', 'presentation': 'default', 'pull_to_refresh_enabled': False}}
