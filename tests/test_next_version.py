@@ -312,6 +312,7 @@ class RcLaneTests(GitRepoTestCase):
         self.assertEqual(triggers["release"], {"types": ["published"]})
         self.assertIn("--json isPrerelease", text)
         self.assertIn("an rc must precede its final", text)
+        self.assertIn("scripts/next-version.sh", text)
         self.assertNotIn("--latest", text)
 
     def test_deploy_never_follows_a_release_or_a_tag(self):

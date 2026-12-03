@@ -98,10 +98,16 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           # An rc must be a prerelease, so it never becomes Latest, and must
-          # come before its final: once the final is tagged, the rc's code is
-          # below it and the rc cannot install over the final.
+          # name the next release release.yml will cut: an rc named after a
+          # skipped or later final would sort above finals that ship after it,
+          # and once its final is tagged the rc cannot install over it.
           if [[ $TAG =~ ^(.+)-rc[1-8]$ ]]; then
             final=${BASH_REMATCH[1]}
+            expected=$(bash scripts/next-version.sh)
+            if [[ $final != "$expected" ]]; then
+              echo "::error::$TAG must name the next release, $expected (bash scripts/next-version.sh)"
+              exit 1
+            fi
             if git rev-parse --verify --quiet "refs/tags/$final" >/dev/null; then
               echo "::error::$final is already tagged; an rc must precede its final"
               exit 1

@@ -192,7 +192,8 @@ gh release create v26.12.04-2-rc1 --prerelease --target <full sha> \
 Created by a person, the prerelease fires `release: published`, and
 `release-apk.yml` builds from the tag and uploads
 `pick-a-recipe-v26.12.04-2-rc1.apk` to it. It refuses an rc whose GitHub
-release is not a prerelease, and an rc whose final is already tagged. The
+release is not a prerelease, and an rc that does not name the next release
+(`bash scripts/next-version.sh`, so cut an rc on the UTC day of its final). The
 commit must contain this workflow version: older commits do not know rc tags.
 For a fix, cut `-rc2` on the new commit; the next rc always installs over the
 previous one.
@@ -217,9 +218,10 @@ number (0 for the plain tag) and R = K for `-rcK`, 9 for the final:
 So an rc installs over every earlier release, a later rc of the same release
 installs over an earlier one, and the final installs over all its rcs. If
 other releases ship first, the final gets a later tag and a higher code still.
-Name an rc after a final that ships before it (for example, cut from a stale
-clone) and it sorts below the installed release: Android refuses it, and the
-rc is cut again under the right name. The x10 scale started with this
+An rc named after any other final (a stale clone's, a skipped number or a
+later day) would sort below the installed release or above finals that ship
+after it, so the workflow refuses an rc that does not name the next release,
+and the rc is cut again under the right name. The x10 scale started with this
 channel: every daily code jumped once from `26120300`-style codes to
 `261203009`-style ones, all above every build shipped before.
 
