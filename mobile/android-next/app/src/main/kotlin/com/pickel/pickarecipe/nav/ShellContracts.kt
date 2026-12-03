@@ -15,7 +15,13 @@ interface WebSessionGate {
     fun handoffFinished(server: String, url: String?, ok: Boolean)
 }
 data class FirstLoad(val url: String, val headers: Map<String, String>)
-sealed interface NavIntercept { data object Proceed : NavIntercept; data class Rehandoff(val next: String) : NavIntercept; data object SignOut : NavIntercept }
+sealed interface NavIntercept {
+    data object Proceed : NavIntercept
+    data class Rehandoff(val next: String) : NavIntercept
+    /** Cancel it and show native sign-in: the web login page never loads in a profiled WebView. */
+    data object NeedsSignIn : NavIntercept
+    data object SignOut : NavIntercept
+}
 sealed interface AuthExpiredResult {
     data class Load(val load: FirstLoad) : AuthExpiredResult
     /** No handoff now; the native session may still be live. */

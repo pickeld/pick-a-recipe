@@ -91,10 +91,39 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
 }
 
 /** A [SignOutNote] whose value survives a new [SessionManager], as the disk would. */
-class MemorySignOutNote(@Volatile var value: Boolean = false) : SignOutNote {
-    override suspend fun isSet() = value
+class MemorySignOutNote(@Volatile var value: Set<String> = emptySet()) : SignOutNote {
+    override suspend fun read() = value
 
-    override suspend fun set(value: Boolean) {
-        this.value = value
+    override suspend fun add(profile: String) {
+        value = value + profile
+    }
+
+    override suspend fun remove(profiles: Set<String>) {
+        value = value - profiles
+    }
+}
+
+/** [SessionProfiles] that numbers its profiles and records retirements; [storeFails] refuses every write. */
+class MemoryProfiles : SessionProfiles {
+    val accounts = mutableMapOf<String, String>()
+    val retired = linkedSetOf<String>()
+    var storedRetired = emptySet<String>()
+    var storeFails = false
+    private var next = 0
+
+    override suspend fun profileFor(server: String, accountId: String?): String {
+        val fresh = { "p_${next++}" }
+        return if (accountId == null) fresh() else accounts.getOrPut("$server\n$accountId", fresh)
+    }
+
+    override fun retire(profile: String) {
+        retired += profile
+        accounts.values.removeAll { it == profile }
+    }
+
+    override suspend fun stored(): Boolean {
+        if (storeFails) return false
+        storedRetired = retired.toSet()
+        return true
     }
 }

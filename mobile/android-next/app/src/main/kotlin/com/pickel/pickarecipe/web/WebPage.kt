@@ -20,7 +20,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.JavaScriptReplyProxy
-import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
@@ -88,7 +87,6 @@ class WebPage(
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
     private val profile = host.profile
-    private val census = context.appGraph.webViews
     private val cookies: CookieManager by lazy { profileCookies(profile) }
 
     /** The content URL a one-time handoff load stands for, so a retry never replays its code. */
@@ -131,7 +129,7 @@ class WebPage(
     val scrollY: Int get() = webView?.scrollY ?: lastScroll
 
     /** What to load to show this page again: [url], unless that is still a handoff's one-time URL. */
-    val restartUrl: String get() = handoffFallback?.takeIf { pathUnder(host.server, url).startsWith("/auth/") } ?: url
+    val restartUrl: String get() = restartTarget(host.server, url, handoffFallback)
 
     /**
      * [fallback] marks a handoff load: the content URL to retry instead of [target].
@@ -225,7 +223,8 @@ class WebPage(
     /** P1-4d: back online, the cache stops winning and a network failure retries itself. */
     fun networkBack() {
         webView?.settings?.cacheMode = LoadErrorPolicy.startCacheMode(offline = false)
-        errors.failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { load(it.url, scroll = lastScroll) }
+        // Through the host, as Retry does: a handoff's one-time URL is never loaded again.
+        networkRetry(host.server, errors.failure, restartUrl)?.let { host.reload(this, it, lastScroll) }
     }
 
     fun destroy() {
@@ -241,7 +240,7 @@ class WebPage(
             budget.reset()
             webView = build()
         }
-        host.reload(this, if (pathUnder(host.server, target).startsWith("/auth/")) restartUrl else target, lastScroll)
+        host.reload(this, retryTarget(host.server, target, restartUrl), lastScroll)
     }
 
     private fun discard(old: WebView) {
@@ -249,11 +248,8 @@ class WebPage(
         // A view only: a dead renderer's WebView takes no WebView calls but destroy().
         old.setOnScrollChangeListener(null)
         view.removeView(old)
-        // Never from inside the dying WebView's own callback; its profile counts it until destroy() returns.
-        main.post {
-            runCatching { old.destroy() }
-            census.died(profile)
-        }
+        // Never from inside the dying WebView's own callback.
+        main.post { runCatching { old.destroy() } }
     }
 
     private fun resetDocument() {
@@ -339,7 +335,6 @@ class WebPage(
     private fun build(): WebView = WebView(context).apply {
         // Before anything else touches it: this WebView never uses the default profile.
         bindProfile(this, profile)
-        census.born(profile)
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -446,6 +441,18 @@ class WebPage(
         const val SCROLL_RETRY_MS = 100L
     }
 }
+
+/** What shows [url] again: never a handoff's one-time `/auth/` URL, but its content [fallback], or the root. */
+fun restartTarget(server: String, url: String, fallback: String?): String =
+    if (pathUnder(server, url).startsWith("/auth/")) fallback ?: "$server/" else url
+
+/** What a retry of [target] loads: [restart] instead of any `/auth/` URL. */
+fun retryTarget(server: String, target: String, restart: String): String =
+    if (pathUnder(server, target).startsWith("/auth/")) restart else target
+
+/** P1-4d: what a network [failure] retries once back online, as Retry would; null when there is none. */
+fun networkRetry(server: String, failure: LoadFailure?, restart: String): String? =
+    failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { retryTarget(server, it.url, restart) }
 
 /** The path, query and nothing else of a same-origin [url], relative to a [server] that may have a subpath. */
 fun pathUnder(server: String, url: String): String {

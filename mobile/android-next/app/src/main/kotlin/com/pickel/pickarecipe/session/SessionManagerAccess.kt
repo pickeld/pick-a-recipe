@@ -21,7 +21,7 @@ class SessionManagerAccess(
     override val generation: Long get() = manager.state.value.generation
 
     override val profile: String?
-        get() = manager.state.value.session?.let { profileOf(it) }
+        get() = manager.state.value.session?.profile
 
     override fun authorizedClient(): OkHttpClient = client()
 

@@ -9,8 +9,8 @@ import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.ProfileStore
-import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.pickel.pickarecipe.appGraph
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -27,7 +28,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -37,19 +38,26 @@ import org.junit.runner.RunWith
 /**
  * Per-account WebView profiles on a real WebView. The origin is served from
  * shouldInterceptRequest, so nothing reaches the network.
+ *
+ * Chromium keeps every profile this process loaded until the process ends,
+ * and `deleteProfile` throws for one, so a real deletion needs a fresh
+ * process: it can't happen in an instrumented test, and these tests check
+ * that nothing depends on it. They test existence with
+ * `getAllProfileNames()`, which, unlike `getProfile()`, loads nothing. The
+ * profiles they make are handed to the app's own janitor at the end, so its
+ * next cold start deletes them.
  */
 @RunWith(AndroidJUnit4::class)
 class WebProfilesDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val views = mutableMapOf<WebView, String>()
+    private val views = mutableListOf<WebView>()
     private val run = UUID.randomUUID().toString()
-    private val made = mutableListOf<String>()
-    private val a = fresh()
-    private val b = fresh()
+    private val made = mutableSetOf<String>()
+    private var accounts = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** The janitor's ledger, kept across "processes" as SharedPreferences would. */
+    /** The janitor's ledger, as SharedPreferences would keep it. */
     private val disk = object : ProfileLedgerStore {
         @Volatile var ledger = ProfileLedger()
 
@@ -59,33 +67,31 @@ class WebProfilesDeviceTest {
             this.ledger = ledger
         }
     }
-    private lateinit var census: WebViewCensus
-    private lateinit var janitor: ProfileJanitor
+    private val janitor = ProfileJanitor(disk, scope, Dispatchers.IO, Dispatchers.Main, LoadedProfiles::contains, ::deleteWebProfile)
 
     @Before
     fun setUp() {
         assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-        census = WebViewCensus { janitor.sweep() }
-        janitor = newJanitor { census.inUse(it) }
     }
 
     @After
     fun tearDown() {
         instrumentation.runOnMainSync {
-            views.keys.toList().forEach(::close)
-            made.forEach { runCatching { ProfileStore.getInstance().deleteProfile(it) } }
+            views.toList().forEach(::close)
+            made.forEach(context.appGraph.profiles::retire)
         }
         scope.cancel()
     }
 
-    private fun fresh() = profileName(ORIGIN, "SYNTHETIC-${made.size}-$run").also { made += it }
+    private fun account() = "SYNTHETIC-${accounts++}-$run"
 
-    private fun newJanitor(inUse: (String) -> Boolean) =
-        ProfileJanitor(disk, scope, Dispatchers.IO, Dispatchers.Main, inUse, ::deleteWebProfile)
+    private fun profileFor(account: String) = runBlocking { janitor.profileFor(ORIGIN, account) }.also { made += it }
 
     @Test
     fun twoAccountsNeverSeeEachOthersStorageWhateverTheOrder() {
-        for ((first, second) in listOf(a to b, fresh().let { second -> fresh() to second })) {
+        repeat(2) {
+            val first = profileFor(account())
+            val second = profileFor(account())
             val one = open(first)
             write(one, first)
             val other = open(second)
@@ -102,65 +108,72 @@ class WebProfilesDeviceTest {
 
     @Test
     fun anExpiryThenTheSameAccountAgainKeepsItsData() {
-        janitor.bind(a)
-        val before = open(a)
-        write(before, a)
+        val account = account()
+        val profile = profileFor(account)
+        janitor.bind(profile)
+        val before = open(profile)
+        write(before, profile)
         // The session expired: the shell closed without retiring the profile.
         instrumentation.runOnMainSync { close(before) }
-        janitor.bind(a)
-        assertEquals(written(a), state(open(a)))
+        assertEquals(profile, profileFor(account))
+        janitor.bind(profile)
+        assertEquals(written(profile), state(open(profile)))
     }
 
     @Test
-    fun aSignedOutProfileGoesOnceNoWebViewUsesItWithoutBlockingAnotherLoad() {
-        janitor.bind(a)
-        val old = open(a)
-        write(old, a)
-        janitor.retire(a)
-        // The next account loads at once, while the old profile is still in use.
-        janitor.bind(b)
-        assertEquals(EMPTY, state(open(b)))
-        assertNotNull(profile(a))
-        instrumentation.runOnMainSync { close(old) }
-        await("profile deleted") { profile(a) == null }
+    fun aSignOutThenTheSameAccountAgainGetsAFreshProfileInTheSameProcess() {
+        val account = account()
+        val old = profileFor(account)
+        janitor.bind(old)
+        val page = open(old)
+        write(page, old)
+        instrumentation.runOnMainSync { close(page) }
+        janitor.retire(old)
+        // Signed straight back in before any restart: the retired data never comes back.
+        val fresh = profileFor(account)
+        assertNotEquals(old, fresh)
+        janitor.bind(fresh)
+        assertEquals(EMPTY, state(open(fresh)))
+        await("retirement stored") { old in disk.ledger.doomed && old !in disk.ledger.accounts.values }
+        assertTrue(old in profileNames())
     }
 
     @Test
-    fun aDeleteRefusedWhileInUseIsRetriedAtTheNextStart() {
-        // This process never hears the WebView go: only a restart retries.
-        val first = newJanitor { false }
-        first.bind(a)
-        val old = open(a, counted = false)
-        first.retire(a)
-        await("delete attempted") { a in disk.ledger.doomed && disk.ledger.last == null }
-        assertNotNull(profile(a))
-        instrumentation.runOnMainSync { close(old) }
+    fun aProfileThisProcessLoadedIsQueuedNotDeleted() {
+        val old = profileFor(account())
+        janitor.bind(old)
+        instrumentation.runOnMainSync { close(open(old)) }
+        janitor.retire(old)
+        janitor.bind(profileFor(account()))
+        janitor.sweep()
+        await("retirement stored") { old in disk.ledger.doomed }
         Thread.sleep(500)
-        assertNotNull(profile(a))
-        newJanitor { false }.sweep()
-        await("profile deleted at the next start") { profile(a) == null && disk.ledger.doomed.isEmpty() }
+        // No WebView uses it any more, but Chromium still holds it: only a fresh process can delete it.
+        assertTrue(old in disk.ledger.doomed)
+        assertTrue(old in profileNames())
+        val refused = CompletableFuture<Throwable?>()
+        instrumentation.runOnMainSync { refused.complete(runCatching { ProfileStore.getInstance().deleteProfile(old) }.exceptionOrNull()) }
+        assertTrue(refused.get(TIMEOUT_S, TimeUnit.SECONDS) is IllegalStateException)
     }
 
-    private fun profile(name: String): Any? {
-        val result = CompletableFuture<Any?>()
-        instrumentation.runOnMainSync { result.complete(ProfileStore.getInstance().getProfile(name)) }
+    /** Without loading any: `getProfile()` would load the profile it looks up. */
+    private fun profileNames(): List<String> {
+        val result = CompletableFuture<List<String>>()
+        instrumentation.runOnMainSync { result.complete(ProfileStore.getInstance().allProfileNames) }
         return result.get(TIMEOUT_S, TimeUnit.SECONDS)
     }
 
     private fun close(view: WebView) {
-        val name = views.remove(view) ?: return
-        view.destroy()
-        if (name.isNotEmpty()) census.died(name)
+        if (views.remove(view)) view.destroy()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun open(profile: String, counted: Boolean = true): WebView {
+    private fun open(profile: String): WebView {
         val loaded = CountDownLatch(1)
         val future = CompletableFuture<WebView>()
         instrumentation.runOnMainSync {
             val view = WebView(context)
-            WebViewCompat.setProfile(view, profile)
-            if (counted) census.born(profile)
+            bindProfile(view, profile)
             view.settings.javaScriptEnabled = true
             view.settings.domStorageEnabled = true
             view.webViewClient = object : WebViewClient() {
@@ -174,7 +187,7 @@ class WebProfilesDeviceTest {
                 override fun onPageFinished(view: WebView, url: String?) = loaded.countDown()
             }
             view.loadUrl("$ORIGIN/")
-            views[view] = if (counted) profile else ""
+            views += view
             future.complete(view)
         }
         assertTrue("page never loaded", loaded.await(TIMEOUT_S, TimeUnit.SECONDS))

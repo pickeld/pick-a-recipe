@@ -7,6 +7,8 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -21,7 +23,7 @@ private class SessionRecord(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
     @SerialName("account_id") val accountId: String? = null,
-    @SerialName("local_profile") val localProfile: String? = null,
+    @SerialName("web_profile") val profile: String? = null,
 ) {
     init {
         // A lone access token can't be renewed; a lone refresh token is a torn write.
@@ -33,7 +35,7 @@ private class SessionRecord(
 class SessionStore private constructor(private val record: EncryptedRecord<SessionRecord>) : SessionPersistence {
     override suspend fun read(): StoreRead<Session> = when (val read = record.read()) {
         is StoreRead.Found -> read.value.let {
-            StoreRead.Found(Session(it.server, TokenPair(it.accessToken, it.refreshToken, it.accountId), it.localProfile))
+            StoreRead.Found(Session(it.server, TokenPair(it.accessToken, it.refreshToken, it.accountId), it.profile))
         }
         StoreRead.Empty -> StoreRead.Empty
         StoreRead.Recovered -> StoreRead.Recovered
@@ -42,7 +44,7 @@ class SessionStore private constructor(private val record: EncryptedRecord<Sessi
     override suspend fun write(session: Session) {
         record.update {
             val pair = session.pair
-            StoreRead.Found(SessionRecord(session.server, pair.accessToken, pair.refreshToken, pair.accountId, session.localProfile))
+            StoreRead.Found(SessionRecord(session.server, pair.accessToken, pair.refreshToken, pair.accountId, session.profile))
         }
     }
 
@@ -63,15 +65,23 @@ class SessionStore private constructor(private val record: EncryptedRecord<Sessi
 class PrefsSignOutNote(context: Context) : SignOutNote {
     private val app = context.applicationContext
     private val prefs by lazy { app.getSharedPreferences("sign_out", Context.MODE_PRIVATE) }
+    private val changes = Mutex()
 
-    override suspend fun isSet() = withContext(Dispatchers.IO) { prefs.getBoolean(KEY, false) }
+    override suspend fun read(): Set<String> = withContext(Dispatchers.IO) { prefs.getStringSet(KEY, null).orEmpty().toSet() }
+
+    override suspend fun add(profile: String) = change { it + profile }
+
+    override suspend fun remove(profiles: Set<String>) = change { it - profiles }
 
     @SuppressLint("UseKtx") // The KTX edit drops commit()'s result.
-    override suspend fun set(value: Boolean) = withContext(Dispatchers.IO) {
-        if (!prefs.edit().putBoolean(KEY, value).commit()) throw IOException("sign-out note not stored")
+    private suspend fun change(edit: (Set<String>) -> Set<String>) = changes.withLock {
+        withContext(Dispatchers.IO) {
+            val next = edit(prefs.getStringSet(KEY, null).orEmpty().toSet())
+            if (!prefs.edit().putStringSet(KEY, next).commit()) throw IOException("sign-out note not stored")
+        }
     }
 
     private companion object {
-        const val KEY = "pending"
+        const val KEY = "profiles"
     }
 }

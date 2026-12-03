@@ -17,6 +17,7 @@ import com.pickel.pickarecipe.auth.deviceLabel
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.session.LoadedProfiles
 import com.pickel.pickarecipe.session.PrefsProfileLedger
 import com.pickel.pickarecipe.session.ProfileJanitor
 import com.pickel.pickarecipe.session.SessionAccess
@@ -27,9 +28,7 @@ import com.pickel.pickarecipe.shopping.HttpShoppingRemote
 import com.pickel.pickarecipe.shopping.OfflineShopping
 import com.pickel.pickarecipe.shopping.OfflineShoppingStore
 import java.io.File
-import com.pickel.pickarecipe.session.WebViewCensus
 import com.pickel.pickarecipe.session.deleteWebProfile
-import com.pickel.pickarecipe.session.profileOf
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,13 +49,24 @@ class AppGraph(context: Context) {
 
     val userAgent = appUserAgent(BuildConfig.VERSION_CODE)
     val authApi: AuthTransport = AuthApi(userAgent, deviceLabel(Build.MANUFACTURER, Build.MODEL))
+    /** P1-3c: per-account WebView profiles; retired ones are deleted at a later start, before anything loads them. */
+    val profiles: ProfileJanitor = ProfileJanitor(
+        PrefsProfileLedger(app),
+        CoroutineScope(Dispatchers.Main + SupervisorJob()),
+        io = Dispatchers.IO,
+        main = Dispatchers.Main,
+        loaded = LoadedProfiles::contains,
+        delete = ::deleteWebProfile,
+        keep = { sessionManager.state.value.session?.profile },
+    ) { Log.w("WebProfiles", it) }
+
     val sessionManager = SessionManager(
         SessionStore.create(app, storeScope),
         PendingSignInStore.create(app, storeScope),
         authApi,
         PrefsSignOutNote(app),
-        // A user sign-out, a server switch or a revoked device; an expiry keeps the profile for the account's return.
-        onSignedOut = { ended -> profileOf(ended)?.let { profiles.retire(it) } },
+        // A user sign-out, a server switch or a revoked device retires; an expiry keeps the profile for the account's return.
+        profiles = profiles,
     )
 
     private val authorized by lazy {
@@ -78,19 +88,6 @@ class AppGraph(context: Context) {
 
     val session: SessionAccess = SessionManagerAccess(sessionManager, ::authorizedClient)
 
-    /** P1-3c: per-account WebView profiles; old ones are deleted once no WebView uses them. */
-    val profiles: ProfileJanitor = ProfileJanitor(
-        PrefsProfileLedger(app),
-        CoroutineScope(Dispatchers.Main + SupervisorJob()),
-        io = Dispatchers.IO,
-        main = Dispatchers.Main,
-        inUse = { webViews.inUse(it) },
-        delete = ::deleteWebProfile,
-        keep = { sessionManager.state.value.session?.let(::profileOf) },
-    ) { Log.w("WebProfiles", it) }
-
-    /** Every app WebView from build to destroy; the last of a profile to go retries its deletion. */
-    val webViews: WebViewCensus = WebViewCensus { profiles.sweep() }
 
     /** One per process, so the 30 s re-handoff limit holds across activity restarts. */
     val sessionGate = WebSessionHandoff(session)

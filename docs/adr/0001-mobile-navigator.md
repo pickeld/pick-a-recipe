@@ -360,28 +360,38 @@ false without a transport, and native is ready before the page can post.
 - **Decision.** Every app WebView (tab screens, the standby, sheets, pages
   rebuilt after a renderer death) is bound with `WebViewCompat.setProfile`
   before first use to its session's profile (androidx.webkit 1.18
-  `MULTI_PROFILE`), never the default one. The name is `p_` plus 32 hex
-  digits of SHA-256(server origin, newline, `account_id`), so it holds no
-  account id. Without an `account_id` (a server before
-  [#204](https://github.com/pickeld/pick-a-recipe/pull/204)) the session gets
-  a random profile id at install, stored with it. Cookies, Web Storage,
-  IndexedDB, Cache Storage and the HTTP cache all live in the profile, and the
-  app reads cookies only through the profile's own `CookieManager`.
-- **Deletion is housekeeping, not isolation.** A sign-out, a server switch or
-  another account closes the shells and destroys their WebViews; the next
-  shell binds the new profile at once. The old profile goes into a small
-  persisted delete set. `ProfileStore.deleteProfile` throws while a WebView
-  still uses the profile, so a delete is retried when the last WebView of that
-  profile is destroyed and at every process start. It never blocks a load or
-  a sign-in, and never touches the current or the default profile. A failed
-  delete only leaves data at rest; it can't reach another account.
-- **Expiry keeps the profile.** Every native sign-out (the tap, `/logout`, a
-  server switch, another server's pair at restore) retires the session's
-  profile from `SessionManager.signOut`. A refused refresh does not: the
+  `MULTI_PROFILE`), never the default one. Cookies, Web Storage, IndexedDB,
+  Cache Storage and the HTTP cache all live in the profile, and the app reads
+  cookies only through the profile's own `CookieManager`.
+- **Incarnations.** A profile name is `p_` plus 32 random hex digits, fixed
+  in the session record at install. A small persisted ledger maps each
+  account (32 hex digits of SHA-256(server origin, newline, `account_id`), so
+  it holds no id) to its current profile. A sign-in after an expiry gets the
+  account's current profile back; a retirement (the sign-out tap, `/logout`,
+  a revoked device, a server switch, another account's shell) drops the
+  mapping at once, in memory, so the account's next sign-in, even in the same
+  process, gets a profile never used before. A session without an
+  `account_id` (a server before
+  [#204](https://github.com/pickeld/pick-a-recipe/pull/204)) always gets a
+  new one.
+- **Deletion is housekeeping, not isolation.** Chromium keeps a profile
+  loaded until the process ends, and `ProfileStore.deleteProfile` throws for
+  any profile this process loaded (a WebView, `getOrCreateProfile` or
+  `getProfile`), even after its WebViews are destroyed. A retired profile
+  therefore stays in the ledger's delete set and is deleted at a later cold
+  start, before anything loads it; it is never handed out again, so a delay
+  only leaves data at rest. Deletion never blocks a load or a sign-in, and
+  never touches the current, last-bound, stored session's or default
+  profile.
+- **Sign-out record.** Every sign-out notes the profile it retires on disk
+  before the remote logout. The note stays until the stored session is
+  cleared and the retirement is in the stored ledger; while it names the
+  stored session's profile, the next process's load clears that session
+  instead of restoring it, and retires the profile.
+- **Expiry keeps the profile.** A refused refresh retires nothing: the
   server answers an expired and a revoked family with the same 401, so the
   app treats both as an expiry and keeps the profile for the account's next
-  sign-in; another account's bind deletes it. The startup sweep waits for
-  the stored session to load and never deletes its profile.
+  sign-in.
 - **Why.** The deletion-ordered purge gate (wipe the shared store before the
   next account loads) took three review rounds of ordering bugs, each a way
   for one account's data to reach the next. `account_id` lets the same account
@@ -393,10 +403,20 @@ false without a transport, and native is ready before the page can post.
 - **Handoff.** The first handoff of a session (server and generation) counts
   only once its page lands on content (`onPageFinished` on a non-login URL,
   or `visitRendered`). Until then other pages wait for that page, share one
-  mint, and mint again if it fails, parks or lands on `/login`; a retry loads
-  the content path, never the one-time code URL.
-- **iOS mirror.** `WKWebsiteDataStore(forIdentifier:)` (iOS 17) with a UUID
-  derived the same way from server and `account_id`, and
+  mint, and mint again if it fails, parks or lands on `/login`; a retry, and
+  the automatic retry once back online, load the content path, never the
+  one-time code URL. Each shell's gate is bound to the session generation it
+  started with: a code minted after another sign-in is discarded, never
+  carried into this profile.
+- **No web login.** A main-frame `/login` in an app WebView never loads: it
+  re-hands off, or within the 30 s window (or without a native session) it
+  is cancelled and native sign-in shows. A web sign-in there would put
+  another account into this account's profile.
+- **Downloads.** A finished download is shown only to a shell of the profile
+  that started it; one whose shell was replaced by another account's is
+  dropped.
+- **iOS mirror.** `WKWebsiteDataStore(forIdentifier:)` (iOS 17) with a random
+  UUID per incarnation, mapped per account the same way, and
   `WKWebsiteDataStore.remove(forIdentifier:)` once no web view uses it.
 
 ### `api_level` impact

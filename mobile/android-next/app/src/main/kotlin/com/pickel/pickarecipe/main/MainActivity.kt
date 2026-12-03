@@ -117,6 +117,9 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
     override val files = PageFiles(this) // P1-4e: restores its picker launches in onCreate
 
+    /** Download results belong to this shell's profile: another account's shell never shows them. */
+    override val filesSession: String? get() = if (::profile.isInitialized) profile else null
+
     /** Set when this activity is leaving for a sign-out or another server: nothing loads again. */
     private var closing = false
 
@@ -157,7 +160,9 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         // P1-4d: before super.onCreate restores any tab, so the first start load sees offline.
         NetworkState.seed(this)
         session = appGraph.session
+        val generation = session.generation
         val start = shellStart(intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/'), session.server, session.profile, multiProfile())
+            .takeIf { session.generation == generation } ?: ShellStart.Relaunch
         // Nothing restored unless this shell runs: a blocked or relaunched one has no tabs to put them in.
         super.onCreate(savedInstanceState.takeIf { start is ShellStart.Run })
         when (start) {
@@ -176,7 +181,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         }
         appGraph.profiles.bind(profile)
         mount = ServerMount(server)
-        gate = appGraph.sessionGate
+        // Bound to this session: a handoff minted after another sign-in never loads in this profile.
+        gate = appGraph.sessionGate.bound(generation)
         // From the session state, so a revoked or replaced session is never missed while this runs.
         lifecycleScope.launch { session.signedOut.collect { leave { Intent(this@MainActivity, LaunchActivity::class.java) } } }
         userAgent = webViewUserAgent(WebSettings.getDefaultUserAgent(this), BuildConfig.VERSION_CODE)
@@ -539,6 +545,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
                 external
             }
             is NavIntercept.Rehandoff -> true.also { rehandoff(page, decision.next) }
+            // Never the web login page: a web sign-in here would put another account in this profile.
+            NavIntercept.NeedsSignIn -> true.also { nativeAuth(page.path) }
             NavIntercept.SignOut -> true.also { signOut() }
         }
     }
@@ -677,9 +685,11 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
      */
     override fun signOut() {
         // Also when an expiry already ended the session: the user asked for this account's data to go.
-        if (::profile.isInitialized) appGraph.profiles.retire(profile)
+        val retired = if (::profile.isInitialized) profile else null
+        retired?.let(appGraph.profiles::retire)
         leave {
-            runCatching { appGraph.sessionManager.noteSignOut() } // An I/O failure: the sign-out below still clears it.
+            // An I/O failure: the sign-out below still retires it and clears the session.
+            retired?.let { runCatching { appGraph.sessionManager.noteSignOut(it) } }
             LaunchActivity.signOutIntent(this)
         }
     }

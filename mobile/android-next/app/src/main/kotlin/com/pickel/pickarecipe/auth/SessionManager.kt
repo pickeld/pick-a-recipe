@@ -1,6 +1,5 @@
 package com.pickel.pickarecipe.auth
 
-import com.pickel.pickarecipe.session.randomProfileId
 import java.io.IOException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -45,17 +44,18 @@ data class ClaimedCallback(val pending: PendingSignIn, val ticket: AuthTicket)
  * serializes the disk writes, each of which rechecks the snapshot it expects.
  * A pair is published only after it is on disk.
  *
- * Every sign-out is noted in [signOutNote] first, and the note goes with the
- * stored session: a process that dies mid-sign-out restores nothing.
+ * Every sign-out retires its session's WebView profile in [profiles] at once
+ * and notes it in [signOutNote]; the note goes only once the stored session
+ * is cleared and the retirement is stored, so a process that dies
+ * mid-sign-out restores nothing and its successor finishes the retirement.
+ * An expiry retires nothing: the account keeps its profile.
  */
 class SessionManager(
     private val sessions: SessionPersistence,
     private val pending: PendingPersistence,
     private val transport: AuthTransport,
     private val signOutNote: SignOutNote = SignOutNote.None,
-    private val newProfileId: () -> String = ::randomProfileId,
-    /** A session ended by [signOut], or by a sign-out noted in a process that is gone; never by an expiry. */
-    private val onSignedOut: (Session) -> Unit = {},
+    private val profiles: SessionProfiles = SessionProfiles.None,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = ReentrantLock()
@@ -110,15 +110,18 @@ class SessionManager(
      */
     suspend fun load(): SessionSnapshot = mutation.withLock {
         val (before, idle) = lock.withLock { mutableState.value.let { it.generation to (it.session == null) } }
-        // A sign-out tapped in a process that is gone: its session is never restored. In this
-        // process, the session is still in memory and the sign-out that noted it finishes it.
-        if (idle && signOutNote.isSet()) {
-            lock.withLock { uncleared = true; attemptUncleared = true }
-            (runCatching { sessions.read() }.getOrNull() as? StoreRead.Found)?.value?.let(onSignedOut)
-        }
-        if (lock.withLock { uncleared }) clearSession()
+        // Sign-outs noted in a process that is gone: their session is never restored, and their
+        // profiles are retired. In this process, the sign-out that noted one finishes it.
+        val noted = if (idle) signOutNote.read() else emptySet()
+        // Read once: a Recovered is reported only the first time.
+        val first = if (noted.isEmpty()) null else sessions.read()
+        if ((first as? StoreRead.Found)?.value?.profile in noted) lock.withLock { uncleared = true; attemptUncleared = true }
+        val clearing = lock.withLock { uncleared }
+        if (clearing) clearSession()
         if (lock.withLock { attemptUncleared }) clearPending()
-        val stored = sessions.read()
+        // Only now: a note dropped before its session is cleared could let that session back.
+        if (idle) settle(noted)
+        val stored = first?.takeUnless { clearing } ?: sessions.read()
         val attemptRecord = pending.read()
         // Consumed on every load, before anything short-circuits: a flag left set would reset a later sign-in.
         val readRecovered = lock.withLock { attemptRecovered.also { attemptRecovered = false } }
@@ -133,9 +136,9 @@ class SessionManager(
             lock.withLock { known((attemptRecord as? StoreRead.Found)?.value?.state) }
         }
         var session = (stored as? StoreRead.Found)?.value.takeUnless { recovered }
-        // Stored before profiles existed, with no account id: it gets its own profile now.
-        if (session != null && session.pair.accountId == null && session.localProfile == null) {
-            session = session.copy(localProfile = newProfileId()).also { sessions.write(it) }
+        // Stored before profiles existed: it gets one now.
+        if (session != null && session.profile == null) {
+            profiles.profileFor(session.server, session.pair.accountId)?.let { session = session?.copy(profile = it)?.also { sessions.write(it) } }
         }
         lock.withLock {
             val current = mutableState.value
@@ -281,9 +284,8 @@ class SessionManager(
                 try {
                     lock.withLock { mutableState.value.session }?.let { transport.logout(it.server, it.pair.refreshToken) }
                     if (!isCurrent(ticket)) return@withLock null
-                    val session = Session(ticket.server, pair, newProfileId().takeIf { pair.accountId == null })
-                    // An unfinished sign-out's session and note go first, so no later load clears this one.
-                    if (signOutNote.isSet()) clearSession()
+                    // Never a profile a sign-out retired: the note can't match this session.
+                    val session = Session(ticket.server, pair, profiles.profileFor(ticket.server, pair.accountId))
                     sessions.write(session)
                     lock.withLock {
                         // A sign-out during the write fences this; its clear removes the file.
@@ -350,14 +352,13 @@ class SessionManager(
             closing++
             Triple(current.session, fence(current), ++attempt)
         }
-        if (captured != null) {
-            mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.User, fenced))
-            onSignedOut(captured)
-        }
+        // Before anything suspends: a sign-in from here on never gets this profile back.
+        val retired = captured?.profile?.also(profiles::retire)
+        if (captured != null) mutableSignedOut.tryEmit(SignedOut(SignedOut.Reason.User, fenced))
         try {
             withContext(NonCancellable) {
                 // Unchecked: the clear below still runs, and still throws if it fails.
-                runCatching { signOutNote.set(true) }
+                retired?.let { runCatching { signOutNote.add(it) } }
                 if (remote && captured != null) transport.logout(captured.server, captured.pair.refreshToken)
                 mutation.withLock {
                     val attemptFailure = try {
@@ -376,6 +377,7 @@ class SessionManager(
                     }
                     attemptFailure?.let { throw it }
                 }
+                settle(setOfNotNull(retired))
             }
         } finally {
             lock.withLock { closing-- }
@@ -384,11 +386,27 @@ class SessionManager(
     }
 
     /**
-     * A sign-out tapped in a shell, before the shell closes: noted on disk, so
-     * a process that dies before [signOut] runs restores nothing at its next
-     * [load]. Throws IOException if the note can't be stored.
+     * A sign-out tapped in a shell using [profile], before the shell closes:
+     * retired at once and noted on disk, so a process that dies before
+     * [signOut] runs restores nothing at its next [load] and still retires
+     * it. Throws IOException if the note can't be stored.
      */
-    suspend fun noteSignOut() = withContext(NonCancellable) { signOutNote.set(true) }
+    suspend fun noteSignOut(profile: String) {
+        profiles.retire(profile)
+        withContext(NonCancellable) { signOutNote.add(profile) }
+    }
+
+    /**
+     * Retires every noted profile and [also], and drops the note's names once
+     * that is stored. Call only after the sessions they name are cleared.
+     * Never throws: a note that stays is settled by the next sign-out or load.
+     */
+    private suspend fun settle(also: Set<String>) {
+        val names = runCatching { signOutNote.read() }.getOrDefault(emptySet()) + also
+        if (names.isEmpty()) return
+        names.forEach(profiles::retire)
+        if (runCatching { profiles.stored() }.getOrDefault(false)) runCatching { signOutNote.remove(names) }
+    }
 
     /** True while no newer attempt, claim, install, sign-out or server change has overtaken [ticket]. */
     fun isCurrent(ticket: AuthTicket) = lock.withLock { isCurrentLocked(ticket) }
@@ -406,13 +424,11 @@ class SessionManager(
     private suspend fun clearSessionIf(fenced: Long) {
         if (lock.withLock { mutableState.value.generation } != fenced) return
         sessions.clear()
-        signOutNote.set(false)
         lock.withLock { if (mutableState.value.generation == fenced) uncleared = false }
     }
 
     private suspend fun clearSession() {
         sessions.clear()
-        signOutNote.set(false)
         lock.withLock { uncleared = false }
     }
 

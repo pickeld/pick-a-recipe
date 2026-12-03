@@ -57,12 +57,37 @@ class WebSessionHandoff(
     private var carried: CompletableDeferred<Boolean>? = null
     private var carriedFor: String? = null
 
-    private fun sessionKey(server: String): String? = server.takeIf { it == session.server }?.let { "$it\n${session.generation}" }
+    /** This native session's key; null when [server] isn't its server or [gen] isn't its generation (null: any). */
+    private fun sessionKey(server: String, gen: Long?): String? =
+        session.generation.takeIf { server == session.server && (gen == null || gen == it) }?.let { "$server\n$it" }
 
-    override fun webSignedIn(server: String): Boolean = synchronized(lock) { sessionKey(server)?.let { it == landedFor } == true }
+    /**
+     * This gate for one shell, bound to the native session [generation] it
+     * started with: once another session replaced it, nothing it asks for
+     * mints, carries or lands, and `/login` asks for native sign-in.
+     */
+    fun bound(generation: Long): WebSessionGate = object : WebSessionGate {
+        override suspend fun prepareFirstLoad(server: String, next: String) = prepare(server, next, generation)
 
-    override fun handoffFinished(server: String, url: String?, ok: Boolean) {
-        val key = sessionKey(server) ?: return
+        override fun classify(server: String, url: String) = classify(server, url, generation)
+
+        override suspend fun rehandoff(server: String, next: String) = (recover(server, next, generation) as? Outcome.Minted)?.load
+
+        override suspend fun onAuthExpired(server: String, currentPath: String) = expired(server, currentPath, generation)
+
+        override fun webSignedIn(server: String) = signedIn(server, generation)
+
+        override fun handoffFinished(server: String, url: String?, ok: Boolean) = finished(server, url, ok, generation)
+    }
+
+    override fun webSignedIn(server: String): Boolean = signedIn(server, null)
+
+    private fun signedIn(server: String, gen: Long?): Boolean = synchronized(lock) { sessionKey(server, gen)?.let { it == landedFor } == true }
+
+    override fun handoffFinished(server: String, url: String?, ok: Boolean) = finished(server, url, ok, null)
+
+    private fun finished(server: String, url: String?, ok: Boolean, gen: Long?) {
+        val key = sessionKey(server, gen) ?: return
         val landed = ok && url != null && (routeOf(server, url) as? Route.Path)?.path?.let { path ->
             !path.isUnder("/login") && !path.isUnder("/logout") && !path.isUnder("/auth")
         } == true
@@ -73,16 +98,18 @@ class WebSessionHandoff(
         waiting?.complete(landed)
     }
 
-    override suspend fun prepareFirstLoad(server: String, next: String): FirstLoad? {
+    override suspend fun prepareFirstLoad(server: String, next: String): FirstLoad? = prepare(server, next, null)
+
+    private suspend fun prepare(server: String, next: String, gen: Long?): FirstLoad? {
         val target = safeNext(next)
         remember(target)
         while (true) {
-            val key = sessionKey(server) ?: return null
+            val key = sessionKey(server, gen) ?: return null
             val (flight, landing) = synchronized(lock) {
                 when {
                     landedFor == key -> return null
                     carriedFor == key && carried != null -> null to carried
-                    else -> board() to null
+                    else -> board(gen) to null
                 }
             }
             if (landing != null) {
@@ -91,34 +118,44 @@ class WebSessionHandoff(
                 synchronized(lock) { if (carried === landing) carried = null }
                 continue
             }
-            val outcome = fly(flight!!, server, target)
+            val outcome = fly(flight!!, server, target, gen)
             if (outcome !is Outcome.Minted) return null
             if (flight.owner) return outcome.load
         }
     }
 
     /**
-     * A `/login` answers [NavIntercept.Rehandoff], on which the navigator calls
-     * [rehandoff] with its `next`, unless a mint is in flight or finished
-     * within 30 s; then it proceeds and the web login page shows. Only `/logout`
-     * answers [NavIntercept.SignOut]. Without a native session for [server]
-     * everything proceeds, and the web signs in itself.
+     * The web login page never loads: every app WebView is bound to one
+     * account's profile, and a web sign-in there would put another account in
+     * it. A `/login` answers [NavIntercept.Rehandoff], on which the navigator
+     * calls [rehandoff] with its `next` (joining a mint in flight), or
+     * [NavIntercept.NeedsSignIn] within 30 s of the last mint or without a
+     * native session for [server]. Only `/logout` answers
+     * [NavIntercept.SignOut]; without a native session anything else proceeds.
      *
      * Paths match as the server routes them. One that hides its route behind an
-     * encoded slash or a bad escape signs out if it could reach `/logout`, and
-     * otherwise proceeds without counting as a content path.
+     * encoded slash or a bad escape signs out if it could reach `/logout`, is
+     * refused if it could reach `/login`, and otherwise proceeds without
+     * counting as a content path.
      */
-    override fun classify(server: String, url: String): NavIntercept {
-        if (session.server != server) return NavIntercept.Proceed
-        val path = when (val route = routeOf(server, url)) {
+    override fun classify(server: String, url: String): NavIntercept = classify(server, url, null)
+
+    private fun classify(server: String, url: String, gen: Long?): NavIntercept {
+        val route = routeOf(server, url)
+        val path = when (route) {
             Route.Elsewhere -> return NavIntercept.Proceed
-            is Route.Unsafe -> return if (route.path.isUnder("/logout")) NavIntercept.SignOut else NavIntercept.Proceed
+            is Route.Unsafe -> route.path
             is Route.Path -> route.path
         }
-        return when {
-            path.isUnder("/login") -> synchronized(lock) {
-                if (inFlight == null && !mintedRecently()) NavIntercept.Rehandoff(lastContentPath) else NavIntercept.Proceed
+        val native = sessionKey(server, gen) != null
+        if (path.isUnder("/login")) {
+            return synchronized(lock) {
+                if (native && (inFlight != null || !mintedRecently())) NavIntercept.Rehandoff(lastContentPath) else NavIntercept.NeedsSignIn
             }
+        }
+        if (!native) return NavIntercept.Proceed
+        if (route is Route.Unsafe) return if (path.isUnder("/logout")) NavIntercept.SignOut else NavIntercept.Proceed
+        return when {
             path.isUnder("/logout") -> NavIntercept.SignOut
             else -> {
                 contentPathOf(server, url)?.let(::remember)
@@ -129,26 +166,28 @@ class WebSessionHandoff(
 
     /** As [onAuthExpired]; null unless it has a load. */
     override suspend fun rehandoff(server: String, next: String): FirstLoad? =
-        (recover(server, next) as? Outcome.Minted)?.load
+        (recover(server, next, null) as? Outcome.Minted)?.load
 
     /**
      * Joins or starts a mint; within 30 s of the last one finishing it needs
      * sign-in. [AuthExpiredResult.SignedOut] only when the mint's 401 ended a
      * native session that was still current.
      */
-    override suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult =
-        when (val outcome = recover(server, currentPath)) {
+    override suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult = expired(server, currentPath, null)
+
+    private suspend fun expired(server: String, currentPath: String, gen: Long?): AuthExpiredResult =
+        when (val outcome = recover(server, currentPath, gen)) {
             is Outcome.Minted -> AuthExpiredResult.Load(outcome.load)
             Outcome.SignedOut -> AuthExpiredResult.SignedOut
             null, Outcome.Failed -> AuthExpiredResult.NeedsSignIn
         }
 
-    private suspend fun recover(server: String, path: String): Outcome? {
+    private suspend fun recover(server: String, path: String, gen: Long?): Outcome? {
         val target = safeNext(path)
         remember(target)
-        if (session.server != server) return null
-        val flight = synchronized(lock) { if (inFlight == null && mintedRecently()) null else board() } ?: return null
-        return fly(flight, server, target)
+        if (sessionKey(server, gen) == null) return null
+        val flight = synchronized(lock) { if (inFlight == null && mintedRecently()) null else board(gen) } ?: return null
+        return fly(flight, server, target, gen)
     }
 
     /** True when an app link may open in the WebView: same origin, never under `/auth`, and nothing encoded to hide where it goes. */
@@ -167,28 +206,33 @@ class WebSessionHandoff(
         data object SignedOut : Outcome
     }
 
-    private class Flight(val done: CompletableDeferred<Outcome>, val owner: Boolean)
+    /** [generation]: the native session the code is minted under. */
+    private class Flight(val done: CompletableDeferred<Outcome>, val owner: Boolean, val generation: Long)
 
     // Call under [lock].
     private fun mintedRecently(): Boolean = finishedAt?.let { clock() - it < REHANDOFF_INTERVAL_MS } == true
 
     // Call under [lock].
-    private fun board(): Flight =
-        inFlight?.let { Flight(it, owner = false) } ?: CompletableDeferred<Outcome>().let {
+    private fun board(gen: Long?): Flight {
+        val generation = gen ?: session.generation
+        return inFlight?.let { Flight(it, owner = false, generation) } ?: CompletableDeferred<Outcome>().let {
             inFlight = it
-            Flight(it, owner = true)
+            Flight(it, owner = true, generation)
         }
+    }
 
     /** A waiter gets a plain reload of its own [next] once the owner's cookie landed. */
-    private suspend fun fly(flight: Flight, server: String, next: String): Outcome {
+    private suspend fun fly(flight: Flight, server: String, next: String, gen: Long?): Outcome {
         if (!flight.owner) {
             val outcome = flight.done.await()
+            // Its cookie went to that session's pages only.
+            if (outcome is Outcome.Minted && sessionKey(server, gen) == null) return Outcome.Failed
             return if (outcome is Outcome.Minted) Outcome.Minted(FirstLoad(server + next, emptyMap())) else outcome
         }
         var outcome: Outcome = Outcome.Failed
         var finished = false
         try {
-            outcome = mint(server, next)
+            outcome = mint(server, next, flight.generation)
             finished = true
         } finally {
             synchronized(lock) {
@@ -198,7 +242,7 @@ class WebSessionHandoff(
                 if (outcome is Outcome.Minted) {
                     carried?.complete(false)
                     carried = CompletableDeferred()
-                    carriedFor = sessionKey(server)
+                    carriedFor = sessionKey(server, flight.generation)
                 }
             }
             flight.done.complete(outcome)
@@ -206,12 +250,15 @@ class WebSessionHandoff(
         return outcome
     }
 
-    private suspend fun mint(server: String, next: String): Outcome {
+    /** A code only for session [generation]: the bearer is whatever session is current when the request goes out. */
+    private suspend fun mint(server: String, next: String, generation: Long): Outcome {
         var waited = 0L
         while (true) {
-            val generation = session.generation
+            if (session.generation != generation || session.server != server) return Outcome.Failed
             when (val reply = post(server)) {
                 is Mint.Code -> {
+                    // Another session's bearer may have minted it: never carried into this one's profile.
+                    if (session.generation != generation || session.server != server) return Outcome.Failed
                     val url = handoffUrl(server, reply.code, next) ?: return Outcome.Failed
                     return Outcome.Minted(FirstLoad(url, mapOf(HANDOFF_HEADER to "1")))
                 }
