@@ -108,13 +108,17 @@ servers signed by your own authority work.
 ## Deleting your data
 
 - **On the device:** sign out, clear the app's storage, or uninstall it.
-- **On the server:** ask your server admin. On a server with local accounts,
-  an admin can delete an account, which removes its queued jobs, extraction
-  history and notification subscriptions, and revokes its app sign-ins (the
-  revoked records, with the device label, are removed when they expire). On a
-  single sign-on server, the server cannot delete accounts yet; ask your admin.
-  Recipes already saved to the shared library
-  stay, since other users may rely on them; ask the admin to remove them too.
+- **On the server:** sign in and use **Delete my account** in Settings, in
+  the app or in a browser. Confirm with your password, or with single
+  sign-on, by typing your username. Your server admin can also delete your
+  account. Deleting removes, at once, your account, queued jobs, extraction
+  history, favorites, ratings, private notes, cook log, share links, calendar
+  feed, notification subscriptions and signed-in device records. Recipes
+  already saved to the shared library, and shared meal plans and collections,
+  stay, since other users may rely on them; they no longer name you. Ask the
+  admin to remove them too. With single sign-on, your account at the sign-on
+  provider is separate and is not deleted. See
+  [Delete your Pick-a-Recipe account](<delete account page URL>).
   If you run the server yourself, you control all of this directly.
 
 The developer holds none of your data, so there is nothing for us to delete.

@@ -189,11 +189,22 @@ URL. Two rules cannot be worked around, because either would leave the instance
 with no way back in: you cannot remove your own admin rights, and you cannot
 remove the last admin's.
 
+Everyone can delete their own account under **Delete my account** in Settings
+(`DELETE /api/me`), after typing their current password; with `oidc`, their
+username. The last admin cannot, so the instance always keeps one. Admins delete
+other accounts in the accounts list (with `oidc`, which has no list, through
+`DELETE /api/users/<username>`); their own goes through **Delete my account**.
+
 Deleting an account removes its queued and in-progress jobs, its pending
-uploads and its extraction history. Recipes saved to the Library, Mealie or
-Tandoor are left alone, and so are older history entries that could not be
-traced to an account. Deleting or demoting someone takes effect on their next request rather
-than whenever their cookie expires, so revoking access is immediate.
+uploads, its extraction history, its app sign-ins and push subscriptions, and
+its favorites, ratings, notes, cook log, share links and calendar feed token.
+Recipes saved to the Library, Mealie or Tandoor are left alone (Library recipes,
+collections and meal plan entries it created lose their author), and so are
+older history entries that could not be traced to an account. Deleting or
+demoting someone takes effect on their next request rather than whenever their
+cookie expires, so revoking access is immediate. With `oidc`, the identity
+provider's account is not touched, and signing in again creates a fresh, empty
+account.
 
 Extraction history (the Done and Failed rows on the Tasks page) is per account:
 everyone sees and manages their own, and admins see everyone's. Entries recorded
@@ -203,9 +214,10 @@ visible to everyone but only an admin can delete, retry or re-upload them.
 Changing your own password requires your current one, so a borrowed session
 cannot be used to lock you out of your own account.
 
-In `oidc` mode this section does not apply: accounts, passwords and group
-membership live in the identity provider, and the settings page says so instead
-of offering controls that could not work.
+In `oidc` mode the rest of this section does not apply: accounts, passwords and
+group membership live in the identity provider, and the settings page says so
+instead of offering controls that could not work. Deleting accounts still works,
+as above.
 
 **Upgrading from `AUTH_MODE=none`**
 
