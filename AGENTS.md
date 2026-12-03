@@ -29,7 +29,11 @@ directions, and fails on routes declared outside `App.tsx` or through router
 APIs it cannot read (`useRoutes`, `createBrowserRouter`, namespace imports).
 Outside `App.tsx` a comment that mentions `<Route` fails too, since JSX may
 render it; write `Route` without `<`. Test files (`*.test.*`, `*.spec.*`) are
-not scanned. The rules themselves live in `ui/app_contract.py`.
+not scanned. Routes may nest: a relative `path` joins its nearest ancestor's,
+an index route takes that ancestor's path, and a path may repeat across
+`Routes` blocks (the background-location modal pattern) but not within one.
+The scanner's docstring (`extract_route_patterns`) lists the accepted shapes.
+The rules themselves live in `ui/app_contract.py`.
 
 The server compiles `parity.yaml` into the path configuration it serves at
 `GET /api/app/path-config?bridge=<N>`. After changing `parity.yaml` or the
