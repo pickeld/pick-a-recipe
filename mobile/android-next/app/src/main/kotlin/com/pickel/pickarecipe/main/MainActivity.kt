@@ -46,6 +46,7 @@ import com.pickel.pickarecipe.nav.ToastDeduper
 import com.pickel.pickarecipe.nav.WebScreenFragment
 import com.pickel.pickarecipe.nav.WebSheetFragment
 import com.pickel.pickarecipe.nav.feel.InsetController
+import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.server.appUserAgent
@@ -65,7 +66,7 @@ import kotlinx.serialization.json.put
  * per web screen and one standby. The path configuration decides what each
  * proposed visit becomes (ADR 0001, Option B).
  */
-class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
+class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, RefreshHost {
     override lateinit var server: String
     override lateinit var userAgent: String
     private lateinit var mount: ServerMount
@@ -445,8 +446,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
             }
             "overlayState" -> if (page === visiblePage()) updateBack()
             "auth.expired" -> authExpired(page)
-            // P1-4's pull-to-refresh stops its spinner here.
-            "refreshDone" -> Unit
+            "refreshDone" -> idOf(page)?.let { screens[it]?.refreshDone() } // P1-4c
         }
     }
 
@@ -512,8 +512,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         if (bar.view.rootView !== toastParent().rootView) bar.dismiss()
     }
 
-    /** P1-4's pull-to-refresh calls this; the page answers with `refreshDone`. */
-    fun refreshVisible(): Boolean = visiblePage()?.emit("refresh") == true
+    // P1-4c RefreshHost
+    override fun pullToRefresh(path: String): Boolean = config.route(path).pullToRefresh
 
     // ShellHost
 

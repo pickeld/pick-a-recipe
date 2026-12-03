@@ -80,4 +80,6 @@
     <string name="auth_sign_in_incomplete">Sign-in did not complete. Please start again.</string>
     <string name="auth_not_authorized">Your account is not authorized to use Pick-a-Recipe. Contact your administrator.</string>
     <string name="auth_provider_unreachable">Could not reach the identity provider. Please try again.</string>
+    <!-- P1-4c: the accessibility action that stands in for the pull. -->
+    <string name="pull_refresh_action">Refresh</string>
 </resources>
