@@ -204,10 +204,16 @@ class LaunchViewModel(
         }
     }
 
-    /** Ends the old server's session there before the new address is saved; a failed save retries only the save. */
+    /**
+     * Ends the old server's session there before the new address is saved; a failed save retries only the save.
+     * Loads first: startup may not have read the stored pair yet.
+     */
     private suspend fun switchTo(url: String, handshake: Handshake) {
         mutableState.value = LaunchState.Working(signingOut = true)
-        storage({ switchTo(url, handshake) }) { sessions.signOut() } ?: return
+        storage({ switchTo(url, handshake) }) {
+            sessions.load()
+            sessions.signOut()
+        } ?: return
         save(url, handshake)
     }
 

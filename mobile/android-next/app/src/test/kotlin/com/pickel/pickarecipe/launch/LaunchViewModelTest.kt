@@ -549,4 +549,24 @@ class LaunchViewModelTest {
         assertNull(sessions.value)
         assertEquals("""{"refresh_token":"${OLD.refreshToken}"}""", sent("a", LOGOUT_PATH).single().body!!.utf8())
     }
+
+    @Test
+    fun aColdServerChangeLoadsTheStoredPairAndEndsItOnTheOldServer() {
+        val a = base("a")
+        val b = base("b")
+        sessions.value = Session(a, OLD)
+        on("a", LOGOUT_PATH, reply(200))
+        // Nothing has loaded the pair: the picker opens before startup reaches restore.
+        val vm = viewModel(savedStore(a), LaunchEntry.ChangeServer)
+        vm.await { it is LaunchState.Picker }
+        assertNull(manager.state.value.session)
+
+        onMain { vm.submit(b) }
+        vm.await { it == LaunchState.ConfirmServerChange(a, b) }
+        onMain { vm.confirmServerChange() }
+        vm.awaitForm(b)
+
+        assertEquals("""{"refresh_token":"${OLD.refreshToken}"}""", sent("a", LOGOUT_PATH).single().body!!.utf8())
+        assertNull(sessions.value)
+    }
 }
