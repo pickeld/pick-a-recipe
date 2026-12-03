@@ -56,6 +56,10 @@ jobs:
           "$RUNNER_TEMP/relay-venv/bin/python" -m pip install -r push-relay/requirements-dev.txt
           "$RUNNER_TEMP/relay-venv/bin/python" -m pytest push-relay/tests -q
 
+      - name: Build the push relay image
+        # Build only: the relay image is not published or deployed anywhere.
+        run: docker build -t pick-a-recipe-push-relay:ci push-relay
+
   frontend:
     name: Web UI
     runs-on: ubuntu-latest

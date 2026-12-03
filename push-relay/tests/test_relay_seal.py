@@ -47,6 +47,18 @@ def test_another_origin_with_the_same_key_does_not_open():
     assert KeyRing(keys).open(sealed, ORIGIN) is None
 
 
+def test_ids_have_one_length_whatever_the_token_length():
+    ring = KeyRing(seal_keys('k1'))
+    devices = [
+        Registration('fcm', 'a' * 32, 'a', None, bytes(16)),
+        Registration('fcm', 'a' * 512, 'a' * 128, None, bytes(16)),
+        Registration('apns', 'ab' * 100, APP_ID, 'production', bytes(16)),
+    ]
+    sealed = [ring.seal(d, ORIGIN) for d in devices]
+    assert len({len(s) for s in sealed}) == 1
+    assert [ring.open(s, ORIGIN) for s in sealed] == devices
+
+
 def _sealed_with_spare_bits(ring):
     """A sealed ID whose last base64url character carries unused bits."""
     for extra in range(3):

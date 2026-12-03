@@ -163,3 +163,20 @@ PR 1 as built, where it differs from or fills in the plan above:
   not reveal the token length, and a hashed lockfile for the relay's
   dependencies.
 
+PR 2 as built:
+
+- **FCM only.** iOS is parked (owner decision 2026-12-02), so there is no
+  APNs sender and `apns` is always `503 platform_unavailable`. httpx without
+  HTTP/2, since FCM does not need it.
+- **Quota breaker.** `RATE_FCM_*` (6,000/minute, burst 600) is spent inside
+  `FcmSender.send`, after the 4,096-byte data check and before the request,
+  so a refused-as-too-large push spends nothing.
+- **Collapse key.** Hashed from the device fingerprint, the VAPID key
+  fingerprint and the Topic, so two senders bound to one device cannot
+  replace each other's messages.
+- **Sealed IDs** are padded to one plaintext size (700 bytes), so every ID
+  has the same length for a given key ID.
+- **Lockfile.** `push-relay/requirements.lock` from `uv pip compile
+  --generate-hashes`; the image installs it with `--require-hashes`. CI
+  builds the image in the Server tests job and never publishes it.
+

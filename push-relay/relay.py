@@ -340,8 +340,8 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
         if sender is None:
             return _error(503, 'platform_unavailable')
         # Only verified, bound pushes get here. A sender at its key limit spends
-        # nothing from the device's bucket. A provider-quota breaker belongs in
-        # PR 2, right before send, so every token it spends is a real send.
+        # nothing from the device's bucket. The provider-quota breaker is in the
+        # sender, right before its request, so every token it spends is a real send.
         blocked = (
             limited(vapid_limit, key_fingerprint(credentials.raw_key).hex())
             or limited(device_limit, device.device_fingerprint())
