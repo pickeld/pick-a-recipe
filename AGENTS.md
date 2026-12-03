@@ -149,12 +149,20 @@ Bridge wire rules, the same for both shells:
 - `send()` takes exactly one reply and times out after 5 s, or after the
   call's own `timeoutMs`. `alert.confirm`, `menu.show` and `select.show`
   reply with the user's choice and wait 10 minutes; after that the page
-  treats the dialog as dismissed and drops a late reply. Multi-reply
-  components come later.
+  treats the dialog as dismissed and drops a late reply. `push.enable` and
+  `push.disable` wait 2 minutes. Multi-reply components come later.
 - Native replies within 5 s and acknowledges before any picker or permission
   prompt. `alert.confirm`, `menu.show` and `select.show` are the exception:
   show the dialog at once over the WebView that asked, and reply when it
-  closes, dismissal included.
+  closes, dismissal included. So are `push.enable` and `push.disable`
+  (level 3): reply once the permission prompt, the push service and the
+  server are done, with `{ok: true}` or `{ok: false, error: <code>}`.
+- `push.status` replies `{ok, supported, enabled, permission}`, permission
+  one of `granted`, `denied`, `default`. Error codes the web translates:
+  `permission_denied`, `push_unavailable` (no transport this server accepts),
+  `network`, `failed`, and the `/api/push/subscribe` codes. `push.language`
+  is fire-and-forget: the app calls `POST /api/push/language` for its own
+  endpoint.
 - Each tab is its own WebView. An off-screen tab reports
   `document.visibilityState === 'hidden'` and fires `visibilitychange` when it
   changes. On foreground, emit `appResumed` to every loaded WebView.

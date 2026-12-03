@@ -54,7 +54,7 @@ from database import (
     get_pending_upload, get_pending_upload_by_job, get_pending_uploads,
     cleanup_expired_pending_uploads, cleanup_old_jobs,
     save_push_subscription, get_push_subscriptions, delete_push_subscription,
-    set_push_subscription_language,
+    set_push_subscription_language, FamilyEnded,
     save_mobile_nonce, consume_mobile_nonce, delete_expired_mobile_nonces,
     mobile_nonce_exists, delete_expired_mobile_refresh_tokens,
 )
@@ -3414,7 +3414,15 @@ def push_subscribe():
     # accepts a Bearer token, and the Android app has no session cookie to read.
     lang = data.get('lang') if isinstance(data, dict) else None
     lang = lang if lang in push.PUSH_LANGUAGES else None
-    saved = save_push_subscription(_current_username(), endpoint, p256dh, auth, lang)
+    # An app sign-in (Bearer, or a WebView session handed off from one) ties the row to its
+    # family, so the server drops it when that sign-in ends, even if the app was offline.
+    identity = _current_identity() or {}
+    try:
+        saved = save_push_subscription(identity.get('username'), endpoint, p256dh, auth, lang,
+                                       family_id=identity.get('family_id'))
+    except FamilyEnded:
+        # Signed out after the auth check above: answer as an ended session would.
+        return jsonify({'error': 'Authentication required'}), 401
     if saved is None:
         # Another user's row, and the caller could not show the same keys.
         return jsonify({'error': 'push_endpoint_taken'}), 409

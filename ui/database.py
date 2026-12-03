@@ -210,6 +210,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
 
     # The language a device asked for its notifications in; NULL is English.
     _add_column(cursor, 'ALTER TABLE push_subscriptions ADD COLUMN lang TEXT')
+    # The app sign-in family that subscribed (NULL for a browser): its rows go when it is revoked.
+    _add_column(cursor, 'ALTER TABLE push_subscriptions ADD COLUMN family_id TEXT')
 
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS mobile_auth_nonces (
@@ -1804,8 +1806,22 @@ def cleanup_expired_pending_uploads() -> int:
     return 0
 
 
+class FamilyEnded(Exception):
+    """The app sign-in family behind a push subscribe ended before the row was saved."""
+
+
+# A sign-in family is live while it has an unspent, unrevoked, unexpired tip
+# (the same test mobile_auth applies). `{fam}` is the SQL expression for its id.
+_LIVE_FAMILY_SQL = (
+    'EXISTS (SELECT 1 FROM mobile_refresh_tokens AS t '
+    'WHERE t.family_id = {fam} AND t.used_at IS NULL '
+    'AND t.revoked_at IS NULL AND t.expires_at > ?)'
+)
+
+
 def save_push_subscription(
     username: str, endpoint: str, p256dh: str, auth_key: str, lang: Optional[str] = None,
+    family_id: Optional[str] = None,
 ) -> Optional[bool]:
     """Store a subscription. True when saved, None when another user holds it, False on error.
 
@@ -1814,22 +1830,37 @@ def save_push_subscription(
     stored ones. The auth secret is known only to the subscribing browser and
     this server, so matching keys mean the caller has that browser's
     subscription. Otherwise the row stays put, and its owner keeps receiving.
+    `family_id` is the app sign-in family behind the request, if any: revoking
+    that family deletes the row (delete_family_push_subscriptions).
+
+    Raises FamilyEnded when `family_id` is no longer live. The request
+    authenticated earlier, in its own read; a revocation that committed since
+    has already deleted the family's rows, so saving now would bring one back
+    for a signed-out device. The check and the insert share one write
+    transaction, which a revocation cannot interleave with.
     """
     try:
         with get_db() as conn:
             cursor = conn.cursor()
+            cursor.execute('BEGIN IMMEDIATE')
+            if family_id is not None and cursor.execute(
+                    'SELECT ' + _LIVE_FAMILY_SQL.format(fam='?'),
+                    (family_id, int(time.time()))).fetchone()[0] == 0:
+                conn.rollback()
+                raise FamilyEnded(family_id)
             cursor.execute('''
-                INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, lang)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, lang, family_id)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(endpoint) DO UPDATE SET
                     username = excluded.username,
                     p256dh = excluded.p256dh,
                     auth = excluded.auth,
-                    lang = excluded.lang
+                    lang = excluded.lang,
+                    family_id = excluded.family_id
                 WHERE push_subscriptions.username = excluded.username
                    OR (push_subscriptions.p256dh = excluded.p256dh
                        AND push_subscriptions.auth = excluded.auth)
-            ''', (username, endpoint, p256dh, auth_key, lang))
+            ''', (username, endpoint, p256dh, auth_key, lang, family_id))
             conn.commit()
             return True if cursor.rowcount > 0 else None
     except sqlite3.Error:
@@ -1959,14 +1990,39 @@ def on_families_revoked(hook: Callable[[list[str]], None]) -> None:
     _family_revoked_hooks.append(hook)
 
 
-def families_revoked(family_ids: Iterable[str]) -> None:
-    """Run the revocation hooks for `family_ids`. Call only after the commit.
+def delete_family_push_subscriptions(family_ids: Iterable[str]) -> int:
+    """Delete the push subscriptions the app made under these sign-in families.
 
-    A failing hook is logged, never raised: the revocation itself has happened.
+    A signed-out or revoked device stops receiving even when its own
+    unsubscribe never arrived, and its endpoint is free for the next account.
+    """
+    ids = list(family_ids)
+    if not ids:
+        return 0
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            'DELETE FROM push_subscriptions WHERE family_id IN (%s)' % ','.join('?' * len(ids)),
+            ids,
+        )
+        conn.commit()
+        return cursor.rowcount
+
+
+def families_revoked(family_ids: Iterable[str]) -> None:
+    """Delete the families' push subscriptions, then run the revocation hooks.
+
+    Call only after the commit. A failure is logged, never raised: the
+    revocation itself has happened.
     """
     ids = sorted({fid for fid in family_ids if fid})
     if not ids:
         return
+    try:
+        delete_family_push_subscriptions(ids)
+    except sqlite3.Error:
+        logging.getLogger('pick-a-recipe.auth').exception(
+            'could not delete the push subscriptions of revoked families')
     for hook in list(_family_revoked_hooks):
         try:
             hook(ids)
@@ -2001,11 +2057,27 @@ def revoke_user_families(username: str, *, except_family: Optional[str] = None,
 
 
 def delete_expired_mobile_refresh_tokens() -> int:
-    """Prune refresh-token rows once they are past expiry and the grace margin."""
+    """Prune refresh-token rows once they are past expiry and the grace margin.
+
+    In the same transaction, delete the app push subscriptions whose family is
+    no longer live. That covers a family that simply expired (no revocation
+    ran, so nothing else deletes its rows) and, as a sweep, any row whose
+    family has no live tip at all: revoked while the delete failed, or already
+    pruned. Without it the row keeps receiving for a dead sign-in and holds
+    its endpoint against the next account. Browser rows (family_id NULL) are
+    never touched.
+    """
+    now = int(time.time())
     with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute(
+            'DELETE FROM push_subscriptions WHERE family_id IS NOT NULL AND NOT '
+            + _LIVE_FAMILY_SQL.format(fam='push_subscriptions.family_id'),
+            (now,),
+        )
         count = conn.execute(
             'DELETE FROM mobile_refresh_tokens WHERE expires_at <= ?',
-            (int(time.time()) - GRACE_SECONDS,),
+            (now - GRACE_SECONDS,),
         ).rowcount
         conn.commit()
         return count

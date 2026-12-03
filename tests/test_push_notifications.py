@@ -472,6 +472,89 @@ class TestPushEndpoints(unittest.TestCase):
         self.assertEqual(out['status'], 200)
         self.assertEqual(out['owners'], ['https://fcm.googleapis.com/fcm/send/alice'])
 
+    def test_ending_an_app_sign_in_deletes_its_subscriptions(self):
+        # Review of P2-9: an app that signed out offline never sent its unsubscribe, so the
+        # row kept receiving and blocked the next account with push_endpoint_taken.
+        out = _run_app("""
+            client = app.test_client()
+            user = database.upsert_oidc_user(sub='sub-alice', username='alice', is_admin=False)
+            pair = mobile_auth.start_family('alice', user_id=user['id'])
+            app_sub = {'endpoint': 'https://fcm.googleapis.com/fcm/send/app', 'keys': {'p256dh': 'p', 'auth': 'a'}}
+            client.post('/api/push/subscribe', json={'subscription': app_sub},
+                        headers={'Authorization': 'Bearer ' + pair['access_token']})
+            # A browser's row has no family and outlives the app's sign-in.
+            database.save_push_subscription('alice', 'https://fcm.googleapis.com/fcm/send/web', 'p', 'a')
+            client.post('/api/mobile/auth/logout', json={'refresh_token': pair['refresh_token']})
+            left = sorted(s['endpoint'] for s in database.get_push_subscriptions('alice'))
+            resp = client.post('/api/push/subscribe',
+                               json={'subscription': {**app_sub, 'keys': {'p256dh': 'p2', 'auth': 'a2'}}},
+                               headers=bearer('bob'))
+            emit(left=left, bob=resp.status_code)
+        """)
+        self.assertEqual(out['left'], ['https://fcm.googleapis.com/fcm/send/web'])
+        self.assertEqual(out['bob'], 200)
+
+    def test_revoking_a_device_deletes_only_its_subscriptions(self):
+        out = _run_app("""
+            user = database.upsert_oidc_user(sub='sub-alice', username='alice', is_admin=False)
+            one = mobile_auth.start_family('alice', user_id=user['id'])
+            two = mobile_auth.start_family('alice', user_id=user['id'])
+            fam = [mobile_auth.decode_token(p['refresh_token'], expected_type='refresh')['fam'] for p in (one, two)]
+            database.save_push_subscription('alice', 'https://p/one', 'p', 'a', family_id=fam[0])
+            database.save_push_subscription('alice', 'https://p/two', 'p', 'a', family_id=fam[1])
+            database.families_revoked([fam[0]])
+            emit(left=[s['endpoint'] for s in database.get_push_subscriptions('alice')])
+        """)
+        self.assertEqual(out['left'], ['https://p/two'])
+
+    def test_a_sign_out_during_subscribe_does_not_bring_the_row_back(self):
+        # Review of P2-9: the request authenticated, then the family was revoked (and its
+        # rows deleted) before the save ran. The save must see the revocation and refuse.
+        out = _run_app("""
+            import sys
+            client = app.test_client()
+            user = database.upsert_oidc_user(sub='sub-alice', username='alice', is_admin=False)
+            pair = mobile_auth.start_family('alice', user_id=user['id'])
+            real_save = sys.modules['app'].save_push_subscription
+
+            def save_after_sign_out(*a, **k):
+                mobile_auth.logout(pair['refresh_token'])
+                return real_save(*a, **k)
+
+            sys.modules['app'].save_push_subscription = save_after_sign_out
+            resp = client.post('/api/push/subscribe', json={'subscription': SUB},
+                               headers={'Authorization': 'Bearer ' + pair['access_token']})
+            emit(status=resp.status_code, body=resp.get_json(),
+                 left=[s['endpoint'] for s in database.get_push_subscriptions('alice')])
+        """)
+        self.assertEqual(out['status'], 401)
+        self.assertEqual(out['body'], {'error': 'Authentication required'})
+        self.assertEqual(out['left'], [])
+
+    def test_cleanup_deletes_the_rows_of_expired_and_missing_families(self):
+        out = _run_app("""
+            import time
+            user = database.upsert_oidc_user(sub='sub-alice', username='alice', is_admin=False)
+            live, expired = (mobile_auth.start_family('alice', user_id=user['id']) for _ in range(2))
+            fam = {name: mobile_auth.decode_token(p['refresh_token'], expected_type='refresh')['fam']
+                   for name, p in (('live', live), ('expired', expired))}
+            database.save_push_subscription('alice', 'https://p/live', 'p', 'a', family_id=fam['live'])
+            database.save_push_subscription('alice', 'https://p/expired', 'p', 'a',
+                                            family_id=fam['expired'])
+            database.save_push_subscription('alice', 'https://p/web', 'p', 'a')
+            with database.get_db() as conn:
+                # The family ran out without a revocation, past the grace margin, and an
+                # orphan row names a family that has no rows left at all.
+                conn.execute('UPDATE mobile_refresh_tokens SET expires_at = ? WHERE family_id = ?',
+                             (int(time.time()) - 3600, fam['expired']))
+                conn.execute("INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, "
+                             "family_id) VALUES ('alice', 'https://p/orphan', 'p', 'a', 'gone')")
+                conn.commit()
+            database.delete_expired_mobile_refresh_tokens()
+            emit(left=sorted(s['endpoint'] for s in database.get_push_subscriptions('alice')))
+        """)
+        self.assertEqual(out['left'], ['https://p/live', 'https://p/web'])
+
     def test_unsubscribe_cannot_silence_another_users_device(self):
         out = _run_app("""
             client = app.test_client()
@@ -586,7 +669,7 @@ class TestPushEndpoints(unittest.TestCase):
                 SUB, endpoint='https://attacker.example/collect')})
             blocked_stored = len(database.get_push_subscriptions('alice'))
 
-            sys.modules['app'].save_push_subscription = lambda *a: False
+            sys.modules['app'].save_push_subscription = lambda *a, **k: False
             store_failed = post(json={'subscription': SUB})
             emit(missing_keys=missing_keys, not_json=not_json, a_list=a_list,
                  blocked=blocked, blocked_stored=blocked_stored,

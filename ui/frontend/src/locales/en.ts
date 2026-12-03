@@ -489,6 +489,26 @@ const en = {
     keepRunning: 'Keep running',
   },
   notifications: {
+    app: {
+      title: 'Notifications',
+      description: 'Get told when a recipe finishes, fails, or is waiting for your approval, even with the app closed.',
+      toggle: 'Notify this device',
+      on: 'Notifications on for this device',
+      off: 'Notifications off for this device',
+      scope: 'Applies to this device only.',
+      unsupported: 'This server or this device cannot deliver app notifications. Ask your admin to set up the push relay or UnifiedPush.',
+      blocked: 'Notifications are off for Pick-a-Recipe in your phone’s settings. Turn them on there first.',
+      errors: {
+        permission_denied: 'Notifications were not allowed. Allow them for Pick-a-Recipe in your phone’s settings.',
+        push_unavailable: 'This server cannot send notifications to this device.',
+        network: 'Could not reach the push service. Check your connection and try again.',
+        failed: 'Could not change notifications. Try again.',
+        invalid_subscription: 'The server could not read this device’s subscription. Try again.',
+        push_endpoint_not_allowed: 'This server does not send to this device’s push service. Ask your admin to allow it.',
+        push_endpoint_taken: 'This device’s subscription belongs to another account. Turn notifications off and on again.',
+        push_store_failed: 'The server could not save this subscription. Try again in a moment.',
+      },
+    },
     errors: {
       invalid_subscription: 'The server could not read this browser’s subscription. Try turning notifications on again.',
       push_endpoint_not_allowed: 'This server does not send to this browser’s push service. Ask your admin to allow it.',
