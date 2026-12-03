@@ -431,7 +431,7 @@ else:
 
 
 def _bearer_identity() -> dict | None:
-    """Resolve Authorization: Bearer <jwt> to {'username', 'is_admin', 'family_id'}.
+    """Resolve Authorization: Bearer <jwt> to {'username', 'is_admin', 'user_id', 'family_id'}.
 
     Cached per request, misses included, so a request costs one database read
     however many checks it runs. The token only counts while its sign-in
@@ -2566,7 +2566,7 @@ def api_mobile_web_session():
     code, retry_after = (mobile_auth.mint_web_session_code(identity) if identity
                          else (None, None))
     if code is not None:
-        response = jsonify({'code': code})
+        response = jsonify({'code': code, 'account_id': mobile_auth.account_id(identity['user_id'])})
     elif retry_after is not None:
         response = jsonify({'error': 'Too many unused session codes. Try again shortly.'})
         response.status_code = 429

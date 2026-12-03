@@ -164,7 +164,7 @@ class TestMint(unittest.TestCase):
 
     def test_the_code_is_returned_once_and_never_cached(self):
         self.assertEqual(self.res['status'], 200)
-        self.assertEqual(self.res['keys'], ['code'])
+        self.assertEqual(self.res['keys'], ['account_id', 'code'])
         self.assertEqual(self.res['code_length'], 43)
         self.assertEqual(self.res['no_store'], ['no-store'] * 3)
 
@@ -197,6 +197,43 @@ class TestMint(unittest.TestCase):
             fixture = json.load(fh)
         self.assertEqual(sorted(fixture), self.res['keys'])
         self.assertIsInstance(fixture['code'], str)
+
+
+class TestAccountId(unittest.TestCase):
+    """account_id: one opaque value per account, the same in every token pair and code."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _run_web("""
+            database.claim_first_local_admin('boss', hashed())
+            database.create_local_user('cook', hashed())
+            first = login('boss').get_json()
+            again = login('boss').get_json()
+            refreshed = app.test_client().post('/api/mobile/auth/refresh', json={
+                'refresh_token': first['refresh_token']}).get_json()
+            web = mint(first['access_token']).get_json()
+            cook = login('cook').get_json()
+            database.delete_user('cook')
+            database.create_local_user('cook', hashed())
+            recreated = login('cook').get_json()
+            emit(first=first['account_id'], again=again['account_id'],
+                 refreshed=refreshed['account_id'], web=web['account_id'],
+                 cook=cook['account_id'], recreated=recreated['account_id'],
+                 boss_id=database.get_user('boss')['id'])
+        """)
+
+    def test_it_is_a_string_naming_the_account(self):
+        self.assertIsInstance(self.res['first'], str)
+        self.assertEqual(self.res['first'], str(self.res['boss_id']))
+
+    def test_it_stays_the_same_across_sign_ins_refreshes_and_codes(self):
+        self.assertEqual({self.res['again'], self.res['refreshed'], self.res['web']},
+                         {self.res['first']})
+
+    def test_another_account_never_shares_it(self):
+        self.assertNotEqual(self.res['cook'], self.res['first'])
+        # A deleted and re-created username is another account to the apps.
+        self.assertNotEqual(self.res['recreated'], self.res['cook'])
 
 
 class TestRedeem(unittest.TestCase):

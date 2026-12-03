@@ -85,6 +85,17 @@ def _encode(row, kind: str, jti: str, exp: int) -> str:
                       headers={'alg': _ALGORITHM, 'typ': 'JWT'})
 
 
+def account_id(user_id: int) -> str:
+    """The account a session belongs to, as the apps see it: an opaque string.
+
+    It is the users row id, which AUTOINCREMENT never hands out again, so it
+    stays the same across sign-ins and never names another account, even after
+    a delete and a re-created username. The apps compare it only for equality,
+    to keep a user's offline data across a re-sign-in.
+    """
+    return str(user_id)
+
+
 def _derive_pair(row) -> dict:
     """The token pair for a row, from its columns only: no clock, no role."""
     access_exp = min(row['issued_at'] + ACCESS_TTL_SECONDS, row['expires_at'])
@@ -93,6 +104,7 @@ def _derive_pair(row) -> dict:
         'refresh_token': _encode(row, 'refresh', row['jti'], row['expires_at']),
         'token_type': 'Bearer',
         'expires_in': access_exp - row['issued_at'],
+        'account_id': account_id(row['user_id']),
     }
 
 
@@ -347,7 +359,7 @@ def family_account(username, family_id) -> dict | None:
 
 
 def bearer_account(access_token: str) -> dict | None:
-    """{'username', 'is_admin', 'family_id'} for a live access token, else None.
+    """{'username', 'is_admin', 'user_id', 'family_id'} for a live access token, else None.
 
     One query: the account row, gated on its family still having a live tip.
     """
@@ -358,7 +370,7 @@ def bearer_account(access_token: str) -> dict | None:
     if account is None:
         return None
     return {'username': account['username'], 'is_admin': account['is_admin'],
-            'family_id': claims['fam']}
+            'user_id': account['user_id'], 'family_id': claims['fam']}
 
 
 def _code_digest(code: str) -> str:

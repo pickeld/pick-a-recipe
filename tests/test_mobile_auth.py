@@ -505,7 +505,7 @@ class TestCodeExchange(PkceTestCase):
         self.assertEqual(resp.headers.get('Cache-Control'), 'no-store')
         pair = resp.get_json()
         self.assertEqual(sorted(pair),
-                         ['access_token', 'expires_in', 'refresh_token', 'token_type'])
+                         ['access_token', 'account_id', 'expires_in', 'refresh_token', 'token_type'])
         self.assertEqual(_family_count('mobile_user'), before + 1)
         jti = self.mobile_auth.decode_token(pair['refresh_token'], expected_type='refresh')['jti']
         from database import get_db

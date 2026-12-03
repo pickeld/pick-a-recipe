@@ -154,7 +154,7 @@ class TestIssuanceAndRotation(unittest.TestCase):
         self.assertEqual(self.res['status'], 200)
         self.assertEqual(self.res['no_store'], 'no-store')
         self.assertEqual(self.res['pair_keys'],
-                         ['access_token', 'expires_in', 'refresh_token', 'token_type'])
+                         ['access_token', 'account_id', 'expires_in', 'refresh_token', 'token_type'])
         self.assertEqual(self.res['expires_in'], 900)
 
     def test_claims_are_exact_and_in_a_fixed_order(self):
