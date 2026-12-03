@@ -13,7 +13,8 @@
 #                 replace_root rule, with a literal pattern.
 #
 # Rule fields
-#   pattern       React Router syntax, copied verbatim from App.tsx. The server's
+#   pattern       React Router syntax: the route's full path in App.tsx, with a
+#                 nested relative path joined to its parent's. The server's
 #                 path-config export turns it into an anchored regex (^...$) that
 #                 ignores the query string, so /library/1/cook?servings=2 still
 #                 matches the cook rule. Segments are literals of letters,
