@@ -104,6 +104,7 @@ class CreateJobFromSharedTextTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.res = _result(_run(textwrap.dedent("""
+            import io, json
             import database, mobile_auth, passwords
             import app as app_module
             from app import app
@@ -136,6 +137,20 @@ class CreateJobFromSharedTextTests(unittest.TestCase):
                 'not_string': post({'text': ['https://example.com/x']}),
                 'not_json': post(None, data='https://example.com/x', content_type='text/plain'),
                 'anon': client.post('/api/jobs', json={'text': 'https://example.com/a'}).status_code,
+                'charset': post(None, data=json.dumps({'url': 'https://example.com/cs'}),
+                                content_type='application/json; charset=utf-8'),
+                'text_at_limit': post({'text': 'https://example.com/edge ' + 'x' * (16 * 1024 - 25)}),
+                'title_at_limit': post({'title': 'https://example.com/t ' + 'y' * (1024 - 22)}),
+                'body_too_large': post({'url': 'https://example.com/big', 'pad': 'z' * (64 * 1024)}),
+                'text_too_long': post({'text': 'https://example.com/long ' + 'x' * (16 * 1024)}),
+                'title_too_long': post({'title': 'https://example.com/long ' + 'y' * 1024}),
+                'url_too_long': post({'url': 'https://example.com/' + 'u' * (16 * 1024)}),
+                'chunked_too_large': post(None, input_stream=io.BytesIO(
+                    json.dumps({'url': 'https://example.com/chunk', 'pad': 'z' * (64 * 1024)}).encode()),
+                    content_type='application/json',
+                    environ_overrides={'wsgi.input_terminated': True}),
+                'batch': client.post('/api/jobs/batch', headers=headers,
+                                     json={'urls': ['https://example.com/b1', 'https://example.com/b2']}).status_code,
             }
             emit(**out)
         """), **_ENV))
@@ -168,6 +183,20 @@ class CreateJobFromSharedTextTests(unittest.TestCase):
 
     def test_signed_out_is_401(self):
         self.assertEqual(self.res['anon'], 401)
+
+    def test_existing_callers_unaffected(self):
+        r = self.res['charset']
+        self.assertEqual((r['status'], r['stored']), (200, 'https://example.com/cs'))
+        self.assertEqual(self.res['batch'], 200)
+
+    def test_fields_at_their_limits_are_accepted(self):
+        self.assertEqual(self.res['text_at_limit']['stored'], 'https://example.com/edge')
+        self.assertEqual(self.res['title_at_limit']['stored'], 'https://example.com/t')
+
+    def test_oversized_requests_are_413_and_start_nothing(self):
+        for key in ('body_too_large', 'text_too_long', 'title_too_long', 'url_too_long', 'chunked_too_large'):
+            r = self.res[key]
+            self.assertEqual((r['status'], r['started'], r['stored']), (413, 0, None), key)
 
 
 class ShareRouteTests(unittest.TestCase):
