@@ -5,7 +5,9 @@ not build one (deploy-needed.sh), and a rate-limit refusal is retried rather
 than failing the deploy (registry-retry.sh).
 """
 
+import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -261,6 +263,67 @@ class NoSharedRegistryPullsTests(unittest.TestCase):
                 self.assertIn('packages: read', body)
 
 
+
+
+LAST_DEPLOYED = os.path.join(ROOT, 'scripts', 'last-deployed-sha.sh')
+FAKE_GH = r"""#!/usr/bin/env python3
+import json, os, re, sys, zipfile, io
+url = sys.argv[2]
+pages = json.load(open(os.environ['FAKE_PAGES']))
+m = re.search(r'/runs\?.*page=(\d+)', url)
+if m:
+    runs = pages[int(m.group(1)) - 1] if int(m.group(1)) <= len(pages) else []
+    print(json.dumps({'workflow_runs': [
+        {'id': r, 'event': 'workflow_run', 'head_repository': {'id': 1}, 'repository': {'id': 1}}
+        for r in runs]}))
+elif '/artifacts?name=' in url:
+    run = int(url.split('/runs/')[1].split('/')[0])
+    with open(os.environ['FAKE_LOG'], 'a') as log:
+        log.write(f'{run}\n')
+    if run == int(os.environ['FAKE_RECORD_RUN']):
+        print(42)  # gh api --jq prints the selected id
+elif url.endswith('/zip'):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('deployed-sha', os.environ['FAKE_SHA'] + '\n')
+    sys.stdout.buffer.write(buf.getvalue())
+"""
+
+
+@unittest.skipUnless(shutil.which('jq') and shutil.which('unzip'), 'needs jq and unzip, as on the runners')
+class LastDeployedShaTests(unittest.TestCase):
+    """The record survives a long streak of runs that skipped the deploy (#229 review)."""
+
+    def find(self, pages, record_run, max_pages=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = os.path.join(tmp, 'gh')
+            with open(gh, 'w', encoding='utf-8') as handle:
+                handle.write(FAKE_GH)
+            os.chmod(gh, 0o755)
+            with open(os.path.join(tmp, 'pages.json'), 'w', encoding='utf-8') as handle:
+                json.dump(pages, handle)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'],
+                       GITHUB_REPOSITORY='o/r', FAKE_PAGES=os.path.join(tmp, 'pages.json'),
+                       FAKE_LOG=os.path.join(tmp, 'log'), FAKE_RECORD_RUN=str(record_run),
+                       FAKE_SHA='a' * 40)
+            if max_pages:
+                env['LAST_DEPLOYED_MAX_PAGES'] = str(max_pages)
+            result = subprocess.run(['bash', LAST_DEPLOYED, 'deploy.yml', 'app-deployed-sha'],
+                                    env=env, capture_output=True, text=True)
+            checked = open(env['FAKE_LOG']).read().split() if os.path.exists(env['FAKE_LOG']) else []
+            return result.stdout.strip(), len(checked)
+
+    def test_a_record_past_the_first_page_is_found(self):
+        pages = [list(range(1, 101)), [101, 102]]
+        self.assertEqual(self.find(pages, 101), ('a' * 40, 101))
+
+    def test_it_stops_at_the_first_record(self):
+        self.assertEqual(self.find([list(range(1, 101))], 3), ('a' * 40, 3))
+
+    def test_no_record_within_the_page_limit_prints_nothing(self):
+        pages = [list(range(1, 101)), [101]]
+        self.assertEqual(self.find(pages, 101, max_pages=1), ('', 100))
+        self.assertEqual(self.find([[1, 2]], 99), ('', 2))
 
 class ReleaseGradleRetryTests(unittest.TestCase):
     """Maven Central's 429 failed two release builds (2026-12-03); Gradle does not retry it."""
