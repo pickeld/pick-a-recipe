@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import WebKit
 import os
 
 /// What the shell needs of a page. `WebPage` is the only real one; tests use fakes, so
