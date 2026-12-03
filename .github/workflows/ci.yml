@@ -36,7 +36,9 @@ jobs:
           # Matches the runtime image in Dockerfile.
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: requirements*.txt
+          cache-dependency-path: |
+            requirements*.txt
+            push-relay/requirements*.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -45,6 +47,14 @@ jobs:
         # Each test module puts the repo root and ui/ on sys.path itself, so no
         # PYTHONPATH is needed here.
         run: python -m pytest tests/ -q
+
+      - name: Run push relay tests
+        # The relay is a separate service with its own pins, so it gets its own
+        # venv: the app's packages must not hide a missing relay dependency.
+        run: |
+          python -m venv "$RUNNER_TEMP/relay-venv"
+          "$RUNNER_TEMP/relay-venv/bin/python" -m pip install -r push-relay/requirements-dev.txt
+          "$RUNNER_TEMP/relay-venv/bin/python" -m pytest push-relay/tests -q
 
   frontend:
     name: Web UI
