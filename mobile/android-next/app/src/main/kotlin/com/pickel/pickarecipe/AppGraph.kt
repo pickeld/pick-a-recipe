@@ -1,7 +1,10 @@
 package com.pickel.pickarecipe
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.os.Build
+import android.os.Bundle
 import com.pickel.pickarecipe.auth.AuthApi
 import com.pickel.pickarecipe.auth.AuthTransport
 import com.pickel.pickarecipe.auth.PendingSignInStore
@@ -10,14 +13,21 @@ import com.pickel.pickarecipe.auth.SessionStore
 import com.pickel.pickarecipe.auth.authorizedClient
 import com.pickel.pickarecipe.auth.deviceLabel
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
+import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.session.SessionAccess
 import com.pickel.pickarecipe.session.SessionManagerAccess
 import com.pickel.pickarecipe.session.WebSessionHandoff
+import com.pickel.pickarecipe.shopping.AppPrivateFile
+import com.pickel.pickarecipe.shopping.HttpShoppingRemote
+import com.pickel.pickarecipe.shopping.OfflineShopping
+import com.pickel.pickarecipe.shopping.OfflineShoppingStore
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -29,6 +39,7 @@ class AppGraph(context: Context) {
     private val app = context.applicationContext
     private val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val revokeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val shoppingScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     val userAgent = appUserAgent(BuildConfig.VERSION_CODE)
     val authApi: AuthTransport = AuthApi(userAgent, deviceLabel(Build.MANUFACTURER, Build.MODEL))
@@ -59,4 +70,35 @@ class AppGraph(context: Context) {
 
     /** One per process, so the 30 s re-handoff limit holds across activity restarts. */
     val sessionGate = WebSessionHandoff(session)
+
+    /** P2-12: the last shopping list, for a cold start without network. */
+    val offlineShopping = OfflineShopping(
+        OfflineShoppingStore(AppPrivateFile(File(app.filesDir, "offline/shopping.json"))),
+        HttpShoppingRemote(::authorizedClient, userAgent),
+        shoppingScope,
+        signedInServer = { session.server },
+        online = { !NetworkState.sample(app) },
+    )
+
+    init {
+        shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
+        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(offlineShopping::foregrounded))
+    }
+}
+
+/** Calls [started] whenever an activity of this process starts. */
+private class Foreground(private val started: () -> Unit) : Application.ActivityLifecycleCallbacks {
+    override fun onActivityStarted(activity: Activity) = started()
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+    override fun onActivityResumed(activity: Activity) = Unit
+
+    override fun onActivityPaused(activity: Activity) = Unit
+
+    override fun onActivityStopped(activity: Activity) = Unit
+
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+    override fun onActivityDestroyed(activity: Activity) = Unit
 }

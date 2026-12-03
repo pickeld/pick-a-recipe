@@ -32,6 +32,7 @@ import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.auth.BrowserSignInLauncher
+import com.pickel.pickarecipe.auth.SignedOut
 import com.pickel.pickarecipe.main.MainActivity
 import com.pickel.pickarecipe.nav.feel.SplashHold
 import com.pickel.pickarecipe.nav.feel.WebFeel
@@ -66,6 +67,7 @@ class LaunchActivity : AppCompatActivity() {
                     versionCode = BuildConfig.VERSION_CODE,
                     debug = BuildConfig.DEBUG,
                     entry = entryOf(intent),
+                    onReady = graph.offlineShopping::refresh,
                 )
             }
         }
@@ -95,6 +97,10 @@ class LaunchActivity : AppCompatActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // P2-12: a sign-out tap wipes the offline list even when no session was left to end.
+        if (savedInstanceState == null && entryOf(intent) == LaunchEntry.SignOut) {
+            appGraph.offlineShopping.signedOut(SignedOut.Reason.User)
+        }
         // After super.onCreate, before the activity starts: it registers the Auth Tab result launcher.
         browser = BrowserSignInLauncher(this, viewModel::browserReturned)
         browser.callbackFrom(intent)?.let(viewModel::callbackArrived)
