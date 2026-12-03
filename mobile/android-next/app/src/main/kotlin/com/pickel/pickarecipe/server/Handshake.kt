@@ -13,7 +13,14 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** The bridge level this build speaks; contracts/bridge-contract.json `api_level`. */
-const val APP_BRIDGE_LEVEL = 1
+const val APP_BRIDGE_LEVEL = 2
+
+/**
+ * The lowest level this build still speaks. A server whose `bridge_api.max`
+ * is below it is too old (AGENTS.md "Compatibility"); one at or above it but
+ * below [APP_BRIDGE_LEVEL] serves pages that never use the newer components.
+ */
+const val APP_MIN_BRIDGE_LEVEL = 1
 
 /** The only handshake schema this build reads. */
 const val HANDSHAKE_SCHEMA = 1

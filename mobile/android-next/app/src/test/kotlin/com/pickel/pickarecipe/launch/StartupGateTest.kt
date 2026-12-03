@@ -32,7 +32,10 @@ class StartupGateTest {
             Row(Body(fixture(minSix)), 5, false, "UpdateApp"),
             Row(Body(fixture(minSix)), 5, true, "Compatible (min build skipped)"),
             Row(Body(fixture("bridge_api" to range(0, 0))), 5, false, "UpdateServer"),
-            Row(Body(fixture("bridge_api" to range(2, 3))), 5, true, "UpdateApp"),
+            Row(Body(fixture("bridge_api" to range(3, 4))), 5, true, "UpdateApp"),
+            // A server still on level 1 serves pages that never use level 2; the app keeps speaking 1.
+            Row(Body(fixture("bridge_api" to range(1, 1))), 5, false, "Compatible"),
+            Row(Body(fixture("bridge_api" to range(2, 2))), 5, false, "Compatible"),
             Row(Body(fixture("bridge_api" to range(0, 1))), 5, false, "Compatible"),
             Row(Body(fixture("bridge_api" to range(1, 4))), 5, false, "Compatible"),
             Row(Body(fixture(minSix, "bridge_api" to range(0, 0))), 5, false, "UpdateApp"),
