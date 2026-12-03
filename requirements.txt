@@ -23,8 +23,9 @@ PyJWT>=2.10,<3
 argon2-cffi
 beautifulsoup4
 # Web Push for job-outcome notifications. Brings py-vapid and cryptography,
-# which ui/push.py also uses to mint the VAPID key pair.
-pywebpush
+# which ui/push.py also uses to mint the VAPID key pair. 2.x takes the
+# requests_session that ui/push.py uses to refuse redirects.
+pywebpush>=2.5,<3
 # Recipe library: re-encodes every stored image, and reads text from imported PDFs.
 Pillow
 pypdf

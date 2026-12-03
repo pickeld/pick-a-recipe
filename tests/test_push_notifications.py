@@ -133,8 +133,8 @@ class TestDelivery(unittest.TestCase):
         from database import save_push_subscription
         self.push = push
         _clear_subscriptions()
-        save_push_subscription('alice', 'https://push.example/one', 'p1', 'a1')
-        save_push_subscription('alice', 'https://push.example/two', 'p2', 'a2')
+        save_push_subscription('alice', 'https://fcm.googleapis.com/fcm/send/one', 'p1', 'a1')
+        save_push_subscription('alice', 'https://fcm.googleapis.com/fcm/send/two', 'p2', 'a2')
 
         self._real_webpush = push.webpush
         self._real_executor = push._executor
@@ -165,7 +165,7 @@ class TestDelivery(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         endpoints = {c['subscription_info']['endpoint'] for c in calls}
         self.assertEqual(
-            endpoints, {'https://push.example/one', 'https://push.example/two'},
+            endpoints, {'https://fcm.googleapis.com/fcm/send/one', 'https://fcm.googleapis.com/fcm/send/two'},
         )
 
     def test_payload_carries_title_body_and_deep_link(self):
@@ -196,7 +196,7 @@ class TestDelivery(unittest.TestCase):
         self.push.notify_user('alice', title='t', body='b')
 
         remaining = {s['endpoint'] for s in get_push_subscriptions('alice')}
-        self.assertEqual(remaining, {'https://push.example/two'})
+        self.assertEqual(remaining, {'https://fcm.googleapis.com/fcm/send/two'})
 
     def test_transient_failure_keeps_the_subscription(self):
         from database import get_push_subscriptions
@@ -338,7 +338,7 @@ _PRELUDE = """
         return {'Authorization': 'Bearer ' + pair['access_token']}
 
     SUB = {
-        'endpoint': 'https://push.example/alice',
+        'endpoint': 'https://fcm.googleapis.com/fcm/send/alice',
         'keys': {'p256dh': 'p', 'auth': 'a'},
     }
 """
@@ -364,7 +364,7 @@ class TestPushEndpoints(unittest.TestCase):
             emit(status=resp.status_code, owners=owners)
         """)
         self.assertEqual(out['status'], 200)
-        self.assertEqual(out['owners'], ['https://push.example/alice'])
+        self.assertEqual(out['owners'], ['https://fcm.googleapis.com/fcm/send/alice'])
 
     def test_unsubscribe_cannot_silence_another_users_device(self):
         out = _run_app("""

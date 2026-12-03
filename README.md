@@ -514,6 +514,9 @@ for it.
 | `MOBILE_DEEP_LINK_SCHEMES` | Comma-separated URL schemes the app's sign-in callback (`<scheme>://auth/callback`) may use | `par` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push signing pair ([details](#notifications)) | Generated on first use |
 | `VAPID_SUBJECT` | Contact URI push services can use to reach you | `mailto:admin@pick-a-recipe.invalid` |
+| `PUSH_RELAY_ORIGINS` | Comma-separated HTTPS origins of push relays ([details](#notifications)) | none |
+| `PUSH_UNIFIEDPUSH` | Allow the UnifiedPush servers in `UNIFIEDPUSH_ORIGINS` | `false` |
+| `UNIFIEDPUSH_ORIGINS` | Comma-separated HTTPS origins of UnifiedPush servers | none |
 | `SESSION_COOKIE_SECURE` | Set secure cookie flag (use with HTTPS) | `false` |
 
 ### Notifications
@@ -551,7 +554,30 @@ print('VAPID_PRIVATE_KEY=' + b64(
 
 Changing the pair invalidates every existing subscription — each browser has to
 re-enable notifications — so keep it out of source control and treat it like
-any other credential.
+any other credential. A push relay answers `403 vapid_key_mismatch` for a
+subscription made with the old pair; the server logs it and keeps the row.
+
+The server only sends to known push services, and checks this when a browser
+subscribes and again before every send:
+
+- Browser push services, always: `fcm.googleapis.com`,
+  `updates.push.services.mozilla.com`, `web.push.apple.com` and subdomains of
+  `notify.windows.com`.
+- Push relays listed in `PUSH_RELAY_ORIGINS`, as exact origins such as
+  `https://relay.example.com`. Off by default; empty or `none` also means off.
+  Relay endpoints must look like `/push/<id>`.
+- UnifiedPush servers listed in `UNIFIEDPUSH_ORIGINS`, only while
+  `PUSH_UNIFIEDPUSH=true`. The server connects to the address it checked is
+  public, so a listed name cannot be pointed at your network later. These
+  sends ignore `HTTPS_PROXY` and `REQUESTS_CA_BUNDLE`: the server must reach
+  the UnifiedPush host directly, and the host needs a publicly trusted
+  certificate. An origin listed as a relay too is used only as a relay.
+
+Only `https://` on port 443 is accepted, and redirects are never followed.
+Invalid list entries are ignored with a warning in the log. A subscription
+whose host is no longer allowed is skipped and logged, never deleted, so a
+config change can be undone. Rows are deleted only when the push service
+answers `404` or `410`.
 
 ### Docker Compose (Using Docker Hub)
 

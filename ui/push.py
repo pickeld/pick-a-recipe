@@ -18,15 +18,27 @@ VAPID_PRIVATE_KEY / VAPID_PUBLIC_KEY from the environment win, and otherwise a
 P-256 pair is generated on first use from the platform CSPRNG and persisted to
 the config table. That keeps a self-hosted install working with no setup while
 still letting an operator manage the key properly.
+
+Destinations
+------------
+Endpoints arrive from the client, and the server POSTs to them, so only known
+push services are accepted: the browser vendors' hosts, plus relay and
+UnifiedPush origins an operator lists in the environment. The same check runs
+when a browser subscribes and again before every send.
 """
 
 import base64
+import functools
 import json
 import logging
 import os
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
+from typing import Literal, NamedTuple, Optional
+from urllib.parse import urlsplit
+
+import requests
 
 from config import config, set_config_value
 from database import delete_push_subscription, get_push_subscriptions
@@ -52,6 +64,40 @@ _key_lock = threading.Lock()
 # Push services reject anything larger, and payloads are encrypted before the
 # limit is applied, so leave room rather than measuring the ciphertext.
 _MAX_BODY_CHARS = 300
+
+# Browser push services, matched exactly. Windows hands out per-region
+# subdomains, so that one is matched as a suffix.
+_BROWSER_PUSH_HOSTS = frozenset({
+    'fcm.googleapis.com',
+    'updates.push.services.mozilla.com',
+    'web.push.apple.com',
+})
+_BROWSER_PUSH_SUFFIXES = ('.notify.windows.com',)
+
+# No public relay exists yet. Operators opt in with PUSH_RELAY_ORIGINS.
+DEFAULT_RELAY_ORIGIN: Optional[str] = None
+
+_MAX_ENDPOINT_CHARS = 2048
+_LABEL_RE = re.compile(r'^(?!-)[a-z0-9-]{1,63}(?<!-)$')
+# The relay's sealed ID: `<version><kid>.<base64url>` (push-relay/security.py).
+# Its /register body is capped at 1 KiB, so real IDs stay far under
+# _MAX_ENDPOINT_CHARS, which bounds the whole URL.
+_RELAY_PATH_RE = re.compile(r'^/push/[A-Za-z0-9]{2,17}\.[A-Za-z0-9_-]+$')
+_BLOCKED_SUFFIXES = ('.localhost', '.local', '.internal')
+
+Transport = Literal['webpush', 'relay', 'unifiedpush']
+
+
+class PushEndpointRejected(ValueError):
+    """The endpoint is not a push service this server will send to."""
+
+
+class PushDestination(NamedTuple):
+    origin: str
+    url: str
+    kind: Transport
+    host: str
+
 
 # How long a push service should hold a notification for a device that is
 # offline. pywebpush defaults this to 0, which means "deliver only if the
@@ -157,6 +203,154 @@ def _vapid_claims() -> dict:
     return {'sub': subject}
 
 
+def _parse_https(value: object) -> tuple[str, str, str]:
+    """Host, path and query of a strict https URL on the default port.
+
+    The host comes back lowercased, without a trailing dot. Anything a parser
+    could read two ways (credentials, percent-escapes or brackets in the host,
+    backslashes, whitespace) is refused rather than normalized.
+    """
+    if not isinstance(value, str) or not value or len(value) > _MAX_ENDPOINT_CHARS:
+        raise PushEndpointRejected('not a URL of acceptable length')
+    if not value.isascii() or any(ch <= ' ' or ch in '\\#\x7f' for ch in value):
+        raise PushEndpointRejected('unexpected characters or a fragment')
+    if value[:8].lower() != 'https://':
+        raise PushEndpointRejected('not https')
+    try:
+        parts = urlsplit(value)
+    except ValueError as exc:
+        raise PushEndpointRejected('unparseable URL') from exc
+    if any(ch in parts.netloc for ch in '@%[]'):
+        raise PushEndpointRejected('credentials or an ambiguous host')
+    host, has_port, port = parts.netloc.partition(':')
+    if has_port and port != '443':
+        raise PushEndpointRejected('port other than 443')
+    host = host.lower()
+    if host.endswith('.'):
+        host = host[:-1]
+    labels = host.split('.')
+    if len(labels) < 2 or not all(_LABEL_RE.match(label) for label in labels):
+        raise PushEndpointRejected('malformed host')
+    # Covers dotted IPv4 and the forms inet_aton also reads as one ("127.1",
+    # "0x7f.1"); no real TLD looks like that. IPv6 needs brackets or colons.
+    if re.match(r'^(\d+|0x[0-9a-f]*)$', labels[-1]):
+        raise PushEndpointRejected('IP literal')
+    if host.endswith(_BLOCKED_SUFFIXES):
+        raise PushEndpointRejected('local host')
+    return host, parts.path, parts.query
+
+
+@functools.lru_cache(maxsize=16)
+def _parse_origins(variable: str, raw: str) -> tuple[str, ...]:
+    # Cached per value, so a bad entry is warned about once, not on every send.
+    if raw.strip().lower() in ('', 'none'):
+        return ()
+    origins: list[str] = []
+    for index, entry in enumerate(raw.split(','), start=1):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            host, path, query = _parse_https(entry)
+            if path not in ('', '/') or query:
+                raise PushEndpointRejected('an origin has no path or query')
+        except PushEndpointRejected as exc:
+            # Position only: a pasted entry can carry credentials or a token.
+            logger.warning('Ignoring %s entry %d: %s.', variable, index, exc)
+            continue
+        origin = 'https://' + host
+        if origin not in origins:
+            origins.append(origin)
+    return tuple(origins)
+
+
+def relay_origins() -> tuple[str, ...]:
+    """Push relays this server may send to, from PUSH_RELAY_ORIGINS."""
+    raw = os.environ.get('PUSH_RELAY_ORIGINS')
+    if raw is None:
+        raw = DEFAULT_RELAY_ORIGIN or ''
+    return _parse_origins('PUSH_RELAY_ORIGINS', raw)
+
+
+def unifiedpush_origins() -> tuple[str, ...]:
+    """UnifiedPush servers an operator listed, when PUSH_UNIFIEDPUSH is on."""
+    enabled = (os.environ.get('PUSH_UNIFIEDPUSH') or '').strip().lower()
+    if enabled not in ('1', 'true', 'yes', 'on'):
+        return ()
+    listed = _parse_origins('UNIFIEDPUSH_ORIGINS', os.environ.get('UNIFIEDPUSH_ORIGINS') or '')
+    return _without_relays(listed, relay_origins())
+
+
+@functools.lru_cache(maxsize=16)
+def _without_relays(listed: tuple[str, ...], relays: tuple[str, ...]) -> tuple[str, ...]:
+    # An origin in both lists would be classified as a relay and sent to
+    # without DNS pinning, so the UnifiedPush listing loses.
+    for origin in listed:
+        if origin in relays:
+            logger.warning(
+                'Ignoring UNIFIEDPUSH_ORIGINS entry %s: it is also listed in '
+                'PUSH_RELAY_ORIGINS.', origin,
+            )
+    return tuple(origin for origin in listed if origin not in relays)
+
+
+def classify_endpoint(endpoint: object) -> PushDestination:
+    """Validate a subscription endpoint against the destination policy.
+
+    Raises PushEndpointRejected for anything that is not a known browser push
+    service, a configured relay, or an admin-listed UnifiedPush server.
+    """
+    host, path, query = _parse_https(endpoint)
+    if not path.startswith('/'):
+        raise PushEndpointRejected('missing path')
+    origin = 'https://' + host
+    url = origin + path + ('?' + query if query else '')
+    if host in _BROWSER_PUSH_HOSTS or host.endswith(_BROWSER_PUSH_SUFFIXES):
+        return PushDestination(origin, url, 'webpush', host)
+    if origin in relay_origins():
+        if query or not _RELAY_PATH_RE.match(path):
+            raise PushEndpointRejected('relay endpoint is not /push/<id>')
+        return PushDestination(origin, url, 'relay', host)
+    if origin in unifiedpush_origins():
+        return PushDestination(origin, url, 'unifiedpush', host)
+    raise PushEndpointRejected('not an allowed push service')
+
+
+class _NoRedirectSession(requests.Session):
+    """A redirect would send the push somewhere the policy never approved."""
+
+    # Not max_redirects = 0: requests raises on that even with redirects off.
+    def request(self, *args, **kwargs):
+        kwargs['allow_redirects'] = False
+        return super().request(*args, **kwargs)
+
+
+def _send_target(dest: PushDestination) -> tuple[str, dict, requests.Session]:
+    """The URL to POST to, extra headers, and the session to POST with.
+
+    A UnifiedPush server is self-hosted, so its name could resolve to a
+    private address. Connect to the public IP checked here, keeping Host and
+    TLS on the real name, and bypass proxies that would resolve it again.
+    """
+    session = _NoRedirectSession()
+    if dest.kind != 'unifiedpush':
+        return dest.url, {}, session
+    from url_safety import TlsHostnameAdapter, pin_public_http_url
+
+    hostname, pinned_url, _ = pin_public_http_url(dest.url)
+    session.trust_env = False
+    session.mount('https://', TlsHostnameAdapter(hostname))
+    return pinned_url, {'Host': dest.host}, session
+
+
+def _host_for_log(endpoint: object) -> str:
+    try:
+        host = urlsplit(endpoint).hostname if isinstance(endpoint, str) else None
+    except ValueError:
+        host = None
+    return repr((host or '?')[:100])
+
+
 def _truncate(text: str) -> str:
     text = ' '.join((text or '').split())
     if len(text) <= _MAX_BODY_CHARS:
@@ -175,33 +369,67 @@ def _deliver(username: str, payload: dict, ttl: int) -> None:
         return
 
     claims = _vapid_claims()
-    encoded = json.dumps(payload)
+    data = json.dumps(payload)
 
     for sub in subscriptions:
         endpoint = sub['endpoint']
         try:
-            webpush(
-                subscription_info={
-                    'endpoint': endpoint,
-                    'keys': {'p256dh': sub['p256dh'], 'auth': sub['auth']},
-                },
-                data=encoded,
-                vapid_private_key=private,
-                vapid_claims=dict(claims),
-                ttl=ttl,
-                timeout=10,
+            dest = classify_endpoint(endpoint)
+        except PushEndpointRejected as exc:
+            # Skipped, never deleted: a host dropped by a config change comes
+            # back when the config does.
+            logger.warning(
+                'Skipped a push to %s: host %s is not allowed (%s).',
+                username, _host_for_log(endpoint), exc,
             )
+            continue
+        try:
+            url, headers, session = _send_target(dest)
+            with session:
+                webpush(
+                    subscription_info={
+                        'endpoint': url,
+                        'keys': {'p256dh': sub['p256dh'], 'auth': sub['auth']},
+                    },
+                    data=data,
+                    vapid_private_key=private,
+                    # Pinned sends POST to an IP; the audience is still the name.
+                    vapid_claims={**claims, 'aud': dest.origin},
+                    ttl=ttl,
+                    timeout=10,
+                    headers=headers,
+                    requests_session=session,
+                )
         except WebPushException as exc:
-            status = getattr(getattr(exc, 'response', None), 'status_code', None)
+            response = getattr(exc, 'response', None)
+            status = getattr(response, 'status_code', None)
             if status in _DEAD_SUBSCRIPTION_STATUSES:
                 # The endpoint is gone for good. Drop it so a dead browser does
                 # not earn a failed request on every future recipe.
                 delete_push_subscription(endpoint, username=username)
                 logger.info('Dropped an expired push subscription for %s.', username)
+            elif (
+                status == 403 and dest.kind == 'relay'
+                and 'vapid_key_mismatch' in (getattr(response, 'text', '') or '')
+            ):
+                logger.warning(
+                    'Relay %s refused a push to %s: the subscription was made '
+                    'with a different VAPID key. That device has to turn '
+                    'notifications on again.', dest.host, username,
+                )
             else:
                 logger.warning(
-                    'Push to %s failed (status %s): %s', username, status, exc
+                    'Push to %s via %s failed (status %s).', username, dest.host, status,
                 )
+        except requests.RequestException as exc:
+            # The class name only: requests puts the full URL, token and all,
+            # into its connection and TLS error messages.
+            logger.warning(
+                'Push to %s via %s failed: %s.', username, dest.host, type(exc).__name__,
+            )
+        except ValueError as exc:
+            # url_safety refused the address a UnifiedPush host resolved to.
+            logger.warning('Push to %s via %s not sent: %s', username, dest.host, exc)
         except Exception:
             # Never let a notification take a recipe down with it.
             logger.exception('Unexpected error pushing to %s.', username)
