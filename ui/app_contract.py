@@ -255,6 +255,13 @@ def validate_bridge_contract(data: object) -> None:
         for name in required:
             if name not in entries:
                 errors.append(f'{section} must include {name!r}')
+        for name, entry in entries.items():
+            # Absent means level 1. Present, it names a level that exists: never null, 0 or above api_level.
+            if not isinstance(entry, dict) or 'since' not in entry:
+                continue
+            since = entry['since']
+            if not (_is_int(since) and since >= 1 and (not _is_int(level) or since <= level)):
+                errors.append(f'{section}.{name}.since must be an integer from 1 to api_level, not {_show(since)}')
     if errors:
         raise ValueError('Invalid bridge-contract.json:\n- ' + '\n- '.join(errors))
 

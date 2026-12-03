@@ -83,7 +83,7 @@ describe('gen-bridge output', () => {
   it('emits each component\'s since level, 1 when absent, and rejects one outside 1..api_level', () => {
     const output = generate({ api_level: 3, components: { menu: { since: 3, events: { show: {} } }, toast: {} }, events: {} })
     assert.match(output, /export const COMPONENT_SINCE = \{\n {2}'app': 1,\n {2}'menu': 3,\n {2}'toast': 1,\n\} as const satisfies Record<ComponentName, number>\n/)
-    for (const since of [0, 4, 1.5, '2']) {
+    for (const since of [null, 0, 4, 1.5, '2']) {
       assert.throws(() => normalize({ api_level: 3, components: { menu: { since } }, events: {} }), /\/components\/menu\/since: must be an integer from 1 to api_level 3/)
     }
   })
@@ -94,7 +94,7 @@ describe('gen-bridge output', () => {
     assert.match(output, /export type APayload = \{ 'x'\?: string \}\n/)
     assert.match(generate({ api_level: 2, components: {}, events: { lang: { since: 2 } } }), /\n {2}'lang': 2,\n/)
     assert.match(generate(contract), /\n {2}'language': 2,\n {2}'localeChanged': 2,\n/)
-    for (const since of [0, 3, 1.5, '2']) {
+    for (const since of [null, 0, 3, 1.5, '2']) {
       assert.throws(() => normalize({ api_level: 2, components: {}, events: { lang: { since } } }), /\/events\/lang\/since: must be an integer from 1 to api_level 2/)
     }
     // Component events take their component's level.

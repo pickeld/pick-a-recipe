@@ -464,10 +464,21 @@ closes with `history.back()` or a replace; no shell sees either.
 
 ### `api_level` impact
 
-Level 1 is open (`SHIPPED_API_LEVEL = 0`). P1-3 adds the event to level 1 and
-regenerates `bridge-types.ts`. If a native build ships first, it becomes
-level 2, gated with `since: 2`. The same holds for moving `visitRendered` from
-P0-11a's timing to the spike's content-ready timing.
+When this ADR was written, level 1 was open (`SHIPPED_API_LEVEL = 0`) and
+the visit-failure event could join level 1 without a bump. Levels 1 and 2
+have shipped since (`SHIPPED_API_LEVEL = 2`, `api_level` 2), so the
+visit-failure event now needs the next level: it lands with an `api_level`
+bump of exactly +1, carries `since` at that level, and comes with a
+regenerated `bridge-types.ts`. The same holds for moving `visitRendered` from
+P0-11a's timing to the spike's content-ready timing, since that changes what
+the event means.
+
+`since` in `contracts/bridge-contract.json`, on a component or a root event
+(the reserved `app` component), means level 1 when absent; when present it
+is an integer from 1 to `api_level`. `validate_bridge_contract` and
+`gen-bridge.mjs` both reject anything else, `null` included. Most root
+events, such as `visitProposed` and `visitRendered`, have no `since` because
+they are level 1; `language` and `localeChanged` carry `since: 2`.
 
 ### iOS: future addendum
 

@@ -98,7 +98,8 @@ export function normalize(contract) {
   const componentEntries = sortedEntries(contract.components, '/components', true)
   if (componentEntries.some(([name]) => name === APP)) fail(at('/components', APP), '"app" is reserved for root events')
   const sinceAt = (value, path) => {
-    const since = value ?? 1
+    // Absent means level 1; a present `since`, null included, must name a level.
+    const since = value === undefined ? 1 : value
     if (!Number.isSafeInteger(since) || since < 1 || since > apiLevel) fail(path, `must be an integer from 1 to api_level ${apiLevel}`)
     return since
   }
