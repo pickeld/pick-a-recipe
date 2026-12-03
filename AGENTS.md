@@ -154,14 +154,24 @@ JWT. Both shells follow the same contract:
 
 - To sign the WebView in, `POST /api/mobile/web-session` with the Bearer
   token (response: `contracts/fixtures/web-session.v1.json`), then load
-  `/auth/app-session?code=…&next=<path>` in the main frame yourself
-  (`loadUrl` / `load(URLRequest)`), so the request carries
-  `Sec-Fetch-Site: none`. The server refuses the code on a cross-site or
-  same-site navigation and leaves it unspent. A code is single use and lives
-  60 s. A family holds at most 5 unspent codes; past that the mint answers 429
-  with `Retry-After`: wait that long and retry silently.
-- Load only codes the app minted itself. Never route an app link or
-  universal link for `/auth/*` into the WebView.
+  `/auth/app-session?code=…&next=<path>` in the main frame yourself with the
+  header `X-PAR-Handoff: 1` (Android `loadUrl(url, headers)`, iOS a
+  `URLRequest` with the header set). A page can't add that header to a
+  navigation, so the server refuses the code without it, and leaves it
+  unspent. It also refuses a load the browser marks cross-site or same-site in
+  `Sec-Fetch-Site`. Chromium sends that header only to HTTPS and localhost, so
+  on a plain-HTTP server the app header is the only check. A code is single
+  use and lives 60 s. A family holds at most 5 unspent codes; past that the
+  mint answers 429 with `Retry-After`: wait that long and retry silently.
+- Add `X-PAR-Handoff` only to a URL the app just built from a code it minted
+  itself. Never add it in navigation interception, reload or a generic "our
+  origin" helper: a link to `/auth/app-session?code=<someone else's code>`
+  would then sign the user into that account. Load only codes the app minted
+  itself, and never route an app link or universal link for `/auth/*` into the
+  WebView.
+- Both platforms drop the header on redirects. Load the server's final origin
+  (scheme, host, port) directly; a server behind an HTTP-to-HTTPS redirect
+  refuses every handoff.
 - The cookie lives only as long as the app's refresh family, and the role
   always comes from the account. On a main-frame navigation to `/login` or the
   bridge event `auth.expired` (posted by the web app in app mode), mint a new

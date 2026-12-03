@@ -2526,6 +2526,10 @@ def api_mobile_web_session():
     return response
 
 
+# The header the app adds when it loads /auth/app-session itself.
+HANDOFF_HEADER = 'X-PAR-Handoff'
+
+
 def _handoff_response(response):
     response.headers['Cache-Control'] = 'no-store'
     # The code is in this URL; it must not leak into the next page's Referer.
@@ -2544,12 +2548,17 @@ def auth_app_session():
         response.headers['Allow'] = 'GET'
         return _handoff_response(response)
 
-    # Only a load the app starts itself (Sec-Fetch-Site: none) or a same-origin
-    # redirect may sign the WebView in. A cross-site page could otherwise mint a
-    # code for its own account and plant it in the visitor's browser (login
-    # CSRF). The code is left unspent. WebViews old enough to omit the header
-    # are below the apps' minimum OS versions.
-    if request.headers.get('Sec-Fetch-Site') not in ('none', 'same-origin'):
+    # Only the app may sign the WebView in. It loads this URL itself and adds
+    # X-PAR-Handoff: 1 (Android loadUrl(url, headers), iOS URLRequest). A page
+    # cannot put a custom header on a navigation, and a cross-origin fetch
+    # carrying one needs a CORS preflight this server never grants, so a
+    # cross-site page cannot plant a code it minted for its own account in the
+    # visitor's browser (login CSRF). Sec-Fetch-Site alone is not enough:
+    # Chromium sends it only to HTTPS and localhost origins, so a plain-HTTP LAN
+    # server never sees it. When it is present it must still say the load was
+    # not cross-site. A refused request leaves the code unspent.
+    if (request.headers.get(HANDOFF_HEADER) != '1'
+            or request.headers.get('Sec-Fetch-Site') not in (None, 'none', 'same-origin')):
         auth_log.warning('app session handoff refused: not started by the app (%s)',
                          _client_ip())
         return _handoff_response(redirect(url_for('login')))
