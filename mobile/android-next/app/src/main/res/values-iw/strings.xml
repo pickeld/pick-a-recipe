@@ -31,4 +31,20 @@
     <string name="startup_webview_body">האפליקציה דורשת גרסה חדשה יותר של WebView. לאחר העדכון יש לחזור לכאן ולנסות שוב.</string>
     <string name="startup_open_play">פתיחת Google Play</string>
     <string name="startup_open_play_failed">לא ניתן לפתוח את Google Play. יש לבדוק אם קיים עדכון ל־WebView במכשיר.</string>
+
+    <string name="more_tasks">משימות</string>
+    <string name="more_import">ייבוא</string>
+    <string name="more_cook_log">יומן בישול</string>
+    <string name="more_settings">הגדרות</string>
+    <string name="more_server_account">שרת וחשבון</string>
+    <string name="more_appearance">מראה</string>
+    <string name="more_appearance_system">ברירת המחדל של המערכת</string>
+    <string name="more_appearance_light">בהיר</string>
+    <string name="more_appearance_dark">כהה</string>
+    <string name="more_language">שפה</string>
+    <string name="more_language_unavailable">לא ניתן לפתוח את הגדרות השפה.</string>
+    <string name="more_sign_out">התנתקות</string>
+    <string name="more_sign_out_confirm_title">להתנתק?</string>
+    <string name="more_sign_out_confirm_body">כדי להשתמש בשרת הזה צריך יהיה להתחבר שוב.</string>
+    <string name="more_cancel">ביטול</string>
 </resources>

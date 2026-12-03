@@ -33,4 +33,20 @@
     <string name="startup_webview_body">This app needs a newer WebView. Update it, return here, and try again.</string>
     <string name="startup_open_play">Open Google Play</string>
     <string name="startup_open_play_failed">Could not open Google Play. Check for a WebView update on your device.</string>
+
+    <string name="more_tasks">Tasks</string>
+    <string name="more_import">Import</string>
+    <string name="more_cook_log">Cook log</string>
+    <string name="more_settings">Settings</string>
+    <string name="more_server_account">Server &amp; account</string>
+    <string name="more_appearance">Appearance</string>
+    <string name="more_appearance_system">System default</string>
+    <string name="more_appearance_light">Light</string>
+    <string name="more_appearance_dark">Dark</string>
+    <string name="more_language">Language</string>
+    <string name="more_language_unavailable">Could not open the language settings.</string>
+    <string name="more_sign_out">Sign out</string>
+    <string name="more_sign_out_confirm_title">Sign out?</string>
+    <string name="more_sign_out_confirm_body">You will need to sign in again to use this server.</string>
+    <string name="more_cancel">Cancel</string>
 </resources>
