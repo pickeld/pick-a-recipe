@@ -12,7 +12,7 @@ import { toast } from 'sonner'
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import { over } from '@/lib/modal-route'
-import { appNavigate, proposeVisit } from '@/lib/native/navigation'
+import { appGoBack, appNavigate, isOutside, proposeVisit } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
 import { PlatformError, absoluteUrl, platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
@@ -270,7 +270,8 @@ export function RecipePage() {
     if (!confirmed) return
     await kitchen.deleteRecipe(recipe.id)
     void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
-    appNavigate('/library')
+    // Back to the screen below, unless it shows this recipe too (its cook mode or editor): never a deleted page.
+    appGoBack('/library', { accept: isOutside(`/library/${recipe.id}`) })
   }
 
   return (

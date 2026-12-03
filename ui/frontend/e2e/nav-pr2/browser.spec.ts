@@ -24,13 +24,35 @@ test('enters cook mode with the chosen servings and exits back to the recipe', a
   expect(cook.length).toBeGreaterThan(0)
   expect(new Set(cook)).toEqual(new Set(['?servings=5']))
 
+  // Exit goes back to the recipe below instead of pushing another copy of it.
+  const entries = () => page.evaluate(() => history.length)
+  const inCook = await entries()
   await page.getByRole('link', { name: 'Exit cook mode' }).click()
   await expect(page).toHaveURL(DETAIL)
   await expect(page.getByRole('heading', { name: RECIPE.name })).toBeVisible()
-  await page.goBack()
+  expect(await entries()).toBe(inCook)
+  await page.goForward()
   await expect(page).toHaveURL(`${DETAIL}/cook?servings=5`)
-  await page.goBack()
+})
+
+test('cook mode opened directly exits to the recipe in place of its own entry', async ({ page }) => {
+  await page.goto(`${DETAIL}/cook`)
+  await expect(page.getByText('Simmer the tomatoes.')).toBeVisible()
+  const entries = await page.evaluate(() => history.length)
+  await page.keyboard.press('Escape')
   await expect(page).toHaveURL(DETAIL)
+  expect(await page.evaluate(() => history.length)).toBe(entries)
+})
+
+test("Escape on cook mode's ingredients closes only the sheet", async ({ page }) => {
+  await page.goto(`${DETAIL}/cook`)
+  await page.getByRole('button', { name: 'Ingredients', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: 'Ingredients' })
+  await expect(sheet).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+  await expect(page).toHaveURL(`${DETAIL}/cook`)
+  await expect(page.getByText('Simmer the tomatoes.')).toBeVisible()
 })
 
 test('the shopping toast opens the shopping list', async ({ page }) => {

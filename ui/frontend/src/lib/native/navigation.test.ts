@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import { emit, setAdapter, type BridgeEnvelope } from './bridge.ts'
 import {
-  anchorPath, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, leaveModalRoute, localPath, modalRouteCloser,
-  setBrowserNavigator, shouldIntercept,
+  anchorPath, appGoBack, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, isOutside, isPath, leaveModalRoute,
+  localPath, modalRouteCloser, planGoBack, previousHistoryPath, recordHistoryEntry, resetHistoryTrail, setBrowserNavigator, shouldIntercept,
 } from './navigation.ts'
 import { pushOverlay } from './overlay-stack.ts'
 
@@ -97,6 +97,99 @@ describe('inbound navigate', () => {
     offLater()
     assert.equal(handleNativeNavigate({ path: '/tasks' }), false)
     assert.equal(later.mock.callCount(), 1)
+  })
+})
+
+describe('going back a screen', () => {
+  const back = mock.fn()
+  const history = { state: null as unknown, back }
+  // React Router's BrowserRouter keeps the entry's index in history.state.idx.
+  const visit = (idx: number | null, path: string, type: string) => {
+    history.state = idx === null ? null : { usr: null, key: `k${idx}`, idx }
+    recordHistoryEntry(path, type)
+  }
+
+  beforeEach(() => {
+    back.mock.resetCalls()
+    history.state = null
+    ;(globals.window as Record<string, unknown>).history = history
+    resetHistoryTrail()
+  })
+
+  it('plans a pop from the pop level, the old advance below it, and back or replace in the browser', () => {
+    const accept = isPath('/library/3')
+    assert.equal(planGoBack({ bridge: 2, previous: null, accept }), 'pop')
+    assert.equal(planGoBack({ bridge: 3, previous: '/library/3', accept }), 'pop')
+    assert.equal(planGoBack({ bridge: 1, previous: '/library/3', accept }), 'advance')
+    assert.equal(planGoBack({ bridge: Number.NaN, previous: null, accept }), 'advance')
+    assert.equal(planGoBack({ bridge: null, previous: '/library/3?servings=2', accept }), 'back')
+    assert.equal(planGoBack({ bridge: null, previous: '/library', accept }), 'replace')
+    assert.equal(planGoBack({ bridge: null, previous: null, accept }), 'replace')
+  })
+
+  it('accepts the expected previous screens', () => {
+    assert.equal(isPath('/library/3')('/library/3#notes'), true)
+    assert.equal(isPath('/library/3')('/library/3/cook'), false)
+    const outside = isOutside('/library/3')
+    assert.deepEqual(['/library', '/planner?week=2', '/library/30', '/library/3', '/library/3/cook?servings=2'].map(outside),
+      [true, true, true, false, false])
+  })
+
+  it('remembers the previous entry across pushes, replaces and pops, and forgets the forward ones on a push', () => {
+    visit(0, '/library', 'POP')
+    assert.equal(previousHistoryPath(), null)
+    visit(1, '/library/3', 'PUSH')
+    visit(2, '/library/3/cook', 'PUSH')
+    assert.equal(previousHistoryPath(), '/library/3')
+    visit(1, '/library/3', 'POP')
+    assert.equal(previousHistoryPath(), '/library')
+    visit(1, '/library/3?tab=notes', 'REPLACE')
+    visit(2, '/library/3/cook', 'POP')
+    assert.equal(previousHistoryPath(), '/library/3?tab=notes')
+    visit(0, '/library', 'POP')
+    visit(1, '/planner', 'PUSH')
+    visit(3, '/library/3/cook', 'POP') // past the push, where the dropped entries were
+    assert.equal(previousHistoryPath(), null)
+    visit(null, '/x', 'POP')
+    assert.equal(previousHistoryPath(), null)
+  })
+
+  it('does not know the previous entry of a reloaded document', () => {
+    visit(4, '/library/3/cook', 'POP')
+    assert.equal(previousHistoryPath(), null)
+  })
+
+  it('in the browser goes back to an accepted previous entry, else replaces with the fallback', () => {
+    stubUserAgent('Mozilla/5.0')
+    visit(0, '/library/3', 'POP')
+    visit(1, '/library/3/cook?servings=2', 'PUSH')
+    appGoBack('/library/3', { accept: isPath('/library/3') })
+    assert.equal(back.mock.callCount(), 1)
+    assert.deepEqual(routed, [])
+
+    appGoBack('/library', { accept: isOutside('/library/3') })
+    assert.equal(back.mock.callCount(), 1)
+    assert.deepEqual(routed, [['/library', { replace: true }]])
+    assert.deepEqual(sent, [])
+  })
+
+  it('in the app proposes a pop from the pop level and an advance below it, without touching history', () => {
+    visit(0, '/library/3', 'POP')
+    visit(1, '/library/3/cook', 'PUSH')
+    appGoBack('/library/3', { accept: isPath('/library/3') })
+    stubUserAgent('Mozilla/5.0 PickARecipeApp/100 (android; bridge 2)')
+    appGoBack('/library/3', { accept: isPath('/library/3') })
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'advance' }, { path: '/library/3', action: 'pop' }])
+    assert.equal(back.mock.callCount(), 0)
+    assert.deepEqual(routed, [])
+  })
+
+  it('falls back to the browser when the app has no transport', () => {
+    stubUserAgent('Mozilla/5.0 PickARecipeApp/100 (android; bridge 2)')
+    useTransport(false)
+    appGoBack('/library', { accept: isOutside('/library/3') })
+    assert.deepEqual(sent, [])
+    assert.deepEqual(routed, [['/library', { replace: true }]])
   })
 })
 

@@ -1,3 +1,5 @@
+import { devices } from '@playwright/test'
+
 import { expectLinkProposal, expectProposal, openToastAction, sent, visits } from '../fixtures.ts'
 import { DETAIL, RECIPE, RECIPE_ID, callsTo, expect, test } from './fixtures.ts'
 
@@ -130,6 +132,39 @@ test.describe('cook mode', () => {
       expect(await visits(page)).toHaveLength(before)
     })
   })
+})
+
+test.describe('cook mode at the pop level (bridge 2)', () => {
+  test.use({ userAgent: `${devices['Pixel 7'].userAgent} PickARecipeApp/100 (android; bridge 2)` })
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto(`${DETAIL}/cook?servings=4`)
+    await expect(page.getByText('Simmer the tomatoes.')).toBeVisible()
+  })
+
+  test('exit icon and Escape pop back to the recipe', async ({ page }) => {
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Exit cook mode' }), DETAIL, 'pop')
+    await expectProposal(page, DETAIL, () => page.keyboard.press('Escape'), 'pop')
+  })
+
+  test('Back to recipe and mark cooked pop back to the recipe', async ({ page, calls }) => {
+    await page.getByRole('button', { name: 'Finish' }).click()
+    await expectLinkProposal(page, page.getByRole('link', { name: 'Back to recipe' }), DETAIL, 'pop')
+    await expectProposal(page, DETAIL, () => page.getByRole('button', { name: 'Mark cooked' }).click(), 'pop')
+    expect(callsTo(calls, 'POST', `/api/kitchen/recipes/${RECIPE_ID}/cooked`)).toHaveLength(1)
+  })
+})
+
+test("Escape on cook mode's ingredients closes only the sheet", async ({ page }) => {
+  await page.goto(`${DETAIL}/cook?servings=4`)
+  await page.getByRole('button', { name: 'Ingredients', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: 'Ingredients' })
+  await expect(sheet).toBeVisible()
+  const before = (await visits(page)).length
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+  expect(await visits(page)).toHaveLength(before)
+  await expectProposal(page, DETAIL, () => page.keyboard.press('Escape'))
 })
 
 test.describe('planner', () => {

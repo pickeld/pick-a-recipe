@@ -431,6 +431,9 @@ activity" for P1-3 is superseded by this ADR.
    below. Should they pop the native stack instead?
    **Owner, 2026-12-03: yes, pop.** Both go back a screen, so Back never
    lands on a stale page. A follow-up card carries the web change.
+   The web sends `visitProposed` with action `pop` from bridge level 2:
+   pop the top screen, or show `path` in its place when nothing is below.
+   Below level 2 it keeps proposing an advance.
 2. **Escape on cook mode's ingredients sheet** also exits cook mode, because
    the sheet and the page both handle the key. An existing bug the spike
    surfaced. **Owner, 2026-12-03: fix it** so Escape closes only the sheet

@@ -152,19 +152,19 @@ export async function open(page: Page, path: string): Promise<void> {
   await expect.poll(async () => (await sent(page, 'app', 'visitRendered')).some((m) => m.data.path === path)).toBe(true)
 }
 
-/** One action must add exactly one advance proposal for `path` and leave the WebView where it was. */
-export async function expectProposal(page: Page, path: string, act: () => Promise<unknown>): Promise<void> {
+/** One action must add exactly one proposal for `path`, an advance unless `action` says otherwise, and leave the WebView where it was. */
+export async function expectProposal(page: Page, path: string, act: () => Promise<unknown>, action = 'advance'): Promise<void> {
   const url = page.url()
   const before = (await visits(page)).length
   await act()
-  await expect.poll(async () => (await visits(page)).slice(before)).toEqual([{ path, action: 'advance' }])
+  await expect.poll(async () => (await visits(page)).slice(before)).toEqual([{ path, action }])
   expect(page.url()).toBe(url)
 }
 
 /** The capture-phase interceptor would also propose a plain router Link, so check it really is an AppLink. */
-export async function expectLinkProposal(page: Page, link: Locator, path: string): Promise<void> {
+export async function expectLinkProposal(page: Page, link: Locator, path: string, action = 'advance'): Promise<void> {
   await expect(link).toHaveAttribute('data-app-link', '')
-  await expectProposal(page, path, () => link.click())
+  await expectProposal(page, path, () => link.click(), action)
 }
 
 /**

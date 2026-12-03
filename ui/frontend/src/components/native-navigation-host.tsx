@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { isNativeApp } from '@/lib/native/app-mode'
 import { post } from '@/lib/native/bridge'
-import { installClickInterceptor, installNavigation, setBrowserNavigator } from '@/lib/native/navigation'
+import { installClickInterceptor, installNavigation, recordHistoryEntry, setBrowserNavigator } from '@/lib/native/navigation'
 import { RouteFocus } from '@/components/route-focus'
 
 const fullPath = (location: Location) => location.pathname + location.search + location.hash
@@ -32,6 +32,7 @@ export function NativeNavigationHost() {
 
   // A layout effect, so it always precedes the RenderedMarker frame for the same location.
   useLayoutEffect(() => {
+    recordHistoryEntry(fullPath(location), navigationType)
     if (!isNativeApp()) return
     const same = sameVisit(started.current, location, navigationType === 'REPLACE')
     started.current = { key: location.key, path: fullPath(location) }
