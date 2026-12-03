@@ -323,8 +323,10 @@ jobs:
           esac
           required=true
           if have "$from" && have "$head"; then
+            # mobile/ios/ has its own job; a change only there builds nothing here.
             if git diff --quiet --no-renames "$from" "$head" -- \
-              mobile/ contracts/ ui/frontend/src/lib/native/ .github/workflows/ci.yml; then
+              mobile/ ':(exclude)mobile/ios/' contracts/ ui/frontend/src/lib/native/ \
+              .github/workflows/ci.yml; then
               required=false
             else
               status=$?
