@@ -160,7 +160,21 @@ class WebScreenFragment : Fragment() {
 class TabFragment : Fragment() {
     val tabId: String get() = requireArguments().getString(ARG_TAB)!!
     private val host get() = requireActivity() as ScreenHost
-    private val stackListener = FragmentManager.OnBackStackChangedListener { host.visibilityChanged() }
+    private val stackListener = object : FragmentManager.OnBackStackChangedListener {
+        override fun onBackStackChanged() = stackChanged()
+
+        override fun onBackStackChangeCommitted(fragment: Fragment, pop: Boolean) = stackChanged()
+    }
+
+    /**
+     * The shell re-derives who owns back from [depth]. With predictive back a pop
+     * can report before the count settles, which left back with the system at a
+     * tab root (the next back closed the app), so check again on the next frame.
+     */
+    private fun stackChanged() {
+        host.visibilityChanged()
+        view?.post { if (isAdded) host.visibilityChanged() }
+    }
 
     val depth: Int get() = childFragmentManager.backStackEntryCount
 
