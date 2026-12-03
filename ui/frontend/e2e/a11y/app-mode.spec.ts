@@ -54,11 +54,16 @@ test.beforeEach(async ({ api }) => {
     .on('GET /api/kitchen/plan', ({ url }: { url: URL }) => ({ entries: [entry(url.searchParams.get('start') ?? '')], nutrition: {} }))
 })
 
-for (const lang of ['en', 'he']) {
+// The app picks the page language from the WebView locale, so the Hebrew runs set it the same way. A ?lang=
+// query would not do: a screen that keeps its filters in the URL (the library) rewrites it, and open() waits for
+// the exact path it loaded.
+for (const [lang, locale] of [['en', 'en-US'], ['he', 'he-IL']]) {
   test.describe(`in ${lang}`, () => {
+    test.use({ locale })
+
     for (const screen of SCREENS) {
       test(`${screen.name} has no WCAG 2.1 AA violations`, async ({ page }) => {
-        await open(page, lang === 'en' ? screen.path : `${screen.path}?lang=${lang}`)
+        await open(page, screen.path)
         await expect(page.locator('html')).toHaveAttribute('lang', lang)
         await expectNoViolations(page, screen)
       })
