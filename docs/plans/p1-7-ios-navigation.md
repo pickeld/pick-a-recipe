@@ -8,7 +8,7 @@ After sign-in, replace P1-6c's "Signed in as …" placeholder (`SignInViewContro
 - **One converter.** `ServerMount` converts between bridge paths and routes, exactly once per message. No other code checks a URL with a string prefix.
 - **Bridge messages.** They are accepted only from the main frame of the exact server origin (scheme, host, port), and the check runs before the body is read. Every message gets exactly one reply, sent at once and before any side effect.
 - **`X-PAR-Handoff`.** It is set in exactly one function, on a URL built from a code the app has just minted. It is never set in `decidePolicyFor`, a reload or a helper.
-- **One data store per account.** Every `WKWebView`, sheets included, uses `WKWebsiteDataStore(forIdentifier:)` with the account's profile id, set on its configuration before the first load. Accounts are isolated by construction. A same-account sign-in reuses the store, so P2-11's offline queue survives. A store that is no longer used is deleted best-effort, and a failed delete never blocks. This mirrors Android's per-account WebView profiles (coordinator, 2026-12-03).
+- **One default store, cleared on leave.** Every `WKWebView`, sheets included, uses `WKWebsiteDataStore.default()`. It is cleared (all website data types) on sign-out, on a server switch, and before the first load when the signed-in `account_id` differs from the last one or either is unknown. This is the #217 rule: purge only on change, and a missing id means unknown, so purge. A same-account re-sign-in after an expiry keeps the data, so P2-11's offline queue survives. Per-account stores are deferred past the MVP (owner, 2026-12-03).
 - **Visible proposer only.** Only the visible page (the top of the selected tab, or the sheet) may propose a visit. Every proposal from it leads to a visible result or a deliberate no-op.
 - **Bridge level.** iOS advertises bridge 2 only in the slice that ships `pop`. Until then it stays at level 1.
 - **Process rules.** Each PR stays at about 600 lines or fewer. Every string ships in English and Hebrew. Android PRs are not touched. Each iOS PR states "Android: P1-3 counterpart already merged" or says what differs.
@@ -40,20 +40,17 @@ All paths are under `mobile/ios/PickARecipe/`.
 | `ContentPath` | Port of `ContentPath.kt`: `safeNext`, and `routeOf` decoding as Flask routes (one percent-decode, merged slashes, `Unsafe` for `%2F`, `%5C` or a bad escape). | `static func safeNext(_:) -> String?`, `static func routeOf(_:) -> Route` |
 | `WebSessionGate` (actor) | Single-flight mint through `AuthorizedClient`. Applies the 30 s rule, the 429 Retry-After wait in `Duration`, waited in full and retried silently (clamped to 1...60 s, the code lifetime), and the 4 KiB body / 512-character code caps. Classifies navigations. | `func firstLoad(next: String) async -> HandoffLoad?`, `func classify(_ url: URL) -> SessionVerdict /*proceed, rehandoff(next), signOut*/`, `func authExpired(next: String) async -> HandoffLoad?` |
 | `HandoffLoad` | `{url, isMintOwner}`. Only the mint owner's load carries the header. Its `request` property is the only place `X-PAR-Handoff` is written. | `var request: URLRequest` |
-| `AuthRecovery` (struct) | One gate call per burst across all screens, with attempt ids. A burst lands on `didFinish` at base+path or base+`safeNext(path)` after a 2xx response. The same screen reporting again → native sign-in. The timeout (25 s) starts when the handoff load is issued, not at the mint, so a Retry-After wait never expires it. | `mutating func report(screen:) -> RecoveryStep`, `landed(screen:, url:) -> [ScreenID]` |
-| `WebProfile` | The data-store id for a session. With `account_id`: a deterministic UUID from SHA-256 of `server + "\n" + accountID`. Without one (a server older than #204): the session's `signInID`, so the store is fresh per sign-in. | `static func identifier(server:accountID:signInID:) -> UUID` |
-| `StoreDeletionLedger` | A durable `UserDefaults` set of store ids still to delete. An id is added when its store is left (sign-out, server switch, revocation) and removed once `remove(forIdentifier:)` succeeds. At launch every pending id except the one in use is retried. | `add(_:)`, `pending()`, `remove(_:)`, `static func idsToDelete(pending:inUse:)` |
+| `AuthRecovery` (struct, merged in #227) | One gate call per burst across all screens, with attempt ids. A burst lands on `didFinish` at base+path or base+`safeNext(path)` after a 2xx response. The same screen reporting again → native sign-in. The timeout (25 s) starts when the handoff load is issued, not at the mint, so a Retry-After wait never expires it. | `mutating func report(screen:) -> RecoveryStep`, `landed(screen:, url:) -> [ScreenID]` |
 
 **WebView layer (`Web/`)**
 
 | Type | Responsibility |
 |---|---|
-| `WebViewFactory` (`@MainActor`) | Every `WKWebView` comes from here, the handoff view and any standby included. It is created per session with that session's `WKWebsiteDataStore(forIdentifier: WebProfile.identifier(...))`, shared by all of its views, and never uses `.default()`. It installs the `par` handler in `WKContentWorld.page` and a `.atDocumentStart`, `forMainFrameOnly: true` script that checks `location.origin === <server origin>` and always writes `data-bridge-components` (`"page toast"`, empty when nothing is implemented, with a MutationObserver fallback). It sets the UA. Multiple windows are off and inline media is on. `func make() -> WKWebView`. |
+| `WebViewFactory` (`@MainActor`) | Every `WKWebView` comes from here, the handoff view included. Every view uses `WKWebsiteDataStore.default()`. It installs the `par` handler in `WKContentWorld.page` and a `.atDocumentStart`, `forMainFrameOnly: true` script that checks `location.origin === <server origin>` and always writes `data-bridge-components` (`"page toast"`, empty when nothing is implemented, with a MutationObserver fallback). It sets the UA. Multiple windows are off and inline media is on. `func make() -> WKWebView`. |
 | `ParMessageHandler` | `userContentController(_:didReceive:)`. Guards `frameInfo.isMainFrame`, then `Origin(securityOrigin) == server`, then `BridgeCodec.decode`. Anything else is dropped unread. No force casts. |
 | `WebPage` (`@MainActor` final class) | Owns one `WKWebView` and its `generation` counter, `DocumentGate`, `overlayOpen`, `title`, `committedRoute`, `ScrollRestore` and pull-to-refresh state. API: `load(_ request: URLRequest)`, `reply(_:)` (never gated), `emitWhenReady(_ name: String, _ data: [String: Any])`, `navigate(bridgePath:action:onMissed:)` (1.0 s confirm through `visitStarted` or `visitRendered` plus `ServerMount.sameVisit`, else a cold load), `reloadCommitted()`. Scripts go through `callAsyncJavaScript("window.__par&&window.__par.receive(m)", arguments: ["m": obj], in: .page)`: arguments, never interpolated strings. The delegate checks `webView === self.webView && generation == g` in every callback. |
 | `WebPage` navigation delegate | `decidePolicyFor navigationAction` (main frame): non-http(s) → cancel. Off-origin or outside the mount → cancel, and open externally only on `.linkActivated`. Same origin → `WebSessionGate.classify`, and an `external` rule → open externally. `decidePolicyFor navigationResponse` records 2xx for `AuthRecovery`. `didCommit` adds a second check: if `webView.url` is outside the mount, stop, then `goBack` when the back item is the last good URL, otherwise reload it; a non-GET also gets the `web_external_blocked` error toast. `webViewWebContentProcessDidTerminate` resets the gate and overlay, then reloads the committed route and scroll within a budget of 2 per minute, else shows a native error view. |
-| `WebViewPool` | Capacity is configurable and **defaults to 0** (see the ADR question). `take()` returns only a standby whose gate is ready. It is discarded on `auth.expired`, a memory warning, a server change or a profile change. |
-| `StoreRemover` (protocol) + `WebKitStoreRemover` | `func remove(_ id: UUID) async throws`. Calls `WKWebsiteDataStore.remove(forIdentifier:)` on the main actor, only after every view on that store is gone. |
+| `WebDataStore`: `WebDataClearing` (protocol) + its WebKit implementation | `func clearAll() async`. Calls `removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)` on the default store, on the main actor, after every `WebPage` is torn down. There is no pool: its capacity was 0, so it is dropped. |
 
 **Screens layer (`Shell/`, `More/`)**
 
@@ -66,33 +63,35 @@ All paths are under `mobile/ios/PickARecipe/`.
 | `WebSheetController` | A presented `UINavigationController` with `pageSheet` and detents `[.medium(), .large()]`, a grabber and a Close button. It stores its own screen id, and `isModalInPresentation = overlayOpen`. `presentationControllerDidAttemptToDismiss` emits `back`. The page is released in both `presentationControllerDidDismiss` and the completion of a programmatic dismiss. |
 | `ToastWindow` | A pass-through `UIWindow` at `.alert + 1` above sheets and covers. It shows `ToastQueue`'s head and a Dismiss button for `error`. |
 | `MoreViewController` | Native insetGrouped list: Tasks, Import, Cook log, Settings (each through `openPath`), Server & account (address in LTR isolates, Change server), Appearance (`overrideUserInterfaceStyle` on every window, persisted), Language (`openSettingsURLString`), Sign out (destructive, with a confirmation). |
-| `AppCoordinator` (existing) | After `.signedIn` it builds a `WebViewFactory` for the session's profile, loads the path config and installs `TabHostController`. On sign-out, a server switch or revocation it tears down the shell, then records the old store in `StoreDeletionLedger` and deletes it best-effort. A same-account sign-in keeps the store. |
+| `AppCoordinator` (existing) | After `.signedIn` it clears the default store when the `account_id` changed or is unknown, builds a `WebViewFactory`, loads the path config and installs `TabHostController`. On sign-out, a server switch or revocation it tears down the shell, then clears the default store. There is no ledger. A same-account sign-in keeps the data. |
 
 ## 3. Slices (stacked PRs, about 600 lines or fewer each, tests included)
 
 | # | Branch / scope | Files | Depends on | Lines |
 |---|---|---|---|---:|
-| 0 | `p1-7-0-subpath-refusal`: refuse sub-path servers | `Server/ServerURL.swift` (`hasSubPath`), `Screens/ServerPickerViewController.swift`, `App/AppCoordinator.swift` (a saved sub-path server opens the picker), `Localizable.xcstrings` ("Servers under a sub-path aren't supported yet", en and he), `ServerStoreTests.swift` | main | ~120 |
-| 1a | `p1-7-1a-path-config` (pure) | `Nav/PathConfig.swift`, `Nav/PathConfigLoader.swift`, `Nav/ServerMount.swift`, `Tests/PathConfigTests.swift`, `Tests/ServerMountTests.swift` (port `ServerMountTest.kt`), `project.yml` (adds `contracts/generated/path-config.json` as a test resource) | main | ~560 |
-| 1b | `p1-7-1b-bridge-core` (pure) | `Bridge/BridgeCodec.swift`, `Bridge/Origin.swift`, `Bridge/AppUserAgent.swift`, `Bridge/AppBridge.swift`, `Nav/DocumentGate.swift`, `Nav/NavPolicies.swift` (`BackPolicy`, `ToastQueue`, `Retention`, `ScrollRestore`), tests | main | ~580 |
-| 1c | `p1-7-1c-session-gate` (pure) | `Session/ContentPath.swift`, `Session/WebSessionGate.swift`, `Session/HandoffLoad.swift`, `Session/AuthRecovery.swift`, `Session/StoreDeletionLedger.swift`, `Session/WebProfile.swift`, tests (`ContentPathTests` shares fixtures with `_safe_next`, `WebSessionGateTests` with a fake `AuthHTTPClient` and clock) | main | ~600 |
+| 0 | merged (#200). `p1-7-0-subpath-refusal`: refuse sub-path servers | `Server/ServerURL.swift` (`hasSubPath`), `Screens/ServerPickerViewController.swift`, `App/AppCoordinator.swift` (a saved sub-path server opens the picker), `Localizable.xcstrings` ("Servers under a sub-path aren't supported yet", en and he), `ServerStoreTests.swift` | main | ~120 |
+| 1a | merged (#202, #214). `p1-7-1a-path-config` (pure) | `Nav/PathConfig.swift`, `Nav/PathConfigLoader.swift`, `Nav/ServerMount.swift`, `Tests/PathConfigTests.swift`, `Tests/ServerMountTests.swift` (port `ServerMountTest.kt`), `project.yml` (adds `contracts/generated/path-config.json` as a test resource) | main | ~560 |
+| 1b | merged (#219). `p1-7-1b-bridge-core` (pure) | `Bridge/BridgeCodec.swift`, `Bridge/Origin.swift`, `Bridge/AppUserAgent.swift`, `Bridge/AppBridge.swift`, `Nav/DocumentGate.swift`, `Nav/NavPolicies.swift` (`BackPolicy`, `ToastQueue`, `Retention`, `ScrollRestore`), tests | main | ~580 |
+| 1c | merged (#222, #223, #227). `p1-7-1c-session-gate` (pure) | `Session/ContentPath.swift`, `Session/WebSessionGate.swift`, `Session/HandoffLoad.swift`, `Session/AuthRecovery.swift`, tests (`ContentPathTests` shares fixtures with `_safe_next`, `WebSessionGateTests` with a fake `AuthHTTPClient` and clock) | main | ~600 |
 | 2 | `p1-7-2-router` (pure) | `Nav/NavRouter.swift`, `Nav/VisitProposal.swift`, `Tests/NavRouterTests.swift` | 1a, 1b | ~380 |
-| 3 | `p1-7-3-webpage` | `Web/WebViewFactory.swift`, `Web/ParMessageHandler.swift`, `Web/WebPage.swift`, `Web/WebPage+Navigation.swift`, `Web/WebViewPool.swift`, `Web/StoreRemover.swift`, `Tests/WebPageTests.swift` (simulator, local HTML) | 1b, 1c | ~600 |
+| 3 | `p1-7-3-webpage` | `Web/WebViewFactory.swift`, `Web/ParMessageHandler.swift`, `Web/WebPage.swift`, `Web/WebPage+Navigation.swift`, `Web/WebDataStore.swift`, `Tests/WebPageTests.swift` (simulator, local HTML) | 1b, 1c | ~600 |
 | 4 | `p1-7-4-tabs-stack`: tabs, push, replace_root, fullscreen, titles, retention, appResumed, pull-to-refresh | `Shell/ShellHost.swift`, `Shell/TabHostController.swift`, `Shell/ShellNavigationController.swift`, `Shell/WebScreenViewController.swift`, `Shell/PageRegistry.swift`, `Localizable.xcstrings` (all 13 `title_key`s, en and he), `Tests/ShellHostTests.swift` | 2, 3 | ~600 |
 | 5 | `p1-7-5-sheets-toasts`: modal, toasts, overlay back | `Shell/WebSheetController.swift`, `Shell/ToastWindow.swift`, edits to `ShellHost` and `ShellNavigationController`, strings (Close, Dismiss, `web_external_blocked`), tests | 4 | ~480 |
 | 6 | `p1-7-6-more` | `More/MoreViewController.swift`, `More/MoreRows.swift`, `More/AppearanceStore.swift`, strings, `Tests/MoreRowsTests.swift` | 4 (in parallel with 5) | ~420 |
-| 7 | `p1-7-7-session-wiring`: handoff, re-handoff, sign-out, profile deletion, replaces the P1-6c placeholder | `App/AppCoordinator.swift`, `Shell/ShellHost+Session.swift`, `App/AppLifecycle.swift` (`sceneWillEnterForeground` → appResumed), `Tests/ShellSessionTests.swift`, `Tests/WebProfileIsolationTests.swift` | 4, 1c, P1-6c merged | ~550 |
-| 8 | `p1-7-8-restoration` (optional): `stateRestorationActivity` per scene, covering server, selected tab, stacks and open sheet; ignored after a server change; cleared on sign-out | `Shell/ShellRestoration.swift`, tests | 7 | ~300 |
-| 9 | `p1-7-9-bridge-2`: level 2, after the coordinator freezes it and the iOS handlers for all of it (pop, P2-2 components, P1-9 `language`/`localeChanged`) are on main | `Bridge/AppBridge.swift` (`1...2`), `Server/HandshakeCheck.swift` (reads `AppBridge`), `.bridge-level` = 2, `Resources/path-configuration.json` (rerun `python scripts/export_path_config.py`), `NavRouter` pop branch enabled, tests | 4, 5 | ~200 |
+| 7 | `p1-7-7-session-wiring`: handoff, re-handoff, sign-out, default-store clearing, replaces the P1-6c placeholder | `App/AppCoordinator.swift`, `Shell/ShellHost+Session.swift`, `App/AppLifecycle.swift` (`sceneWillEnterForeground` → appResumed), `Tests/ShellSessionTests.swift`, `Tests/WebDataClearingTests.swift` | 4, 1c, P1-6c merged | ~550 |
+| 8 | deferred past the MVP. `p1-7-8-restoration` (optional): `stateRestorationActivity` per scene, covering server, selected tab, stacks and open sheet; ignored after a server change; cleared on sign-out | `Shell/ShellRestoration.swift`, tests | 7 | ~300 |
+| 9 | deferred past the MVP, with the P2-3 level-2 handlers. `p1-7-9-bridge-2`: level 2, after the coordinator freezes it and the iOS handlers for all of it (pop, P2-2 components, P1-9 `language`/`localeChanged`) are on main | `Bridge/AppBridge.swift` (`1...2`), `Server/HandshakeCheck.swift` (reads `AppBridge`), `.bridge-level` = 2, `Resources/path-configuration.json` (rerun `python scripts/export_path_config.py`), `NavRouter` pop branch enabled, tests | 4, 5 | ~200 |
 
-**Parallel tracks.** Slices 0, 1a, 1b and 1c start together on main: they are pure, and 0 is small. Slice 2 can start once 1a and 1b exist. Slice 3 needs 1b and 1c, so 2 and 3 run in parallel. Slices 5 and 6 run in parallel after 4. Slice 7 also waits for P1-6c3 to merge, because it edits the same `AppCoordinator` branch point. Before pushing any slice, diff it against main for files outside `mobile/ios` (lesson from #154 and #155). The mobile-impact label is none of the native-both kind: until P1-11, each PR states "Android: P1-3 counterpart in mobile/android-next".
+**MVP.** The MVP is slices 2 to 7: the shell, sign-in and tabs, then TestFlight (P1-10). Slices 5 (sheets, toasts) and 6 (More) stay in it. P1-8 keeps only launch, safe-area insets, pull-to-refresh and an error page.
+
+**Parallel tracks.** Slices 0, 1a, 1b and 1c started together on main: they are pure, and 0 is small. Slice 2 can start once 1a and 1b exist. Slice 3 needs 1b and 1c, so 2 and 3 run in parallel. Slices 5 and 6 run in parallel after 4. Slice 7 also waits for P1-6c3 to merge, because it edits the same `AppCoordinator` branch point. Before pushing any slice, diff it against main for files outside `mobile/ios` (lesson from #154 and #155). Each PR states "Android: P1-3 counterpart in mobile/android" (the Kotlin app since the P1-11 cutover, #246).
 
 ## 4. Designed out from the start
 
 | Android PR | Bug | iOS design choice |
 |---|---|---|
 | #155 fa671c7 | The bridge decoded `message.data` before the frame and origin check; an iframe's ArrayBuffer crashed the app | `ParMessageHandler` guards `isMainFrame`, then `Origin(securityOrigin)`, then `BridgeCodec.decode(Any)`, which returns nil for any non-dictionary. A pure `accepts(isMainFrame:origin:)` is unit-tested. |
-| #155 fa671c7 | The standby was "ready" on `visitStarted` and adopted the wrong screen | `DocumentGate` requires `didFinish` plus the first `visitRendered`, with no visibility shortcut. Every warm handover is `navigate` with a 1 s confirm, falling back to a cold load. The pool defaults to 0. |
+| #155 fa671c7 | The standby was "ready" on `visitStarted` and adopted the wrong screen | `DocumentGate` requires `didFinish` plus the first `visitRendered`, with no visibility shortcut. Every warm handover is `navigate` with a 1 s confirm, falling back to a cold load. There is no pool. |
 | #155 fa671c7 | Foreign POST documents were adopted as the screen | `decidePolicyFor` sees POSTs and cancels anything outside the mount. `didCommit` re-checks, then goes back or reloads. `committedRoute` is set only from `ServerMount.route`. |
 | #155 32edc83 | Sub-path servers passed the handshake and then broke | Slice 0 refuses them in the picker and on restore. `ServerMount` is kept for later. |
 | #155 d7ffb25 | `appResumed` was dropped on a loading document | `emitWhenReady` queues the event in the gate and flushes it once. |
@@ -115,8 +114,8 @@ All paths are under `mobile/ios/PickARecipe/`.
 | #147 3bbed216 | Reload loop and sign-out on a guess after a failed mint | The 30 s window counts failed mints. Within it, `/login` proceeds and `auth.expired` returns nil (native sign-in). |
 | #147 (unflagged) | The Retry-After cap clamped seconds against milliseconds | Waits are `Duration`. Tested with 0, 1, 9, 11, an HTTP-date and garbage. |
 | Android main | A burst timeout of 10 s threw away a minted code unspent, adding to the 5-code cap | The burst timeout (25 s) starts at the handoff load, after any Retry-After wait, so a minted code is never abandoned by it. |
-| #147 vs #144 | A mint 401 signed out after a replay 401 | `SessionError.expired` → sign-in; the store is kept for the same account. `refreshFailed`, `transport` or a 5xx → plain failure, and the session is kept. |
-| #147 / Android main | The purge was unwired, cleared cookies only, and depended on a hot Flow; ordered deletes kept leaving interleaving holes | No purge gate. Each account has its own store, so isolation doesn't depend on delete ordering. Deletion is cleanup only: after tear-down, recorded in `StoreDeletionLedger`, retried at launch. |
+| #147 vs #144 | A mint 401 signed out after a replay 401 | `SessionError.expired` → sign-in; the data is kept for the same account. `refreshFailed`, `transport` or a 5xx → plain failure, and the session is kept. |
+| #147 / Android main | The purge was unwired, cleared cookies only, and depended on a hot Flow; ordered deletes kept leaving interleaving holes | One default store, cleared with all website data types, never cookies only. The clear runs after tear-down on leave, and before the first load on an account change or an unknown `account_id`, so no WebView loads in between. It reads the stored `account_id` directly, not a stream. |
 | #148 | The appearance choice only reached the More screen | `overrideUserInterfaceStyle` on every window also reaches `WKWebView` content. More is wired as the tab root in slice 6. |
 | #154 344ab24, #155 4f4f121 | Rebase regressions outside the platform directory | Diff each slice against main outside `mobile/ios` before pushing. |
 
@@ -138,19 +137,16 @@ All paths are under `mobile/ios/PickARecipe/`.
 **Session handoff and re-handoff:**
 - **First load.** `WebSessionGate.firstLoad(next:)` calls `POST /api/mobile/web-session` through `AuthorizedClient` with no redirects. The tab's root gets `webView.load(HandoffLoad.request)`, which carries `X-PAR-Handoff: 1` on the canonical base.
 - **`/login`.** A main-frame navigation to `/login` gives `.rehandoff(lastContentPath)` unless a mint is running or finished within the last 30 s. In that window `.proceed` lets the web login show, and `auth.expired` returns nil, which shows native sign-in.
-- **`/logout`.** It is cancelled, then `ShellHost.signOut()` runs: `SessionManager.signOut`, then tear-down and store deletion, then sign-in.
+- **`/logout`.** It is cancelled, then `ShellHost.signOut()` runs: `SessionManager.signOut`, then tear-down and the store clear, then sign-in.
 - **429.** As AGENTS.md says: wait the server's Retry-After (clamped to 1...60 s) and retry silently. A sign-out, server change or newer generation cancels the wait.
 - **Waiting screens.** Once a burst lands, the waiting screens reload their own routes. Screens retained on `/login` reload too.
 
-**Profiles:**
-- **Assignment.** `WebProfile.identifier` is computed when the shell starts for a session. Every `WKWebView` of that shell, sheets and the handoff view included, gets the store on its configuration before its first load.
-- **Same account again.** After an expiry, a 401 or a fresh sign-in, the same server and `account_id` give the same id and the same store. Cookies, localStorage and IndexedDB survive.
-- **Leaving a store.** On sign-out, a server switch or revocation: tear down every `WebPage` and the pool, then `ledger.add(old)`, then `try? await remover.remove(old)`, then `ledger.remove(old)` on success. A failure is retried at the next launch, never in a blocking path. An account switch leaves the old store the same way.
-- **Handoff guard.** A `web-session` reply whose `account_id` is present and differs from the session's is refused, so no account's cookie lands in another account's store.
-- **Test.** `WebProfileIsolationTests` runs offline on the simulator with `loadHTMLString` and `baseURL` `http://localhost`:
-  - A and B never see each other's cookie, `localStorage` or IndexedDB;
-  - A, then an expiry, then A again keeps the shopping-queue key;
-  - after sign-out the old store's id is gone from `WKWebsiteDataStore.fetchAllDataStoreIdentifiers()`.
+**Web data:**
+- **One store.** Every `WKWebView`, sheets and the handoff view included, uses `WKWebsiteDataStore.default()`.
+- **Clearing.** `WebDataClearing.clearAll()` removes all website data types since `.distantPast`. It runs on sign-out, a server switch or revocation, after every `WebPage` is torn down. It also runs before the first load when the signed-in `account_id` differs from the last one or either is unknown.
+- **Same account again.** After an expiry, a 401 or a re-sign-in with the same `account_id`, nothing is cleared. Cookies, localStorage and IndexedDB survive.
+- **Handoff guard.** A `web-session` reply whose `account_id` is present and differs from the session's is refused, so no account's cookie lands in another account's WebView.
+- **Test.** `WebDataClearingTests` runs offline on the simulator with `loadHTMLString` and `baseURL` `http://localhost`: after sign-out the default store holds no cookie, `localStorage` or IndexedDB for the server, and a same-account re-sign-in keeps the shopping-queue key.
 
 **Sub-path servers.** The picker and restore refuse them (slice 0). `ServerMount` still carries a prefix, and its tests cover the prefixed cases.
 
@@ -158,7 +154,7 @@ All paths are under `mobile/ios/PickARecipe/`.
 
 **Back and the interactive pop.** `BackPolicy` decides. While the visible page's overlay is open, neither `interactivePopGestureRecognizer` nor `interactiveContentPopGestureRecognizer` begins, and the back button emits `back`. `back` is never sent for a cancelled swipe. Ownership is re-evaluated on every `overlayState`, push or pop, tab switch, sheet change and reload (a reload resets `overlayOpen`).
 
-**appResumed.** On `sceneWillEnterForeground` after a real background (not at first launch, not on `didBecomeActive`), `emitWhenReady("appResumed")` goes to every registered `WebPage` and the standby.
+**appResumed.** On `sceneWillEnterForeground` after a real background (not at first launch, not on `didBecomeActive`), `emitWhenReady("appResumed")` goes to every registered `WebPage`.
 
 **Toast dedup.** `ToastQueue.offer` drops a `key` already seen within the last 10 s from any WebView. An error toast stays until Dismiss, and the next toast waits behind it. Toasts render in `ToastWindow`.
 
@@ -182,7 +178,6 @@ All paths are under `mobile/ios/PickARecipe/`.
   - `ContentPath` fixtures shared with `_safe_next`, plus the `/%61uth`, `//auth` and `/%6Cogout` cases.
   - Gate: single flight (joiners get a plain load); the 30 s window counts failures but not cancellations; Retry-After values 0, 1, 9, 11, an HTTP-date and garbage; body and code caps; `expired` vs `refreshFailed` mapping; no header on a joiner's load.
   - `AuthRecovery`: one call per burst, the same screen reporting twice → sign-in, a stale attempt ignored, timeout longer than the mint's worst case.
-  - `StoreDeletionLedger` survives a re-init, and `idsToDelete` never returns the store in use. `WebProfile` is deterministic, separates accounts and servers, falls back to the sign-in id, and is pinned by a known vector.
   - The gate refuses a `web-session` reply for another account.
 - **2:** `NavRouter` table tests:
   - Every presentation × action × {tab, sheet, fullscreen}.
@@ -197,7 +192,6 @@ All paths are under `mobile/ios/PickARecipe/`.
   - `navigate` with no confirmation calls `onMissed`.
   - An off-mount navigation is cancelled, and a `didCommit` foreign URL triggers a go-back.
   - `navigator.userAgent` contains the token.
-  - The pool is empty at capacity 0.
 - **4:**
   - `ShellHost` with fake pages: lazy tab creation, reselect pops to root and releases pages.
   - `replace_root` with an empty root loads cold.
@@ -211,10 +205,10 @@ All paths are under `mobile/ios/PickARecipe/`.
 - **7:** A full session run with fake clients:
   - The first load's request carries the header and other loads do not.
   - `/login` → re-handoff, then within 30 s proceed.
-  - `/logout` → sign-out, store deletion, sign-in.
-  - Mint 401 or `expired` → sign-in with the store kept; `refreshFailed` → no sign-out.
-  - The profile isolation test (offline).
-  - Pending deletions are retried at launch and never block the first WebView.
+  - `/logout` → sign-out, store clear, sign-in.
+  - Mint 401 or `expired` → sign-in with the data kept; `refreshFailed` → no sign-out.
+  - The clearing test (offline): after sign-out the default store holds no cookie, `localStorage` or IndexedDB for the server.
+  - An account change or an unknown `account_id` clears before the first load; the same account does not.
   - The P1-6c `AppCoordinatorTests` are updated for the new success path.
 - **8:** A round trip of the encoded activity. Ignored when the server changed. Cleared on sign-out.
 - **9:** `HandshakeCheck.bridgeLevels == 1...2`. The bundled config equals the golden copy at bridge 2 (`export_path_config.py --check` in the Server tests job). The UA says `bridge 2`. Pop end-to-end through `ShellHost` for cook exit and post-delete.
@@ -225,7 +219,8 @@ All paths are under `mobile/ios/PickARecipe/`.
 2. **Bridge level:** level 2 was frozen on 2026-12-03, when Android #221 raised the app to 2. It holds `alert.confirm`, `menu.show`, `select.show`, `theme.set`, share, clipboard and haptics (the P2-1 contract), `visitProposed` action `pop`, and `language` and `localeChanged`. Any later addition is level 3. iOS stays at level 1 and `pop` lands tested but disabled. Slice 9 raises the pin to 2 only once the iOS handlers for all of level 2 are on main, which includes the iOS halves of P2-2 and P1-9.
 3. **Visit-failure event:** ship without it.
 4. **Standby route:** none while the pool is 0.
-5. **Account data:** `token-pair` and `web-session` carry `account_id` (#204; iOS reads it in #217). A later decision replaced the purge with per-account profiles, to match Android: one `WKWebsiteDataStore` per server and account, reused by the same account, and deleted best-effort when left. A server without `account_id` gets a store per sign-in.
+5. **Account data:** `token-pair` and `web-session` carry `account_id` (#204; iOS reads it in #217). A later decision replaced the purge with per-account profiles, to match Android: one `WKWebsiteDataStore` per server and account, reused by the same account, and deleted best-effort when left. A server without `account_id` gets a store per sign-in. MVP outcome (2026-12-03): per-account stores are deferred. The app uses the default store and clears it on leave, on an account change and when an `account_id` is unknown.
 6. **Title key:** `parity.yaml` changes `nav.extract` to `nav.extraction`, in a separate small PR with a server test that every `title_key` resolves in `en.ts` and `he.ts`.
 7. **`Sec-Fetch-Site`:** check it on the simulator at slice 7. If WebKit sends anything other than none, same-origin or no header, report it to the coordinator before changing `ui/app.py`.
 8. **Sub-path servers:** refuse them (slice 0). Not on the roadmap.
+9. **MVP scope cut** (owner, 2026-12-03, Planka card 1922006651775223496): the MVP is the shell, sign-in and tabs (slices 2 to 7), then TestFlight (P1-10, after Apple enrolment). Deferred: the level-2 handlers (P2-3) with slice 9, push, the share extension, the Live Activity, restoration (slice 8) and polish. The bridge pin stays at 1. Process: no critic rounds, one review only for auth, security or data-loss PRs, and one device smoke pass before release.
