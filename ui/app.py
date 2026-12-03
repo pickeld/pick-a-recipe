@@ -833,8 +833,8 @@ def share():
     share_target can POST data before authentication. The URL is saved to
     session first, then user is redirected to login if needed.
     """
-    import re
-    
+    from url_safety import extract_shared_url
+
     # Get shared content from POST form data (Android) or query params (fallback)
     if request.method == 'POST':
         shared_url = request.form.get('url') or ''
@@ -847,20 +847,13 @@ def share():
     
     # Try to extract URL from various sources
     # Priority: url param > text param > title param
-    final_url = shared_url
-    
-    if not final_url and shared_text:
-        # Apps like TikTok/Instagram often share URL in text field
-        url_match = re.search(r'(https?://[^\s]+)', shared_text)
-        if url_match:
-            final_url = url_match.group(1)
-        else:
-            final_url = shared_text
-    
-    if not final_url and shared_title:
-        url_match = re.search(r'(https?://[^\s]+)', shared_title)
-        if url_match:
-            final_url = url_match.group(1)
+    # Apps like TikTok/Instagram often share the URL inside the text field.
+    # Text without a link still prefills the field, so the user sees what came.
+    final_url = (
+        extract_shared_url(shared_url, shared_text, shared_title)
+        or shared_url
+        or shared_text
+    )
     
     # Store in session BEFORE checking auth - this preserves the URL through login
     session['shared_url'] = final_url
@@ -1740,15 +1733,61 @@ def settings():
 
 # ===== Job API Endpoints =====
 
+# POST /api/jobs is read with its own limits rather than a global
+# MAX_CONTENT_LENGTH, so uploads on other routes keep theirs.
+_JOB_BODY_MAX = 64 * 1024
+_JOB_FIELD_MAX = {'url': 16 * 1024, 'text': 16 * 1024, 'title': 1024}
+
+
+def _read_job_body() -> dict | None:
+    """The JSON object of a job request, {} when there is none; None when the body is too large.
+
+    At most _JOB_BODY_MAX + 1 bytes are read, also from a chunked body
+    without a Content-Length, so an oversized one is refused before parsing.
+    """
+    length = request.content_length
+    if length is not None and length > _JOB_BODY_MAX:
+        return None
+    raw = request.stream.read(_JOB_BODY_MAX + 1)
+    if len(raw) > _JOB_BODY_MAX:
+        return None
+    if not request.is_json:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 @app.route('/api/jobs', methods=['POST'])
 @api_login_required
 def create_job():
-    """Create a new analysis job."""
-    data = request.get_json() or {}
-    url = (data.get('url') or '').strip()
+    """Create a new analysis job.
 
-    if not url:
+    ``url`` is the link. Native share sheets may send ``text`` (and ``title``)
+    instead, as shared: the first acceptable link in them is used, the same
+    way as /share. A ``url`` holding a caption around a link is read like text.
+    """
+    from url_safety import extract_shared_url
+
+    data = _read_job_body()
+    if data is None:
+        return jsonify({'error': 'Request body is too large'}), 413
+    fields = [data.get(key) for key in _JOB_FIELD_MAX]
+    if any(value is not None and not isinstance(value, str) for value in fields):
+        return jsonify({'error': 'url, text and title must be strings'}), 400
+    if any(value and len(value) > limit for value, limit in zip(fields, _JOB_FIELD_MAX.values())):
+        return jsonify({'error': 'url, text or title is too long'}), 413
+    raw_url, text, title = (value or '' for value in fields)
+    url = raw_url.strip()
+
+    if not url and not text.strip() and not title.strip():
         return jsonify({'error': 'URL is required'}), 400
+    if not url or any(ch.isspace() for ch in url):
+        url = extract_shared_url(url, text, title) or ''
+        if not url:
+            return jsonify({'error': 'No link found in the shared text'}), 400
 
     result = _start_job_for_url(url)
     return jsonify(result)
