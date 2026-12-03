@@ -16,7 +16,7 @@ from datetime import date
 from typing import Any, Iterable
 
 from helpers import parse_iso_duration, setup_logger
-from kitchen import images
+from kitchen import images, kosher
 from kitchen.convert import convert_amount
 from kitchen.db import connect
 from kitchen.ingredients import parse_ingredient_line
@@ -400,6 +400,7 @@ def _write_ingredients(conn: sqlite3.Connection, recipe_id: str, ingredients: li
             (recipe_id, i["position"], i["section"], i["food"], i["quantity"], i["quantity_value"],
              i["quantity_max"], i["unit"], i["notes"], i["raw"], i["optional"], i["scalable"]),
         )
+    kosher.store(conn, recipe_id, ingredients)
 
 
 def _link_ingredients(step_text: str, ingredients: list[dict]) -> list[int]:
@@ -825,6 +826,7 @@ def user_meta(conn: sqlite3.Connection, username: str | None, recipe_id: str) ->
 def get_recipe(recipe_id: str, *, username: str | None = None, servings: float | None = None,
                units: str = "original") -> dict:
     with connect() as conn:
+        kosher.ensure_classified(conn)
         row = conn.execute(
             "SELECT * FROM recipes WHERE id = ? OR slug = ?", (recipe_id, recipe_id)
         ).fetchone()
@@ -871,6 +873,11 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
             )
         ]
         meta = user_meta(conn, username, rid)
+        raw_ingredients = conn.execute(
+            "SELECT food, notes FROM recipe_ingredients WHERE recipe_id = ?", (rid,)
+        ).fetchall()
+    kosher_block = kosher.payload(row["kosher_auto"], row["kosher_override"])
+    kosher_block["because"] = kosher.explain(raw_ingredients)
     return {
         "id": rid,
         "slug": row["slug"],
@@ -896,6 +903,7 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         "steps": steps,
         "nutrition": nutrition,
         "collections": collections,
+        "kosher": kosher_block,
         "user": meta,
         "units": units,
         "created_by": row["created_by"],
@@ -920,6 +928,7 @@ def list_recipes(
     max_minutes: int | None = None,
     favorites_only: bool = False,
     collection_id: int | None = None,
+    kosher_value: str | None = None,
     sort: str = "newest",
     limit: int = 60,
     offset: int = 0,
@@ -952,6 +961,9 @@ def list_recipes(
     if max_minutes:
         where.append("r.total_minutes IS NOT NULL AND r.total_minutes <= ?")
         params.append(int(max_minutes))
+    if kosher_value in kosher.VALUES:
+        where.append("COALESCE(r.kosher_override, r.kosher_auto, 'unknown') = ?")
+        params.append(kosher_value)
     if collection_id:
         joins += " JOIN collection_recipes cr ON cr.recipe_id = r.id AND cr.collection_id = ?"
         params.insert(0, int(collection_id))
@@ -976,10 +988,12 @@ def list_recipes(
     base_sql = f"FROM recipes r{meta_join}{joins}{where_sql}"
     all_params = meta_params + params
     with connect() as conn:
+        kosher.ensure_classified(conn)
         total = conn.execute(f"SELECT COUNT(*) {base_sql}", all_params).fetchone()[0]
         rows = conn.execute(
             "SELECT r.id, r.slug, r.name, r.description, r.servings, r.total_minutes, r.created_at,"
-            " r.source_kind, r.language, m.favorite, m.rating, cl.last_cooked, cl.cook_count,"
+            " r.source_kind, r.language, r.kosher_auto, r.kosher_override,"
+            " m.favorite, m.rating, cl.last_cooked, cl.cook_count,"
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
             " (SELECT per_serving FROM recipe_nutrition n WHERE n.recipe_id = r.id) AS per_serving"
             f" {base_sql} ORDER BY {order} LIMIT ? OFFSET ?",
@@ -1011,11 +1025,24 @@ def list_recipes(
             "last_cooked": r["last_cooked"],
             "cook_count": r["cook_count"] or 0,
             "calories": per_serving.get("calories"),
+            "kosher": kosher.payload(r["kosher_auto"], r["kosher_override"]),
             "source_kind": r["source_kind"],
             "language": r["language"],
             "created_at": r["created_at"],
         })
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+def set_kosher(recipe_id: str, value: str | None) -> None:
+    """Set the user's kosher category (meat, dairy, parve), or clear it with None."""
+    if value is not None and value not in kosher.USER_VALUES:
+        raise RecipeInvalid("kosher must be meat, dairy, parve or null")
+    with connect() as conn:
+        cur = conn.execute("UPDATE recipes SET kosher_override = ? WHERE id = ?", (value, recipe_id))
+        if not cur.rowcount:
+            raise RecipeNotFound(recipe_id)
+        _touch(conn, recipe_id)
+        conn.commit()
 
 
 def _like_escape(text: str) -> str:

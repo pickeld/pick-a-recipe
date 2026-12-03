@@ -17,7 +17,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from helpers import setup_logger
-from kitchen.aisles import _KEYWORDS, food_key
+from kitchen import foods as food_words
+from kitchen.aisles import food_key
 from kitchen.db import connect
 from kitchen.recipes import RecipeInvalid, RecipeNotFound, get_recipe, image_url
 
@@ -32,18 +33,14 @@ BASICS = frozenset({
     "ice", "מלח", "פלפל", "פלפל שחור", "מים", "שמן", "שמן זית", "שמן קנולה", "קרח",
 })
 
-_GLUTEN = ("flour", "bread", "pasta", "noodle", "couscous", "bulgur", "semolina", "breadcrumb", "pita",
-           "קמח", "לחם", "פסטה", "אטריות", "קוסקוס", "בורגול", "סולת", "פירורי לחם", "פיתה")
-_ANIMAL_EXTRA = ("honey", "gelatin", "דבש", "ג'לטין")
-
-_FISH_EXTRA = ("דגים", "fillet of")
-
+# The keyword lists live in kitchen.foods, shared with kosher tagging.
 DIETS: dict[str, tuple[str, ...]] = {
-    "vegetarian": _KEYWORDS["meat"] + _KEYWORDS["fish"] + _FISH_EXTRA,
-    "pescatarian": _KEYWORDS["meat"],
-    "vegan": _KEYWORDS["meat"] + _KEYWORDS["fish"] + _FISH_EXTRA + _KEYWORDS["dairy"] + _ANIMAL_EXTRA,
-    "gluten-free": _GLUTEN,
-    "dairy-free": _KEYWORDS["dairy"],
+    "vegetarian": food_words.MEAT + food_words.FISH,
+    "pescatarian": food_words.MEAT,
+    "vegan": food_words.MEAT + food_words.FISH + food_words.DAIRY + food_words.EGGS + food_words.ANIMAL_EXTRA,
+    "gluten-free": food_words.GLUTEN,
+    # Eggs stay in "dairy-free", as they always have: the filter predates the split.
+    "dairy-free": food_words.DAIRY + food_words.EGGS,
 }
 
 
@@ -173,27 +170,6 @@ def is_basic(food: str) -> bool:
     return food_key(food) in BASICS
 
 
-# Plant foods whose names contain an animal keyword.
-_PLANT_LOOKALIKES = (
-    "eggplant", "peanut butter", "almond butter", "nut butter", "coconut milk", "coconut cream",
-    "almond milk", "oat milk", "soy milk", "rice milk", "cocoa butter", "butternut", "buttermilk substitute",
-    "gluten-free", "gluten free", "חלב קוקוס", "שמנת קוקוס", "חלב שקדים", "חלב סויה", "חלב שיבולת", "חמאת בוטנים",
-    "ללא גלוטן",
-)
-
-
-def _keyword_in(word: str, text: str) -> bool:
-    if any("\u0590" <= ch <= "\u05FF" for ch in word):
-        # Hebrew keywords are stems (e.g. "דג"), so match them only at word starts
-        # (allowing the ה/ו/ב/ל prefixes) or "דג" would hit "דגנים".
-        return any(
-            tok == word or (tok.startswith(word) and len(word) > 2)
-            or (tok[:1] in "הובלמש" and tok[1:] == word)
-            for tok in text.split()
-        )
-    return word in text
-
-
 def _violates_diet(foods: list[str], diets: list[str]) -> bool:
     for diet in diets:
         words = DIETS.get(diet)
@@ -201,9 +177,8 @@ def _violates_diet(foods: list[str], diets: list[str]) -> bool:
             continue
         for food in foods:
             folded = food.casefold()
-            for lookalike in _PLANT_LOOKALIKES:
-                folded = folded.replace(lookalike, " ")
-            if any(_keyword_in(w, folded) for w in words):
+            folded, _ = food_words.strip_phrases(folded, food_words.PLANT_LOOKALIKES + food_words.GLUTEN_FREE_MARKERS)
+            if any(food_words.keyword_in(w, folded) for w in words):
                 return True
     return False
 
@@ -238,7 +213,7 @@ def message_terms(message: str) -> list[str]:
 def _term_in(term: str, text: str) -> bool:
     tokens = text.split()
     if any("\u0590" <= ch <= "\u05FF" for ch in term):
-        return _keyword_in(term, text)
+        return food_words.keyword_in(term, text)
     return any(tok == term or (tok.startswith(term) and len(term) > 3) for tok in tokens)
 
 

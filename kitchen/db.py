@@ -260,6 +260,10 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("recipes", "creator_name", "TEXT"),
     ("recipes", "creator_url", "TEXT"),
     ("recipes", "upload_date", "TEXT"),
+    # Kosher tagging (kitchen/kosher.py): the suggestion computed from the
+    # ingredients (NULL until classified, filled lazily) and the user's value.
+    ("recipes", "kosher_auto", "TEXT"),
+    ("recipes", "kosher_override", "TEXT"),
 ]
 
 
