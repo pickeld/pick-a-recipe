@@ -224,9 +224,9 @@ private fun tokenPair(response: Response): AuthResult<TokenPair> {
     val access = body.string("access_token")
     val refresh = body.string("refresh_token")
     val expiresIn = (body["expires_in"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
-    val valid = !access.isNullOrEmpty() && !refresh.isNullOrEmpty() && body.string("token_type") == "Bearer" &&
-        expiresIn != null && expiresIn > 0
-    return if (valid) AuthResult.Ok(TokenPair(access!!, refresh!!)) else AuthResult.Malformed
+    if (access.isNullOrEmpty() || refresh.isNullOrEmpty()) return AuthResult.Malformed
+    val valid = body.string("token_type") == "Bearer" && expiresIn != null && expiresIn > 0
+    return if (valid) AuthResult.Ok(TokenPair(access, refresh)) else AuthResult.Malformed
 }
 
 /** The body as a JSON object, or null when it's larger than the limit or isn't one. */
