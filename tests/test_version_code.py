@@ -11,11 +11,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "version_code.py")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-from version_code import LEGACY_MONTHLY_TAGS, parse_daily, version_code  # noqa: E402
+from version_code import (  # noqa: E402
+    LEGACY_MONTHLY_TAGS, MAX_RC, parse_daily, split_rc, version_code,
+)
 
 ANDROID_MAX_VERSION_CODE = 2_100_000_000
 # The highest code the monthly scheme could produce, v99.12.999.
 MONTHLY_MAX = 9_912_999
+# The highest code the daily scheme gave before the x10 scale, v99.12.31-99
+# under YYMMDD*100 + S. The daily codes shipped so far are all below it.
+OLD_DAILY_MAX = 99_123_199
 
 
 def run_cli(*args):
@@ -27,12 +32,16 @@ def run_cli(*args):
 class MappingTests(unittest.TestCase):
     def test_daily_codes(self):
         cases = {
-            "v26.12.03": 26120300,
-            "v26.12.03-2": 26120302,
-            "v26.12.03-10": 26120310,
-            "v26.12.03-99": 26120399,
-            "v28.02.29": 28022900,
-            "v99.12.31-99": 99123199,
+            "v26.12.03": 261203009,
+            "v26.12.03-2": 261203029,
+            "v26.12.03-10": 261203109,
+            "v26.12.03-99": 261203999,
+            "v28.02.29": 280229009,
+            "v99.12.31-99": 991231999,
+            "v26.12.04-rc1": 261204001,
+            "v26.12.04-rc8": 261204008,
+            "v26.12.04-2-rc3": 261204023,
+            "v99.12.31-99-rc8": 991231998,
         }
         for tag, code in cases.items():
             with self.subTest(tag=tag):
@@ -42,6 +51,20 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(parse_daily("v26.12.03"), (datetime.date(2026, 12, 3), 1))
         self.assertEqual(parse_daily("v26.12.03-2"), (datetime.date(2026, 12, 3), 2))
         self.assertEqual(parse_daily("v27.01.01-99"), (datetime.date(2027, 1, 1), 99))
+
+    def test_parse_daily_refuses_rc_tags(self):
+        # release_tags.py counts the day's releases with parse_daily, so an rc
+        # must never look like one.
+        for tag in ("v26.12.03-rc1", "v26.12.03-2-rc1"):
+            with self.subTest(tag=tag):
+                with self.assertRaises(ValueError):
+                    parse_daily(tag)
+
+    def test_split_rc(self):
+        self.assertEqual(split_rc("v26.12.04-rc1"), ("v26.12.04", 1))
+        self.assertEqual(split_rc("v26.12.04-2-rc8"), ("v26.12.04-2", 8))
+        self.assertEqual(split_rc("v26.12.04"), ("v26.12.04", None))
+        self.assertEqual(split_rc("v26.12.04-rc9"), ("v26.12.04-rc9", None))
 
     def test_legacy_monthly_tags_keep_their_codes(self):
         self.assertEqual(version_code("v26.12.0"), 2612000)
@@ -54,7 +77,7 @@ class MappingTests(unittest.TestCase):
         rejected = [
             # SemVer tags from before the switch; v1.9.25 must not become a date.
             "v1.9.24", "v1.9.25", "junk", "",
-            "26.12.03", "v26.12.03-rc1",
+            "26.12.03",
             " v26.12.03", "v26.12.03 ", "v26.12.03\n",
             "v\u0662\u0666.12.03",  # Arabic-Indic digits for 26
             # Padding: every spelling of a day has one code.
@@ -65,6 +88,11 @@ class MappingTests(unittest.TestCase):
             # There is no -1, and the suffix has no padding or third digit.
             "v26.12.03-1", "v26.12.03-0", "v26.12.03-02", "v26.12.03-100",
             "v25.12.03", "v00.01.01", "v2026.12.03",
+            # rc: K is 1-8 with no padding, after a daily tag only, once.
+            "v26.12.03-rc0", "v26.12.03-rc9", "v26.12.03-rc01", "v26.12.03-rc10",
+            "v26.12.03-rc", "v26.12.03rc1", "v26.12.03-RC1", "v26.12.03-rc1 ",
+            "v26.12.03-1-rc1", "v26.12.03-rc1-rc2", "v26.12.03-rc1-2",
+            "v26.12.5-rc1", "v26.12.0-rc1", "v1.9.25-rc1", "v26.02.30-rc1", "-rc1",
         ]
         for tag in rejected:
             with self.subTest(tag=tag):
@@ -76,8 +104,10 @@ class MappingTests(unittest.TestCase):
             "v1.9.25",  # stands in for every v1.x APK (versionCode up to 36)
             "v26.12.0", "v26.12.5",
             "v26.12.03", "v26.12.03-2", "v26.12.03-9", "v26.12.03-10",
-            "v26.12.03-99", "v26.12.04", "v26.12.31-2", "v27.01.01",
-            "v27.02.28", "v27.03.01", "v99.12.31-99",
+            "v26.12.03-99-rc1", "v26.12.03-99", "v26.12.04-rc1", "v26.12.04-rc2",
+            "v26.12.04-rc8", "v26.12.04", "v26.12.04-2-rc1", "v26.12.04-2",
+            "v26.12.31-2", "v27.01.01-rc1", "v27.01.01",
+            "v27.02.28", "v27.03.01", "v99.12.31-99-rc8", "v99.12.31-99",
         ]
         codes = [36] + [version_code(tag) for tag in tags[1:]]
         self.assertEqual(codes, sorted(codes))
@@ -87,15 +117,44 @@ class MappingTests(unittest.TestCase):
         self.assertEqual(sorted(shuffled, key=version_code), tags[1:])
 
     def test_limits(self):
+        self.assertEqual(version_code("v99.12.31-99"), 991_231_999)
         self.assertLess(version_code("v99.12.31-99"), ANDROID_MAX_VERSION_CODE)
         self.assertGreater(version_code("v26.01.01"), MONTHLY_MAX)
+
+    def test_every_new_code_is_above_every_shipped_code(self):
+        # The x10 jump: the lowest code the new scale can give is above the
+        # highest the old daily scale could, and so above the monthly and
+        # v1.x codes too.
+        lowest = version_code("v26.01.01-rc1")
+        self.assertEqual(lowest, 260_101_001)
+        self.assertGreater(lowest, OLD_DAILY_MAX)
+        self.assertGreater(OLD_DAILY_MAX, MONTHLY_MAX)
+
+    def test_rc_sits_between_its_final_and_the_previous_release(self):
+        # Every (day, S) pair a release can have, at the tightest boundaries:
+        # the last slot of a day against the next day's first, month and year
+        # ends, and an ordinary step within a day.
+        pairs = [
+            ("v26.12.03", "v26.12.03-2"),
+            ("v26.12.03-98", "v26.12.03-99"),
+            ("v26.12.03-99", "v26.12.04"),
+            ("v26.12.31-99", "v27.01.01"),
+            ("v28.02.28-99", "v28.02.29"),
+            ("v99.12.30-99", "v99.12.31"),
+        ]
+        for previous, final in pairs:
+            with self.subTest(final=final):
+                codes = [version_code(f"{final}-rc{k}") for k in range(1, MAX_RC + 1)]
+                self.assertGreater(codes[0], version_code(previous))
+                self.assertEqual(codes, sorted(set(codes)))
+                self.assertGreater(version_code(final), codes[-1])
 
 
 class CliTests(unittest.TestCase):
     def test_prints_the_code(self):
         result = run_cli("v26.12.03-2")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "26120302\n")
+        self.assertEqual(result.stdout, "261203029\n")
         self.assertEqual(result.stderr, "")
 
     def test_legacy_tag_fails(self):
@@ -103,7 +162,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn(
-            "version_code: 'v1.9.25' is not a calendar version vYY.MM.DD[-N]", result.stderr
+            "version_code: 'v1.9.25' is not a calendar version vYY.MM.DD[-N][-rcK]",
+            result.stderr,
         )
 
     def test_bad_arguments(self):
@@ -121,7 +181,9 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, "")
         result = run_cli("--", "v26.12.03")
-        self.assertEqual((result.returncode, result.stdout), (0, "26120300\n"))
+        self.assertEqual((result.returncode, result.stdout), (0, "261203009\n"))
+        result = run_cli("--", "v26.12.04-rc1")
+        self.assertEqual((result.returncode, result.stdout), (0, "261204001\n"))
 
 
 class WorkflowTests(unittest.TestCase):

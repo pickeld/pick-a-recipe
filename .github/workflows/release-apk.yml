@@ -1,16 +1,22 @@
 # Builds the Android APK and attaches it to a GitHub release.
 #
 # release.yml creates the releases and dispatches this workflow for each one.
-# A release published by hand triggers it too, through `release: published`.
+# A release published by hand triggers it too, through `release: published`;
+# that is how a release candidate gets its APK: `gh release create
+# v26.12.04-rc1 --prerelease --target <sha>` (docs/mobile-test-plan.md,
+# section 4). The APK is uploaded to the prerelease, which stays a
+# prerelease and never becomes Latest. An rc deploys nothing: deploy.yml and
+# the Docker image only follow CI on main.
 # A manual run attaches an APK to a release that already exists, unless
 # dry_run is set.
 #
-# scripts/version_code.py maps vYY.MM.DD[-N] to
-# YY*1000000 + MM*10000 + DD*100 + N, with N 0 for the day's first release; the
-# legacy monthly tags v26.12.0 to v26.12.5 keep their old, lower codes. That is the Android versionCode
-# (Flutter now, Kotlin later) and will be the iOS CFBundleVersion. Android
-# versionName is the tag without the 'v', e.g. 26.12.03-2. iOS must not get the
-# tag as its build-name (the docstring in version_code.py says why).
+# scripts/version_code.py maps vYY.MM.DD[-N][-rcK] to
+# (YYMMDD*100 + N)*10 + R, with N 0 for the day's first release and R K for
+# -rcK, 9 for the final; the legacy monthly tags v26.12.0 to v26.12.5 keep
+# their old, lower codes. That is the Android versionCode (Flutter now, Kotlin
+# later) and will be the iOS CFBundleVersion. Android versionName is the tag
+# without the 'v', e.g. 26.12.03-2 or 26.12.04-rc1. iOS must not get the tag
+# as its build-name (the docstring in version_code.py says why).
 #
 # Required repository secrets — mobile/android/key.properties.example has the
 # keytool command and setup steps:
@@ -36,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Calendar release tag (e.g. v26.12.03 or v26.12.03-2). A real run must start from that tag (Use workflow from → the tag); a dry_run can start from main with any calendar tag'
+        description: 'Calendar release tag (e.g. v26.12.03, v26.12.03-2 or the prerelease v26.12.04-rc1). A real run must start from that tag (Use workflow from → the tag); a dry_run can start from main with any calendar tag'
         required: true
       dry_run:
         description: 'Build and sign only — leave the release untouched'
@@ -74,7 +80,7 @@ jobs:
           fi
           # `--` keeps a tag such as -h from being read as an option.
           if ! code=$(python3 scripts/version_code.py -- "$TAG"); then
-            echo "::error::The release tag is not a calendar version vYY.MM.DD[-N] (details above)"
+            echo "::error::The release tag is not a calendar version vYY.MM.DD[-N][-rcK] (details above)"
             exit 1
           fi
           {
@@ -88,8 +94,24 @@ jobs:
         # Unset for `release` events, so a published release is checked too.
         if: ${{ !inputs.dry_run }}
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
         run: |
+          # An rc must be a prerelease, so it never becomes Latest, and must
+          # come before its final: once the final is tagged, the rc's code is
+          # below it and the rc cannot install over the final.
+          if [[ $TAG =~ ^(.+)-rc[1-8]$ ]]; then
+            final=${BASH_REMATCH[1]}
+            if git rev-parse --verify --quiet "refs/tags/$final" >/dev/null; then
+              echo "::error::$final is already tagged; an rc must precede its final"
+              exit 1
+            fi
+            prerelease=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+            if [[ $prerelease != true ]]; then
+              echo "::error::The GitHub release $TAG must be a prerelease (gh release edit $TAG --prerelease)"
+              exit 1
+            fi
+          fi
           if ! tag_sha=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}"); then
             echo "::error::Release tag '$TAG' is missing or does not point to a commit"
             exit 1

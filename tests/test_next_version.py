@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import yaml
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "next-version.sh")
 RELEASE_TAGS = os.path.join(ROOT, "scripts", "release_tags.py")
@@ -165,7 +167,24 @@ class NextVersionTests(GitRepoTestCase):
             [sys.executable, VERSION_CODE, tag], capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "26120802\n")
+        self.assertEqual(result.stdout, "261208029\n")
+
+    def test_rc_tags_never_take_a_number(self):
+        # An rc for today's next release, and one for a number already used,
+        # leave the counter alone.
+        self._tag("v26.12.03", "v26.12.03-2-rc1", "v26.12.03-rc1")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03-2")
+
+    def test_rc_tags_are_not_a_future_day(self):
+        self._tag("v26.12.03", "v26.12.04-rc1")
+        self.assertEqual(self._next("26.12.03"), "v26.12.03-2")
+        self.assertEqual(self._next("26.12.04"), "v26.12.04")
+
+    def test_next_tag_is_never_an_rc(self):
+        tags = {"v26.12.03", "v26.12.03-2-rc1", "v26.12.03-2-rc8"}
+        tag = release_tags.next_tag(tags, datetime.date(2026, 12, 3))
+        self.assertEqual(tag, "v26.12.03-2")
+        self.assertIsNone(version_code.split_rc(tag)[1])
 
 
 class LegacyNameTests(unittest.TestCase):
@@ -220,6 +239,21 @@ class OrderTests(GitRepoTestCase):
         self.assertEqual(self._run("containing", old), "v26.12.3\n")
         self.assertEqual(self._run("containing", unreleased), "")
 
+    def test_rc_tags_are_never_highest_or_containing(self):
+        self._tag("v26.12.03")
+        candidate = self._commit("candidate")
+        self._tag("v26.12.03-2-rc1", "v26.12.03-2-rc2", "v26.12.04-rc1")
+        self.assertEqual(self._run("highest"), "v26.12.03\n")
+        self.assertEqual(self._run("containing", candidate), "")
+        self._commit("final")
+        self._tag("v26.12.03-2")
+        self.assertEqual(self._run("highest"), "v26.12.03-2\n")
+        self.assertEqual(self._run("containing", candidate), "v26.12.03-2\n")
+
+    def test_rc_order_key_is_none(self):
+        self.assertIsNone(release_tags.order_key("v26.12.04-rc1"))
+        self.assertIsNotNone(release_tags.order_key("v26.12.04"))
+
     def test_semver_tags_order_numerically(self):
         self._tag("v1.9.9", "v1.9.10", "v1.10.0-rc1")
         self.assertEqual(self._run("highest"), "v1.9.10\n")
@@ -239,6 +273,55 @@ class OrderTests(GitRepoTestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("release_tags: git tag failed", result.stderr)
+
+
+def _workflow(name):
+    with open(os.path.join(ROOT, ".github", "workflows", name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+class RcLaneTests(GitRepoTestCase):
+    """release.yml, release-apk.yml and deploy.yml treat an rc as a prerelease only."""
+
+    def test_release_describe_skips_rc_tags(self):
+        # release.yml's own describe, run on a repo whose newest tag is an rc.
+        self.assertIn(
+            "git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-rc[0-9]*' \"$SHA\"",
+            _workflow("release.yml"),
+        )
+        self._tag("v26.12.03")
+        self._commit("candidate")
+        self._tag("v26.12.03-2-rc1")
+        head = self._commit("next")
+        described = self._git(
+            "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*",
+            "--exclude", "*-rc[0-9]*", head,
+        )
+        self.assertEqual(described, "v26.12.03")
+
+    def test_release_ignores_rc_tags_on_the_commit(self):
+        text = _workflow("release.yml")
+        self.assertIn("grep -E '^v[0-9]' | grep -vE -- '-rc[0-9]+$'", text)
+        self.assertNotIn("grep -qE '^v[0-9]'", text)
+        self.assertIn("if [[ $TAG == *-rc* ]]; then", text)
+
+    def test_release_apk_checks_rc_prereleases(self):
+        text = _workflow("release-apk.yml")
+        # PyYAML reads the bare key `on` as True.
+        triggers = yaml.safe_load(text)[True]
+        self.assertEqual(triggers["release"], {"types": ["published"]})
+        self.assertIn("--json isPrerelease", text)
+        self.assertIn("an rc must precede its final", text)
+        self.assertNotIn("--latest", text)
+
+    def test_deploy_never_follows_a_release_or_a_tag(self):
+        # Production and the :latest image follow CI on main only, and CI
+        # never runs for a tag, so an rc prerelease deploys nothing.
+        deploy = yaml.safe_load(_workflow("deploy.yml"))[True]
+        self.assertEqual(set(deploy), {"workflow_run", "workflow_dispatch"})
+        self.assertEqual(deploy["workflow_run"]["workflows"], ["CI"])
+        ci = yaml.safe_load(_workflow("ci.yml"))[True]
+        self.assertEqual(ci["push"], {"branches": ["main"]})
 
 
 if __name__ == "__main__":
