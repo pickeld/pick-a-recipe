@@ -89,16 +89,30 @@ their server, or to ask the server's admin.
 
 ## Public page: "Delete your Pick-a-Recipe account"
 
-**Owner:** host this section as its own page (next to the privacy policy), put
-its URL in the Data safety form ("Delete account URL"), and link it from the
-privacy policy. Fill the `<...>` placeholders.
+Every server publishes this page itself, in English and Hebrew, at
+`https://<your server>/account-deletion` (`account_deletion` in `ui/app.py`,
+text in `ui/account_deletion_page.py`, template
+`ui/templates/account_deletion.html`). For the developer's own instance it is
+<https://recipes.pickel.me/account-deletion>; that URL goes in the Data safety
+form ("Delete account URL") and in the privacy policy.
+
+- It needs no sign-in and works before first-run setup, with no JavaScript.
+- The language follows `Accept-Language` (`he` or `iw` gives Hebrew, anything
+  else English); the `?lang=en` and `?lang=he` links override it.
+- It is static: `Cache-Control: public, max-age=300` with
+  `Vary: Accept-Language`, and a Content-Security-Policy that allows no script.
+- The apps never link to it, so `contracts/parity.yaml` has no rule for it;
+  the parity contract only covers routes in `App.tsx`.
+
+The served English text, which `ui/account_deletion_page.py` keeps in step
+with this section:
 
 > # Delete your Pick-a-Recipe account
 >
-> Pick-a-Recipe for Android, published by <developer name>.
+> This page is for Pick-a-Recipe, including the Pick-a-Recipe app for Android.
 >
 > Your Pick-a-Recipe account lives on the Pick-a-Recipe server you sign in
-> to, which you or your server admin runs. The developer of the app holds no
+> to, which you or your server's admin runs. The developer of the app holds no
 > account data, so the deletion happens on that server.
 >
 > **Delete it yourself**
@@ -129,5 +143,5 @@ privacy policy. Fill the `<...>` placeholders.
 > **On your phone:** uninstall the app, or clear its storage, to remove the
 > server address and sign-in it keeps.
 >
-> Can't reach your admin? Contact us at <contact email> and we will explain
-> your options.
+> Can't reach your admin? The developer of the app has no access to your
+> server, so only you or your server's admin can delete an account there.

@@ -118,7 +118,7 @@ servers signed by your own authority work.
   stay, since other users may rely on them; they no longer name you. Ask the
   admin to remove them too. With single sign-on, your account at the sign-on
   provider is separate and is not deleted. See
-  [Delete your Pick-a-Recipe account](<delete account page URL>).
+  [Delete your Pick-a-Recipe account](https://recipes.pickel.me/account-deletion).
   If you run the server yourself, you control all of this directly.
 
 The developer holds none of your data, so there is nothing for us to delete.

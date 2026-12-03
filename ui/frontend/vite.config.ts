@@ -74,6 +74,8 @@ export default defineConfig({
           /^\/share/,
           /^\/healthz/,
           /^\/ics\//,
+          // Server-rendered public page; the SPA shell has no such route.
+          /^\/account-deletion/,
         ],
         runtimeCaching: [
           {
@@ -110,6 +112,7 @@ export default defineConfig({
       '/share': { target: 'http://localhost:5006', changeOrigin: true },
       '/healthz': { target: 'http://localhost:5006', changeOrigin: true },
       '/ics': { target: 'http://localhost:5006', changeOrigin: true },
+      '/account-deletion': { target: 'http://localhost:5006', changeOrigin: true },
     },
   },
   // The Playwright browser project reaches the preview as lan.test (see playwright.config.ts).
