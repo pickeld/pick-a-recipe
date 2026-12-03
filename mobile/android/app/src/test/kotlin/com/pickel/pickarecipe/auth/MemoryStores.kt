@@ -92,7 +92,17 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
 
 /** A [SignOutNote] whose value survives a new [SessionManager], as the disk would. */
 class MemorySignOutNote(@Volatile var value: Set<String> = emptySet()) : SignOutNote {
+    @Volatile var fenced = false
+    @Volatile var failFenceWrites = false
+
     override suspend fun read() = value
+
+    override suspend fun pendingFenced() = fenced
+
+    override suspend fun setPendingFenced(fenced: Boolean) {
+        if (failFenceWrites) throw IOException("fence not stored")
+        this.fenced = fenced
+    }
 
     override suspend fun add(profile: String) {
         value = value + profile

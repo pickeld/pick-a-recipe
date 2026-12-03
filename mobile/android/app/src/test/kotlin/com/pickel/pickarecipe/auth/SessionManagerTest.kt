@@ -271,6 +271,99 @@ class SessionManagerTest {
         assertNull(nextLaunch.load().session)
     }
 
+    /** A new process over the same disk: [pending] clears again, and the attempt's callback arrives. */
+    private suspend fun nextProcessClaims(note: MemorySignOutNote): ClaimedCallback? {
+        pending.failClears = false
+        val next = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }
+        next.selectServer(A)
+        next.load()
+        return next.claimCallback(A, "SYNTHETIC-state")
+    }
+
+    @Test
+    fun aSignOutsFailedAttemptClearStaysFencedAfterProcessDeath() = runBlocking {
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }
+        live.selectServer(A)
+        live.install(live.beginSignIn(A), FIRST)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { live.signOut(remote = false) } }
+        assertNull(sessions.value)
+        assertTrue(note.fenced)
+        // The process dies here, before any retry.
+        assertNull(nextProcessClaims(note))
+        assertNull(pending.value)
+        assertFalse(note.fenced)
+    }
+
+    @Test
+    fun aSignOutWithNoSessionKeepsItsFailedAttemptClearFencedAfterProcessDeath() = runBlocking {
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note) { NOW }
+        live.selectServer(A)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { live.signOut() } }
+        assertTrue(note.fenced)
+        assertNull(nextProcessClaims(note))
+    }
+
+    @Test
+    fun anAbandonWhoseClearFailsStaysFencedAfterProcessDeath() = runBlocking {
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note) { NOW }
+        live.selectServer(A)
+        val ticket = live.beginSignIn(A)
+        assertTrue(live.savePendingIfCurrent(ticket, attempt()))
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { live.abandonSignIn(ticket) } }
+        assertTrue(note.fenced)
+        assertNull(nextProcessClaims(note))
+
+        note.fenced = false
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        live.abandonAttempts()
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { live.clearAbandoned() } }
+        assertTrue(note.fenced)
+        assertNull(nextProcessClaims(note))
+    }
+
+    @Test
+    fun aStoredFenceStaysUntilAClearSucceedsAndThenSparesTheNextSignIn() = runBlocking {
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note) { NOW }
+        live.selectServer(A)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { live.signOut() } }
+        val next = SessionManager(sessions, pending, transport, note) { NOW }.apply { selectServer(A) }
+        // The next process can't clear it either: it reports the failure and the fence stays.
+        assertThrows(IOException::class.java) { runBlocking { next.load() } }
+        assertTrue(note.fenced)
+        assertNull(next.claimCallback(A, "SYNTHETIC-state"))
+        pending.failClears = false
+        next.load()
+        assertFalse(note.fenced)
+        assertNull(pending.value)
+        assertTrue(next.savePendingIfCurrent(next.beginSignIn(A), attempt()))
+        assertTrue(nextProcessClaims(note) != null)
+    }
+
+    @Test
+    fun aFenceThatCantBeStoredStillReportsTheClearAndFencesInMemory() = runBlocking {
+        val note = MemorySignOutNote().apply { failFenceWrites = true }
+        val live = SessionManager(sessions, pending, transport, note) { NOW }
+        live.selectServer(A)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        pending.failClears = true
+        val failure = runCatching { live.signOut() }.exceptionOrNull()
+        assertEquals("disk full", (failure as IOException).message)
+        assertFalse(note.fenced)
+        assertNull(live.claimCallback(A, "SYNTHETIC-state"))
+    }
+
     @Test
     fun aFailedRemoteLogoutStillClearsTheDevice() = runBlocking {
         signIn(FIRST)

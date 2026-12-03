@@ -1,7 +1,11 @@
 package com.pickel.pickarecipe.auth
 
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +15,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -235,6 +240,21 @@ class AuthApiTest {
         val started = System.nanoTime()
         assertEquals(AuthResult.Transport, api.logout(base, "SYNTHETIC-refresh"))
         assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) in 4_500..5_900)
+    }
+
+    @Test
+    fun theLogoutDeadlineCoversTimeQueuedBehindOtherCalls() = runBlocking {
+        val oneAtATime = OkHttpClient.Builder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 1 }).build()
+        val queued = AuthApi("PickARecipeApp/7 (android; bridge 1)", null, oneAtATime)
+        server.enqueue(MockResponse.Builder().code(200).headersDelay(8, TimeUnit.SECONDS).build())
+        reply(204)
+        val hanging = async { queued.providerName(base) }
+        while (oneAtATime.dispatcher.runningCallsCount() == 0) yield()
+        val started = System.nanoTime()
+        // Inside NonCancellable, as SessionManager.signOut calls it.
+        assertEquals(AuthResult.Transport, withContext(NonCancellable) { queued.logout(base, "SYNTHETIC-refresh") })
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) in 4_500..5_900)
+        hanging.cancel()
     }
 
     @Test

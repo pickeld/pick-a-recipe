@@ -73,6 +73,15 @@ class PrefsSignOutNote(context: Context) : SignOutNote {
 
     override suspend fun remove(profiles: Set<String>) = change { it - profiles }
 
+    override suspend fun pendingFenced(): Boolean = withContext(Dispatchers.IO) { prefs.getBoolean(FENCE_KEY, false) }
+
+    @SuppressLint("UseKtx") // The KTX edit drops commit()'s result.
+    override suspend fun setPendingFenced(fenced: Boolean) = changes.withLock {
+        withContext(Dispatchers.IO) {
+            if (!prefs.edit().putBoolean(FENCE_KEY, fenced).commit()) throw IOException("pending fence not stored")
+        }
+    }
+
     @SuppressLint("UseKtx") // The KTX edit drops commit()'s result.
     private suspend fun change(edit: (Set<String>) -> Set<String>) = changes.withLock {
         withContext(Dispatchers.IO) {
@@ -83,5 +92,6 @@ class PrefsSignOutNote(context: Context) : SignOutNote {
 
     private companion object {
         const val KEY = "profiles"
+        const val FENCE_KEY = "pending_fenced"
     }
 }
