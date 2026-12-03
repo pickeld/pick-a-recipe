@@ -210,7 +210,7 @@ export function CookModePage() {
         )}
         <Button variant="outline" size="sm" onClick={() => setShowAll(true)}><List className="size-4" />{t('recipe.ingredients')}</Button>
       </header>
-      <Progress value={total ? (Math.min(index, total) / total) * 100 : 0} className="h-1 rounded-none" />
+      <Progress value={total ? (Math.min(index, total) / total) * 100 : 0} className="h-1 rounded-none" aria-label={t('cook.progress')} />
       {wake.unavailable && <WakeLockHint />}
 
       <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">

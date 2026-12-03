@@ -198,7 +198,7 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
         <StageTracker currentStage={job.current_stage} status={job.status} />
 
         <div className="space-y-1">
-          <Progress value={job.progress} className="h-1.5" />
+          <Progress value={job.progress} className="h-1.5" aria-label={t('nav.jobProgress')} />
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span className="truncate" aria-live="polite">{messageText}</span>
             <span className="shrink-0 pl-2">{job.progress}%</span>
