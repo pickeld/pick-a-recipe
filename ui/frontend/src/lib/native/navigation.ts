@@ -163,6 +163,19 @@ export function appGoBack(fallback: string, { accept }: { accept: (path: string)
   else browserNavigator?.(fallback, { replace: true })
 }
 
+/**
+ * `appGoBack` for one screen, at most once: a double tap, a repeated Escape or a close during a pending request would
+ * otherwise pop two screens in the app, or go back two entries in the browser before the router re-renders.
+ */
+export function goBackCloser(fallback: string, options: { accept: (path: string) => boolean }): () => void {
+  let left = false
+  return () => {
+    if (left) return
+    left = true
+    appGoBack(fallback, options)
+  }
+}
+
 /** Runs a native `navigate` in this WebView's router. Never proposes it back. */
 export function handleNativeNavigate(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false

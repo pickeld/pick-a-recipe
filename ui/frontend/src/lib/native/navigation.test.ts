@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 
 import { emit, setAdapter, type BridgeEnvelope } from './bridge.ts'
 import {
-  anchorPath, appGoBack, appNavigate, handleNativeNavigate, installClickInterceptor, installNavigation, isOutside, isPath, leaveModalRoute,
+  anchorPath, appGoBack, appNavigate, goBackCloser, handleNativeNavigate, installClickInterceptor, installNavigation, isOutside, isPath, leaveModalRoute,
   localPath, modalRouteCloser, planGoBack, previousHistoryPath, recordHistoryEntry, resetHistoryTrail, setBrowserNavigator, shouldIntercept,
 } from './navigation.ts'
 import { pushOverlay } from './overlay-stack.ts'
@@ -181,6 +181,23 @@ describe('going back a screen', () => {
     appGoBack('/library/3', { accept: isPath('/library/3') })
     assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'advance' }, { path: '/library/3', action: 'pop' }])
     assert.equal(back.mock.callCount(), 0)
+    assert.deepEqual(routed, [])
+  })
+
+  it('a go-back closer leaves only once, in the app and in the browser', () => {
+    stubUserAgent('Mozilla/5.0 PickARecipeApp/100 (android; bridge 2)')
+    const exit = goBackCloser('/library/3', { accept: isPath('/library/3') })
+    exit()
+    exit()
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'pop' }])
+
+    stubUserAgent('Mozilla/5.0')
+    visit(0, '/library/3', 'POP')
+    visit(1, '/library/3/cook', 'PUSH')
+    const exitBrowser = goBackCloser('/library/3', { accept: isPath('/library/3') })
+    exitBrowser()
+    exitBrowser()
+    assert.equal(back.mock.callCount(), 1)
     assert.deepEqual(routed, [])
   })
 

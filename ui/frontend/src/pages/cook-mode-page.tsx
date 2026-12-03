@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams, useSearchParams } from 'react-router-dom'
@@ -10,7 +10,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { isNativeApp } from '@/lib/native/app-mode'
-import { appGoBack, isPath, isPlainClick } from '@/lib/native/navigation'
+import { goBackCloser, isPath, isPlainClick } from '@/lib/native/navigation'
 import { isPageShortcut } from '@/lib/page-keys'
 import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
@@ -127,9 +127,10 @@ export function CookModePage() {
 
   const go = useCallback((delta: number) => setIndex((i) => Math.max(0, Math.min(total, i + delta))), [total])
   // Back to the recipe below, never a new copy of it on top: Back would then return to this finished screen.
-  const exit = useCallback(() => {
+  // Once per recipe: a second exit before this screen goes away would leave the recipe too.
+  const exit = useMemo(() => {
     const recipePath = `/library/${recipeId}`
-    appGoBack(recipePath, { accept: isPath(recipePath) })
+    return goBackCloser(recipePath, { accept: isPath(recipePath) })
   }, [recipeId])
   // The exit links keep their href for a new tab; a plain click goes back instead of following it.
   const exitOnClick = (e: MouseEvent) => {
@@ -145,7 +146,7 @@ export function CookModePage() {
       const back = dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft'
       if (e.key === forward || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1) }
       else if (e.key === back || e.key === 'PageUp') { e.preventDefault(); go(-1) }
-      else if (e.key === 'Escape') exit()
+      else if (e.key === 'Escape' && !e.repeat) exit()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
