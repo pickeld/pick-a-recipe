@@ -213,13 +213,16 @@ All paths are under `mobile/ios/PickARecipe/`.
 - **8:** A round trip of the encoded activity. Ignored when the server changed. Cleared on sign-out.
 - **9:** `HandshakeCheck.bridgeLevels == 1...2`. The bundled config equals the golden copy at bridge 2 (`export_path_config.py --check` in the Server tests job). The UA says `bridge 2`. Pop end-to-end through `ShellHost` for cook exit and post-delete.
 
-## 7. Open questions for the coordinator (shared contract only)
+## 7. Coordinator decisions (2026-12-03)
 
-1. **ADR 0001 iOS addendum.** Line 372 asks for an iOS measurement run before P1-7. Should P1-7 proceed with the pool at 0, the presenter refreshed after a sheet instead of hidden, and fullscreen as a push, with the ADR amended afterwards? Or does the run come first?
-2. **Bridge level 2 on iOS while Android stays at 1.** Level 2 is still open (`SHIPPED_API_LEVEL = 0`). The first iOS TestFlight build at level 2 freezes the level-2 contract. Is that acceptable before Android implements `pop`?
-3. **Visit-failure event (ADR gap 1).** Should it be added to `bridge-contract.json` before P1-7, or does iOS ship without it?
-4. **Standby shell route.** Should there be a minimal `parity.yaml` route for a future warm pool, or none while the pool is 0?
-5. **Account-change purge.** Purging on every generation change wipes Shopping's offline queue even when the same user signs in again after an expiry. Should `token-pair.v1.json` or `web-session.v1.json` carry a stable user id (contract and fixture change) so the apps purge only when the account changes?
-6. **`nav.extract` vs `nav.extraction` (ADR gap 5).** Should this be fixed in `parity.yaml` or in the web locale keys? iOS tests that every key resolves.
-7. **`Sec-Fetch-Site`.** What does WebKit send on an app-initiated `WKWebView.load` over HTTPS while a same-origin page is showing? If it is not none, same-origin or absent, the server rule (`ui/app.py:2613`) must change. This needs a device check from whoever has the hardware.
-8. **Sub-path support later.** It needs a web router basename and a `script_root`-prefixed redirect after the handoff (`ui/app.py:2627`). Is that worth a roadmap item, or do both apps keep refusing sub-paths?
+1. **ADR 0001:** proceed with pool capacity 0, fullscreen as a push, and the presenter refreshed after a sheet. The iOS addendum to ADR 0001 comes later.
+2. **Bridge level:** iOS stays at level 1 until the coordinator freezes level 2. Level 2 is still collecting `pop`, P2-2's components, and P1-9's `language` and `localeChanged`. Until then, `pop` lands tested but disabled, and slice 9 turns it on.
+3. **Visit-failure event:** ship without it.
+4. **Standby route:** none while the pool is 0.
+5. **Purge rule:**
+   - `token-pair` and `web-session` will carry a stable, opaque `account_id` (the server user id). Phase 2 owns that contract change.
+   - Once it lands, the apps purge on an account change, on a server change and on explicit sign-out. A same-account sign-in after an expiry or a 401 keeps the data, so P2-11's offline shopping queue survives.
+   - Until it lands, purge on every generation change, the safe default.
+6. **Title key:** `parity.yaml` changes `nav.extract` to `nav.extraction`, in a separate small PR with a server test that every `title_key` resolves in `en.ts` and `he.ts`.
+7. **`Sec-Fetch-Site`:** check it on the simulator at slice 7. If WebKit sends anything other than none, same-origin or no header, report it to the coordinator before changing `ui/app.py`.
+8. **Sub-path servers:** refuse them (slice 0). Not on the roadmap.
