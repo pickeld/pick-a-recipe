@@ -6,6 +6,7 @@ import {
   activateScope,
   adoptLegacyShopping,
   cacheBuster,
+  imageScopeKey,
   lastGoodData,
   lastUserKey,
   persistKey,
@@ -214,6 +215,7 @@ describe('purgeOffline', () => {
     kv.data.set('shopping:payload:default', {})
     storage.setItem('shopping:list', '2')
     storage.setItem('pick-a-recipe-theme', 'light')
+    kv.data.set(imageScopeKey(ORIGIN), userScope(ORIGIN, 'ann'))
     rememberUser(storage, ORIGIN, 'ann')
     return { kv, storage, caches, names }
   }

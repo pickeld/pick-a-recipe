@@ -12,7 +12,7 @@ import {
   writeScoped, type ActiveScope,
 } from '@/lib/offline-cache'
 import {
-  BUSTER, ORIGIN, adoptLegacy, idbStore, lastUser, onPurgedElsewhere, purgeOfflineData, rememberLastUser, whoIsSignedIn,
+  BUSTER, ORIGIN, adoptLegacy, announceScope, idbStore, lastUser, onPurgedElsewhere, purgeOfflineData, rememberLastUser, whoIsSignedIn,
   type Identity,
 } from '@/lib/offline-data'
 
@@ -79,6 +79,7 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     }
     if (current?.user === identity.user) {
       await adoptLegacy(current)
+      void announceScope(current)
       setVerified(true)
       return
     }
@@ -87,6 +88,7 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     rememberLastUser(identity.user)
     const next = await activateScope(idbStore, ORIGIN, identity.user)
     await adoptLegacy(next)
+    void announceScope(next)
     activeRef.current = next
     setActive(next)
     setVerified(true)
