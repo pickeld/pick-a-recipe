@@ -68,6 +68,9 @@
     <string name="share_shared_with_you">מתכון ששיתפו איתך</string>
     <string name="toast_dismiss">סגירה</string>
     <string name="auth_signed_out">התנתקת. יש להתחבר כדי להמשיך.</string>
+    <string name="reconnect_failed">לא הצלחנו להתחבר מחדש לשרת.</string>
+    <string name="reconnect_waiting">מתחבר מחדש…</string>
+    <string name="reconnect_cancel">ביטול</string>
     <string name="web_external_blocked">אי אפשר לפתוח את הדף הזה באפליקציה.</string>
     <string name="nav_more">עוד</string>
     <!-- Bottom tab labels: one short word each, so they fit five tabs on a phone. -->

@@ -30,4 +30,13 @@ class PathUnderTest {
         assertNull(networkRetry(server, null, restart))
         assertEquals("$server/planner", restartTarget(server, "$server/planner", "$server/library"))
     }
+
+    @Test
+    fun aRehandoffReturnsToTheTabsOwnPage() {
+        val server = "https://r.example/recipes"
+        assertEquals("/recipes/5?tab=notes", rehandoffNext(server, "$server/recipes/5?tab=notes", "/shopping"))
+        // Still on a handoff's one-time URL: its content fallback, which restartUrl already is.
+        assertEquals("/library", rehandoffNext(server, restartTarget(server, "$server/auth/app-session?code=x", "$server/library"), "/shopping"))
+        assertEquals("/shopping", rehandoffNext(server, "", "/shopping"))
+    }
 }

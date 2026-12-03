@@ -89,6 +89,33 @@ class ShellPoliciesTest {
     }
 
     @Test
+    fun aFailedReconnectEndsTheBurstAndHandsItsScreensToRetry() {
+        assertEquals(Step.RECOVER, recovery.expired("recipe"))
+        assertEquals(Step.WAIT, recovery.expired("library"))
+        assertEquals(setOf("recipe", "library"), recovery.failed())
+        // Never stuck: the next expiry recovers again, and a second failed() changes nothing.
+        assertEquals(emptySet<String>(), recovery.failed())
+        assertEquals(Step.RECOVER, recovery.expired("library"))
+        recovery.gateLoaded(setOf(landing))
+        assertEquals(Step.SIGN_IN, recovery.expired("library"))
+        assertEquals(setOf("library"), recovery.failed())
+        assertEquals(Step.RECOVER, recovery.expired("recipe"))
+    }
+
+    @Test
+    fun aGateWaitingForRetryAfterDoesNotTimeOut() {
+        recovery.expired("recipe")
+        val attempt = recovery.attempt
+        recovery.gateWaiting(55_000)
+        now = 64_999
+        assertEquals(Step.WAIT, recovery.expired("library"))
+        assertTrue(recovery.isCurrent(attempt))
+        now = 65_000
+        assertEquals(Step.RECOVER, recovery.expired("library"))
+        assertFalse(recovery.isCurrent(attempt))
+    }
+
+    @Test
     fun aRemovedOriginReleasesTheScreensWaitingForIt() {
         recovery.expired("recipe")
         recovery.expired("library")

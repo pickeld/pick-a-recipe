@@ -5,16 +5,25 @@ interface WebSessionGate {
     suspend fun prepareFirstLoad(server: String, next: String): FirstLoad?
     /** Called from shouldOverrideUrlLoading for same-origin main-frame navigations; tells the navigator what to do. */
     fun classify(server: String, url: String): NavIntercept
-    /** Called for [NavIntercept.Rehandoff]; null = the session can't be handed off again now, so native sign-in is needed. */
-    suspend fun rehandoff(server: String, next: String): FirstLoad?
-    /** Called when the web emits app/auth.expired. */
-    suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult
+    /**
+     * Called for [NavIntercept.Rehandoff]; null = no handoff now. [waiting] hears
+     * of each pause for a 429's Retry-After while the mint is out.
+     */
+    suspend fun rehandoff(server: String, next: String, waiting: (MintWait) -> Unit = {}): FirstLoad?
+    /** Called when the web emits app/auth.expired; [waiting] as for [rehandoff]. */
+    suspend fun onAuthExpired(server: String, currentPath: String, waiting: (MintWait) -> Unit = {}): AuthExpiredResult
     /** True once this native session's first handoff has landed on content: loads need no handoff. */
     fun webSignedIn(server: String): Boolean
     /** A page that loaded a handoff finished it at [url] (null: it never will); only [ok] content counts. */
     fun handoffFinished(server: String, url: String?, ok: Boolean)
 }
 data class FirstLoad(val url: String, val headers: Map<String, String>)
+/** A mint waiting [ms] for a 429's Retry-After: [retryNow] mints at once, [cancel] gives up and the gate has no load. */
+interface MintWait {
+    val ms: Long
+    fun retryNow()
+    fun cancel()
+}
 sealed interface NavIntercept {
     data object Proceed : NavIntercept
     data class Rehandoff(val next: String) : NavIntercept

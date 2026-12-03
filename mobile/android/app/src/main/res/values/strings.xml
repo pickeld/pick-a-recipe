@@ -74,6 +74,10 @@
     <string name="share_shared_with_you">A recipe shared with you</string>
     <string name="toast_dismiss">Dismiss</string>
     <string name="auth_signed_out">You were signed out. Sign in to continue.</string>
+    <!-- Native only: a tab's session handoff failed, or waits for the server, while the app is still signed in. -->
+    <string name="reconnect_failed">Couldn\'t reconnect to the server.</string>
+    <string name="reconnect_waiting">Reconnecting…</string>
+    <string name="reconnect_cancel">Cancel</string>
     <string name="web_external_blocked">This page can\'t open in the app.</string>
     <!-- Native only. -->
     <string name="nav_more">More</string>
