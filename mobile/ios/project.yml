@@ -37,6 +37,12 @@ targets:
       # The shared contract fixtures, so a schema change fails these tests too.
       - path: ../../contracts/fixtures/handshake.v1.json
         buildPhase: resources
+      - path: ../../contracts/fixtures/token-pair.v1.json
+        buildPhase: resources
+      - path: ../../contracts/fixtures/login-url.v1.json
+        buildPhase: resources
+      - path: ../../contracts/fixtures/auth-callback.v1.json
+        buildPhase: resources
     dependencies:
       - target: PickARecipe
     settings:
