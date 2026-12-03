@@ -46,6 +46,7 @@ class WebSessionHandoff(
     private val session: SessionAccess,
     private val clock: () -> Long = System::currentTimeMillis,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val lang: () -> String? = { null }, // P1-9: the app's language for the handoff's `next`
 ) : WebSessionGate {
     private val lock = Any()
     private var lastContentPath = "/"
@@ -325,7 +326,7 @@ class WebSessionHandoff(
     private fun handoffUrl(server: String, code: String, next: String): String? =
         "$server/auth/app-session".toHttpUrlOrNull()?.newBuilder()
             ?.addQueryParameter("code", code)
-            ?.addQueryParameter("next", next)
+            ?.addQueryParameter("next", withLang(next, lang())) // P1-9
             ?.build()?.toString()
 
     private sealed interface Mint {

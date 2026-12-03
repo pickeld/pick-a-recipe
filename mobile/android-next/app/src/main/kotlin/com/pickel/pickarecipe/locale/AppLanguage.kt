@@ -63,4 +63,13 @@ object AppLocales {
     /** The language [context]'s resources show, which is the one the web should show too. */
     fun current(context: Context): AppLanguage =
         AppLanguage.resolve(ConfigurationCompat.getLocales(context.resources.configuration).toLanguageTags())
+
+    /**
+     * The app's language without an activity, for the handoff's `?lang=` (P1-9): the app's own pick
+     * (LocaleManager on 33+, AppCompat's store below), else the system's list.
+     */
+    fun forWeb(): AppLanguage = AppLanguage.resolve(
+        AppCompatDelegate.getApplicationLocales().takeUnless { it.isEmpty }?.toLanguageTags()
+            ?: LocaleListCompat.getAdjustedDefault().toLanguageTags(),
+    )
 }
