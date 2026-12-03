@@ -17,66 +17,61 @@ fun rootReply(event: String): JsonObject =
 
 /**
  * One recovery per burst of `auth.expired`. The first screen to report asks
- * the session gate; screens that report meanwhile wait, and reload their own
- * URL once it has rendered again. When the gate has nothing, native sign-in
- * opens once for all of them and they reload after it. A burst within
- * [cooldownMs] of the last sign-in asks first instead of opening it again.
- * The expired path itself is never reloaded before a sign-in.
+ * the session gate and loads its answer in itself; screens that report
+ * meanwhile wait, and reload their own URL once that load lands on the
+ * expected page (onPageFinished, so a hidden screen that never paints still
+ * completes it). A burst that hasn't landed within [timeoutMs] is dropped, so
+ * a later expiry starts a new one. When the gate has nothing, the burst needs
+ * a sign-in: nothing reloads until one really happens. The expired path
+ * itself is never reloaded before a sign-in.
  */
-class AuthRecovery<K>(private val cooldownMs: Long = 30_000, private val now: () -> Long) {
-    enum class Step { RECOVER, WAIT, SIGN_IN, ASK }
+class AuthRecovery<K>(private val timeoutMs: Long = 10_000, private val now: () -> Long) {
+    enum class Step { RECOVER, WAIT, SIGN_IN }
 
-    private enum class State { IDLE, GATE, LOADING, SIGNING_IN, ASKING }
+    private enum class State { IDLE, GATE, LOADING, SIGN_IN }
 
     private var state = State.IDLE
     private var origin: K? = null
     private val waiting = LinkedHashSet<K>()
-    private var signedInAt: Long? = null
+    private var landings = emptySet<String>()
+    private var since = 0L
 
-    fun expired(key: K): Step = when (state) {
-        State.IDLE -> if (signedInAt?.let { now() - it < cooldownMs } == true) {
-            waiting += key
-            state = State.ASKING
-            Step.ASK
-        } else {
-            origin = key
-            state = State.GATE
-            Step.RECOVER
+    fun expired(key: K): Step {
+        if ((state == State.GATE || state == State.LOADING) && now() - since >= timeoutMs) finish(withOrigin = false)
+        return when (state) {
+            State.IDLE -> {
+                origin = key
+                enter(State.GATE)
+                Step.RECOVER
+            }
+            // The gate's load didn't hold: no second gate call in the same burst.
+            State.LOADING -> if (key == origin) Step.SIGN_IN.also { enter(State.SIGN_IN) } else Step.WAIT.also { waiting += key }
+            else -> Step.WAIT.also { if (key != origin) waiting += key }
         }
-        // The gate's load didn't hold: no second gate call in the same burst.
-        State.LOADING -> if (key == origin) Step.SIGN_IN.also { state = State.SIGNING_IN } else Step.WAIT.also { waiting += key }
-        else -> Step.WAIT.also { if (key != origin) waiting += key }
     }
 
-    /** The gate's load went into the origin; returns screens to reload now if the origin is already gone. */
-    fun gateLoaded(): Set<K> {
+    /**
+     * The gate's load went into the origin; it lands when the origin finishes
+     * one of [landings]. Returns screens to reload now if the origin is already gone.
+     */
+    fun gateLoaded(landings: Set<String>): Set<K> {
         if (state != State.GATE) return emptySet()
         if (origin == null) return finish(withOrigin = false)
-        state = State.LOADING
+        this.landings = landings
+        enter(State.LOADING)
         return emptySet()
     }
 
-    /** The gate had nothing; true when the caller should open native sign-in. */
-    fun gateEmpty(): Boolean = (state == State.GATE).also { if (it) state = State.SIGNING_IN }
+    /** The gate had nothing; true when the caller should show that sign-in is needed. */
+    fun gateEmpty(): Boolean = (state == State.GATE).also { if (it) enter(State.SIGN_IN) }
 
-    /** The user took the prompt's sign-in action; true when the caller should open it. */
-    fun askAccepted(): Boolean = (state == State.ASKING).also { if (it) state = State.SIGNING_IN }
+    /** [key] finished loading [url]; returns the screens that waited when that is the origin landing. */
+    fun finished(key: K, url: String): Set<K> =
+        if (state == State.LOADING && key == origin && url in landings) finish(withOrigin = false) else emptySet()
 
-    /** The prompt went away unanswered: the screens keep what they show. */
-    fun askIgnored() {
-        if (state == State.ASKING) finish(withOrigin = false)
-    }
-
-    /** Returns the screens that waited for the origin's recovered document. */
-    fun rendered(key: K): Set<K> =
-        if (state == State.LOADING && key == origin) finish(withOrigin = false) else emptySet()
-
-    /** Native sign-in came back; after a sign-in every screen of the burst reloads, otherwise none. */
-    fun signInFinished(signedIn: Boolean): Set<K> {
-        if (state != State.SIGNING_IN) return emptySet()
-        signedInAt = now()
-        return finish(withOrigin = true).takeIf { signedIn }.orEmpty()
-    }
+    /** A sign-in came back; after a real one every screen of the burst reloads, otherwise none and it still waits. */
+    fun signInFinished(signedIn: Boolean): Set<K> =
+        if (state == State.SIGN_IN && signedIn) finish(withOrigin = true) else emptySet()
 
     /** [key]'s page is gone; returns screens to reload when that ends the burst. */
     fun removed(key: K): Set<K> {
@@ -86,12 +81,18 @@ class AuthRecovery<K>(private val cooldownMs: Long = 30_000, private val now: ()
         return if (state == State.LOADING) finish(withOrigin = false) else emptySet()
     }
 
+    private fun enter(next: State) {
+        state = next
+        since = now()
+    }
+
     private fun finish(withOrigin: Boolean): Set<K> {
         val reload = LinkedHashSet<K>()
         if (withOrigin) origin?.let(reload::add)
         reload += waiting
         waiting.clear()
         origin = null
+        landings = emptySet()
         state = State.IDLE
         return reload
     }

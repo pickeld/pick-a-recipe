@@ -11,69 +11,54 @@ import org.junit.Test
 
 class ShellPoliciesTest {
     private var now = 0L
-    private val recovery = AuthRecovery<String>(cooldownMs = 30_000) { now }
+    private val recovery = AuthRecovery<String>(timeoutMs = 10_000) { now }
+    private val landing = "https://r.example/recipe/1"
 
     @Test
-    fun aBurstOfExpiriesSharesOneRecovery() {
+    fun aBurstEndsWhenTheOriginLandsNotWhenItPaints() {
         assertEquals(Step.RECOVER, recovery.expired("recipe"))
         assertEquals(Step.WAIT, recovery.expired("library"))
         assertEquals(Step.WAIT, recovery.expired("recipe"))
         assertEquals(Step.WAIT, recovery.expired("shopping"))
-        assertEquals(emptySet<String>(), recovery.gateLoaded())
-        assertEquals(emptySet<String>(), recovery.rendered("library"))
-        assertEquals(setOf("library", "shopping"), recovery.rendered("recipe"))
+        assertEquals(emptySet<String>(), recovery.gateLoaded(setOf(landing)))
+        assertEquals(emptySet<String>(), recovery.finished("library", landing))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", "https://r.example/login"))
+        assertEquals(setOf("library", "shopping"), recovery.finished("recipe", landing))
         assertEquals(Step.RECOVER, recovery.expired("library"))
     }
 
     @Test
-    fun anEmptyGateOpensSignInOnceAndKeepsEveryScreen() {
+    fun aBurstThatNeverLandsTimesOut() {
+        recovery.expired("recipe")
+        recovery.expired("library")
+        recovery.gateLoaded(setOf(landing))
+        now = 9_999
+        assertEquals(Step.WAIT, recovery.expired("shopping"))
+        now = 10_000
+        assertEquals(Step.RECOVER, recovery.expired("shopping"))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing))
+    }
+
+    @Test
+    fun anEmptyGateNeedsASignInAndReloadsNothingUntilOne() {
         assertEquals(Step.RECOVER, recovery.expired("recipe"))
         assertTrue(recovery.gateEmpty())
         assertFalse(recovery.gateEmpty())
         assertEquals(Step.WAIT, recovery.expired("library"))
-        assertEquals(emptySet<String>(), recovery.rendered("recipe"))
-        assertEquals(setOf("recipe", "library"), recovery.signInFinished(signedIn = true))
-    }
-
-    @Test
-    fun aGateLoadThatExpiresAgainGoesToSignIn() {
-        recovery.expired("recipe")
-        recovery.gateLoaded()
-        assertEquals(Step.SIGN_IN, recovery.expired("recipe"))
-        assertEquals(setOf("recipe"), recovery.signInFinished(signedIn = true))
-    }
-
-    @Test
-    fun aCancelledSignInReloadsNothing() {
-        recovery.expired("recipe")
-        recovery.gateEmpty()
         assertEquals(emptySet<String>(), recovery.signInFinished(signedIn = false))
-    }
-
-    @Test
-    fun soonAfterASignInItAsksInsteadOfOpeningItAgain() {
-        recovery.expired("recipe")
-        recovery.gateEmpty()
-        recovery.signInFinished(signedIn = true)
-        now = 29_999
-        assertEquals(Step.ASK, recovery.expired("recipe"))
-        assertEquals(Step.WAIT, recovery.expired("library"))
-        assertTrue(recovery.askAccepted())
-        assertFalse(recovery.askAccepted())
-        now = 31_000
+        now = 60_000
+        assertEquals(Step.WAIT, recovery.expired("recipe"))
         assertEquals(setOf("recipe", "library"), recovery.signInFinished(signedIn = true))
-        now = 70_000
         assertEquals(Step.RECOVER, recovery.expired("recipe"))
     }
 
     @Test
-    fun anIgnoredPromptEndsTheBurst() {
+    fun aGateLoadThatExpiresAgainNeedsASignIn() {
         recovery.expired("recipe")
-        recovery.gateEmpty()
-        recovery.signInFinished(signedIn = true)
-        assertEquals(Step.ASK, recovery.expired("recipe"))
-        recovery.askIgnored()
-        assertEquals(Step.ASK, recovery.expired("recipe"))
+        recovery.gateLoaded(setOf(landing))
+        assertEquals(Step.SIGN_IN, recovery.expired("recipe"))
+        assertEquals(emptySet<String>(), recovery.finished("recipe", landing))
+        assertEquals(setOf("recipe"), recovery.signInFinished(signedIn = true))
     }
 
     @Test
@@ -81,12 +66,13 @@ class ShellPoliciesTest {
         recovery.expired("recipe")
         recovery.expired("library")
         assertEquals(emptySet<String>(), recovery.removed("recipe"))
-        assertEquals(setOf("library"), recovery.gateLoaded())
+        assertEquals(setOf("library"), recovery.gateLoaded(setOf(landing)))
 
         recovery.expired("cook")
         recovery.expired("shopping")
-        recovery.gateLoaded()
+        recovery.gateLoaded(setOf(landing))
         assertEquals(setOf("shopping"), recovery.removed("cook"))
+        assertEquals(Step.RECOVER, recovery.expired("library"))
     }
 
     @Test

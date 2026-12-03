@@ -351,17 +351,14 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
                 when {
                     load == null -> if (recovery.gateEmpty()) nativeAuth(path)
                     pages[id] === page -> {
-                        recovery.gateLoaded()
+                        // Done once the load or the server's redirect lands on the content path.
+                        recovery.gateLoaded(setOf(load.url, server + path))
                         page.load(load.url, load.headers, page.scrollY)
                     }
-                    else -> recovery.gateLoaded().forEach(::reload)
+                    else -> recovery.gateLoaded(emptySet()).forEach(::reload)
                 }
             }
             AuthRecovery.Step.SIGN_IN -> nativeAuth(path)
-            AuthRecovery.Step.ASK -> offerToast(
-                Toast(KEY_SIGNED_OUT, getString(R.string.auth_signed_out), error = true, action = R.string.auth_sign_in,
-                    onAction = { if (recovery.askAccepted()) nativeAuth(path) }, onIgnored = recovery::askIgnored),
-            )
             AuthRecovery.Step.WAIT -> Unit
         }
     }
@@ -375,14 +372,15 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
 
     private fun signInFinished(result: ActivityResult) {
         signInOpen = false
-        val signedIn = result.data?.getStringExtra(LaunchActivity.EXTRA_SIGNED_IN_SERVER)?.trimEnd('/')
-            ?.takeIf { result.resultCode == RESULT_OK }
-        if (signedIn != null && signedIn != server) {
-            startActivity(intent(this, signedIn))
+        val picked = result.data?.getStringExtra(LaunchActivity.EXTRA_SERVER)?.trimEnd('/')
+        if (picked != null && picked != server) {
+            startActivity(intent(this, picked))
             finish()
             return
         }
-        recovery.signInFinished(signedIn != null).forEach(::reload)
+        val signedIn = result.resultCode == RESULT_OK
+        recovery.signInFinished(signedIn).forEach(::reload)
+        if (!signedIn) showSignInNeeded()
     }
 
     // PageHost
@@ -414,6 +412,10 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         if (!pool.discard(page)) page.recreate()
     }
 
+    override fun onPageFinished(page: WebPage, url: String) {
+        idOf(page)?.let { id -> recovery.finished(id, url).forEach(::reload) }
+    }
+
     override fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {
         if (getable) openExternal(url) else offerToast(Toast(KEY_FOREIGN, getString(R.string.web_external_blocked), error = true))
     }
@@ -428,7 +430,6 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
             }
             "visitRendered" -> if (page !== pool.standby) {
                 if (pool.enabled) pool.refill() else pool.enable()
-                idOf(page)?.let { id -> recovery.rendered(id).forEach(::reload) }
             }
             "overlayState" -> if (page === visiblePage()) updateBack()
             "auth.expired" -> authExpired(page)
@@ -462,7 +463,6 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         val error: Boolean,
         val action: Int = R.string.toast_dismiss,
         val onAction: () -> Unit = {},
-        val onIgnored: () -> Unit = {},
     )
 
     private fun offerToast(toast: Toast) {
@@ -477,7 +477,6 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
         if (toast.error) bar.setAction(toast.action) { toast.onAction() }
         bar.addCallback(object : Snackbar.Callback() {
             override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
-                if (event != DISMISS_EVENT_ACTION) toast.onIgnored()
                 toastQueue.dismissed()?.let(::present)
             }
         })
@@ -506,11 +505,18 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost {
     }
 
     /**
-     * LaunchActivity, which owns sign-in, over this activity: every screen
-     * stays as it is, URL included, and the waiting ones reload when it comes
-     * back. [path] is where the user was; P1-2's sign-in may use it.
+     * Native sign-in screens come with P1-2, so for now this only says a
+     * sign-in is needed, and keeps saying it: nothing reloads and nothing opens
+     * by itself. [path] is where the user was; P1-2's sign-in may use it.
      */
-    override fun nativeAuth(path: String) {
+    override fun nativeAuth(path: String) = showSignInNeeded()
+
+    private fun showSignInNeeded() = offerToast(
+        Toast(KEY_SIGNED_OUT, getString(R.string.auth_signed_out), error = true, action = R.string.auth_sign_in, onAction = ::openSignIn),
+    )
+
+    /** LaunchActivity over this activity: every screen stays, and the waiting ones reload only after a real sign-in. */
+    private fun openSignIn() {
         if (signInOpen) return
         signInOpen = true
         signIn.launch(LaunchActivity.signInIntent(this))

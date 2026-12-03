@@ -34,6 +34,9 @@ interface PageHost {
     fun onUrlChanged(page: WebPage)
     fun onRendererGone(page: WebPage)
 
+    /** onPageFinished for a main-frame document of [page], with its final URL. */
+    fun onPageFinished(page: WebPage, url: String) {}
+
     /**
      * A main-frame document outside the mount got past [intercept], as a POST
      * does. The page has already stopped it and gone back to its last URL.
@@ -252,6 +255,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
             if (view !== webView) return
             gate.finished().forEach { emit(it) }
             CookieManager.getInstance().flush()
+            url?.let { host.onPageFinished(this@WebPage, it) }
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

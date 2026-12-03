@@ -99,7 +99,8 @@ class LaunchActivity : ComponentActivity() {
         if (handedOff) return
         handedOff = true
         if (intent.getBooleanExtra(EXTRA_SIGN_IN, false)) {
-            setResult(RESULT_OK, Intent().putExtra(EXTRA_SIGNED_IN_SERVER, baseUrl))
+            // A compatible server is not a session: success waits for P1-2's native sign-in.
+            setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_SERVER, baseUrl))
         } else {
             startActivity(MainActivity.intent(this, baseUrl))
         }
@@ -110,12 +111,16 @@ class LaunchActivity : ComponentActivity() {
         private const val EXTRA_CHANGE_SERVER = "com.pickel.pickarecipe.extra.CHANGE_SERVER"
         private const val EXTRA_SIGN_IN = "com.pickel.pickarecipe.extra.SIGN_IN"
 
-        /** The server a sign-in started by [signInIntent] ended on. */
-        const val EXTRA_SIGNED_IN_SERVER = "com.pickel.pickarecipe.extra.SIGNED_IN_SERVER"
+        /** The server picked in a flow started by [signInIntent]. */
+        const val EXTRA_SERVER = "com.pickel.pickarecipe.extra.SERVER"
 
-        /** Sign-in over a running MainActivity: RESULT_OK with [EXTRA_SIGNED_IN_SERVER], or RESULT_CANCELED. */
+        /**
+         * Sign-in over a running MainActivity; until P1-2's screens, the server
+         * picker. RESULT_OK only once a web session really exists, so for now
+         * always RESULT_CANCELED, with [EXTRA_SERVER] when a server was picked.
+         */
         fun signInIntent(context: Context): Intent =
-            Intent(context, LaunchActivity::class.java).putExtra(EXTRA_SIGN_IN, true)
+            changeServerIntent(context).putExtra(EXTRA_SIGN_IN, true)
 
         /** Opens the server picker instead of rechecking the saved server. */
         fun changeServerIntent(context: Context): Intent =
