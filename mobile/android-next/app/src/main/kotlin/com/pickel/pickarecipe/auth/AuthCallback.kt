@@ -22,8 +22,12 @@ sealed interface AuthCallback {
     data class Error(val error: String, override val state: String?) : AuthCallback
 }
 
-/** What the user is told about a callback error. Provider text is never shown. */
-enum class CallbackProblem { NotAuthorized, Unavailable, ProviderUnreachable, Incomplete, Cancelled, Failed }
+/**
+ * What the user is told about a callback error or a browser sign-in that
+ * failed. Provider text is never shown. [callbackProblem] never answers
+ * [BrowserUnavailable]: only a launch that found no browser does.
+ */
+enum class CallbackProblem { NotAuthorized, Unavailable, ProviderUnreachable, Incomplete, Cancelled, Failed, BrowserUnavailable }
 
 fun callbackProblem(error: String): CallbackProblem = when (error) {
     "not_authorized" -> CallbackProblem.NotAuthorized
