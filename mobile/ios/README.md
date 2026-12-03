@@ -32,6 +32,17 @@ A server that redirects the handshake is not followed: enter its final address.
 connected**; sign-in is P1-6. Copy is in English and Hebrew, in
 `PickARecipe/Resources/*.xcstrings`.
 
+## Sign-in core (P1-6a)
+
+`PickARecipe/Auth` ports the Android auth core (`docs/plans/p1-2-android-sign-in.md`,
+PR 1): the token and login-url contracts, PKCE, the `par://auth/callback` parser and
+the `/api/mobile/auth/*` and `/api/mobile/me` calls. Credentials live in the Keychain
+as two generic-password items, the session and the pending browser sign-in, readable
+after first unlock. Set `PARKeychainAccessGroup` in `Info.plist` to share them with
+the Share Extension once both targets are signed. On an unsigned simulator the
+Keychain may answer `errSecMissingEntitlement`; that test then skips. Tests read
+`contracts/fixtures/{token-pair,login-url,auth-callback}.v1.json` from the test bundle.
+
 ## Server handshake
 
 The app checks `GET <server>/api/app/handshake` (P0-6) before anything else.
