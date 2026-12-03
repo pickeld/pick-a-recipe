@@ -94,6 +94,32 @@ test.describe('a modal route in its sheet', () => {
   })
 })
 
+test.describe('a modal route in its sheet at the pop level (bridge 2)', () => {
+  test.use({ userAgent: `${devices['Pixel 7'].userAgent} PickARecipeApp/100 (android; bridge 2)` })
+
+  test('saving the edit pops the sheet', async ({ page, calls }) => {
+    await page.goto(`${DETAIL}/edit`)
+    await expect(page.getByLabel('Name', { exact: true })).toHaveValue(RECIPE.name)
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => visits(page)).toEqual([{ path: DETAIL, action: 'pop' }])
+    expect(callsTo(calls, 'PATCH', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(1)
+  })
+
+  test('cancelling the plan pops the sheet', async ({ page }) => {
+    await page.goto(`${DETAIL}/plan?servings=2`)
+    await expect(page.getByLabel('Servings')).toHaveValue('2')
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect.poll(() => visits(page)).toEqual([{ path: DETAIL, action: 'pop' }])
+  })
+
+  test("a serving count out of range falls back to the recipe's, or the plan limit", async ({ page }) => {
+    await page.goto(`${DETAIL}/plan?servings=-3`)
+    await expect(page.getByLabel('Servings')).toHaveValue(String(RECIPE.base_servings))
+    await page.goto(`${DETAIL}/plan?servings=250`)
+    await expect(page.getByLabel('Servings')).toHaveValue('100')
+  })
+})
+
 test.describe('cook mode', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(`${DETAIL}/cook?servings=4`)

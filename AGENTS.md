@@ -28,8 +28,11 @@ APIs it cannot read (`useRoutes`, `createBrowserRouter`, namespace imports).
 Outside `App.tsx` a comment that mentions `<Route` fails too, since JSX may
 render it; write `Route` without `<`. Test files (`*.test.*`, `*.spec.*`) are
 not scanned. Routes may nest: a relative `path` joins its nearest ancestor's,
-an index route takes that ancestor's path, and a path may repeat across
-`Routes` blocks (the background-location modal pattern) but not within one.
+an index route takes that ancestor's path (one index route per path), a
+trailing slash is dropped, and a path may repeat across `Routes` blocks (the
+background-location modal pattern) but not within one. Every path in a later
+`Routes` block must also be in the first, and `path="*"` is accepted only at
+the top level.
 The scanner's docstring (`extract_route_patterns`) lists the accepted shapes.
 The rules themselves live in `ui/app_contract.py`.
 

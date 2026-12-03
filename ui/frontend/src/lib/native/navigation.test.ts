@@ -223,6 +223,15 @@ describe('leaveModalRoute', () => {
     assert.deepEqual(routed, [['/library/4', { replace: true }]])
   })
 
+  it('proposes a pop from POP_SINCE, so the sheet closes onto the screen under it', () => {
+    stubUserAgent('Mozilla/5.0 PickARecipeApp/100 (android; bridge 2)')
+    leaveModalRoute('/library/3', { overBackground: false })
+    stubUserAgent('Mozilla/5.0 PickARecipeApp/100 (android; bridge 3)')
+    leaveModalRoute('/library/4', { overBackground: true })
+    assert.deepEqual(sentOf('visitProposed'), [{ path: '/library/3', action: 'pop' }, { path: '/library/4', action: 'pop' }])
+    assert.deepEqual(routed, [])
+  })
+
   it('a modal route closer leaves only once', () => {
     const close = modalRouteCloser('/library/3', { overBackground: false })
     close()

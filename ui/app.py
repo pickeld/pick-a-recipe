@@ -3791,4 +3791,7 @@ if __name__ == '__main__':
     host = os.getenv('HOST', '0.0.0.0')
     port = int(os.getenv('PORT', '5006'))
     debug = os.getenv('FLASK_DEBUG', 'false').lower() in ('true', '1', 'yes')
+    # One process on purpose: staged imports, job-intake keys, the sign-in
+    # throttle and Socket.IO rooms live in this process's memory. More than
+    # one worker needs them moved out first (ADR 0001, "One server process").
     socketio.run(app, debug=debug, host=host, port=port, allow_unsafe_werkzeug=True, use_reloader=debug)

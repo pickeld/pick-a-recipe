@@ -151,6 +151,16 @@ export function stepServings(current: number, direction: 1 | -1): number {
   return Math.min(500, Math.max(0.25, next))
 }
 
+/** The most servings a plan entry takes; the server refuses more. */
+export const MAX_PLAN_SERVINGS = 100
+
+/** A `?servings=` value for the plan form: within (0, MAX_PLAN_SERVINGS], or null to use the recipe's own. */
+export function planServings(raw: string | null): number | null {
+  const value = Number(raw)
+  if (raw === null || raw.trim() === '' || !Number.isFinite(value) || value <= 0) return null
+  return Math.min(MAX_PLAN_SERVINGS, value)
+}
+
 const FRACTIONS: [number, string][] = [
   [1 / 8, '⅛'], [1 / 4, '¼'], [1 / 3, '⅓'], [1 / 2, '½'], [2 / 3, '⅔'], [3 / 4, '¾'],
 ]

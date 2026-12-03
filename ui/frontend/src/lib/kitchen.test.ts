@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
-  addDays, formatAmount, formatClock, ingredientText, isoToMinutes, minutesToIso, monthGrid, recipeDirection, splitIngredients,
+  addDays, formatAmount, formatClock, ingredientText, isoToMinutes, minutesToIso, monthGrid, planServings, recipeDirection, splitIngredients,
   stepServings, textDirection, weekStart,
 } from './kitchen-format.ts'
 import { applyQueue, enqueue, remapTempId, type QueuedOp } from './shopping-queue.ts'
@@ -157,5 +157,17 @@ describe('offline shopping queue', () => {
   it('points edits at the real id once an add is synced', () => {
     const q = remapTempId([{ op: 'update', id: -1, patch: { checked: true }, client_ts: ts }], -1, 42)
     assert.equal((q[0] as { id: number }).id, 42)
+  })
+})
+
+describe('planServings', () => {
+  it('keeps a positive count and caps it at the plan limit', () => {
+    assert.equal(planServings('4'), 4)
+    assert.equal(planServings('1.5'), 1.5)
+    assert.equal(planServings('250'), 100)
+  })
+
+  it('falls back to the recipe for a missing, zero, negative or non-numeric value', () => {
+    for (const raw of [null, '', ' ', '0', '-3', 'abc', 'Infinity']) assert.equal(planServings(raw), null, String(raw))
   })
 })
