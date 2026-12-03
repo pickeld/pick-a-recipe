@@ -15,7 +15,7 @@ import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform
 import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { errorText } from '@/components/kitchen/bits'
 import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
@@ -237,8 +237,14 @@ export function CookModePage() {
       </footer>
 
       <Sheet open={showAll} onOpenChange={setShowAll}>
-        <SheetContent side={dir === 'rtl' ? 'left' : 'right'} className="safe-insets overflow-y-auto">
-          <SheetHeader><SheetTitle>{t('recipe.ingredients')}</SheetTitle></SheetHeader>
+        {/* The close button sits in the padded header: an absolute one would ignore the insets. */}
+        <SheetContent side={dir === 'rtl' ? 'left' : 'right'} showCloseButton={false} className="safe-insets overflow-y-auto">
+          <SheetHeader className="flex-row items-center justify-between">
+            <SheetTitle>{t('recipe.ingredients')}</SheetTitle>
+            <SheetClose asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={t('common.close')}><X /></Button>
+            </SheetClose>
+          </SheetHeader>
           <div className="px-4 pb-6">
             <IngredientList
               ingredients={recipe.ingredients}

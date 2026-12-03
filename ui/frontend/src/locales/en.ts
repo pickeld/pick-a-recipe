@@ -29,6 +29,7 @@ const en = {
     en: 'English',
   },
   common: {
+    close: 'Close',
     save: 'Save',
     saved: 'Saved',
     cancel: 'Cancel',

@@ -29,6 +29,7 @@ const he = {
     en: 'English',
   },
   common: {
+    close: 'סגירה',
     save: 'שמירה',
     saved: 'נשמר',
     cancel: 'ביטול',
