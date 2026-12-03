@@ -2,6 +2,7 @@ package com.pickel.pickarecipe.auth
 
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -419,6 +420,22 @@ class OidcSignInTest {
         assertNull(pending.value)
         assertEquals(SignInCompletion.Ignored, oidc.completeSignIn(CODE_URI))
         assertEquals(SignInCompletion.Ignored, oidc.browserReturned(request, BrowserOutcome.Cancelled))
+    }
+
+    @Test
+    fun aCancelInterruptedDuringTheClearStillEndsTheAttempt() = runBlocking {
+        selected()
+        val request = launched()
+        val hold = Hold().also { pending.holdNextClear = it }
+        val cancelling = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { oidc.cancel(request) } }
+        hold.entered.await()
+        cancelling.cancel()
+        hold.release.complete(Unit)
+        cancelling.join()
+
+        assertNull(pending.value)
+        assertEquals(SignInCompletion.Ignored, oidc.completeSignIn(CODE_URI))
+        assertTrue(auth.exchanges.isEmpty())
     }
 
     @Test

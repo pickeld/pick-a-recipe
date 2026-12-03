@@ -141,18 +141,21 @@ class SessionManager(
     /**
      * Ends [ticket]'s browser attempt if it is still the current one, for a
      * launch that failed or an in-app cancel. False, touching nothing, if it
-     * was overtaken. Throws IOException if the record can't be cleared; until
-     * a clear succeeds, no callback can claim it.
+     * was overtaken. Fenced before the clear, which finishes even if the
+     * caller is cancelled. Throws IOException if the record can't be cleared;
+     * until a clear succeeds, no callback can claim it.
      */
     suspend fun abandonSignIn(ticket: AuthTicket): Boolean = mutation.withLock {
-        val current = lock.withLock { isCurrentLocked(ticket).also { if (it) attempt++ } }
-        if (!current) return@withLock false
-        try {
-            clearPending()
-        } catch (e: IOException) {
-            lock.withLock { attemptUncleared = true }
-            throw e
+        val current = lock.withLock {
+            isCurrentLocked(ticket).also {
+                if (it) {
+                    attempt++
+                    attemptUncleared = true
+                }
+            }
         }
+        if (!current) return@withLock false
+        withContext(NonCancellable) { clearPending() }
         true
     }
 
