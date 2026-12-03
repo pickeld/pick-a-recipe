@@ -425,6 +425,58 @@ spent code was refused, and a new code with the header and
 Local: frontend build, lint and 214 tests; both variants' `assembleDebug
 assembleDebugAndroidTest testDebugUnitTest lint`; server tests, 979 passed.
 
+### Smoke run 5 ([47024006072](https://github.com/pickeld/pick-a-recipe/actions/runs/47024006072), `ffcb536`)
+
+Every job green. **The handoff passed on every job, and every job signed in
+through it** (`signin` case `handoff`; no form fallback). The samples are the
+same on API 35 and 36 for both variants:
+
+| Case | Metric | Outcome | Reason |
+|---|---|---|---|
+| `no_header` | `refused_without_header` | pass | landed on /login; server: GET /auth/app-session 302 -> /login, X-PAR-Handoff absent, Sec-Fetch-Site absent |
+| `header` | `web_session_handoff` | pass | same code as the refused load; landed on /; cookie set; server: GET /auth/app-session 302 -> /, X-PAR-Handoff 1, Sec-Fetch-Site absent |
+| `no_header` | `code_unspent_after_refusal` | pass | the refused code signed in afterwards |
+
+| API | Variant | Methods passed | Failed |
+|---|---|---|---|
+| 35 | A | 15/16 | `predictiveBack` |
+| 35 | B | 17/18 | `predictiveBack` |
+| 36 | A | 15/16 | `predictiveBack` |
+| 36 | B | 17/18 | `predictiveBack` |
+
+Push-to-paint, smoke (one block, 3 repeat samples; not decision evidence):
+
+| API | Variant | Pool | first (ms) | repeat p50 (ms) | repeat p90 (ms) |
+|---|---|---|---|---|---|
+| 35 | A | n/a | 3572 | 1625 | 1686 |
+| 35 | B | off | 1651 | 2357 | 2449 |
+| 35 | B | standby | 2740 | 1616 | 2048 |
+| 36 | A | n/a | 2793 | 1449 | 1506 |
+| 36 | B | off | 2747 | 1925 | 1988 |
+| 36 | B | standby | 2574 | 671 | 721 |
+
+Smoke pool gate: **undecided, the API levels disagree**. API 35 says no pool:
+the p90 gain of 401 ms is 16%, under the 20% threshold, and the memory delta
+is +18.0 MiB. API 36 says pool size one, with a +11.7 MiB delta.
+
+A now passes every tapping method. The driver waited 55 to 124 ms for
+Hotwire's overlay to go before most taps, and 954 ms once. What still fails:
+
+- **Some back gestures registered nothing.** In every failing
+  `predictive_back` case, the counters before and after are identical, so the
+  gesture never started a back callback. Three are the Hebrew right-edge
+  cancel (`overlay_cancel`: A on both levels, B on API 36; B's Hebrew run
+  failed in run 4 as well), and one is A's English `no_overlay_pop` on API 36.
+  This looks like the driver's swipe, not the apps: the same apps pass the
+  English cancel.
+- **`missing_route`**: B on both levels, as designed (P0-11a has no failure
+  event). A on API 36 posted a `visitRendered` for the failed route
+  (`rendered_posted` true), which it did not do on API 35.
+- `cookie_persistence` stays partial: `network_process_kill` is unmeasured by
+  design.
+
+The full profile is next, on this code.
+
 ### Contract issues from the lanes
 
 | Issue | Disposition |
