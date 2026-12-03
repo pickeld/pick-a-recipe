@@ -1,5 +1,5 @@
 import { BRIDGE_API_LEVEL } from '../src/lib/native/bridge-types.ts'
-import type { Page } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 import {
   ICS_URL,
   NATIVE_REPLIES,
@@ -7,6 +7,7 @@ import {
   lastOverlayState,
   open,
   openIcsFeed,
+  persistedQueries,
   recipe,
   sent,
   setVisibility,
@@ -84,6 +85,111 @@ test('removes a worker left from browser use, reloading once', async ({ page }) 
   expect(after.caches).toEqual(['unrelated'])
   await page.waitForLoadState('networkidle')
   expect(loads).toHaveLength(2)
+})
+
+declare global {
+  interface Window {
+    __leaked?: boolean
+  }
+}
+
+test.describe('saved kitchen data', () => {
+  const SECRETS: Record<string, string> = { cook: 'Cook’s secret stew', ann: 'Ann’s private pie' }
+  const me = (user: string) => ({ user, is_admin: false, auth_mode: 'local', local_auth_enabled: true })
+  const heading = (page: Page, user: string) => page.getByRole('heading', { name: SECRETS[user] })
+
+  /** Serves `account()`'s library; answers for `slow` accounts wait, so saved data gets every chance to paint first. */
+  async function serveAccounts(context: BrowserContext, account: () => string, slow: string[] = []) {
+    const wait = () => (slow.includes(account()) ? new Promise((resolve) => setTimeout(resolve, 1500)) : undefined)
+    await context.route(/\/api\/me$/, async (route) => {
+      await wait()
+      await route.fulfill({ json: me(account()) })
+    })
+    await context.route(/\/api\/kitchen\/recipes(\?.*)?$/, async (route) => {
+      await wait()
+      await route.fulfill({ json: { items: [{ ...recipe('a'), name: SECRETS[account()] }], total: 1, limit: 24, offset: 0 } })
+    })
+  }
+
+  /** From the next load on, notes whether `text` is ever in the document. */
+  const watchFor = (page: Page, text: string) => page.addInitScript((secret) => {
+    window.__leaked = false
+    new MutationObserver(() => {
+      if (document.body?.textContent?.includes(secret)) window.__leaked = true
+    }).observe(document, { childList: true, subtree: true, characterData: true })
+  }, text)
+
+  test('never paints one account’s saved library for another', async ({ page, context }) => {
+    let account = 'cook'
+    await serveAccounts(context, () => account, ['ann'])
+    await page.goto('/library')
+    await expect(heading(page, 'cook')).toBeVisible()
+    await expect.poll(() => persistedQueries(page)).toContain(SECRETS.cook)
+
+    await watchFor(page, SECRETS.cook)
+    account = 'ann'
+    await page.reload()
+    await expect(heading(page, 'ann')).toBeVisible()
+    await expect.poll(() => persistedQueries(page, 'ann')).toContain(SECRETS.ann)
+    expect(await persistedQueries(page)).toBe('')
+    expect(await page.evaluate(() => window.__leaked)).toBe(false)
+  })
+
+  test('a 401 purges the saved data before any of it paints', async ({ page, context }) => {
+    await serveAccounts(context, () => 'cook')
+    await page.goto('/library')
+    await expect.poll(() => persistedQueries(page)).toContain(SECRETS.cook)
+
+    await watchFor(page, SECRETS.cook)
+    await context.route(/\/api\//, (route) => route.fulfill({ status: 401, json: { error: 'Not authenticated' } }))
+    await page.reload()
+    await expect.poll(() => sent(page, 'app', 'auth.expired')).toHaveLength(1)
+    await expect.poll(() => page.evaluate(() => localStorage.getItem(`par:lastUser:${location.origin}`))).toBeNull()
+    await expect.poll(() => persistedQueries(page)).toBe('')
+    expect(await page.evaluate(() => window.__leaked)).toBe(false)
+  })
+
+  test('paints the last confirmed user’s library while the server is unreachable, reload after reload', async ({ page, context }) => {
+    await serveAccounts(context, () => 'cook')
+    await page.goto('/library')
+    await expect.poll(() => persistedQueries(page)).toContain(SECRETS.cook)
+
+    await context.route(/\/api\//, (route) => route.abort('connectionrefused'))
+    const failures: number[] = []
+    page.on('requestfailed', (request) => {
+      if (new URL(request.url()).pathname === '/api/kitchen/recipes') failures.push(Date.now())
+    })
+    const savedAt = async () => {
+      const raw = await persistedQueries(page)
+      return raw ? (JSON.parse(JSON.parse(raw)) as { timestamp: number }).timestamp : 0
+    }
+    for (const round of [1, 2]) {
+      await page.reload()
+      await expect(heading(page, 'cook')).toBeVisible()
+      // The refetch and its one retry both fail, and the list stays on screen.
+      await expect.poll(() => failures.length).toBe(2 * round)
+      await expect(page.getByText('Failed to fetch')).toHaveCount(0)
+      await expect(heading(page, 'cook')).toBeVisible()
+      // Saved again after the failure (the earlier save came a retry delay before it), still with the list.
+      await expect.poll(savedAt).toBeGreaterThanOrEqual(failures[failures.length - 1] - 100)
+      expect(await persistedQueries(page)).toContain(SECRETS.cook)
+    }
+  })
+
+  test('a recipe the server says is gone leaves the screen and the saved data', async ({ page, context }) => {
+    let gone = false
+    await context.route(/\/api\/kitchen\/recipes\/a$/, (route) =>
+      gone ? route.fulfill({ status: 404, json: { error: 'Recipe not found' } }) : route.fulfill({ json: recipe('a') }))
+    await page.goto('/library/a')
+    await expect(page.getByRole('heading', { name: 'Recipe A' })).toBeVisible()
+    await expect.poll(() => persistedQueries(page)).toContain('Recipe A')
+
+    gone = true
+    await page.reload()
+    await expect(page.getByText('Recipe not found')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Recipe A' })).toHaveCount(0)
+    await expect.poll(() => persistedQueries(page)).not.toContain('Recipe A')
+  })
 })
 
 test.describe('sharing the calendar feed', () => {

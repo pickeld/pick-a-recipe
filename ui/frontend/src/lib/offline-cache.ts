@@ -8,6 +8,7 @@
  * its deletes, and every write checks that marker, so no tab can write a
  * purged user's data back.
  */
+import type { PersistedClient } from '@tanstack/react-query-persist-client'
 
 export const PERSIST_SCHEMA = 1
 export const PERSIST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -33,6 +34,15 @@ export const PERSISTED_PREFIXES: readonly Key[] = PERSISTED
 
 export function shouldPersistKey(key: Key): boolean {
   return PERSISTED.some((prefix) => startsWith(key, prefix)) && !NEVER.some((prefix) => startsWith(key, prefix))
+}
+
+/** A refetch that failed (no network, say) leaves the last good data on screen: save it as the success it was. */
+export function lastGoodData(client: PersistedClient): PersistedClient {
+  const queries = client.clientState.queries.map((query) =>
+    query.state.status === 'error' && query.state.data !== undefined
+      ? { ...query, state: { ...query.state, status: 'success' as const, error: null, fetchFailureCount: 0, fetchFailureReason: null } }
+      : query)
+  return { ...client, clientState: { ...client.clientState, queries } }
 }
 
 /** Changes with every build, so a cache dehydrated by older code is dropped instead of restored. */

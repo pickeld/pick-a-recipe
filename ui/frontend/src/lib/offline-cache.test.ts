@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { PersistedClient } from '@tanstack/react-query-persist-client'
 
 import {
   activateScope,
   cacheBuster,
+  lastGoodData,
   lastUserKey,
   persistKey,
   purgeMarkerKey,
@@ -77,6 +79,31 @@ describe('shouldPersistKey', () => {
   it('matches whole key elements, not string prefixes', () => {
     assert.equal(shouldPersistKey(['kitchen', 'planner']), false)
     assert.equal(shouldPersistKey(['kitchen', 'recipes-old']), false)
+  })
+})
+
+describe('lastGoodData', () => {
+  const query = (status: 'success' | 'error' | 'pending', data: unknown) => ({
+    queryKey: ['kitchen', 'tags'], queryHash: status, dehydratedAt: 1,
+    state: {
+      status, data, error: status === 'error' ? new Error('Failed to fetch') : null, fetchFailureCount: status === 'error' ? 2 : 0,
+      fetchFailureReason: null, dataUpdatedAt: 1, dataUpdateCount: 1, errorUpdatedAt: 0, errorUpdateCount: 0,
+      isInvalidated: false, fetchStatus: 'idle' as const, fetchMeta: null,
+    },
+  })
+
+  it('saves data whose refetch failed as a success, and leaves the rest alone', () => {
+    const saved: PersistedClient = {
+      timestamp: 1, buster: 'b',
+      clientState: { mutations: [], queries: [query('error', { tags: [] }), query('success', { tags: ['a'] }), query('error', undefined)] },
+    }
+    const [failed, good, empty] = lastGoodData(saved).clientState.queries
+    assert.equal(failed.state.status, 'success')
+    assert.equal(failed.state.error, null)
+    assert.equal(failed.state.fetchFailureCount, 0)
+    assert.deepEqual(failed.state.data, { tags: [] })
+    assert.equal(good, saved.clientState.queries[1])
+    assert.equal(empty.state.status, 'error')
   })
 })
 

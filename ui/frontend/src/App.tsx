@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { QueryClient, useQueryClient } from '@tanstack/react-query'
 import { backgroundLocation } from '@/lib/modal-route'
 import { installSocketLifecycle } from '@/lib/socket'
+import { PERSIST_MAX_AGE_MS, PERSISTED_PREFIXES } from '@/lib/offline-cache'
+import { OfflineQueryProvider } from '@/components/offline-query-provider'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
 import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
@@ -37,6 +39,8 @@ const queryClient = new QueryClient({
     },
   },
 })
+// Persisted queries outlive their screens, or the saved cache would lose them after five minutes.
+for (const prefix of PERSISTED_PREFIXES) queryClient.setQueryDefaults(prefix, { gcTime: PERSIST_MAX_AGE_MS })
 
 function SocketLifecycle() {
   const client = useQueryClient()
@@ -101,7 +105,7 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <OfflineQueryProvider client={queryClient}>
       <SocketLifecycle />
       <ThemeProvider>
         <BrowserRouter>
@@ -119,6 +123,6 @@ export default function App() {
           <RouteAnnouncer />
         </BrowserRouter>
       </ThemeProvider>
-    </QueryClientProvider>
+    </OfflineQueryProvider>
   )
 }

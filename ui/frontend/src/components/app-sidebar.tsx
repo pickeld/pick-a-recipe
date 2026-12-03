@@ -9,6 +9,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { kitchen } from '@/lib/kitchen'
+import { purgeBeforeSignOut } from '@/lib/offline-data'
 import { cn } from '@/lib/utils'
 import { useSession } from '@/hooks/use-session'
 import { useSocketEvent } from '@/lib/socket'
@@ -32,6 +33,14 @@ const NAV_ITEMS = [
   { key: 'tasks', to: '/tasks', icon: ListChecks },
   { key: 'settings', to: '/settings', icon: Settings },
 ] as const
+
+async function signOut(event: React.MouseEvent<HTMLAnchorElement>) {
+  event.preventDefault()
+  const href = event.currentTarget.href
+  await purgeBeforeSignOut()
+  // oxlint-disable-next-line no-restricted-properties -- /logout is a server route, loaded once the offline data is gone
+  window.location.assign(href)
+}
 
 export function AppSidebar() {
   const queryClient = useQueryClient()
@@ -132,7 +141,7 @@ export function AppSidebar() {
               {t(`languages.${nextLanguage.code}`)}
             </Button>
             <Separator orientation="vertical" className="h-5" />
-            <a href="/logout" aria-label={t('nav.logout')}>
+            <a href="/logout" aria-label={t('nav.logout')} onClick={(e) => void signOut(e)}>
               <Button variant="ghost" size="icon" title={t('nav.logout')} aria-label={t('nav.logout')}>
                 <LogOut className="size-4 rtl:-scale-x-100" />
               </Button>
