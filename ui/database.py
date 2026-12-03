@@ -1806,6 +1806,19 @@ def cleanup_expired_pending_uploads() -> int:
     return 0
 
 
+class FamilyEnded(Exception):
+    """The app sign-in family behind a push subscribe ended before the row was saved."""
+
+
+# A sign-in family is live while it has an unspent, unrevoked, unexpired tip
+# (the same test mobile_auth applies). `{fam}` is the SQL expression for its id.
+_LIVE_FAMILY_SQL = (
+    'EXISTS (SELECT 1 FROM mobile_refresh_tokens AS t '
+    'WHERE t.family_id = {fam} AND t.used_at IS NULL '
+    'AND t.revoked_at IS NULL AND t.expires_at > ?)'
+)
+
+
 def save_push_subscription(
     username: str, endpoint: str, p256dh: str, auth_key: str, lang: Optional[str] = None,
     family_id: Optional[str] = None,
@@ -1819,10 +1832,22 @@ def save_push_subscription(
     subscription. Otherwise the row stays put, and its owner keeps receiving.
     `family_id` is the app sign-in family behind the request, if any: revoking
     that family deletes the row (delete_family_push_subscriptions).
+
+    Raises FamilyEnded when `family_id` is no longer live. The request
+    authenticated earlier, in its own read; a revocation that committed since
+    has already deleted the family's rows, so saving now would bring one back
+    for a signed-out device. The check and the insert share one write
+    transaction, which a revocation cannot interleave with.
     """
     try:
         with get_db() as conn:
             cursor = conn.cursor()
+            cursor.execute('BEGIN IMMEDIATE')
+            if family_id is not None and cursor.execute(
+                    'SELECT ' + _LIVE_FAMILY_SQL.format(fam='?'),
+                    (family_id, int(time.time()))).fetchone()[0] == 0:
+                conn.rollback()
+                raise FamilyEnded(family_id)
             cursor.execute('''
                 INSERT INTO push_subscriptions (username, endpoint, p256dh, auth, lang, family_id)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -2032,11 +2057,27 @@ def revoke_user_families(username: str, *, except_family: Optional[str] = None,
 
 
 def delete_expired_mobile_refresh_tokens() -> int:
-    """Prune refresh-token rows once they are past expiry and the grace margin."""
+    """Prune refresh-token rows once they are past expiry and the grace margin.
+
+    In the same transaction, delete the app push subscriptions whose family is
+    no longer live. That covers a family that simply expired (no revocation
+    ran, so nothing else deletes its rows) and, as a sweep, any row whose
+    family has no live tip at all: revoked while the delete failed, or already
+    pruned. Without it the row keeps receiving for a dead sign-in and holds
+    its endpoint against the next account. Browser rows (family_id NULL) are
+    never touched.
+    """
+    now = int(time.time())
     with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute(
+            'DELETE FROM push_subscriptions WHERE family_id IS NOT NULL AND NOT '
+            + _LIVE_FAMILY_SQL.format(fam='push_subscriptions.family_id'),
+            (now,),
+        )
         count = conn.execute(
             'DELETE FROM mobile_refresh_tokens WHERE expires_at <= ?',
-            (int(time.time()) - GRACE_SECONDS,),
+            (now - GRACE_SECONDS,),
         ).rowcount
         conn.commit()
         return count
