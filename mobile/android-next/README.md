@@ -87,9 +87,9 @@ means HTTPS; the picker warns, with an open padlock, when an address is HTTP.
 
 The JVM tests read their contract fixtures straight from `contracts/fixtures`,
 the same files the server's tests check, so there are no copies to keep in
-step. The device tests in `app/src/androidTest` read the handshake fixture
-from there too, to run it on Android's own parser classes. With an emulator or
-device attached,
+step. The device tests in `app/src/androidTest` read the handshake fixture and
+the callback vectors from there too, to run them on Android's own parser
+classes. With an emulator or device attached,
 `./gradlew connectedDebugAndroidTest` runs the device tests.
 
 ## Network trust
