@@ -1,0 +1,76 @@
+# Foreground service declaration (Special use)
+
+The app declares one foreground service, `timers/TimerService`, with type
+`specialUse` (PR #230). Play Console asks for a declaration of it before a
+release with `FOREGROUND_SERVICE_SPECIAL_USE` can go to production. Internal
+testing does not need it.
+
+Where: Play Console > the app > **Monitor and improve > App content >
+Foreground service permissions** > **Special use**
+([help](https://support.google.com/googleplay/android-developer/answer/13392821)).
+
+The form is answered in English; the Hebrew below is for the owner to read.
+
+## Answers to paste
+
+**Use case** (free text):
+
+> Kitchen / cooking countdown timer
+
+**Description:**
+
+> Kitchen timer: when the user starts a cooking timer and has not allowed
+> exact alarms, a foreground service shows the countdown in an ongoing
+> notification and rings when it ends. It runs only while such a timer counts
+> down, and stops when the timer ends, is paused or removed, or when the user
+> allows exact alarms. The app never requests USE_EXACT_ALARM.
+
+**User impact if the task is deferred or interrupted:**
+
+> The timer rings minutes late or not at all, so food the user is cooking
+> overcooks or burns.
+
+**Video link:** the demo recording (below).
+
+The same subtype text is in the manifest as
+`android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE`
+(`mobile/android/app/src/main/AndroidManifest.xml`); keep the two consistent.
+
+## Demo video
+
+[`media/fgs-demo.mp4`](media/fgs-demo.mp4): 116 s, 1080x2400, recorded on
+2026-12-03 on an API 36 emulator with the signed release build v26.12.03-34
+and the exact alarm grant revoked. In order:
+
+| Time | Shown |
+|---|---|
+| 0-17 s | Settings > Apps > Pick-a-Recipe > Alarms & reminders: Not allowed |
+| 34.5 s | A 1-minute timer starts in cook mode |
+| 42-52 s | The ongoing countdown notification in the shade |
+| 54 s | Screen locked (recording continues, black) |
+| ~94.5 s | The timer rings, about 60 s after the start |
+| 96.5 s | Lock screen: "Time's up: 1 minute" |
+
+During the recording `dumpsys` showed `TimerService` with
+`isForeground=true types=0x40000000` (special use).
+
+Video link for the form:
+<https://github.com/pickeld/pick-a-recipe/raw/main/docs/store/media/fgs-demo.mp4>
+
+**Owner:** paste the link; no recording needed.
+
+## בעברית (להבנה בלבד, הטופס באנגלית)
+
+**שימוש:** טיימר בישול לספירה לאחור.
+
+**תיאור:** כשהמשתמש מפעיל טיימר בישול ולא אישר "התראות ותזכורות" (exact
+alarms), שירות בחזית מציג את הספירה לאחור בהתראה קבועה ומצלצל כשהיא
+מסתיימת. השירות פועל רק בזמן שטיימר כזה רץ, ונעצר כשהטיימר מסתיים, נעצר
+או נמחק, או כשהמשתמש מאשר exact alarms. האפליקציה לא מבקשת אף פעם את
+ההרשאה USE_EXACT_ALARM.
+
+**ההשפעה על המשתמש אם השירות נדחה או נקטע:** הטיימר מצלצל באיחור של כמה
+דקות או לא מצלצל בכלל, והאוכל נשרף או מתבשל יותר מדי.
+
+**סרטון:** הקלטה של טיימר שמופעל במצב בישול, ההתראה הקבועה, נעילת המסך,
+והצלצול בזמן על מסך הנעילה. הקישור יגיע ממני, ואתה רק מדביק אותו.
