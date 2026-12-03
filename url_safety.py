@@ -11,6 +11,7 @@ IP so the host cannot rebind to a private address after the check.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -30,6 +31,11 @@ _BLOCKED_HOSTS = frozenset({
 })
 _MAX_REDIRECTS = 5
 _MAX_URL_LEN = 2048
+# Shared text past this is not scanned: a share sheet sends a link and a caption, not a document.
+_MAX_SHARED_TEXT_LEN = 8192
+_URL_IN_TEXT = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_TRAILING_PUNCTUATION = ".,;:!?\u2026"
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
 
 
 class UnsafeURLError(ValueError):
@@ -117,19 +123,10 @@ def assert_public_http_url(url: str) -> str:
     return url.strip()
 
 
-def pin_public_http_url(url: str) -> tuple[str, str, str]:
-    """Validate ``url`` and pin it to one public IP from this resolution.
-
-    Returns ``(tls_hostname, url_with_ip_netloc, scheme)``. Connecting to the
-    IP (with Host / SNI still set to ``tls_hostname``) closes the DNS-rebinding
-    window where ``requests`` would otherwise resolve the name again.
-    """
-    if not url or not isinstance(url, str):
-        raise UnsafeURLError("URL is required")
-    url = url.strip()
+def _check_shape(url: str):
+    """The checks that need no DNS: length, scheme, credentials, host and port."""
     if len(url) > _MAX_URL_LEN:
         raise UnsafeURLError("URL is too long")
-
     parsed = urlparse(url)
     if parsed.scheme not in _ALLOWED_SCHEMES:
         raise UnsafeURLError(
@@ -142,8 +139,65 @@ def pin_public_http_url(url: str) -> tuple[str, str, str]:
         raise UnsafeURLError("URL is missing a host")
     if _hostname_blocked(host):
         raise UnsafeURLError(f"Host '{host}' is not allowed")
-    if parsed.port is not None and parsed.port not in _ALLOWED_PORTS:
-        raise UnsafeURLError(f"Port {parsed.port} is not allowed")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise UnsafeURLError("URL has an invalid port") from exc
+    if port is not None and port not in _ALLOWED_PORTS:
+        raise UnsafeURLError(f"Port {port} is not allowed")
+    literal = _literal_ip(host)
+    if literal is not None and not literal.is_global:
+        raise UnsafeURLError(f"Host '{host}' resolves to a non-public address")
+    return parsed
+
+
+def _trim_candidate(candidate: str) -> str:
+    """Drops sentence punctuation and closing brackets the link did not open."""
+    while candidate:
+        last = candidate[-1]
+        if last in _TRAILING_PUNCTUATION:
+            candidate = candidate[:-1]
+        elif last in _CLOSERS and candidate.count(last) > candidate.count(_CLOSERS[last]):
+            candidate = candidate[:-1]
+        else:
+            break
+    return candidate
+
+
+def extract_shared_url(*texts: str | None) -> str | None:
+    """The first acceptable http(s) link in shared text, or None.
+
+    Share sheets send a caption with the link ("Try this! https://..."), or a
+    title and a text. Each text is scanned in order, at most its first
+    8 KiB; within one the earliest link wins. A link that fails the checks
+    that need no DNS (scheme, credentials, host, port, length) is skipped:
+    the download still runs the full check, with DNS, before any fetch.
+    """
+    for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
+        for match in _URL_IN_TEXT.finditer(text[:_MAX_SHARED_TEXT_LEN]):
+            candidate = _trim_candidate(match.group(0))
+            try:
+                _check_shape(candidate)
+            except UnsafeURLError:
+                continue
+            return candidate
+    return None
+
+
+def pin_public_http_url(url: str) -> tuple[str, str, str]:
+    """Validate ``url`` and pin it to one public IP from this resolution.
+
+    Returns ``(tls_hostname, url_with_ip_netloc, scheme)``. Connecting to the
+    IP (with Host / SNI still set to ``tls_hostname``) closes the DNS-rebinding
+    window where ``requests`` would otherwise resolve the name again.
+    """
+    if not url or not isinstance(url, str):
+        raise UnsafeURLError("URL is required")
+    url = url.strip()
+    parsed = _check_shape(url)
+    host = parsed.hostname
 
     public: list[ipaddress._BaseAddress] = []
     for ip in _iter_resolved_ips(host):

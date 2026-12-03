@@ -833,8 +833,8 @@ def share():
     share_target can POST data before authentication. The URL is saved to
     session first, then user is redirected to login if needed.
     """
-    import re
-    
+    from url_safety import extract_shared_url
+
     # Get shared content from POST form data (Android) or query params (fallback)
     if request.method == 'POST':
         shared_url = request.form.get('url') or ''
@@ -847,20 +847,13 @@ def share():
     
     # Try to extract URL from various sources
     # Priority: url param > text param > title param
-    final_url = shared_url
-    
-    if not final_url and shared_text:
-        # Apps like TikTok/Instagram often share URL in text field
-        url_match = re.search(r'(https?://[^\s]+)', shared_text)
-        if url_match:
-            final_url = url_match.group(1)
-        else:
-            final_url = shared_text
-    
-    if not final_url and shared_title:
-        url_match = re.search(r'(https?://[^\s]+)', shared_title)
-        if url_match:
-            final_url = url_match.group(1)
+    # Apps like TikTok/Instagram often share the URL inside the text field.
+    # Text without a link still prefills the field, so the user sees what came.
+    final_url = (
+        extract_shared_url(shared_url, shared_text, shared_title)
+        or shared_url
+        or shared_text
+    )
     
     # Store in session BEFORE checking auth - this preserves the URL through login
     session['shared_url'] = final_url
@@ -1743,12 +1736,29 @@ def settings():
 @app.route('/api/jobs', methods=['POST'])
 @api_login_required
 def create_job():
-    """Create a new analysis job."""
-    data = request.get_json() or {}
-    url = (data.get('url') or '').strip()
+    """Create a new analysis job.
 
-    if not url:
+    ``url`` is the link. Native share sheets may send ``text`` (and ``title``)
+    instead, as shared: the first acceptable link in them is used, the same
+    way as /share. A ``url`` holding a caption around a link is read like text.
+    """
+    from url_safety import extract_shared_url
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
+    fields = [data.get(key) for key in ('url', 'text', 'title')]
+    if any(value is not None and not isinstance(value, str) for value in fields):
+        return jsonify({'error': 'url, text and title must be strings'}), 400
+    raw_url, text, title = (value or '' for value in fields)
+    url = raw_url.strip()
+
+    if not url and not text.strip() and not title.strip():
         return jsonify({'error': 'URL is required'}), 400
+    if not url or any(ch.isspace() for ch in url):
+        url = extract_shared_url(url, text, title) or ''
+        if not url:
+            return jsonify({'error': 'No link found in the shared text'}), 400
 
     result = _start_job_for_url(url)
     return jsonify(result)
