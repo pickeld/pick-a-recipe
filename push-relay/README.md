@@ -24,6 +24,8 @@ The container runs as UID 10001, so give the key file to that user and to no
 one else: `sudo chown 10001:10001 /run/secrets/fcm_service_account.json &&
 sudo chmod 0400 /run/secrets/fcm_service_account.json`. Never make it
 world-readable to get the container started; `:ro` stops writes, not reads.
+Where a file is awkward to place, as in a Portainer stack, pass the key's
+content in `FCM_SERVICE_ACCOUNT_JSON` instead.
 
 The image runs as a non-root user: one gunicorn worker with 8 threads on port
 8080, access log off, healthcheck on `GET /healthz`. Dependencies install from
@@ -38,8 +40,10 @@ The image runs as a non-root user: one gunicorn worker with 8 threads on port
 | `RELAY_SEAL_KEYS` | required | `k2:<base64>,k1:<base64>`, 32/48/64-byte keys. The first seals new endpoints, all open. Secret: `op://homelab/push-relay/seal_keys`. |
 | `ALLOWED_APP_IDS` | required | Comma-separated app IDs that may register. |
 | `TRUSTED_PROXY_COUNT` | `0` | Number of proxies in front of the relay whose `X-Forwarded-For` entry is trusted. |
-| `FCM_PROJECT_ID` | unset | Firebase project ID. Set together with the next one, or neither (FCM off). |
+| `TRUSTED_PROXY_IPS` | unset | Comma-separated IPs or CIDRs of the proxy that connects to the relay. Required with `TRUSTED_PROXY_COUNT`. A request from any other peer has its `X-Forwarded-For` ignored and counts as the peer. |
+| `FCM_PROJECT_ID` | unset | Firebase project ID. Set together with one of the next two, or none of them (FCM off). |
 | `FCM_SERVICE_ACCOUNT_FILE` | unset | Path to the service account JSON key, mounted read-only. Secret: `op://homelab/push-relay/fcm_service_account`. |
+| `FCM_SERVICE_ACCOUNT_JSON` | unset | The same key's JSON content, on one line, for hosts that pass secrets as env. Setting it and `FCM_SERVICE_ACCOUNT_FILE` together stops the relay at startup. |
 | `RATE_SOURCE_PER_MINUTE`, `RATE_SOURCE_BURST` | 60, 30 | Per IPv4 address or IPv6 /64, every route but `/healthz`. |
 | `RATE_SOURCE_48_PER_MINUTE`, `RATE_SOURCE_48_BURST` | 300, 120 | Per IPv6 /48, every route but `/healthz`. |
 | `RATE_REGISTER_PER_MINUTE`, `RATE_REGISTER_BURST` | 10, 5 | Per source on `/register`. |
@@ -56,10 +60,13 @@ value.
 ## Operating rules
 
 - **Proxy.** Serve the relay only behind the TLS proxy, and make the container
-  unreachable any other way (bind to localhost or an internal network).
+  unreachable any other way (bind to localhost, an internal network, or a LAN
+  port nothing forwards from outside, as in production).
   `TRUSTED_PROXY_COUNT` must equal the real number of proxies: too low and
   every caller shares the proxy's rate-limit bucket; too high and callers can
-  forge their address with `X-Forwarded-For`.
+  forge their address with `X-Forwarded-For`. `TRUSTED_PROXY_IPS` must be the
+  address the last proxy connects from, so a caller that reaches the port
+  directly cannot forge the header at all.
 - **Ingress logs.** The request path is the sealed endpoint ID and the body is
   the push. The proxy must not log paths, query strings or bodies for this
   host.

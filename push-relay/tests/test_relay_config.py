@@ -31,10 +31,12 @@ def test_rate_and_proxy_defaults_and_overrides():
     config = RelayConfig.from_env(_env(
         RATE_SOURCE_PER_MINUTE='50', RATE_SOURCE_48_BURST='40', RATE_REGISTER_BURST='2',
         RATE_REGISTER_48_PER_MINUTE='20', TRUSTED_PROXY_COUNT='1',
+        TRUSTED_PROXY_IPS=' 192.168.127.251, 10.1.2.3/16 ,2001:db8::1,',
     ))
     assert (config.source_rate, config.source48_rate) == (Rate(50, 60, 30), Rate(300, 60, 40))
     assert (config.register_rate, config.register48_rate) == (Rate(10, 60, 2), Rate(20, 60, 15))
     assert config.trusted_proxies == 1
+    assert [str(n) for n in config.trusted_proxy_ips] == ['192.168.127.251/32', '10.1.0.0/16', '2001:db8::1/128']
     assert not hasattr(config, 'register_global_rate')
     assert not hasattr(config, 'push_global_rate')
 
@@ -74,3 +76,18 @@ def test_invalid_settings_fail_fast_without_echoing_secrets(overrides):
         RelayConfig.from_env(env)
     secret = env['RELAY_SEAL_KEYS'].split(':', 1)[-1]
     assert not secret or secret not in str(caught.value)
+
+
+@pytest.mark.parametrize('overrides', [
+    {'TRUSTED_PROXY_COUNT': '2'},
+    {'TRUSTED_PROXY_COUNT': '2', 'TRUSTED_PROXY_IPS': ' , '},
+    {'TRUSTED_PROXY_IPS': '192.168.127.251'},
+    {'TRUSTED_PROXY_COUNT': '2', 'TRUSTED_PROXY_IPS': '192.168.127.251,npm.lan'},
+    {'TRUSTED_PROXY_COUNT': '2', 'TRUSTED_PROXY_IPS': '192.168.127.300'},
+    {'TRUSTED_PROXY_COUNT': '2', 'TRUSTED_PROXY_IPS': '10.0.0.0/33'},
+])
+def test_trusted_proxy_settings_are_checked_and_named(overrides):
+    with pytest.raises(ValueError) as caught:
+        RelayConfig.from_env(_env(**overrides))
+    assert 'TRUSTED_PROXY_IPS' in str(caught.value)
+    assert 'npm.lan' not in str(caught.value) and '300' not in str(caught.value)

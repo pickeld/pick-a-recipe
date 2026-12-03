@@ -1,3 +1,4 @@
+import ipaddress
 import logging
 
 import pytest
@@ -123,9 +124,29 @@ def test_forwarded_for_is_ignored_unless_a_proxy_is_trusted():
     spoof = {'X-Forwarded-For': '203.0.113.7'}
     assert relay.client.post('/register', data=b'{}', headers=spoof).status_code == 400
     assert relay.client.post('/register', data=b'{}', headers={'X-Forwarded-For': '1.2.3.4'}).status_code == 429
-    proxied = Relay(register_rate=Rate(1, 60, 1), trusted_proxies=1)
+    proxied = Relay(register_rate=Rate(1, 60, 1), trusted_proxies=1,
+                    trusted_proxy_ips=(ipaddress.ip_network('127.0.0.1'),))
     for ip in ('203.0.113.7', '203.0.113.8'):
         assert proxied.client.post('/register', data=b'{}', headers={'X-Forwarded-For': ip}).status_code == 400
+
+
+def test_forwarded_for_counts_only_when_the_peer_is_a_trusted_proxy():
+    relay = Relay(register_rate=Rate(1, 60, 1), trusted_proxies=2,
+                  trusted_proxy_ips=(ipaddress.ip_network('192.168.127.251'),))
+
+    def register(peer, forwarded):
+        return relay.client.post('/register', data=b'{}', headers={'X-Forwarded-For': forwarded},
+                                 environ_base={'REMOTE_ADDR': peer}).status_code
+
+    # A LAN caller straight to the port: its header is ignored and it is its own source.
+    assert register('192.168.127.50', '203.0.113.1, 10.0.0.1') == 400
+    assert register('192.168.127.50', '203.0.113.2, 10.0.0.1') == 429
+    # Through the proxy: the second entry from the right, whatever the client put before it.
+    assert register('192.168.127.251', 'forged, 203.0.113.7, 10.0.0.9') == 400
+    assert register('::ffff:192.168.127.251', 'other, 203.0.113.7, 10.0.0.8') == 429
+    assert register('192.168.127.251', '203.0.113.1, 10.0.0.9') == 400
+    assert register('192.168.127.251', '10.0.0.9') == 400
+    assert register('192.168.127.251', '') == 429
 
 
 def test_pushes_from_many_sources_cannot_refuse_another_senders_push(vapid):

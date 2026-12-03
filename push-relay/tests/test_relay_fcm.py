@@ -22,6 +22,8 @@ RSA_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = RSA_KEY.private_bytes(
     serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
 ).decode()
+ACCOUNT_JSON = json.dumps({'type': 'service_account', 'client_email': 'relay@p.iam.gserviceaccount.com',
+                           'private_key_id': 'kid-1', 'private_key': PEM})
 DEVICE = Registration('fcm', FCM_TOKEN, 'com.pickarecipe.app', None, bytes(range(16)))
 ACCESS = 'ya29.secret-access-token'
 
@@ -38,13 +40,15 @@ def fcm_error(status, code=None, field=None, rpc_status='INVALID_ARGUMENT'):
 class Fcm:
     """build_senders over a MockTransport that answers the token and send URLs."""
 
-    def __init__(self, tmp_path, **env):
+    def __init__(self, tmp_path, via_json=False, **env):
         self.requests, self.sends, self.now = [], [], 1_000_000.0
         self.token_reply = lambda: httpx.Response(200, json={'access_token': ACCESS, 'expires_in': 3599})
-        account = tmp_path / 'sa.json'
-        account.write_text(json.dumps({'type': 'service_account', 'client_email': 'relay@p.iam.gserviceaccount.com',
-                                       'private_key_id': 'kid-1', 'private_key': PEM}))
-        self.env = {'FCM_PROJECT_ID': PROJECT, 'FCM_SERVICE_ACCOUNT_FILE': str(account), **env}
+        if via_json:
+            self.env = {'FCM_PROJECT_ID': PROJECT, 'FCM_SERVICE_ACCOUNT_JSON': ACCOUNT_JSON, **env}
+        else:
+            account = tmp_path / 'sa.json'
+            account.write_text(ACCOUNT_JSON)
+            self.env = {'FCM_PROJECT_ID': PROJECT, 'FCM_SERVICE_ACCOUNT_FILE': str(account), **env}
         self.senders = build_senders(self.env, httpx.MockTransport(self.handle), clock=lambda: self.now)
         self.sender = self.senders['fcm']
 
@@ -275,8 +279,53 @@ def test_partial_or_invalid_settings_fail_startup_without_secrets(tmp_path, chan
     assert caught.value.__cause__ is None
 
 
-def test_wsgi_builds_the_app_from_the_environment(monkeypatch, tmp_path):
-    fcm = Fcm(tmp_path)
+def test_service_account_json_signs_like_the_file(tmp_path):
+    fcm = Fcm(tmp_path, via_json=True)
+    fcm.send()
+    assertion = parse_qs(fcm.token_requests()[0].content.decode())['assertion'][0]
+    claims = jwt.decode(assertion, RSA_KEY.public_key(), algorithms=['RS256'], audience=TOKEN_URL,
+                        options={'verify_exp': False, 'verify_iat': False})
+    assert claims['iss'] == 'relay@p.iam.gserviceaccount.com' and claims['scope'] == FCM_SCOPE
+    assert jwt.get_unverified_header(assertion)['kid'] == 'kid-1'
+    assert fcm.requests[-1].headers['Authorization'] == f'Bearer {ACCESS}'
+
+
+def test_service_account_json_and_file_together_fail_naming_only_the_settings(tmp_path):
+    account = tmp_path / 'sa.json'
+    account.write_text(ACCOUNT_JSON)
+    env = {'FCM_PROJECT_ID': PROJECT, 'FCM_SERVICE_ACCOUNT_FILE': str(account), 'FCM_SERVICE_ACCOUNT_JSON': ACCOUNT_JSON}
+    with pytest.raises(ValueError) as caught:
+        build_senders(env)
+    message = str(caught.value)
+    assert 'FCM_SERVICE_ACCOUNT_FILE' in message and 'FCM_SERVICE_ACCOUNT_JSON' in message
+    assert str(account) not in message and 'PRIVATE KEY' not in message and 'relay@' not in message
+
+
+@pytest.mark.parametrize('change', [
+    {'FCM_PROJECT_ID': ''},
+    {'FCM_SERVICE_ACCOUNT_JSON': 'not json ' + PEM},
+    {'FCM_SERVICE_ACCOUNT_JSON': json.dumps({'type': 'authorized_user', 'private_key': PEM})},
+    {'FCM_SERVICE_ACCOUNT_JSON': json.dumps(
+        {'type': 'service_account', 'client_email': 'a@b.c', 'private_key': PEM[:200]})},
+    {'FCM_SERVICE_ACCOUNT_JSON': json.dumps(
+        {'type': 'service_account', 'client_email': 'nobody', 'private_key': PEM})},
+    {'FCM_SERVICE_ACCOUNT_JSON': json.dumps(
+        {'type': 'service_account', 'client_email': 'a@b.c', 'private_key': PEM, 'pad': 'x' * 70000})},
+    {'FCM_SERVICE_ACCOUNT_JSON': '[' * 30000 + ']' * 30000},
+])
+def test_invalid_service_account_json_fails_startup_without_secrets(change):
+    env = {'FCM_PROJECT_ID': PROJECT, 'FCM_SERVICE_ACCOUNT_JSON': ACCOUNT_JSON, **change}
+    with pytest.raises(ValueError) as caught:
+        build_senders(env)
+    message = str(caught.value)
+    assert 'FCM_SERVICE_ACCOUNT_JSON' in message or 'FCM_PROJECT_ID' in message
+    assert 'PRIVATE KEY' not in message and PEM[100:140] not in message and 'service_account' not in message
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize('via_json', [False, True])
+def test_wsgi_builds_the_app_from_the_environment(monkeypatch, tmp_path, via_json):
+    fcm = Fcm(tmp_path, via_json=via_json)
     for name, value in {**fcm.env, 'RELAY_ORIGIN': 'https://relay.example', 'RELAY_SEAL_KEYS': seal_keys('k1'),
                         'ALLOWED_APP_IDS': 'com.pickarecipe.app'}.items():
         monkeypatch.setenv(name, value)
