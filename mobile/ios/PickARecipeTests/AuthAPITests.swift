@@ -23,7 +23,8 @@ private actor FakeAuthClient: AuthHTTPClient {
 }
 
 private let base = "https://example.com/recipes"
-private let pair = TokenPair(accessToken: "SYNTHETIC-access", refreshToken: "SYNTHETIC-refresh", expiresIn: 900)
+private let pair = TokenPair(accessToken: "SYNTHETIC-access", refreshToken: "SYNTHETIC-refresh", expiresIn: 900,
+                            accountID: "SYNTHETIC-account")
 private let userAgent = "PickARecipeApp/7 (ios; bridge 1)"
 
 final class AuthAPITests: XCTestCase {
