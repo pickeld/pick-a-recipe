@@ -15,10 +15,11 @@ on:
     # Mondays 04:17 UTC: picks up the upstream security rebuilds of each tag.
     - cron: '17 4 * * 1'
   workflow_dispatch:
-  # A change to this file runs it from its own branch, so a new image exists
-  # on GHCR before the pull request that uses it merges. (workflow_dispatch
-  # only reaches workflows already on main.)
+  # Only from main: the copies are what every build trusts, so nothing that
+  # has not been reviewed may write them. To add an image, merge its line
+  # here first; the push runs this, and the FROM change follows.
   push:
+    branches: [main]
     paths:
       - .github/workflows/mirror-base-images.yml
 
