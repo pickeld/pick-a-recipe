@@ -52,7 +52,10 @@ sealed interface StoreRead<out T> {
 
     data object Empty : StoreRead<Nothing>
 
-    /** The record could not be opened (lost key, tampering, bad payload) and was reset. */
+    /**
+     * The record could not be opened (lost key, tampering, bad payload) and was
+     * reset. Only the first read after the reset says so; later reads are Empty.
+     */
     data object Recovered : StoreRead<Nothing>
 }
 
