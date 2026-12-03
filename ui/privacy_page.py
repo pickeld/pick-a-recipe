@@ -127,12 +127,16 @@ CONTENT = {
                 ('ul', [
                     [_b('On the device:'), _t(" sign out, clear the app's storage, or uninstall it.")],
                     [_b('On the server:'), _t(' sign in and use '), _b('Delete my account'),
-                     _t(' in Settings, in the app or in a browser. Your server admin can also delete your '
-                        'account. Recipes already saved to the shared library, and shared meal plans and '
-                        'collections, stay, since other users may rely on them; they no longer name you. With '
+                     _t(' in Settings, in the app or in a browser. Confirm with your password, or with '
+                        'single sign-on, by typing your username. Your server admin can also delete your '
+                        'account. Deleting removes, at once, your account, queued jobs, extraction history, '
+                        'favorites, ratings, private notes, cook log, share links, calendar feed, '
+                        'notification subscriptions and signed-in device records. Recipes already saved to '
+                        'the shared library, and shared meal plans and collections, stay, since other users '
+                        'may rely on them; they no longer name you. Ask the admin to remove them too. With '
                         'single sign-on, your account at the sign-on provider is separate and is not deleted. '
                         'See '), ('Delete your Pick-a-Recipe account', False, DELETION_URL),
-                     _t(' for what is deleted. If you run the server yourself, you control all of this directly.')],
+                     _t('. If you run the server yourself, you control all of this directly.')],
                 ]),
                 ('p', [_t('The developer holds none of your data, so there is nothing for us to delete. If you '
                           'cannot reach your admin, contact us and we will explain your options.')]),
@@ -240,10 +244,13 @@ CONTENT = {
                 ('ul', [
                     [_b('במכשיר:'), _t(' מתנתקים, מוחקים את האחסון של האפליקציה, או מסירים אותה.')],
                     [_b('בשרת:'), _t(' מתחברים ובוחרים '), _b('מחיקת החשבון שלי'),
-                     _t(' בהגדרות, באפליקציה או בדפדפן. גם מנהל השרת יכול למחוק את החשבון. מתכונים שכבר '
-                        'נשמרו בספרייה המשותפת, ותוכניות ארוחות ואוספים משותפים, נשארים, כי משתמשים אחרים '
-                        'עשויים להסתמך עליהם; הם כבר לא משויכים אליך. בהתחברות יחידה, החשבון אצל ספק '
-                        'ההתחברות נפרד ולא נמחק. פירוט של מה נמחק: '),
+                     _t(' בהגדרות, באפליקציה או בדפדפן. מאשרים עם הסיסמה, או, בהתחברות יחידה, מקלידים את '
+                        'שם המשתמש. גם מנהל השרת יכול למחוק את החשבון. המחיקה מסירה מיד את החשבון, המשימות '
+                        'שבתור, היסטוריית החילוצים, המועדפים, הדירוגים, ההערות הפרטיות, יומן הבישול, קישורי '
+                        'השיתוף, פיד היומן, המינויים להתראות ורשומות המכשירים המחוברים. מתכונים שכבר נשמרו '
+                        'בספרייה המשותפת, ותוכניות ארוחות ואוספים משותפים, נשארים, כי משתמשים אחרים עשויים '
+                        'להסתמך עליהם; הם כבר לא משויכים אליך. אפשר לבקש ממנהל השרת להסיר גם אותם. בהתחברות '
+                        'יחידה, החשבון אצל ספק ההתחברות נפרד ולא נמחק. ראו '),
                      ('מחיקת החשבון שלך ב-Pick-a-Recipe', False, DELETION_URL + '?lang=he'),
                      _t('. מי שמפעיל את השרת בעצמו שולט בכל זה ישירות.')],
                 ]),
