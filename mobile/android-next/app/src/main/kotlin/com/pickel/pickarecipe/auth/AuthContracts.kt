@@ -2,13 +2,39 @@ package com.pickel.pickarecipe.auth
 
 import okhttp3.OkHttpClient
 
-/** An access/refresh pair from the server. Opaque: never decoded, never printed. */
-data class TokenPair(val accessToken: String, val refreshToken: String) {
+/**
+ * An access/refresh pair from the server. Opaque: never decoded, never printed.
+ * [accountId] is the server's opaque, stable id for the account (#204); an
+ * older server sends none.
+ */
+data class TokenPair(val accessToken: String, val refreshToken: String, val accountId: String? = null) {
     override fun toString() = "TokenPair(***)"
 }
 
-/** A pair and the canonical base URL, subpath included, of the server that issued it. */
-data class Session(val server: String, val pair: TokenPair)
+/**
+ * A pair and the canonical base URL, subpath included, of the server that
+ * issued it. [localProfile] is a random WebView profile id, set at install
+ * only when the pair has no account id.
+ */
+data class Session(val server: String, val pair: TokenPair, val localProfile: String? = null)
+
+/**
+ * A durable note that a sign-out was tapped: until the stored session is
+ * cleared, a [SessionManager.load] in a process that holds no session clears
+ * it before restoring anything. Implementations do their disk I/O off the
+ * main thread and throw IOException when a clear can't be stored.
+ */
+interface SignOutNote {
+    suspend fun isSet(): Boolean
+
+    suspend fun set(value: Boolean)
+
+    object None : SignOutNote {
+        override suspend fun isSet() = false
+
+        override suspend fun set(value: Boolean) = Unit
+    }
+}
 
 /** A browser sign-in that was started and has not come back yet. */
 data class PendingSignIn(val server: String, val state: String, val verifier: String, val createdAtMillis: Long) {

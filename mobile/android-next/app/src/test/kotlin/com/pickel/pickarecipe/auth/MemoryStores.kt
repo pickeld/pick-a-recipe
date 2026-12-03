@@ -89,3 +89,12 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
 
     override suspend fun clearIf(state: String): Boolean = (value?.state == state).also { if (it) value = null }
 }
+
+/** A [SignOutNote] whose value survives a new [SessionManager], as the disk would. */
+class MemorySignOutNote(@Volatile var value: Boolean = false) : SignOutNote {
+    override suspend fun isSet() = value
+
+    override suspend fun set(value: Boolean) {
+        this.value = value
+    }
+}

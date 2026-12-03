@@ -36,7 +36,9 @@ class WebSessionHandoffTest {
 
     private inner class FakeSession : SessionAccess {
         var signOuts = 0
+        var gen = 1L
         override val server get() = base
+        override val generation get() = gen
         override fun authorizedClient() = OkHttpClient()
         override val signedOut = MutableSharedFlow<Unit>()
         override suspend fun signOut() {
@@ -70,6 +72,47 @@ class WebSessionHandoffTest {
         assertEquals("POST", request.method)
         assertEquals("/recipes/api/mobile/web-session", request.url.encodedPath)
         assertNull(request.headers["X-PAR-Handoff"])
+    }
+
+    @Test
+    fun theFirstHandoffCountsOnlyOnceItLandsOnContent() {
+        repeat(2) { server.enqueue(minted()) }
+        runBlocking {
+            val owner = firstLoad("/library")!!
+            val waiter = async { handoff.prepareFirstLoad(base, "/shopping") }
+            yield()
+            assertFalse(handoff.webSignedIn(base))
+            // A redirect to the login page, or a load that failed, is not a landing.
+            handoff.handoffFinished(base, "$base/login?next=/library", ok = true)
+            val again = waiter.await()!!
+            assertTrue(again.headers.isNotEmpty())
+            assertEquals("/shopping", again.url.toHttpUrl().queryParameter("next"))
+            assertTrue(owner.headers.isNotEmpty())
+            val third = async { handoff.prepareFirstLoad(base, "/planner") }
+            yield()
+            handoff.handoffFinished(base, "$base/shopping", ok = true)
+            // Landed: a plain load for everyone else, without a third mint.
+            assertNull(third.await())
+        }
+        assertTrue(handoff.webSignedIn(base))
+        assertNull(firstLoad("/"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aHandoffThatNeverLandsLetsTheNextPageMintAndANewSessionNeedsItsOwn() {
+        repeat(3) { server.enqueue(minted()) }
+        assertTrue(firstLoad("/library")!!.headers.isNotEmpty())
+        handoff.handoffFinished(base, null, ok = false)
+        assertTrue(firstLoad("/library")!!.headers.isNotEmpty())
+        handoff.handoffFinished(base, "$base/library", ok = false)
+        assertFalse(handoff.webSignedIn(base))
+        assertTrue(firstLoad("/library")!!.headers.isNotEmpty())
+        handoff.handoffFinished(base, "$base/library", ok = true)
+        assertTrue(handoff.webSignedIn(base))
+        session.gen++
+        assertFalse(handoff.webSignedIn(base))
+        assertEquals(3, server.requestCount)
     }
 
     @Test

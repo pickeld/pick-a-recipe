@@ -5,9 +5,11 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import com.pickel.pickarecipe.auth.AuthApi
 import com.pickel.pickarecipe.auth.AuthTransport
 import com.pickel.pickarecipe.auth.PendingSignInStore
+import com.pickel.pickarecipe.auth.PrefsSignOutNote
 import com.pickel.pickarecipe.auth.SessionManager
 import com.pickel.pickarecipe.auth.SessionStore
 import com.pickel.pickarecipe.auth.authorizedClient
@@ -15,6 +17,8 @@ import com.pickel.pickarecipe.auth.deviceLabel
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.server.appUserAgent
+import com.pickel.pickarecipe.session.PrefsProfileLedger
+import com.pickel.pickarecipe.session.ProfileJanitor
 import com.pickel.pickarecipe.session.SessionAccess
 import com.pickel.pickarecipe.session.SessionManagerAccess
 import com.pickel.pickarecipe.session.WebSessionHandoff
@@ -23,6 +27,8 @@ import com.pickel.pickarecipe.shopping.HttpShoppingRemote
 import com.pickel.pickarecipe.shopping.OfflineShopping
 import com.pickel.pickarecipe.shopping.OfflineShoppingStore
 import java.io.File
+import com.pickel.pickarecipe.session.WebViewCensus
+import com.pickel.pickarecipe.session.deleteWebProfile
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +53,7 @@ class AppGraph(context: Context) {
         SessionStore.create(app, storeScope),
         PendingSignInStore.create(app, storeScope),
         authApi,
+        PrefsSignOutNote(app),
     )
 
     private val authorized by lazy {
@@ -67,6 +74,19 @@ class AppGraph(context: Context) {
     val downloads by lazy { DownloadSaver(app) }
 
     val session: SessionAccess = SessionManagerAccess(sessionManager, ::authorizedClient)
+
+    /** P1-3c: per-account WebView profiles; old ones are deleted once no WebView uses them. */
+    val profiles: ProfileJanitor = ProfileJanitor(
+        PrefsProfileLedger(app),
+        CoroutineScope(Dispatchers.Main + SupervisorJob()),
+        io = Dispatchers.IO,
+        main = Dispatchers.Main,
+        inUse = { webViews.inUse(it) },
+        delete = ::deleteWebProfile,
+    ) { Log.w("WebProfiles", it) }
+
+    /** Every app WebView from build to destroy; the last of a profile to go retries its deletion. */
+    val webViews: WebViewCensus = WebViewCensus { profiles.sweep() }
 
     /** One per process, so the 30 s re-handoff limit holds across activity restarts. */
     val sessionGate = WebSessionHandoff(session)

@@ -355,6 +355,43 @@ false without a transport, and native is ready before the page can post.
   retained screen and the standby that landed on `/login` reloads. A load of
   `/logout` is native sign-out.
 
+### WebView storage isolation: per-account profiles (2026-12-03)
+
+- **Decision.** Every app WebView (tab screens, the standby, sheets, pages
+  rebuilt after a renderer death) is bound with `WebViewCompat.setProfile`
+  before first use to its session's profile (androidx.webkit 1.18
+  `MULTI_PROFILE`), never the default one. The name is `p_` plus 32 hex
+  digits of SHA-256(server origin, newline, `account_id`), so it holds no
+  account id. Without an `account_id` (a server before
+  [#204](https://github.com/pickeld/pick-a-recipe/pull/204)) the session gets
+  a random profile id at install, stored with it. Cookies, Web Storage,
+  IndexedDB, Cache Storage and the HTTP cache all live in the profile, and the
+  app reads cookies only through the profile's own `CookieManager`.
+- **Deletion is housekeeping, not isolation.** A sign-out, a server switch or
+  another account closes the shells and destroys their WebViews; the next
+  shell binds the new profile at once. The old profile goes into a small
+  persisted delete set. `ProfileStore.deleteProfile` throws while a WebView
+  still uses the profile, so a delete is retried when the last WebView of that
+  profile is destroyed and at every process start. It never blocks a load or
+  a sign-in, and never touches the current or the default profile. A failed
+  delete only leaves data at rest; it can't reach another account.
+- **Why.** The deletion-ordered purge gate (wipe the shared store before the
+  next account loads) took three review rounds of ordering bugs, each a way
+  for one account's data to reach the next. `account_id` lets the same account
+  on the same server map to the same profile, so a re-sign-in after an expiry
+  keeps the P2-11 offline queue, which a wipe on every session change lost.
+- **Fail closed.** A WebView without `MULTI_PROFILE` (WebView 110 and older on
+  most devices) loads nothing: startup blocks with "Update Android System
+  WebView", and MainActivity checks again before any WebView exists.
+- **Handoff.** The first handoff of a session (server and generation) counts
+  only once its page lands on content (`onPageFinished` on a non-login URL,
+  or `visitRendered`). Until then other pages wait for that page, share one
+  mint, and mint again if it fails, parks or lands on `/login`; a retry loads
+  the content path, never the one-time code URL.
+- **iOS mirror.** `WKWebsiteDataStore(forIdentifier:)` (iOS 17) with a UUID
+  derived the same way from server and `account_id`, and
+  `WKWebsiteDataStore.remove(forIdentifier:)` once no web view uses it.
+
 ### `api_level` impact
 
 Level 1 is open (`SHIPPED_API_LEVEL = 0`). P1-3 adds the event to level 1 and
@@ -389,7 +426,7 @@ plus the production gaps below. Packages under `com.pickel.pickarecipe`:
 | `auth/WebSessionHandoff` | P1-3 | P0-9 code, `loadUrl` with `X-PAR-Handoff`, re-handoff, `/logout`, reloads after a re-handoff | 150–250 |
 | `web/WebScreen` | P1-3 | Screen fragment, title and toolbar from `title_key`, state restore | 200–300 |
 | `web/WebPage` | P1-4 | WebView setup, client, error view and Retry, renderer recovery | 250–350 |
-| `web/WebViewPool` | P1-4 | One standby, lifetime, retained-WebView cap, memory-pressure trim, purge on logout | 150–220 |
+| `web/WebViewPool` | P1-4 | One standby, lifetime, retained-WebView cap, memory-pressure trim, closed on logout | 150–220 |
 | `nav/Presentation` | P1-3 | Modal and sheet presentation | 120–180 |
 
 Total about **1.9–2.8k lines of Kotlin** plus 0.8–1k of tests, in PRs of

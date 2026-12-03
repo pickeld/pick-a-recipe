@@ -18,6 +18,11 @@ class SessionManagerAccess(
     override val server: String?
         get() = manager.state.value.let { snapshot -> snapshot.session?.server?.takeIf { it == snapshot.server } }
 
+    override val generation: Long get() = manager.state.value.generation
+
+    override val profile: String?
+        get() = manager.state.value.session?.let { profileOf(it) }
+
     override fun authorizedClient(): OkHttpClient = client()
 
     /**

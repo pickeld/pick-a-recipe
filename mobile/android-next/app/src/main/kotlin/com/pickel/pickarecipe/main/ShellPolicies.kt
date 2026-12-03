@@ -4,6 +4,24 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** What a MainActivity start does, decided before it touches any WebView. */
+sealed interface ShellStart {
+    /** No per-account profiles on this WebView: nothing loads, so nothing lands in the default profile. */
+    data object UpdateWebView : ShellStart
+
+    /** No server, or no signed-in session for it with a profile: LaunchActivity restores or signs in first. */
+    data object Relaunch : ShellStart
+
+    data class Run(val server: String, val profile: String) : ShellStart
+}
+
+fun shellStart(server: String?, sessionServer: String?, profile: String?, multiProfile: Boolean): ShellStart = when {
+    server == null -> ShellStart.Relaunch
+    !multiProfile -> ShellStart.UpdateWebView
+    profile == null || sessionServer != server -> ShellStart.Relaunch
+    else -> ShellStart.Run(server, profile)
+}
+
 /** Root `app` events the web sends this build. */
 val ROOT_EVENTS = setOf("visitProposed", "visitStarted", "visitRendered", "visitCompleted", "overlayState", "auth.expired", "refreshDone")
 

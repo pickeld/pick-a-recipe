@@ -9,6 +9,10 @@ interface WebSessionGate {
     suspend fun rehandoff(server: String, next: String): FirstLoad?
     /** Called when the web emits app/auth.expired. */
     suspend fun onAuthExpired(server: String, currentPath: String): AuthExpiredResult
+    /** True once this native session's first handoff has landed on content: loads need no handoff. */
+    fun webSignedIn(server: String): Boolean
+    /** A page that loaded a handoff finished it at [url] (null: it never will); only [ok] content counts. */
+    fun handoffFinished(server: String, url: String?, ok: Boolean)
 }
 data class FirstLoad(val url: String, val headers: Map<String, String>)
 sealed interface NavIntercept { data object Proceed : NavIntercept; data class Rehandoff(val next: String) : NavIntercept; data object SignOut : NavIntercept }

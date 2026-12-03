@@ -20,6 +20,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.webkit.JavaScriptReplyProxy
+import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.bridge.BridgeCodec
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
@@ -35,6 +36,8 @@ import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.PageFiles
 import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.WebFeel
+import com.pickel.pickarecipe.session.bindProfile
+import com.pickel.pickarecipe.session.profileCookies
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -43,6 +46,9 @@ interface PageHost {
     /** The canonical server URL from LaunchActivity, without a trailing slash. */
     val server: String
     val userAgent: String
+
+    /** The WebView profile every page of this host uses; never the default one. */
+    val profile: String
     fun onMessage(page: WebPage, envelope: Envelope)
 
     /** shouldOverrideUrlLoading for a main-frame navigation; true cancels it. */
@@ -61,6 +67,11 @@ interface PageHost {
 
     /** P1-4d: [page]'s document went away with its overlay open; Back is no longer the page's. */
     fun onOverlayClosed(page: WebPage) {}
+
+    /** Retry or a renderer rebuild loads [url] again; a host may route it through its session gate. */
+    fun reload(page: WebPage, url: String, scroll: Int) {
+        page.load(url, scroll = scroll)
+    }
 }
 
 /**
@@ -76,6 +87,12 @@ class WebPage(
     val view = FrameLayout(context).also(WebFeel::container) // P1-4
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
+    private val profile = host.profile
+    private val census = context.appGraph.webViews
+    private val cookies: CookieManager by lazy { profileCookies(profile) }
+
+    /** The content URL a one-time handoff load stands for, so a retry never replays its code. */
+    private var handoffFallback: String? = null
 
     /** The committed URL; never one outside the mount. */
     var url: String = ""
@@ -113,8 +130,16 @@ class WebPage(
 
     val scrollY: Int get() = webView?.scrollY ?: lastScroll
 
-    fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null) {
+    /** What to load to show this page again: [url], unless that is still a handoff's one-time URL. */
+    val restartUrl: String get() = handoffFallback?.takeIf { pathUnder(host.server, url).startsWith("/auth/") } ?: url
+
+    /**
+     * [fallback] marks a handoff load: the content URL to retry instead of [target].
+     * False when nothing was loaded, because the renderer budget parked the page.
+     */
+    fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null, fallback: String? = null): Boolean {
         url = target
+        handoffFallback = fallback
         mainFrame.loading()
         resetDocument()
         dropRestore()
@@ -124,11 +149,13 @@ class WebPage(
         if (budget.parked) webView?.let { webView = null; discard(it) }
         val web = webView ?: run {
             scroll?.takeIf { it > 0 }?.let { lastScroll = it }
-            return errors.show(LoadErrorPolicy.renderer(target))
+            errors.show(LoadErrorPolicy.renderer(target))
+            return false
         }
         errors.hide() // P1-4d
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
         web.loadUrl(target, headers)
+        return true
     }
 
     fun emit(event: String, data: JsonObject = JsonObject(emptyMap())): Boolean {
@@ -189,7 +216,7 @@ class WebPage(
         discard(dead)
         if (budget.onDeath()) {
             webView = build()
-            load(url, scroll = lastScroll)
+            host.reload(this, restartUrl, lastScroll)
         } else {
             errors.show(LoadErrorPolicy.renderer(url))
         }
@@ -214,7 +241,7 @@ class WebPage(
             budget.reset()
             webView = build()
         }
-        load(target, scroll = lastScroll)
+        host.reload(this, if (pathUnder(host.server, target).startsWith("/auth/")) restartUrl else target, lastScroll)
     }
 
     private fun discard(old: WebView) {
@@ -222,8 +249,11 @@ class WebPage(
         // A view only: a dead renderer's WebView takes no WebView calls but destroy().
         old.setOnScrollChangeListener(null)
         view.removeView(old)
-        // Never from inside the dying WebView's own callback.
-        main.post { runCatching { old.destroy() } }
+        // Never from inside the dying WebView's own callback; its profile counts it until destroy() returns.
+        main.post {
+            runCatching { old.destroy() }
+            census.died(profile)
+        }
     }
 
     private fun resetDocument() {
@@ -307,6 +337,9 @@ class WebPage(
     // The web app is the UI; only the server's own origin gets the bridge. The touch listener only watches.
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun build(): WebView = WebView(context).apply {
+        // Before anything else touches it: this WebView never uses the default profile.
+        bindProfile(this, profile)
+        census.born(profile)
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -315,8 +348,8 @@ class WebPage(
         settings.setSupportMultipleWindows(false)
         settings.userAgentString = host.userAgent
         WebFeel.install(this) // P1-4: background, text zoom, long-press
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        cookies.setAcceptCookie(true)
+        cookies.setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
         PageFiles.attach(this, context) { generation } // P1-4e: file chooser and downloads
         // The user took over: a saved offset no longer applies.
@@ -353,7 +386,7 @@ class WebPage(
         override fun onPageFinished(view: WebView, url: String?) {
             if (view !== webView) return
             gate.finished().forEach(::emitQueued)
-            CookieManager.getInstance().flush()
+            cookies.flush()
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 

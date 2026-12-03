@@ -5,8 +5,6 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -14,17 +12,26 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
+import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.snackbar.Snackbar
 import com.pickel.pickarecipe.BuildConfig
@@ -43,6 +50,7 @@ import com.pickel.pickarecipe.timers.TimerWire
 import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.more.MoreFragment
 import com.pickel.pickarecipe.nav.AuthExpiredResult
+import com.pickel.pickarecipe.nav.FirstLoad
 import com.pickel.pickarecipe.nav.BackOwner
 import com.pickel.pickarecipe.nav.MoreScreenFactory
 import com.pickel.pickarecipe.nav.NavIntercept
@@ -71,20 +79,17 @@ import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.RendererBudgets
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.session.SessionAccess
-import com.pickel.pickarecipe.session.WebStorageOwner
-import com.pickel.pickarecipe.session.WebStoragePurge
 import com.pickel.pickarecipe.session.safeNext
+import com.pickel.pickarecipe.ui.BlockingScreen
+import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import com.pickel.pickarecipe.web.PageHost
 import com.pickel.pickarecipe.web.ServerMount
 import com.pickel.pickarecipe.web.WebPage
 import com.pickel.pickarecipe.web.WebViewPool
 import com.pickel.pickarecipe.web.pathUnder
-import kotlin.coroutines.resume
-import kotlinx.coroutines.CompletableDeferred
+import com.pickel.pickarecipe.webview.WebViewVersion
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -97,6 +102,7 @@ import kotlinx.serialization.json.put
 class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner {
     override lateinit var server: String
     override lateinit var userAgent: String
+    override lateinit var profile: String
     private lateinit var mount: ServerMount
     private lateinit var loader: PathConfigLoader
     private lateinit var config: PathConfig
@@ -107,18 +113,17 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private lateinit var homeBack: OnBackPressedCallback
     private lateinit var gate: WebSessionGate
     private lateinit var session: SessionAccess
-    private lateinit var storageOwner: WebStorageOwner
     private val moreScreens: MoreScreenFactory = MoreFragment.Factory
 
     override val files = PageFiles(this) // P1-4e: restores its picker launches in onCreate
-
-    /** Completes once the WebView store holds nothing but this server's data; no screen loads before. */
-    private val storageReady = CompletableDeferred<Unit>()
 
     /** Set when this activity is leaving for a sign-out or another server: nothing loads again. */
     private var closing = false
 
     private val pages = HashMap<String, WebPage>()
+
+    /** Pages loading a handoff's one-time URL, until they report where it landed. */
+    private val handoffPages = HashSet<WebPage>()
     private val screens = HashMap<String, WebScreenFragment>()
     private val retention = Retention<String>(MAX_SCREENS)
     private val handlers = ChromeHandlers.registry() // P2-2
@@ -151,27 +156,29 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         enableEdgeToEdge()
         // P1-4d: before super.onCreate restores any tab, so the first start load sees offline.
         NetworkState.seed(this)
-        super.onCreate(savedInstanceState)
-        server = intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/') ?: run {
-            // P2-7: a timer tap on a cold start rides along to startup's checks.
-            startActivity(LaunchActivity.startIntent(this, TimerTap.held(intent)))
-            finish()
-            return
-        }
-        mount = ServerMount(server)
-        gate = appGraph.sessionGate
         session = appGraph.session
-        storageOwner = WebStorageOwner(this)
-        if (storageOwner.claim(server)) {
-            storageReady.complete(Unit)
-        } else {
-            lifecycleScope.launch {
-                purgeWebStorage(owner = server)
-                storageReady.complete(Unit)
+        val start = shellStart(intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/'), session.server, session.profile, multiProfile())
+        // Nothing restored unless this shell runs: a blocked or relaunched one has no tabs to put them in.
+        super.onCreate(savedInstanceState.takeIf { start is ShellStart.Run })
+        when (start) {
+            ShellStart.UpdateWebView -> return showUpdateWebView()
+            ShellStart.Relaunch -> {
+                // Process death, or the session ended: LaunchActivity restores it, or signs in, before any WebView.
+                // P2-7: a timer tap on a cold start rides along to startup's checks.
+                startActivity(LaunchActivity.startIntent(this, TimerTap.held(intent)))
+                finish()
+                return
+            }
+            is ShellStart.Run -> {
+                server = start.server
+                profile = start.profile
             }
         }
+        appGraph.profiles.bind(profile)
+        mount = ServerMount(server)
+        gate = appGraph.sessionGate
         // From the session state, so a revoked or replaced session is never missed while this runs.
-        lifecycleScope.launch { session.signedOut.collect { leave(Intent(this@MainActivity, LaunchActivity::class.java)) } }
+        lifecycleScope.launch { session.signedOut.collect { leave { Intent(this@MainActivity, LaunchActivity::class.java) } } }
         userAgent = webViewUserAgent(WebSettings.getDefaultUserAgent(this), BuildConfig.VERSION_CODE)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         loader = PathConfigLoader(filesDir, appUserAgent(BuildConfig.VERSION_CODE), bundled = {
@@ -292,22 +299,40 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         return page
     }
 
+    /** Until this session's first handoff has landed, every load goes through the gate, which shares one mint. */
     private fun loadScreen(page: WebPage, url: String, scroll: Int) {
         if (closing || pages.values.none { it === page }) return
-        if (!storageReady.isCompleted) {
-            lifecycleScope.launch {
-                storageReady.await()
-                loadScreen(page, url, scroll)
-            }
+        if (gate.webSignedIn(server)) {
+            page.load(url, scroll = scroll)
             return
         }
-        if (firstLoadPrepared) return page.load(url, scroll = scroll)
-        firstLoadPrepared = true
         lifecycleScope.launch {
             val first = gate.prepareFirstLoad(server, pathUnder(server, url))
-            if (closing) return@launch
-            if (first != null) page.load(first.url, first.headers, scroll) else page.load(url, scroll = scroll)
+            when {
+                closing || pages.values.none { it === page } -> if (first != null) gate.handoffFinished(server, null, ok = false)
+                first != null -> carry(page, first, url, scroll)
+                else -> page.load(url, scroll = scroll)
+            }
         }
+    }
+
+    /** Loads a minted handoff; it counts once [page] lands on content, and a retry loads [fallback]. */
+    private fun carry(page: WebPage, load: FirstLoad, fallback: String, scroll: Int?) {
+        if (load.headers.isEmpty()) {
+            page.load(load.url, scroll = scroll)
+            return
+        }
+        handoffPages += page
+        if (!page.load(load.url, load.headers, scroll, fallback)) handoffEnded(page, null, ok = false)
+    }
+
+    private fun handoffEnded(page: WebPage, url: String?, ok: Boolean) {
+        if (handoffPages.remove(page)) gate.handoffFinished(server, url, ok)
+    }
+
+    override fun reload(page: WebPage, url: String, scroll: Int) {
+        handoffEnded(page, null, ok = false)
+        if (page === pool.standby) page.load(url, scroll = scroll) else loadScreen(page, url, scroll)
     }
 
     override fun detachPage(screen: WebScreenFragment) {
@@ -317,7 +342,10 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
     override fun screenRemoved(screenId: String) {
         retention.removed(screenId)
-        pages.remove(screenId)?.destroy()
+        pages.remove(screenId)?.let {
+            handoffEnded(it, null, ok = false)
+            it.destroy()
+        }
         screenBudgets.removed(screenId) // P1-4d
         recovery.removed(screenId).forEach(::reload)
     }
@@ -349,9 +377,10 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         for (id in retention.trim(visible, all)) {
             val page = pages.remove(id) ?: continue
             screens[id]?.let {
-                it.url = page.url.ifEmpty { it.url }
+                it.url = page.restartUrl.ifEmpty { it.url }
                 it.scroll = page.scrollY
             }
+            handoffEnded(page, null, ok = false)
             (page.view.parent as? ViewGroup)?.removeView(page.view)
             page.destroy()
         }
@@ -445,7 +474,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             when {
                 closing -> Unit
                 load == null -> nativeAuth(next)
-                idOf(page) != null -> page.load(load.url, load.headers)
+                idOf(page) != null -> carry(page, load, server + safeNext(next), scroll = null)
             }
         }
     }
@@ -459,14 +488,15 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             AuthRecovery.Step.RECOVER -> lifecycleScope.launch {
                 val attempt = recovery.attempt
                 val result = gate.onAuthExpired(server, path)
+                // The mint's 401: the device was revoked. Its profile goes, even if the shell is already leaving.
+                if (result == AuthExpiredResult.SignedOut) return@launch signOut()
                 if (closing || !recovery.isCurrent(attempt)) return@launch
                 when {
-                    result == AuthExpiredResult.SignedOut -> signOut()
                     result !is AuthExpiredResult.Load -> if (recovery.gateEmpty()) nativeAuth(path)
                     pages[id] === page -> {
                         // Done once the load, or the server's redirect from the handoff, lands on the content path.
                         recovery.gateLoaded(setOf(server + path, server + safeNext(path)))
-                        page.load(result.load.url, result.load.headers, page.scrollY)
+                        carry(page, result.load, server + safeNext(path), page.scrollY)
                     }
                     else -> recovery.gateLoaded(emptySet()).forEach(::reload)
                 }
@@ -479,14 +509,14 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     /** The screen's own URL again, where it was scrolled to. */
     private fun reload(id: String) {
         val page = pages[id] ?: return
-        val url = page.url.ifEmpty { screens[id]?.url ?: return }
-        page.load(url, scroll = page.scrollY)
+        val url = page.restartUrl.ifEmpty { screens[id]?.url ?: return }
+        loadScreen(page, url, page.scrollY)
     }
 
     private fun signInFinished(result: ActivityResult) {
         signInOpen = false
         val picked = result.data?.getStringExtra(LaunchActivity.EXTRA_SERVER)?.trimEnd('/')
-        if (picked != null && picked != server) return leave(intent(this, picked))
+        if (picked != null && picked != server) return leave { intent(this, picked) }
         val signedIn = result.resultCode == RESULT_OK
         recovery.signInFinished(signedIn).forEach(::reload)
         if (!signedIn) showSignInNeeded()
@@ -522,6 +552,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         if (pool.discard(page)) {
             if (standbyBudget.onDeath()) pool.refill()
         } else {
+            handoffEnded(page, null, ok = false)
             page.rendererGone()
         }
     }
@@ -531,6 +562,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     }
 
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
+        handoffEnded(page, url, ok)
         idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) } ?: return
         // P2-7: a held cold-start timer tap opens after the first handoff landed, so it loads with the cookie.
         if (!supportFragmentManager.isStateSaved) heldOpen?.take(server, url, ok)?.let { heldOpen = null; openPath(it) }
@@ -552,6 +584,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
                 propose(page, it, envelope.string("action") ?: "advance")
             }
             "visitRendered" -> if (page !== pool.standby) {
+                handoffEnded(page, page.url, ok = true)
                 splash?.release() // P1-4
                 if (page === visiblePage()) insets?.export(page, force = true) // P1-4 insets
                 if (!pool.enabled) pool.enable() else if (standbyBudget.allowed) pool.refill()
@@ -636,55 +669,61 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     override fun openPath(path: String) = route(path)
 
     /**
-     * Native sign-out: the web storage goes first, so nothing of this account
-     * outlives it, even offline. Then LaunchActivity's sign-out entry ends the
-     * native session, once, and shows sign-in.
+     * Native sign-out. Every WebView closes and this account's profile is
+     * deleted once none is left. The sign-out is noted on disk before the
+     * session ends, so a process that dies now restores nothing; then
+     * LaunchActivity's sign-out entry ends the native session, once, and
+     * shows sign-in.
      */
-    override fun signOut() = leave(LaunchActivity.signOutIntent(this))
+    override fun signOut() {
+        // Also when the session already ended and this shell is leaving: a revoked device's data goes too.
+        if (::profile.isInitialized) appGraph.profiles.retire(profile)
+        leave {
+            runCatching { appGraph.sessionManager.noteSignOut() } // An I/O failure: the sign-out below still clears it.
+            LaunchActivity.signOutIntent(this)
+        }
+    }
 
     /**
-     * Back to the server picker. Picking the same server again keeps the web
-     * storage; another server's first start wipes it (see [WebStorageOwner]).
+     * Back to the server picker. Picking the same server and account again
+     * keeps the profile; another one's shell deletes it (see [ProfileJanitor.bind]).
      */
-    override fun changeServer() {
+    override fun changeServer() = leave { LaunchActivity.changeServerIntent(this) }
+
+    /** Closes this shell, every WebView with it, then starts what [next] returns. */
+    private fun leave(next: suspend () -> Intent) {
         if (closing) return
         closing = true
         destroyPages()
-        startActivity(LaunchActivity.changeServerIntent(this))
-        finish()
-    }
-
-    /** Starts [next] once the web storage is wiped. */
-    private fun leave(next: Intent) {
-        if (closing) return
-        closing = true
-        lifecycleScope.launch {
-            purgeWebStorage(owner = null)
-            startActivity(next)
+        lifecycleScope.launch(NonCancellable) {
+            startActivity(next())
             finish()
         }
     }
 
-    /** Destroys every WebView, the standby included, then wipes the store; [owner] is the server about to load into it. */
-    private suspend fun purgeWebStorage(owner: String?) = withContext(NonCancellable) {
-        destroyPages()
-        // WebPage destroys its WebView in a task it posts.
-        suspendCancellableCoroutine { continuation -> Handler(Looper.getMainLooper()).post { continuation.resume(Unit) } }
-        storageOwner.purging()
-        WebStoragePurge(this@MainActivity).purge()
-        // A fresh store: its first screen goes through the session gate again.
-        firstLoadPrepared = false
-        storageOwner.purged(owner)
-    }
-
     private fun destroyPages() {
         for (page in pages.values) {
+            handoffEnded(page, null, ok = false)
             (page.view.parent as? ViewGroup)?.removeView(page.view)
             page.destroy()
         }
         pages.clear()
-        if (::pool.isInitialized) pool.drop()
+        if (::pool.isInitialized) pool.close()
     }
+
+    /** Fails closed: without per-account profiles nothing loads, so nothing lands in the default profile. */
+    private fun showUpdateWebView() = setContent {
+        PickARecipeTheme {
+            Surface(Modifier.fillMaxSize()) {
+                BlockingScreen(R.string.webview_profiles_title, R.string.startup_webview_body) {
+                    Button({ WebViewVersion.openStorePage(this@MainActivity) }) { Text(stringResource(R.string.startup_open_play)) }
+                    OutlinedButton({ if (multiProfile()) recreate() }) { Text(stringResource(R.string.startup_retry)) }
+                }
+            }
+        }
+    }
+
+    private fun multiProfile() = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
 
     /**
      * Native sign-in screens come with P1-2, so for now this only says a
@@ -710,7 +749,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         super.onStart()
         foreground = true
         KitchenTimers.resumed(this) // exact alarms granted while away take over
-        if (backgrounded) {
+        if (backgrounded && ::pool.isInitialized) {
             (pages.values + listOfNotNull(pool.standby)).forEach { it.emitWhenReady("appResumed") }
             timersChanged(KitchenTimers.state(this)) // P2-7: timers that ended while away
         }
@@ -733,7 +772,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && ::pool.isInitialized) {
             pool.drop()
             trim(all = true)
         }
@@ -765,9 +804,6 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
         /** The SPA shell the standby preloads; never a push's target route. */
         private const val STANDBY_PATH = "/"
-
-        /** Once per process: only the first screen of a fresh WebView store goes through the session gate. */
-        private var firstLoadPrepared = false
 
         private val TAB_ITEMS = mapOf(
             "extract" to Triple(R.id.tab_extract, R.string.nav_extraction, R.drawable.ic_tab_extract),

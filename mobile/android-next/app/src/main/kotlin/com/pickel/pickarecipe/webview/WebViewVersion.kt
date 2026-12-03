@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo
 import android.webkit.WebSettings
 import androidx.core.net.toUri
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.pickel.pickarecipe.bridge.ParBridge
 
 object WebViewVersion {
@@ -48,7 +49,9 @@ object WebViewVersion {
         val info = current(context)
         return try {
             isSupported(info?.packageName, info?.versionName) { WebSettings.getDefaultUserAgent(context) } &&
-                ParBridge.isSupported()
+                ParBridge.isSupported() &&
+                // P1-3c: each account gets its own profile; without them nothing may load.
+                WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         } catch (e: RuntimeException) {
             // The provider can't be loaded (missing, disabled, mid-update): block, so
             // "Try again" rechecks, rather than hand off to a WebView that won't start.

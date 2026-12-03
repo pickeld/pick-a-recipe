@@ -20,6 +20,7 @@ import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.bridge.Envelope
 import com.pickel.pickarecipe.bridge.Origins
+import com.pickel.pickarecipe.session.profileCookies
 import com.pickel.pickarecipe.web.PageHost
 import java.io.IOException
 import java.io.OutputStream
@@ -65,7 +66,14 @@ class DownloadSaver(private val app: Context) {
      * carries its cookies and fails on a redirect to any other origin; one that starts elsewhere
      * never carries cookies, on any hop ([DownloadRules.redirectAllowed]).
      */
-    suspend fun fetch(start: String, userAgent: String, disposition: String?, hint: String?, server: String?): SaveOutcome =
+    suspend fun fetch(
+        start: String,
+        userAgent: String,
+        disposition: String?,
+        hint: String?,
+        server: String?,
+        jar: CookieManager?,
+    ): SaveOutcome =
         withContext(Dispatchers.IO) {
             if (Origins.of(start) == null) return@withContext SaveOutcome.Failed
             val cookies = DownloadRules.sendsCookies(server, start)
@@ -74,7 +82,7 @@ class DownloadSaver(private val app: Context) {
                 val request = Request.Builder().url(url).apply {
                     if (userAgent.isNotEmpty()) header("User-Agent", userAgent)
                     if (cookies && DownloadRules.sendsCookies(server, url)) {
-                        CookieManager.getInstance().getCookie(url)?.let { header("Cookie", it) }
+                        jar?.getCookie(url)?.let { header("Cookie", it) }
                     }
                 }.build()
                 try {
@@ -166,6 +174,9 @@ class Downloads(private val activity: FragmentActivity) {
     /** The server origin, the only one that gets cookies; null leaves every download cookieless. */
     private val server: String? get() = (activity as? PageHost)?.server?.let { Origins.of(it) }
 
+    /** The cookies of the pages' own profile, read on the main thread; never the default profile's. */
+    private val jar: CookieManager? get() = (activity as? PageHost)?.profile?.let { profileCookies(it) }
+
     private val presenter: (SaveOutcome) -> Unit = { outcome ->
         when (outcome) {
             is SaveOutcome.Saved -> snackbar(activity.getString(R.string.download_saved, outcome.name), R.string.download_open) { open(outcome) }
@@ -186,7 +197,8 @@ class Downloads(private val activity: FragmentActivity) {
         when (url.toUri().scheme?.lowercase()) {
             "http", "https" -> {
                 val origin = server
-                saver.run { saver.fetch(url, userAgent, contentDisposition, mimeType, origin) }
+                val jar = jar
+                saver.run { saver.fetch(url, userAgent, contentDisposition, mimeType, origin, jar) }
             }
             "data" -> saver.run {
                 val decoded = withContext(Dispatchers.Default) { DownloadRules.decodeDataUrl(url) } ?: return@run SaveOutcome.Failed
@@ -219,7 +231,8 @@ class Downloads(private val activity: FragmentActivity) {
                 if (!Origins.same(origin, url)) return answer("invalidUrl")
                 answer(null)
                 val userAgent = (activity as? PageHost)?.userAgent.orEmpty()
-                saver.run { saver.fetch(url, userAgent, null, null, origin) }
+                val jar = jar
+                saver.run { saver.fetch(url, userAgent, null, null, origin, jar) }
             }
             base64 != null && url == null -> {
                 val name = DownloadRules.sanitize(envelope.string("filename"), envelope.string("mimeType"), extOf)

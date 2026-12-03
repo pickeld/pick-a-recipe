@@ -1,9 +1,13 @@
 package com.pickel.pickarecipe.auth
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.datastore.dataStoreFile
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -16,6 +20,8 @@ private class SessionRecord(
     val server: String,
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
+    @SerialName("account_id") val accountId: String? = null,
+    @SerialName("local_profile") val localProfile: String? = null,
 ) {
     init {
         // A lone access token can't be renewed; a lone refresh token is a torn write.
@@ -26,13 +32,18 @@ private class SessionRecord(
 /** The signed-in session, encrypted at rest. One instance per file per process. */
 class SessionStore private constructor(private val record: EncryptedRecord<SessionRecord>) : SessionPersistence {
     override suspend fun read(): StoreRead<Session> = when (val read = record.read()) {
-        is StoreRead.Found -> StoreRead.Found(Session(read.value.server, TokenPair(read.value.accessToken, read.value.refreshToken)))
+        is StoreRead.Found -> read.value.let {
+            StoreRead.Found(Session(it.server, TokenPair(it.accessToken, it.refreshToken, it.accountId), it.localProfile))
+        }
         StoreRead.Empty -> StoreRead.Empty
         StoreRead.Recovered -> StoreRead.Recovered
     }
 
     override suspend fun write(session: Session) {
-        record.update { StoreRead.Found(SessionRecord(session.server, session.pair.accessToken, session.pair.refreshToken)) }
+        record.update {
+            val pair = session.pair
+            StoreRead.Found(SessionRecord(session.server, pair.accessToken, pair.refreshToken, pair.accountId, session.localProfile))
+        }
     }
 
     override suspend fun clear() {
@@ -45,5 +56,22 @@ class SessionStore private constructor(private val record: EncryptedRecord<Sessi
 
         fun create(file: File, cipher: AndroidKeyCipher, scope: CoroutineScope) =
             SessionStore(EncryptedRecord(file, cipher, SessionRecord.serializer(), scope))
+    }
+}
+
+/** [SignOutNote] in SharedPreferences, committed off the main thread. */
+class PrefsSignOutNote(context: Context) : SignOutNote {
+    private val app = context.applicationContext
+    private val prefs by lazy { app.getSharedPreferences("sign_out", Context.MODE_PRIVATE) }
+
+    override suspend fun isSet() = withContext(Dispatchers.IO) { prefs.getBoolean(KEY, false) }
+
+    @SuppressLint("UseKtx") // The KTX edit drops commit()'s result.
+    override suspend fun set(value: Boolean) = withContext(Dispatchers.IO) {
+        if (!prefs.edit().putBoolean(KEY, value).commit()) throw IOException("sign-out note not stored")
+    }
+
+    private companion object {
+        const val KEY = "pending"
     }
 }

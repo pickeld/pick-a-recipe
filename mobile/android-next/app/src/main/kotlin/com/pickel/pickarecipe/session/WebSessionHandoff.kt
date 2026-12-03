@@ -9,6 +9,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -30,9 +31,14 @@ import okhttp3.Response
  * One mint runs at a time. Every retained WebView shares the cookie store and
  * reports `auth.expired` on its own, so a caller that arrives while a mint is in
  * flight waits for it and gets a plain reload of its own path, or the same
- * failure. Signing out wipes web storage, the Shopping offline queue included, so
+ * failure. Signing out deletes the account's WebView profile, the Shopping offline queue with it, so
  * this class never does it on a guess: only a `/logout` load or a 401 from the
  * mint, which means the native session itself is gone, signs out.
+ *
+ * The first handoff of a native session (server and generation) counts only
+ * once a page reports it landed on content ([handoffFinished]). Until then
+ * every [prepareFirstLoad] waits for the page carrying the code, and mints
+ * again if that page fails, parks, lands on `/login` or never reports.
  */
 class WebSessionHandoff(
     private val session: SessionAccess,
@@ -43,12 +49,50 @@ class WebSessionHandoff(
     private var lastContentPath = "/"
     private var inFlight: CompletableDeferred<Outcome>? = null
     private var finishedAt: Long? = null
+    private var landedFor: String? = null
+
+    /** Completes true when the code minted last for [carriedFor] lands on content, false when it won't. */
+    private var carried: CompletableDeferred<Boolean>? = null
+    private var carriedFor: String? = null
+
+    private fun sessionKey(server: String): String? = server.takeIf { it == session.server }?.let { "$it\n${session.generation}" }
+
+    override fun webSignedIn(server: String): Boolean = synchronized(lock) { sessionKey(server)?.let { it == landedFor } == true }
+
+    override fun handoffFinished(server: String, url: String?, ok: Boolean) {
+        val key = sessionKey(server) ?: return
+        val landed = ok && url != null && (routeOf(server, url) as? Route.Path)?.path?.let { path ->
+            !path.isUnder("/login") && !path.isUnder("/logout") && !path.isUnder("/auth")
+        } == true
+        val waiting = synchronized(lock) {
+            if (landed) landedFor = key
+            carried?.takeIf { carriedFor == key }?.also { carried = null }
+        }
+        waiting?.complete(landed)
+    }
 
     override suspend fun prepareFirstLoad(server: String, next: String): FirstLoad? {
         val target = safeNext(next)
         remember(target)
-        if (session.server != server) return null
-        return (fly(synchronized(lock) { board() }, server, target) as? Outcome.Minted)?.load
+        while (true) {
+            val key = sessionKey(server) ?: return null
+            val (flight, landing) = synchronized(lock) {
+                when {
+                    landedFor == key -> return null
+                    carriedFor == key && carried != null -> null to carried
+                    else -> board() to null
+                }
+            }
+            if (landing != null) {
+                // Another page carries this session's code: a plain load once it lands, else a mint of our own.
+                if (withTimeoutOrNull(LANDING_WAIT_MS) { landing.await() } == true) return null
+                synchronized(lock) { if (carried === landing) carried = null }
+                continue
+            }
+            val outcome = fly(flight!!, server, target)
+            if (outcome !is Outcome.Minted) return null
+            if (flight.owner) return outcome.load
+        }
     }
 
     /**
@@ -148,6 +192,12 @@ class WebSessionHandoff(
             synchronized(lock) {
                 inFlight = null
                 if (finished) finishedAt = clock()
+                // The page this code goes to reports its landing; until then nobody else loads plainly.
+                if (outcome is Outcome.Minted) {
+                    carried?.complete(false)
+                    carried = CompletableDeferred()
+                    carriedFor = sessionKey(server)
+                }
             }
             flight.done.complete(outcome)
         }
@@ -239,6 +289,7 @@ class WebSessionHandoff(
     companion object {
         const val REHANDOFF_INTERVAL_MS = 30_000L
         const val MAX_WAIT_MS = 10_000L
+        const val LANDING_WAIT_MS = 20_000L
         private const val HANDOFF_HEADER = "X-PAR-Handoff"
         private const val MAX_BODY_BYTES = 4L * 1024
         private const val MAX_CODE_LENGTH = 512

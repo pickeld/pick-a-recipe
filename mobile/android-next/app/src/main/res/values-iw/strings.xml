@@ -28,6 +28,7 @@
     <string name="startup_storage_title">לא ניתן לגשת לכתובת השמורה</string>
     <string name="startup_storage_body">האפליקציה לא הצליחה לקרוא או לשמור את כתובת השרת. אפשר לנסות שוב.</string>
     <string name="startup_webview_title">עדכון Android System WebView</string>
+    <string name="webview_profiles_title">יש לעדכן את Android System WebView כדי להמשיך</string>
     <string name="startup_webview_body">האפליקציה דורשת גרסה חדשה יותר של WebView. לאחר העדכון יש לחזור לכאן ולנסות שוב.</string>
     <string name="startup_open_play">פתיחת Google Play</string>
     <string name="startup_open_play_failed">לא ניתן לפתוח את Google Play. יש לבדוק אם קיים עדכון ל־WebView במכשיר.</string>

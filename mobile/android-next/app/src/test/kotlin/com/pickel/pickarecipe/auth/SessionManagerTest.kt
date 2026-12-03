@@ -23,8 +23,9 @@ import org.junit.Test
 private const val A = "https://a.example.test/recipes"
 private const val B = "https://b.example.test"
 private const val NOW = 1_796_212_800_000L
-private val FIRST = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1")
-private val SECOND = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2")
+private const val ACCOUNT = "SYNTHETIC-account"
+private val FIRST = TokenPair("SYNTHETIC-a1", "SYNTHETIC-r1", ACCOUNT)
+private val SECOND = TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2", ACCOUNT)
 
 /** Records logouts; [onLogout] runs inside each, before it answers. Like AuthApi, a cancelled caller sends nothing. */
 private class FakeTransport : AuthTransport {
@@ -59,6 +60,61 @@ class SessionManagerTest {
 
     private fun attempt(state: String = "SYNTHETIC-state", server: String = A) =
         PendingSignIn(server, state, "SYNTHETIC-verifier", NOW)
+
+    @Test
+    fun aPairWithoutAnAccountIdGetsItsOwnProfileThatARotationKeeps() = runBlocking {
+        val ids = ArrayDeque(listOf("1".repeat(32), "2".repeat(32)))
+        val local = SessionManager(sessions, pending, transport, newProfileId = { ids.removeFirst() }) { NOW }
+        local.selectServer(A)
+        val installed = (local.install(local.beginSignIn(A), TokenPair("SYNTHETIC-a", "SYNTHETIC-r")) as InstallResult.Installed).snapshot
+        assertEquals("1".repeat(32), sessions.value?.localProfile)
+        local.replace(installed, TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2", ACCOUNT))
+        assertEquals(Session(A, TokenPair("SYNTHETIC-a2", "SYNTHETIC-r2"), "1".repeat(32)), sessions.value)
+        // With an account id there is no random profile, and a rotation never drops the id.
+        signIn(FIRST)
+        manager.replace(manager.state.value, TokenPair("SYNTHETIC-a3", "SYNTHETIC-r3"))
+        assertEquals(Session(A, TokenPair("SYNTHETIC-a3", "SYNTHETIC-r3", ACCOUNT)), sessions.value)
+    }
+
+    @Test
+    fun aSessionStoredBeforeProfilesGetsOneOnLoad() = runBlocking {
+        sessions.value = Session(A, TokenPair("SYNTHETIC-a", "SYNTHETIC-r"))
+        val local = SessionManager(sessions, pending, transport, newProfileId = { "3".repeat(32) }) { NOW }
+        assertEquals("3".repeat(32), local.load().session?.localProfile)
+        assertEquals("3".repeat(32), sessions.value?.localProfile)
+    }
+
+    @Test
+    fun aNotedSignOutIsFinishedByTheNextProcessBeforeAnythingIsRestored() = runBlocking {
+        val note = MemorySignOutNote()
+        val before = SessionManager(sessions, pending, transport, note) { NOW }
+        before.selectServer(A)
+        before.install(before.beginSignIn(A), FIRST)
+        before.noteSignOut()
+        // This process still holds the session: its sign-out, not a load, finishes it.
+        assertEquals(FIRST, before.load().session?.pair)
+        assertTrue(note.value)
+
+        val after = SessionManager(sessions, pending, transport, note) { NOW }
+        assertNull(after.load().session)
+        assertNull(sessions.value)
+        assertFalse(note.value)
+        assertEquals(emptyList<Pair<String, String>>(), transport.logouts)
+    }
+
+    @Test
+    fun aSignOutClearsItsNoteWithTheSessionAndAnInstallNeverKeepsOne() = runBlocking {
+        val note = MemorySignOutNote()
+        val noted = SessionManager(sessions, pending, transport, note) { NOW }
+        noted.selectServer(A)
+        noted.install(noted.beginSignIn(A), FIRST)
+        noted.signOut()
+        assertFalse(note.value)
+        note.value = true
+        noted.install(noted.beginSignIn(A), SECOND)
+        assertFalse(note.value)
+        assertEquals(SECOND, SessionManager(sessions, pending, transport, note) { NOW }.load().session?.pair)
+    }
 
     @Test
     fun conditionalWritesTouchOnlyTheSnapshotTheyExpect() = runBlocking {

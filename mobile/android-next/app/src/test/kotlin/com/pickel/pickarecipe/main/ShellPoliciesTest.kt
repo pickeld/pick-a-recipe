@@ -120,4 +120,16 @@ class ShellPoliciesTest {
         assertEquals(JsonPrimitive("unsupported"), rootReply("language")["error"])
         assertEquals(JsonPrimitive("unsupported"), rootReply("nope")["error"])
     }
+
+    @Test
+    fun aShellRunsOnlyWithProfilesAndASignedInSessionForItsServer() {
+        val server = "https://a.example.test"
+        assertEquals(ShellStart.Run(server, "p_1"), shellStart(server, server, "p_1", multiProfile = true))
+        assertEquals(ShellStart.UpdateWebView, shellStart(server, server, "p_1", multiProfile = false))
+        assertEquals(ShellStart.Relaunch, shellStart(null, server, "p_1", multiProfile = true))
+        assertEquals(ShellStart.Relaunch, shellStart(server, null, null, multiProfile = true))
+        assertEquals(ShellStart.Relaunch, shellStart(server, "https://b.example.test", "p_1", multiProfile = true))
+        // Even without a session, a WebView without profiles blocks first: nothing ever loads in the default one.
+        assertEquals(ShellStart.UpdateWebView, shellStart(server, null, null, multiProfile = false))
+    }
 }
