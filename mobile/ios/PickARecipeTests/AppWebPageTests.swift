@@ -58,7 +58,9 @@ final class AppWebPageTests: XCTestCase {
         let finished = expectation(description: "didFinish")
         host.onFinish = { finished.fulfill() }
         page.webView.loadHTMLString(harness + body, baseURL: URL(string: server + "/"))
-        await fulfillment(of: [finished], timeout: 10)
+        // The first load also launches the WebContent and GPU processes, which took
+        // 12 and 17 s on a cold x64 CI runner (#257).
+        await fulfillment(of: [finished], timeout: 30)
         host.onFinish = nil
         return page
     }
