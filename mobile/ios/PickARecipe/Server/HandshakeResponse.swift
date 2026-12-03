@@ -38,6 +38,26 @@ struct HandshakeResponse: Decodable, Sendable, Equatable {
     }
 }
 
+/// The handshake's sign-in flags. `mobile_auth` gates both methods; `local_auth` and
+/// `oidc` choose which appear. Only a JSON `true` turns one on, as on Android, so a
+/// string or a number from a later server reads as off.
+struct AuthOptions: Sendable, Equatable {
+    let mobileAuth: Bool
+    let localAuth: Bool
+    let oidc: Bool
+
+    init(mobileAuth: Bool, localAuth: Bool, oidc: Bool) {
+        self.mobileAuth = mobileAuth
+        self.localAuth = localAuth
+        self.oidc = oidc
+    }
+
+    init(features: [String: JSONValue]) {
+        self.init(mobileAuth: features["mobile_auth"] == .bool(true), localAuth: features["local_auth"] == .bool(true),
+                  oidc: features["oidc"] == .bool(true))
+    }
+}
+
 /// Any JSON value, so a feature a later server adds survives decoding whatever its type.
 enum JSONValue: Decodable, Sendable, Equatable {
     case null

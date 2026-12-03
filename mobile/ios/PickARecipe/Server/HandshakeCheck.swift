@@ -52,7 +52,7 @@ enum HandshakeCheck {
                     probe: any LocalNetworkProbing) async -> ServerVerdict? {
         guard let build = appBuild(bundleVersion) else { return .invalidAppBuild }
         guard let url = ServerURL.handshakeURL(for: baseURL) else { return .notPickARecipe }
-        let userAgent = "PickARecipeApp/\(build) (ios; bridge \(bridgeLevels.upperBound))"
+        let userAgent = Self.userAgent(build: build)
         guard let outcome = try? await client.fetch(url, userAgent: userAgent), !Task.isCancelled else { return nil }
         switch outcome {
         case let .response(status, body):
@@ -68,6 +68,11 @@ enum HandshakeCheck {
             if Task.isCancelled { return nil }
             return denied ? .localNetworkDenied : .unreachable(.network)
         }
+    }
+
+    /// The app's own product token, which the API calls send too (AGENTS.md).
+    static func userAgent(build: Int) -> String {
+        "PickARecipeApp/\(build) (ios; bridge \(bridgeLevels.upperBound))"
     }
 
     /// `CFBundleVersion` as the integer the server's `min_app_build` is compared with.

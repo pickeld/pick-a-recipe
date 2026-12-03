@@ -2,13 +2,16 @@ import UIKit
 
 /// What the status screen shows. Carries no address, so it is safe to log.
 enum ServerStatus: Equatable {
-    case checking, connected, serverTooOld, appTooOld, notRecognized
+    case checking, serverTooOld, appTooOld, notRecognized
     case unreachable, certificate, invalidAppBuild
     case localNetworkDenied(settingsFailed: Bool)
+    /// After the handshake, from `SignInFlow`.
+    case verifyingSession, signingOut, mobileAuthUnavailable, noAuthMethods, authStorage
 
-    init(_ verdict: ServerVerdict) {
+    /// Nil for a server that passed: sign-in takes over from there.
+    init?(_ verdict: ServerVerdict) {
         switch verdict {
-        case .ready: self = .connected
+        case .ready: return nil
         case .invalidAppBuild: self = .invalidAppBuild
         case .serverTooOld: self = .serverTooOld
         case .notPickARecipe: self = .notRecognized
@@ -50,7 +53,7 @@ final class ServerStatusViewController: UIViewController {
         guard isViewLoaded else { return }
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let (title, messages, actions) = content(for: status)
-        if status == .checking {
+        if [.checking, .verifyingSession, .signingOut].contains(status) {
             let spinner = UIActivityIndicatorView(style: .large)
             spinner.startAnimating()
             stack.addArrangedSubview(spinner)
@@ -71,9 +74,19 @@ final class ServerStatusViewController: UIViewController {
         switch status {
         case .checking:
             return (String(localized: "Checking server…"), [], [.change])
-        case .connected:
-            return (String(localized: "Server connected"),
-                    [String(localized: "This server is compatible. Sign-in is not available in this build.")], [.change])
+        case .verifyingSession:
+            return (String(localized: "Checking your session…"), [], [.change])
+        case .signingOut:
+            return (String(localized: "Signing out…"), [], [])
+        case .mobileAuthUnavailable:
+            return (String(localized: "Mobile sign-in unavailable"), [String(localized:
+                "Mobile sign-in is not configured on this server. Contact your server administrator.")], [.retry, .change])
+        case .noAuthMethods:
+            return (String(localized: "Mobile sign-in unavailable"),
+                    [String(localized: "This server does not offer a sign-in method the app can use.")], [.retry, .change])
+        case .authStorage:
+            return (String(localized: "Could not access saved sign-in"),
+                    [String(localized: "The app could not read or update its saved sign-in. Try again.")], [.retry, .change])
         case .serverTooOld:
             return (String(localized: "Server update needed"),
                     [String(localized: "Update the Pick-a-Recipe server, then try again.")], [.retry, .change])

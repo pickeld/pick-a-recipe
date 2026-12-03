@@ -41,6 +41,16 @@
         }
       }
     },
+    "Checking your session…" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "החיבור לחשבון נבדק…"
+          }
+        }
+      }
+    },
     "Choose your server" : {
       "localizations" : {
         "he" : {
@@ -57,6 +67,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "חיבור לשרת"
+          }
+        }
+      }
+    },
+    "Could not access saved sign-in" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא ניתן לגשת לפרטי ההתחברות השמורים"
+          }
+        }
+      }
+    },
+    "Could not check your session. Your sign-in is still saved." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא ניתן לבדוק את החיבור לחשבון. פרטי ההתחברות עדיין שמורים."
           }
         }
       }
@@ -131,6 +161,26 @@
         }
       }
     },
+    "Mobile sign-in is not configured on this server. Contact your server administrator." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הכניסה מהאפליקציה לא הוגדרה בשרת הזה. יש לפנות למנהל השרת."
+          }
+        }
+      }
+    },
+    "Mobile sign-in unavailable" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הכניסה מהאפליקציה אינה זמינה"
+          }
+        }
+      }
+    },
     "Open Settings" : {
       "localizations" : {
         "he" : {
@@ -157,16 +207,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "כתובת השרת"
-          }
-        }
-      }
-    },
-    "Server connected" : {
-      "localizations" : {
-        "he" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "החיבור לשרת הצליח"
           }
         }
       }
@@ -201,12 +241,62 @@
         }
       }
     },
+    "Sign in to your server" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כניסה לשרת שלך"
+          }
+        }
+      }
+    },
+    "Sign out" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יציאה מהחשבון"
+          }
+        }
+      }
+    },
+    "Signed in as %@" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "החשבון המחובר: %@"
+          }
+        }
+      }
+    },
+    "Signing out…" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מתבצעת יציאה מהחשבון…"
+          }
+        }
+      }
+    },
     "The address didn't return a compatible Pick-a-Recipe response. Check the address and try again." : {
       "localizations" : {
         "he" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "לא התקבלה מהכתובת תשובה תואמת של Pick-a-Recipe. כדאי לבדוק את הכתובת ולנסות שוב."
+          }
+        }
+      }
+    },
+    "The app could not read or update its saved sign-in. Try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "האפליקציה לא הצליחה לקרוא או לעדכן את פרטי ההתחברות השמורים. אפשר לנסות שוב."
           }
         }
       }
@@ -221,12 +311,12 @@
         }
       }
     },
-    "This server is compatible. Sign-in is not available in this build." : {
+    "This server does not offer a sign-in method the app can use." : {
       "localizations" : {
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "השרת תואם. הכניסה לחשבון עדיין לא זמינה בגרסה הזו."
+            "value" : "השרת אינו מציע שיטת כניסה שהאפליקציה יכולה להשתמש בה."
           }
         }
       }

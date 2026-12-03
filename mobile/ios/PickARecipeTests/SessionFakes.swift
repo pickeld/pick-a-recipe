@@ -4,6 +4,8 @@ import XCTest
 
 let serverA = "https://example.com/recipes"
 let serverB = "https://other.example"
+/// A server without a sub-path, which the app accepts on start (subpaths are refused).
+let rootServer = "https://recipes.example"
 let pair1 = TokenPair(accessToken: "SYNTHETIC-a1", refreshToken: "SYNTHETIC-r1", expiresIn: 900)
 let pair2 = TokenPair(accessToken: "SYNTHETIC-a2", refreshToken: "SYNTHETIC-r2", expiresIn: 900)
 
