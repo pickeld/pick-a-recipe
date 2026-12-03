@@ -79,11 +79,18 @@ MONO_SHAPES = [
     ("circle", (35, 42, 9), "#000"),
     ("circle", (57, 42, 9), "#000"),
     ("circle", (46, 34.5, 11), "#000"),
-    ("rect", (30, 41, 62, 58, 0), "#000"),
+    # The hat body with the robot eye cut out, so the silhouette still reads as this hat.
+    ("holed", (("rect", (30, 41, 62, 58, 0)), [("circle", (46, 51, 5.2)), ("circle", (46, 51, 2.2), "fill")]), "#000"),
     ("rect", (30, 61, 62, 69, 2.5), "#000"),
     ("line", (62, 64, 70, 69, 4.2), "#000"),
     ("line", (70, 69, 77, 57, 4.2), "#000"),
-    ("card", (79, 43, 18, 23, 2.2, 14, [("rect", (-9, -11.5, 9, 11.5, 2.2), "#000")]), None),
+    ("card", (79, 43, 18, 23, 2.2, 14, [
+        ("holed", (("rect", (-9, -11.5, 9, 11.5, 2.2)), [
+            ("rect", (-5.5, -7.2, 5.5, -4.8, 1.2)),
+            ("rect", (-5.5, -3.2, 2.5, -0.8, 1.2)),
+            ("rect", (-5.5, 0.8, 5.5, 3.2, 1.2)),
+        ]), "#000"),
+    ]), None),
 ]
 
 
@@ -105,6 +112,8 @@ def extreme_points(shapes):
             x1, y1, x2, y2, w = p
             for x, y in ((x1, y1), (x2, y2)):
                 yield from ((x + w / 2 * math.cos(t / 8 * math.pi), y + w / 2 * math.sin(t / 8 * math.pi)) for t in range(16))
+        elif kind == "holed":
+            yield from extreme_points([(p[0][0], p[0][1], None)])
         elif kind == "card":
             cx, cy, w, h, _, deg, _ = p
             for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (-w / 2, h / 2), (w / 2, h / 2)):
@@ -143,6 +152,15 @@ def draw(img, shapes, s, tx, ty):
             for x, y in (a, b):
                 rr = w * s / 2
                 d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=colour)
+        elif kind == "holed":
+            # The outer shape in [colour], minus each inner shape; an inner tagged "fill"
+            # is painted back (a pupil inside a cut-out eye).
+            mask = Image.new("L", img.size, 0)
+            outer, inners = p
+            draw_mask(mask, outer, s, tx, ty, 255)
+            for inner in inners:
+                draw_mask(mask, inner, s, tx, ty, 255 if len(inner) > 2 else 0)
+            img.paste(Image.new("RGBA", img.size, colour), (0, 0), mask)
         elif kind == "card":
             cx, cy, w, h, _, deg, inner = p
             side = math.ceil(math.hypot(w, h) * s) + 4
@@ -150,6 +168,17 @@ def draw(img, shapes, s, tx, ty):
             draw(layer, inner, s, side / 2, side / 2)
             layer = layer.rotate(-deg, resample=Image.BICUBIC, center=(side / 2, side / 2))
             img.alpha_composite(layer, (round(cx * s + tx - side / 2), round(cy * s + ty - side / 2)))
+
+
+def draw_mask(mask, shape, s, tx, ty, value):
+    kind, p = shape[0], shape[1]
+    d = ImageDraw.Draw(mask)
+    if kind == "circle":
+        cx, cy, r = p
+        d.ellipse(((cx - r) * s + tx, (cy - r) * s + ty, (cx + r) * s + tx, (cy + r) * s + ty), fill=value)
+    else:
+        l, t, r, b, k = p
+        d.rounded_rectangle((l * s + tx, t * s + ty, r * s + tx, b * s + ty), radius=k * s, fill=value)
 
 
 def render(shapes, size, radius_frac, background=None, mask=None):
@@ -187,6 +216,10 @@ def circle_path(cx, cy, r):
             f"A{num(r)},{num(r)} 0 1 1 {num(cx - r)},{num(cy)}Z")
 
 
+def shape_path(shape):
+    return circle_path(*shape[1]) if shape[0] == "circle" else rect_path(*shape[1])
+
+
 def vector_items(shapes):
     """(kind, data) items: ('path', (d, fill)), ('stroke', (d, colour, width)) or ('group', (cx, cy, deg, items))."""
     for kind, p, colour in shapes:
@@ -197,6 +230,13 @@ def vector_items(shapes):
         elif kind == "line":
             x1, y1, x2, y2, w = p
             yield "stroke", (f"M{num(x1)},{num(y1)}L{num(x2)},{num(y2)}", colour, w)
+        elif kind == "holed":
+            outer, inners = p
+            parts = [shape_path(outer)] + [shape_path(i) for i in inners if len(i) == 2]
+            yield "evenodd", ("".join(parts), colour)
+            for i in inners:
+                if len(i) > 2:
+                    yield "path", (shape_path(i), colour)
         elif kind == "card":
             cx, cy, _, _, _, deg, inner = p
             yield "group", (cx, cy, deg, list(vector_items(inner)))
@@ -210,6 +250,8 @@ def svg(shapes, size_px, radius, background=None):
         for kind, data in items:
             if kind == "path":
                 out.append(f'{indent}<path fill="{data[1]}" d="{data[0]}"/>')
+            elif kind == "evenodd":
+                out.append(f'{indent}<path fill="{data[1]}" fill-rule="evenodd" d="{data[0]}"/>')
             elif kind == "stroke":
                 out.append(f'{indent}<path fill="none" stroke="{data[1]}" stroke-width="{num(data[2])}" stroke-linecap="round" d="{data[0]}"/>')
             else:
@@ -240,6 +282,8 @@ def vector_drawable(shapes, radius, comment):
         for kind, data in items:
             if kind == "path":
                 out.append(f'{indent}<path android:fillColor="{colour(data[1])}" android:pathData="{data[0]}" />')
+            elif kind == "evenodd":
+                out.append(f'{indent}<path android:fillColor="{colour(data[1])}" android:fillType="evenOdd" android:pathData="{data[0]}" />')
             elif kind == "stroke":
                 out.append(f'{indent}<path android:strokeColor="{colour(data[1])}" android:strokeWidth="{num(data[2])}"'
                            f' android:strokeLineCap="round" android:pathData="{data[0]}" />')
