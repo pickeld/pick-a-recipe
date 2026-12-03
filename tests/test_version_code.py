@@ -229,6 +229,26 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn(f"want={want}\n", check)
                 self.assertIn("exit 1", check)
 
+    def test_the_apk_signer_check_reads_every_apksigner_format(self):
+        _, check = self.build_step("release-apk.yml", "Check the APK is signed with the app signing key")
+        start = check.index("got=$(")
+        got = check[start:check.index("sort -u)", start) + len("sort -u)")]
+        script = 'certs=$(cat); ' + got.replace("\\\n", " ") + '; printf "%s" "$got"'
+        mine = self.APP_SIGNING.replace(":", "").lower()
+        other = "ab" * 32
+        for output, want in (
+            (f"V2 Signer: certificate DN: CN=x\nV2 Signer: certificate SHA-256 digest: {mine}\n", mine.upper()),
+            (f"Signer #1 certificate DN: CN=x\nSigner #1 certificate SHA-256 digest: {mine}\n", mine.upper()),
+            (f"V2 Signer: certificate SHA-256 digest: {mine}\nV3 Signer: certificate SHA-256 digest: {mine}\n", mine.upper()),
+            (f"V2 Signer: certificate SHA-256 digest: {mine}\nV2 Signer: certificate SHA-256 digest: {other}\n",
+             f"{mine.upper()}\n{other.upper()}"),
+            ("Verifies\n", ""),
+        ):
+            with self.subTest(output=output[:30]):
+                out = subprocess.run(["bash", "-c", script], input=output,
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out, want)
+
     def test_key_aliases_are_repository_variables(self):
         # As secrets their value ("upload") was masked in every log line.
         for workflow in ("release-apk.yml", "release-play.yml", "play-signing-export.yml"):

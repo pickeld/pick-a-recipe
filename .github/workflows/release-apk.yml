@@ -259,8 +259,12 @@ jobs:
           certs=$("$APKSIGNER" verify --print-certs \
             app/build/outputs/apk/release/app-release.apk)
           echo "$certs" | grep -iE 'certificate DN|SHA-256' || true
-          # apksigner prints lower-case hex without colons; one signer only.
-          got=$(echo "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' \
+          # apksigner prints lower-case hex without colons, one line per signer
+          # and scheme: "V2 Signer: certificate SHA-256 digest: <hex>" (newer
+          # build-tools) or "Signer #1 certificate SHA-256 digest: <hex>". All
+          # must be the one pinned key; a second signer leaves two values.
+          got=$(echo "$certs" \
+            | sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' \
             | tr -d ': ' | tr 'a-f' 'A-F' | sort -u)
           if [[ $got != "$want" ]]; then
             echo "::error::The APK is not signed with the app signing key (want SHA-256 $want)"
