@@ -40,6 +40,7 @@ from database import (
     local_account_exists, claim_first_local_admin, set_user_password,
     sole_passwordless_username,
     list_users, count_admins, create_local_user, set_user_admin, delete_user,
+    LastAdminError,
     get_history, get_history_entry, get_history_count, delete_history_entry,
     delete_history_entries_bulk, delete_job_entry, delete_jobs_bulk,
     get_combined_history_and_jobs, get_combined_history_and_jobs_count,
@@ -453,26 +454,26 @@ def _bearer_identity() -> dict | None:
 def _session_account() -> dict | None:
     """The account the session cookie names, re-read from the database.
 
-    Cached per request. Local mode has to consult the database rather than
-    trusting the cookie: an admin who deletes or demotes someone expects that
-    to take effect now, and a signed cookie would otherwise keep working until
-    it expired. Returns None once the account is gone or has lost its password.
-
-    OIDC mode keeps trusting the cookie. Admin there comes from group
-    membership resolved at sign-in, and the local row is a cache of the last
-    login rather than the authority, so re-reading it would decide access from
-    stale data.
+    Cached per request. The database is consulted rather than the cookie
+    trusted: an admin who deletes or demotes someone, or someone who deletes
+    their own account, expects that to take effect now, and a signed cookie
+    would otherwise keep working until it expired. Returns None once the
+    account is gone, has been replaced by a new account with the same name
+    (the cookie's 'uid' no longer matches), or, in local mode, has lost its
+    password.
     """
-    if not LOCAL_AUTH:
-        return None
     if hasattr(g, '_session_account'):
         return g._session_account
 
     username = session.get('user')
     account = get_user(username) if username else None
-    if account is not None and not account.get('password_hash'):
-        # Left without a password, so nothing can authenticate as it any more.
-        account = None
+    if account is not None:
+        uid = session.get('uid')
+        if uid is not None and uid != account['id']:
+            account = None
+        elif LOCAL_AUTH and not account.get('password_hash'):
+            # Left without a password, so nothing can authenticate as it any more.
+            account = None
     g._session_account = account
     return account
 
@@ -503,6 +504,11 @@ def _session_identity() -> dict | None:
             'family_id': session['fam'],
         }
     if not LOCAL_AUTH:
+        # The row only has to exist: admin rights keep coming from group
+        # membership resolved at sign-in, since the row is a cache of the last
+        # login and not the authority on them.
+        if _session_account() is None:
+            return None
         return {
             'username': session['user'],
             'is_admin': bool(session.get('is_admin')),
@@ -917,7 +923,7 @@ def _wants_json() -> bool:
     return accept['application/json'] > accept['text/html']
 
 
-def _establish_session(username: str, *, is_admin: bool,
+def _establish_session(username: str, *, is_admin: bool, user_id: int | None = None,
                        family_id: str | None = None) -> None:
     """Start an authenticated session, discarding whatever preceded it.
 
@@ -927,7 +933,9 @@ def _establish_session(username: str, *, is_admin: bool,
     reason a user was sent to sign in. What another account parked is not.
 
     `family_id` ties the session to an app sign-in family (see
-    /auth/app-session), so it ends when that family does.
+    /auth/app-session), so it ends when that family does. `user_id` ties it to
+    the account row, so it ends if that account is deleted, even when a new
+    one later takes the same name.
     """
     carry = session.get('user') in (None, username)
     pending_shared_url = session.get('shared_url') if carry else None
@@ -936,6 +944,8 @@ def _establish_session(username: str, *, is_admin: bool,
     session.clear()
     session['user'] = username
     session['is_admin'] = is_admin
+    if user_id is not None:
+        session['uid'] = user_id
     if family_id is not None:
         session['fam'] = family_id
     session.permanent = True
@@ -1063,7 +1073,7 @@ def setup():
         return redirect(url_for('login'))
 
     auth_log.info('first account created: %s', user['username'])
-    _establish_session(user['username'], is_admin=True)
+    _establish_session(user['username'], is_admin=True, user_id=user['id'])
     return redirect(url_for('index'))
 
 
@@ -1101,7 +1111,7 @@ def api_setup():
         return jsonify({'error': 'Setup has already been completed.'}), 409
 
     auth_log.info('first account created: %s', user['username'])
-    _establish_session(user['username'], is_admin=True)
+    _establish_session(user['username'], is_admin=True, user_id=user['id'])
     return jsonify({'user': user['username'], 'is_admin': True})
 
 
@@ -1183,7 +1193,8 @@ def auth_local_login():
                              retry_after=rejected.retry_after)
 
     auth_log.info('signed in: %s from %s', user['username'], _client_ip())
-    _establish_session(user['username'], is_admin=bool(user['is_admin']))
+    _establish_session(user['username'], is_admin=bool(user['is_admin']),
+                       user_id=user['id'])
     if _wants_json():
         return jsonify({
             'user': user['username'],
@@ -1483,7 +1494,7 @@ def auth_callback():
         is_admin=is_admin,
     )
 
-    _establish_session(user['username'], is_admin=is_admin)
+    _establish_session(user['username'], is_admin=is_admin, user_id=user['id'])
 
     flash(f"Welcome, {user.get('name') or user['username']}!", 'success')
     return redirect(url_for('index'))
@@ -2581,10 +2592,13 @@ def auth_app_session():
 
 # ===== User administration =====
 #
-# Local mode only. Under OIDC the identity provider owns accounts: it
-# decides who exists, group membership decides who administers, and both are
-# reapplied at every sign-in — so creating an account here would be unusable
-# (password sign-in is refused), and deleting one would not keep anyone out.
+# Creating and changing accounts is local mode only. Under OIDC the identity
+# provider owns accounts: it decides who exists, group membership decides who
+# administers, and both are reapplied at every sign-in, so an account created
+# here would be unusable (password sign-in is refused). Deleting works in both
+# modes: it removes this server's record and data. Under OIDC the provider's
+# account stays, and its next sign-in creates a fresh, empty account here
+# (upsert_oidc_user); keeping someone out is done in the provider.
 
 _LOCAL_ONLY = ('User administration is managed by your identity provider in '
                'this mode.')
@@ -2696,25 +2710,94 @@ def api_update_user(username: str):
     return jsonify({'user': _public_user(get_user(username))})
 
 
+def _disconnect_user_sockets(username: str) -> None:
+    """Close the deleted account's live Socket.IO connections, best effort.
+
+    Each socket joins user_<name> on connect. A socket missed here is still
+    dropped at its next event (_socket_event_allowed), but could receive that
+    room's broadcasts until then.
+    """
+    try:
+        participants = list(socketio.server.manager.get_participants(
+            '/', f'user_{username}'))
+        for participant in participants:
+            sid = participant[0] if isinstance(participant, tuple) else participant
+            socketio.server.disconnect(sid, namespace='/')
+    except Exception as exc:  # never fail the deletion over a socket
+        auth_log.warning('could not disconnect sockets of deleted %s: %s', username, exc)
+
+
+def _delete_account(username: str):
+    """delete_user plus what has to follow it; a JSON error response, or None."""
+    try:
+        deleted = delete_user(username, refuse_last_admin=True)
+    except LastAdminError:
+        return jsonify({'error': 'The last admin cannot be deleted. Make another '
+                                 'account an admin first.'}), 400
+    if not deleted:
+        return jsonify({'error': 'No such account.'}), 404
+    _disconnect_user_sockets(username)
+    return None
+
+
 @app.route('/api/users/<username>', methods=['DELETE'])
 @api_admin_required
 def api_delete_user(username: str):
-    """Remove an account, along with the jobs and uploads it owns."""
-    if not LOCAL_AUTH:
-        return jsonify({'error': _LOCAL_ONLY}), 400
-
+    """Remove someone else's account and the data it owns, in either auth mode."""
     actor = _current_username()
-    user = get_user(username)
-    if user is None:
+    if get_user(username) is None:
         return jsonify({'error': 'No such account.'}), 404
     if username == actor:
-        return jsonify({'error': 'You cannot delete your own account.'}), 400
-    if bool(user['is_admin']) and count_admins() <= 1:
-        return jsonify({'error': 'The last admin cannot be deleted.'}), 400
+        return jsonify({'error': 'You cannot delete your own account here. Use '
+                                 '"Delete my account" in Settings.'}), 400
 
-    delete_user(username)
+    failure = _delete_account(username)
+    if failure is not None:
+        return failure
     auth_log.info('account deleted: %s by %s', username, actor)
     return jsonify({'status': 'deleted', 'username': username})
+
+
+@app.route('/api/me', methods=['DELETE'])
+@api_login_required
+def api_delete_own_account():
+    """Delete the signed-in account and its data. Cookie session or Bearer.
+
+    Confirmation: a local account sends its current password ("password"), so
+    a borrowed session cannot do it, and is throttled like sign-in. Under OIDC
+    the server cannot re-check the provider's password, so the account types
+    its username ("username") exactly, which guards against a slip, not theft.
+    """
+    username = _current_username()
+    user = get_user(username) if username else None
+    if user is None:
+        return jsonify({'error': 'Authentication required'}), 401
+
+    body = request.get_json(silent=True) or {}
+    if LOCAL_AUTH:
+        throttle_key = f'{_client_ip()}|{username.lower()}|delete'
+        wait = login_throttle.retry_after(throttle_key)
+        if wait > 0:
+            response = jsonify({
+                'error': f'Too many attempts. Try again in {int(wait) + 1} seconds.'})
+            response.status_code = 429
+            response.headers['Retry-After'] = str(int(wait) + 1)
+            return response
+        if not passwords.verify(user.get('password_hash'),
+                                str(body.get('password') or '')):
+            login_throttle.record_failure(throttle_key)
+            return jsonify({'error': 'Password is incorrect.'}), 403
+        login_throttle.reset(throttle_key)
+    elif str(body.get('username') or '') != user['username']:
+        return jsonify({'error': 'Type your username exactly to confirm.'}), 403
+
+    failure = _delete_account(username)
+    if failure is not None:
+        return failure
+    # A cookie caller's session is already dead (no account row); clear it too.
+    session.clear()
+    auth_log.info('account deleted by its owner: %s', username)
+    return _private_json({'status': 'deleted', 'username': username})
 
 
 @app.route('/api/me/password', methods=['POST'])
