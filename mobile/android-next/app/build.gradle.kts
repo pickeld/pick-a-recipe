@@ -188,6 +188,7 @@ kotlin {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.fragment)
     implementation(libs.androidx.splashscreen)
     implementation(libs.material)
     implementation(platform(libs.androidx.compose.bom))
