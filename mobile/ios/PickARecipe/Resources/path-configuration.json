@@ -153,6 +153,21 @@
     },
     {
       "patterns": [
+        "(?i)^/library/[^/?]+/plan/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "modal",
+        "modal_style": "large",
+        "par_presentation": "modal",
+        "presentation": "default",
+        "pull_to_refresh_enabled": false,
+        "tab": "library",
+        "title_key": "plan.addTitle",
+        "uri": "hotwire://fragment/web/modal/sheet"
+      }
+    },
+    {
+      "patterns": [
         "(?i)^/planner/*(?:\\?.*)?$"
       ],
       "properties": {
@@ -229,6 +244,6 @@
         "native_root": true
       }
     ],
-    "version": "9ac96299acfcf214ad2a3d253b1675606aea5e0837ba2dad943877a38d39a688"
+    "version": "22f68f2f3f2b12c541ac0e4ff586a92624665fb9d93c13ced6fd8e890e7c2b44"
   }
 }
