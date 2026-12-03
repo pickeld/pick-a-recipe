@@ -4,7 +4,7 @@ import UIKit
 /// coordinator's decision.
 enum SessionAction {
     case submit(username: String, password: String)
-    case retry, openSetup, signOut, change
+    case retry, openSetup, signOut, change, sso
 }
 
 /// The sign-in form. The fields carry `.username` and `.password`, so AutoFill offers
@@ -22,6 +22,7 @@ final class SignInViewController: UIViewController, UITextFieldDelegate {
     private var submit = UIButton()
     private var retry = UIButton()
     private var setup = UIButton()
+    private var sso = UIButton()
 
     init(address: String, form: SignInForm, onAction: @escaping (SessionAction) -> Void) {
         self.address = address
@@ -57,8 +58,11 @@ final class SignInViewController: UIViewController, UITextFieldDelegate {
         submit = actionButton(String(localized: "Sign in"), prominent: true) { [weak self] in self?.submitForm() }
         retry = actionButton(String(localized: "Try again")) { [weak self] in self?.onAction(.retry) }
         setup = actionButton(String(localized: "Open setup in browser")) { [weak self] in self?.onAction(.openSetup) }
+        sso = actionButton(Self.ssoTitle(form.providerName), prominent: !form.password) { [weak self] in
+            self?.onAction(.sso)
+        }
         let change = actionButton(String(localized: "Change server")) { [weak self] in self?.onAction(.change) }
-        for button in [submit, retry, setup, change] { stack.addArrangedSubview(button) }
+        for button in [submit, sso, retry, setup, change] { stack.addArrangedSubview(button) }
         render(form)
     }
 
@@ -70,6 +74,9 @@ final class SignInViewController: UIViewController, UITextFieldDelegate {
         password.isHidden = !form.password
         submit.isHidden = !form.password
         submit.isEnabled = !form.busy && !form.locked
+        sso.isHidden = !form.sso
+        sso.isEnabled = !form.busy
+        sso.configuration?.title = Self.ssoTitle(form.providerName)
         if form.busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         retry.isHidden = !form.canRetry
         setup.isHidden = form.problem != .setupRequired && form.problem != .setupOpenFailed
@@ -103,6 +110,13 @@ final class SignInViewController: UIViewController, UITextFieldDelegate {
         field.delegate = self
     }
 
+    /// The provider's name is shown as text, isolated so its script keeps its direction.
+    static func ssoTitle(_ providerName: String?) -> String {
+        guard let providerName else { return String(localized: "Sign in with single sign-on") }
+        let name = "\u{2068}\(providerName)\u{2069}"
+        return String(localized: "Sign in with \(name)")
+    }
+
     /// A 429's own text replaces the generic copy; nothing else from the server is shown.
     static func lines(_ form: SignInForm) -> [String] {
         guard let problem = form.problem else { return [] }
@@ -129,6 +143,12 @@ final class SignInViewController: UIViewController, UITextFieldDelegate {
         case .unavailable:
             String(localized: "Mobile sign-in is not configured on this server. Contact your server administrator.")
         case .failed: String(localized: "Sign-in failed. Please try again.")
+        case .notAuthorized:
+            String(localized: "Your account is not authorized to use Pick-a-Recipe. Contact your administrator.")
+        case .providerUnreachable: String(localized: "Could not reach the identity provider. Please try again.")
+        case .incomplete: String(localized: "Sign-in did not complete. Please start again.")
+        case .cancelled: String(localized: "Browser sign-in was cancelled.")
+        case .browserUnavailable: String(localized: "No compatible browser is available to complete sign-in.")
         }
     }
 }

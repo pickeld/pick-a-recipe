@@ -7,6 +7,10 @@ protocol SignInAPI: Sendable {
     func login(server: String, username: String, password: String) async throws -> AuthResult<TokenPair>
     /// `/me` with the selected session's bearer, refreshed on a 401.
     func me(server: String) async throws -> AuthResult<MobileIdentity>
+    func loginURL(server: String, challenge: String) async throws -> AuthResult<LoginURL>
+    func exchange(server: String, code: String, verifier: String) async throws -> AuthResult<TokenPair>
+    /// Display only; nil on any failure.
+    func providerName(server: String) async -> String?
 }
 
 struct LiveSignInAPI: SignInAPI {
@@ -20,16 +24,41 @@ struct LiveSignInAPI: SignInAPI {
     func me(server: String) async throws -> AuthResult<MobileIdentity> {
         try await api.me(server: server, through: client)
     }
+
+    func loginURL(server: String, challenge: String) async throws -> AuthResult<LoginURL> {
+        try await api.loginURL(server: server, challenge: challenge)
+    }
+
+    func exchange(server: String, code: String, verifier: String) async throws -> AuthResult<TokenPair> {
+        try await api.exchange(server: server, code: code, verifier: verifier)
+    }
+
+    func providerName(server: String) async -> String? { await api.providerName(server: server) }
 }
 
 /// Why the form shows a message. Only a 429's own text is ever shown from the server.
 enum SignInProblem: Sendable, Equatable {
     case restoreFailed, invalidCredentials, ssoOnly, setupRequired, setupOpenFailed, rateLimited, unavailable, failed
+    case notAuthorized, providerUnreachable, incomplete, cancelled, browserUnavailable
+
+    /// The plan's mapping of a callback `error`. Provider codes are never shown.
+    init(callbackError error: String) {
+        switch error {
+        case "not_authorized": self = .notAuthorized
+        case "server_misconfigured": self = .unavailable
+        case "token_exchange_failed", "temporarily_unavailable": self = .providerUnreachable
+        case "invalid_request", "invalid_grant": self = .incomplete
+        case "access_denied": self = .cancelled
+        default: self = .failed
+        }
+    }
 }
 
 struct SignInForm: Sendable, Equatable {
     var password: Bool
     var sso: Bool
+    /// From `/api/auth/status`; nil shows the generic label.
+    var providerName: String?
     var problem: SignInProblem?
     /// A 429's text, shown as it is, and its Retry-After in seconds.
     var serverText: String?
@@ -71,6 +100,7 @@ final class SignInFlow {
     private let manager: SessionManager
     private let api: any SignInAPI
     private let openURL: @MainActor (URL) async -> Bool
+    private let browser: any BrowserSession
 
     var onChange: (@MainActor (SignInState) -> Void)?
     var onRecheck: (@MainActor () -> Void)?
@@ -89,11 +119,14 @@ final class SignInFlow {
     /// a browser attempt redraws the form, and the wait still holds.
     private var cooldowns: [String: ContinuousClock.Instant] = [:]
     private var retryAction = Retry.none
+    private var providerName: String?
+    private var providerTask: Task<Void, Never>?
 
-    init(manager: SessionManager, api: any SignInAPI,
+    init(manager: SessionManager, api: any SignInAPI, browser: any BrowserSession,
          openURL: @escaping @MainActor (URL) async -> Bool = { await UIApplication.shared.open($0) }) {
         self.manager = manager
         self.api = api
+        self.browser = browser
         self.openURL = openURL
     }
 
@@ -101,6 +134,7 @@ final class SignInFlow {
     func start(_ connection: ServerConnection) {
         server = connection.baseURL
         options = AuthOptions(features: connection.handshake.features)
+        fetchProviderName()
         if !options.mobileAuth || !(options.localAuth || options.oidc) {
             stop()
             retryAction = .recheck
@@ -149,6 +183,19 @@ final class SignInFlow {
             form.problem = .setupOpenFailed
             self.state = .form(form)
         }
+    }
+
+    /// Browser sign-in, PKCE S256 only. The attempt is stored before the browser opens,
+    /// and its code and verifier go once, only to the server that started it.
+    func beginSSO() {
+        guard case var .form(form) = state, form.sso, !form.busy else { return }
+        form.problem = nil
+        form.serverText = nil
+        form.retryAfter = nil
+        form.canRetry = false
+        form.busy = true
+        state = .form(form)
+        run { [weak self] in await self?.browserSignIn($0) }
     }
 
     /// The signed-in screen's Sign out: ends the session on its server, and clears the
@@ -282,6 +329,84 @@ final class SignInFlow {
         }
     }
 
+    private func browserSignIn(_ id: Int) async {
+        guard let server else { return }
+        let verifier = PKCE.makeVerifier()
+        let login: LoginURL
+        do {
+            let ticket = try await manager.beginSignIn(server: server)
+            let reply = (try? await api.loginURL(server: server, challenge: PKCE.challenge(for: verifier)))
+                ?? .failure(.transport)
+            guard live(id) else { return }
+            switch reply {
+            case let .success(value): login = value
+            case .failure(.pkceUnsupported), .failure(.rejected(503, _, _, _)): return showForm(.unavailable)
+            case .failure: return showForm(.failed)
+            }
+            let record = PendingSignIn(server: server, state: login.state, verifier: verifier, createdAt: Date())
+            // False when overtaken: the work that overtook it renders.
+            guard try await manager.savePendingIfCurrent(ticket, record) else { return }
+        } catch {
+            return storageFailed(id) { [weak self] in await self?.restore($0) }
+        }
+        guard live(id) else { return }
+        let outcome = await browser.signIn(at: login.authURL)
+        if case let .callback(url) = outcome { return await complete(id, url.absoluteString) }
+        // No callback can follow a closed session: end the attempt and its record.
+        guard live(id) else { return }
+        _ = try? await manager.beginSignIn(server: server)
+        if live(id) { showForm(outcome == .cancelled ? .cancelled : .browserUnavailable) }
+    }
+
+    /// Claims the stored attempt the callback answers, matched by state, once. Work
+    /// replaced meanwhile (a sign-out, a server change) claims nothing; the manager
+    /// has already cleared its record.
+    private func complete(_ id: Int, _ uri: String) async {
+        guard live(id), let server else { return }
+        guard let callback = AuthCallback.parse(uri), let state = callback.state else { return showForm(.incomplete) }
+        let claim: ClaimedCallback?
+        do {
+            claim = try await manager.claimCallback(server: server, state: state)
+        } catch {
+            return storageFailed(id) { [weak self] in await self?.restore($0) }
+        }
+        guard live(id) else { return }
+        guard let claim else { return showForm(.incomplete) }
+        let code: String
+        switch callback {
+        case let .error(error, _): return showForm(SignInProblem(callbackError: error))
+        case let .code(value, _): code = value
+        }
+        let (api, pending) = (self.api, claim.pending)
+        // The code is spent once sent: the answer is seen through even if this work is replaced.
+        let reply = await Task {
+            (try? await api.exchange(server: pending.server, code: code, verifier: pending.verifier)) ?? .failure(.transport)
+        }.value
+        if case let .success(pair) = reply { return await acceptPair(id, claim.ticket, pair) }
+        guard live(id) else { return }
+        switch reply {
+        case .failure(.rejected(503, _, _, _)): showForm(.unavailable)
+        case .failure(.rejected): showForm(.incomplete)
+        default: showForm(.failed)
+        }
+    }
+
+    private func fetchProviderName() {
+        providerTask?.cancel()
+        providerName = nil
+        guard options.oidc, let server else { return }
+        let api = self.api
+        providerTask = Task { [weak self] in
+            let name = await api.providerName(server: server)
+            guard let self, !Task.isCancelled, self.server == server else { return }
+            self.providerName = name
+            if case var .form(form) = self.state, form.sso {
+                form.providerName = name
+                self.state = .form(form)
+            }
+        }
+    }
+
     private func endSession(_ id: Int) async -> Bool {
         state = .signingOut
         do {
@@ -303,8 +428,7 @@ final class SignInFlow {
 
     private func showForm(_ problem: SignInProblem? = nil, serverText: String? = nil, retryAfter: Int? = nil,
                           retry: Retry = .none) {
-        // Until browser sign-in lands, an OIDC-only server has nothing to offer here.
-        guard options.localAuth else {
+        guard options.localAuth || options.oidc else {
             retryAction = .recheck
             state = .blocked(.noMethods)
             return
@@ -322,8 +446,9 @@ final class SignInFlow {
             wait = Int(remaining.components.seconds) + (remaining.components.attoseconds > 0 ? 1 : 0)
             if shown == nil { shown = .rateLimited }
         }
-        state = .form(SignInForm(password: options.localAuth, sso: false, problem: shown, serverText: serverText,
-                                 retryAfter: wait, canRetry: canRetry, locked: wait != nil))
+        state = .form(SignInForm(password: options.localAuth, sso: options.oidc,
+                                 providerName: options.oidc ? providerName : nil, problem: shown,
+                                 serverText: serverText, retryAfter: wait, canRetry: canRetry, locked: wait != nil))
         unlock?.cancel()
         guard let server, let deadline = cooldowns[server], wait != nil else { return }
         unlock = Task { [weak self] in

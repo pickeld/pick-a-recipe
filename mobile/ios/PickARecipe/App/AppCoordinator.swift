@@ -25,13 +25,13 @@ final class AppCoordinator {
          client: any HandshakeClient = URLSessionHandshakeClient(),
          probe: any LocalNetworkProbing = NWLocalNetworkProbe(),
          sessions: SessionManager = AppGraph.shared.sessions,
-         api: any SignInAPI = AppGraph.shared.signInAPI) {
+         api: any SignInAPI = AppGraph.shared.signInAPI, browser: (any BrowserSession)? = nil) {
         self.window = window
         self.store = store
         self.client = client
         self.probe = probe
         self.sessions = sessions
-        flow = SignInFlow(manager: sessions, api: api)
+        flow = SignInFlow(manager: sessions, api: api, browser: browser ?? WebAuthenticationBrowser(window: window))
         flow.onChange = { [weak self] in self?.render($0) }
         flow.onRecheck = { [weak self] in self?.retryHandshake() }
         confirmServerChange = { [weak self] in await self?.askToChangeServer() ?? false }
@@ -147,6 +147,7 @@ final class AppCoordinator {
         case .openSetup: flow.openSetup()
         case .signOut: flow.signOut()
         case .change: changeServer()
+        case .sso: flow.beginSSO()
         }
     }
 

@@ -11,6 +11,16 @@
         }
       }
     },
+    "Browser sign-in was cancelled." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הכניסה בדפדפן בוטלה."
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "he" : {
@@ -131,6 +141,16 @@
         }
       }
     },
+    "Could not reach the identity provider. Please try again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא ניתן להתחבר לספק הזהות. אפשר לנסות שוב."
+          }
+        }
+      }
+    },
     "Couldn't open Settings. Open it manually, then try again." : {
       "localizations" : {
         "he" : {
@@ -227,6 +247,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "הכניסה מהאפליקציה אינה זמינה"
+          }
+        }
+      }
+    },
+    "No compatible browser is available to complete sign-in." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אין דפדפן תואם להשלמת הכניסה."
           }
         }
       }
@@ -331,12 +361,42 @@
         }
       }
     },
+    "Sign in with %@" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כניסה באמצעות %@"
+          }
+        }
+      }
+    },
+    "Sign in with single sign-on" : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כניסה באמצעות הזדהות אחודה"
+          }
+        }
+      }
+    },
     "Sign out" : {
       "localizations" : {
         "he" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "יציאה מהחשבון"
+          }
+        }
+      }
+    },
+    "Sign-in did not complete. Please start again." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הכניסה לא הושלמה. יש להתחיל מחדש."
           }
         }
       }
@@ -487,6 +547,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "אפשר לנסות שוב בעוד %@."
+          }
+        }
+      }
+    },
+    "Your account is not authorized to use Pick-a-Recipe. Contact your administrator." : {
+      "localizations" : {
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לחשבון שלך אין הרשאה להשתמש ב־Pick-a-Recipe. יש לפנות למנהל המערכת."
           }
         }
       }

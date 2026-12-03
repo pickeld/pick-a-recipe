@@ -11,10 +11,19 @@ actor FakeSignInAPI: SignInAPI {
     private var meReplies: [AuthResult<MobileIdentity>] = []
     private var beforeMe: (@Sendable () async -> Void)?
     private var beforeLogin: (@Sendable () async -> Void)?
+    private var loginURLReply = AuthResult<LoginURL>.success(LoginURL(authURL: idpURL, state: "s1"))
+    private var exchangeReplies: [AuthResult<TokenPair>] = []
+    private var provider: String?
     private(set) var logins: [String] = []
     private(set) var meCalls = 0
+    private(set) var challenges: [String] = []
+    /// "server code verifier"
+    private(set) var exchanges: [String] = []
 
     func enqueueLogin(_ reply: AuthResult<TokenPair>) { loginReplies.append(reply) }
+    func setLoginURL(_ reply: AuthResult<LoginURL>) { loginURLReply = reply }
+    func enqueueExchange(_ reply: AuthResult<TokenPair>) { exchangeReplies.append(reply) }
+    func setProvider(_ name: String?) { provider = name }
     func enqueueMe(_ reply: AuthResult<MobileIdentity>) { meReplies.append(reply) }
     func setBeforeMe(_ action: (@Sendable () async -> Void)?) { beforeMe = action }
     func setBeforeLogin(_ action: (@Sendable () async -> Void)?) { beforeLogin = action }
@@ -32,6 +41,42 @@ actor FakeSignInAPI: SignInAPI {
         if let beforeMe { await beforeMe() }
         return meReplies.isEmpty ? .failure(.transport) : meReplies.removeFirst()
     }
+
+    func loginURL(server: String, challenge: String) async throws -> AuthResult<LoginURL> {
+        challenges.append(challenge)
+        return loginURLReply
+    }
+
+    func exchange(server: String, code: String, verifier: String) async throws -> AuthResult<TokenPair> {
+        exchanges.append("\(server) \(code) \(verifier)")
+        return exchangeReplies.isEmpty ? .failure(.transport) : exchangeReplies.removeFirst()
+    }
+
+    func providerName(server: String) async -> String? { provider }
+}
+
+let idpURL = URL(string: "https://idp.example.test/authorize?state=s1")!
+
+func callback(_ query: String) -> BrowserOutcome { .callback(URL(string: "par://auth/callback?" + query)!) }
+
+/// Answers at once with `immediate`, or holds until `answer(_:)`.
+@MainActor
+final class FakeBrowser: BrowserSession {
+    private(set) var opened: [URL] = []
+    private var waiting: CheckedContinuation<BrowserOutcome, Never>?
+    var immediate: BrowserOutcome?
+    var isWaiting: Bool { waiting != nil }
+
+    func signIn(at url: URL) async -> BrowserOutcome {
+        opened.append(url)
+        if let immediate { return immediate }
+        return await withCheckedContinuation { waiting = $0 }
+    }
+
+    func answer(_ outcome: BrowserOutcome) {
+        waiting?.resume(returning: outcome)
+        waiting = nil
+    }
 }
 
 /// One flow over an in-memory Keychain. The manager is the real one: an `AuthTicket`
@@ -42,12 +87,13 @@ final class FlowHarness {
     let sessionAuth = FakeSessionAuth()
     let api = FakeSignInAPI()
     let opener = URLOpener()
+    let browser = FakeBrowser()
     let manager: SessionManager
     let flow: SignInFlow
 
     init() {
         manager = SessionManager(store: KeychainCredentialStore(items: items), auth: sessionAuth)
-        flow = SignInFlow(manager: manager, api: api, openURL: { [opener] in opener.open($0) })
+        flow = SignInFlow(manager: manager, api: api, browser: browser, openURL: { [opener] in opener.open($0) })
     }
 
     /// A session stored by an earlier launch, through another manager's public path.
@@ -61,6 +107,8 @@ final class FlowHarness {
     var session: Session? {
         get async { await manager.snapshot.session }
     }
+
+    var pending: StoreRead<PendingSignIn>? { try? KeychainCredentialStore(items: items).readPending() }
 }
 
 @MainActor

@@ -44,7 +44,7 @@ private final class CoordinatorHarness {
         let outcome = handshakeOutcome ?? .response(status: 200, body: handshake(features))
         coordinator = AppCoordinator(window: window, store: ServerStore(store: values),
                                      client: FixtureHandshake(outcome: outcome), probe: NoProbe(),
-                                     sessions: flowParts.manager, api: flowParts.api)
+                                     sessions: flowParts.manager, api: flowParts.api, browser: flowParts.browser)
     }
 
     var root: UIViewController? { window.rootViewController }
@@ -60,8 +60,16 @@ final class AppCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testAnOIDCOnlyServerIsBlockedUntilBrowserSignIn() async {
+    func testAnOIDCOnlyServerOffersOnlyTheBrowser() async {
         let h = CoordinatorHarness(features: ["mobile_auth": true, "local_auth": false, "oidc": true])
+        h.coordinator.start()
+        await until { h.root is SignInViewController }
+        XCTAssertEqual(h.coordinator.flow.state, .form(SignInForm(password: false, sso: true)))
+    }
+
+    @MainActor
+    func testAServerWithNeitherMethodIsBlocked() async {
+        let h = CoordinatorHarness(features: ["mobile_auth": true, "local_auth": false, "oidc": false])
         h.coordinator.start()
         await until { (h.root as? ServerStatusViewController)?.status == .noAuthMethods }
     }

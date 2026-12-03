@@ -19,6 +19,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.coordinator = coordinator
     }
 
+    /// Nothing is routed from here yet (deep links come with P1-7), and a `par://auth/*`
+    /// link never will be: the browser sign-in's callback comes only from its
+    /// ASWebAuthenticationSession, so one that arrives here came from somewhere else.
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {}
+
     func sceneDidDisconnect(_ scene: UIScene) {
         coordinator?.stop()
         coordinator = nil

@@ -24,6 +24,7 @@ struct AuthAPI: Sendable {
     static let refreshPath = "/api/mobile/auth/refresh"
     static let logoutPath = "/api/mobile/auth/logout"
     static let mePath = "/api/mobile/me"
+    static let statusPath = "/api/auth/status"
     static let platform = "ios"
     static let maxBodyBytes = 64 * 1024
     static let deviceLabelMax = 64
@@ -122,6 +123,17 @@ struct AuthAPI: Sendable {
         } catch is SessionError {
             return .failure(.transport)
         }
+    }
+
+    /// The OIDC provider's name from `GET /api/auth/status`, cleaned like the device
+    /// label. For display only: it never enables a method. Nil on any failure.
+    func providerName(server: String) async -> String? {
+        let result = try? await send(ServerURL.url(Self.statusPath, under: server).map(get)) { reply -> AuthResult<String> in
+            guard reply.status == 200, let raw = Self.object(reply)?["sso_provider_name"] as? String,
+                  let name = Self.clean(raw, max: Self.deviceLabelMax) else { return .failure(.malformed) }
+            return .success(name)
+        }
+        return try? result?.get()
     }
 
     private static func identityReply(_ reply: AuthReply) -> AuthResult<MobileIdentity> {
