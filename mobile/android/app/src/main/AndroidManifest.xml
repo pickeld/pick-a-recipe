@@ -148,6 +148,40 @@
                 android:value="true" />
         </service>
 
+        <!-- P2-9 push. FCM through the relay: Firebase starts from build-time values in
+             PickARecipeApplication, never from google-services.json, so its provider goes, and
+             no token is fetched until the user turns notifications on. -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <service
+            android:name=".push.PushFirebaseService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- UnifiedPush: a distributor's broadcasts. Exported because the distributor is another
+             app; the connector accepts only those carrying this app's registration token. -->
+        <receiver
+            android:name=".push.PushMessagingReceiver"
+            android:enabled="true"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+            </intent-filter>
+        </receiver>
+
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider
             android:name="androidx.core.content.FileProvider"

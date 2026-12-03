@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P2-9: native push. -->
+<resources>
+    <string name="push_channel_jobs">עיבוד מתכונים</string>
+    <string name="push_channel_jobs_description">מודיע כשמתכון נשמר, נכשל או ממתין לאישור שלכם</string>
+</resources>
