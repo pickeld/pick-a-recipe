@@ -66,7 +66,6 @@
     <string name="share_shared_with_you">A recipe shared with you</string>
     <string name="toast_dismiss">Dismiss</string>
     <string name="auth_signed_out">You were signed out. Sign in to continue.</string>
-    <string name="auth_sign_in">Sign in</string>
     <string name="web_external_blocked">This page can\'t open in the app.</string>
     <!-- Native only. -->
     <string name="nav_more">More</string>
@@ -75,7 +74,6 @@
     <!-- Browser sign-in (P1-2 PR 4) -->
     <string name="auth_browser_cancelled">Browser sign-in was cancelled.</string>
     <string name="auth_browser_unavailable">No compatible browser is available to complete sign-in.</string>
-    <string name="auth_sign_in_failed">Sign-in failed. Please try again.</string>
     <string name="auth_sign_in_incomplete">Sign-in did not complete. Please start again.</string>
     <string name="auth_not_authorized">Your account is not authorized to use Pick-a-Recipe. Contact your administrator.</string>
     <string name="auth_provider_unreachable">Could not reach the identity provider. Please try again.</string>
@@ -110,4 +108,16 @@
     <string name="download_saved">Saved to Downloads: %1$s</string>
     <string name="download_open">Open</string>
     <string name="download_failed">Download failed</string>
+    <string name="auth_username">Username</string>
+    <string name="auth_password">Password</string>
+    <string name="auth_sign_in">Sign in</string>
+    <string name="auth_sso_generic">Sign in with single sign-on</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_invalid_credentials">Invalid username or password.</string>
+    <string name="auth_sso_only">This server uses single sign-on. Check the server’s sign-in options and try again.</string>
+    <string name="auth_setup_required">This server has no account yet. Finish setup in a browser first.</string>
+    <string name="auth_open_setup">Open setup in browser</string>
+    <string name="auth_setup_open_failed">Could not open server setup in a browser.</string>
+    <string name="auth_rate_limited">Too many attempts. Try again later.</string>
+    <string name="auth_sign_in_failed">Sign-in failed. Please try again.</string>
 </resources>

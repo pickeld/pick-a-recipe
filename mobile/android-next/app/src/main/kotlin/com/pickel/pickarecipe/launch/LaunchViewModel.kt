@@ -4,8 +4,11 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pickel.pickarecipe.auth.AuthResult
+import com.pickel.pickarecipe.auth.AuthTicket
 import com.pickel.pickarecipe.auth.AuthTransport
+import com.pickel.pickarecipe.auth.InstallResult
 import com.pickel.pickarecipe.auth.SessionManager
+import com.pickel.pickarecipe.auth.TokenPair
 import com.pickel.pickarecipe.server.AuthOptions
 import com.pickel.pickarecipe.server.Handshake
 import com.pickel.pickarecipe.server.HandshakeClient
@@ -15,9 +18,14 @@ import com.pickel.pickarecipe.server.hasServerSubPath
 import com.pickel.pickarecipe.server.normaliseServerUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -48,18 +56,25 @@ sealed interface LaunchState {
     /** [to] passed its checks; switching signs out of [from] first. */
     data class ConfirmServerChange(val from: String, val to: String) : LaunchState
 
-    /** The sign-in screen; [canRetry] offers Try again. */
+    /**
+     * The password form. [busy] while a submit and its `/me` run; [locked]
+     * after a 429 until its Retry-After passes; [serverText] is that 429's
+     * text, shown as it is; [canRetry] offers Try again.
+     */
     data class SignIn(
         val baseUrl: String,
         val options: AuthOptions,
         val problem: SignInProblem? = null,
+        val serverText: String? = null,
         val canRetry: Boolean = false,
+        val busy: Boolean = false,
+        val locked: Boolean = false,
     ) : LaunchState
 
     data class Ready(val baseUrl: String) : LaunchState
 }
 
-enum class SignInProblem { RestoreFailed }
+enum class SignInProblem { RestoreFailed, InvalidCredentials, SsoOnly, SetupRequired, SetupOpenFailed, RateLimited, Unavailable, Failed }
 
 /** Why LaunchActivity started: a cold start, or Main's Sign out or Change server. */
 enum class LaunchEntry { Start, SignOut, ChangeServer }
@@ -92,6 +107,11 @@ class LaunchViewModel(
     private var candidate = ""
     private var retryAction: () -> Unit = {}
     private var confirming: Handshake? = null
+    private var unlock: Job? = null
+    private val autofillEvents = Channel<Boolean>(Channel.BUFFERED)
+
+    /** One-shot: true commits the Autofill context after a valid password 200, false cancels it. */
+    val autofill: Flow<Boolean> = autofillEvents.receiveAsFlow()
 
     private val savedUrl get() = saved?.let(::normaliseServerUrl)
 
@@ -126,6 +146,7 @@ class LaunchViewModel(
     /** Back to the picker with the last address tried; the saved one and its session stay until another passes. */
     fun changeServer() {
         job?.cancel()
+        if (mutableState.value is LaunchState.SignIn) autofillEvents.trySend(false)
         mutableState.value = LaunchState.Picker(candidate, canCancel = cancelTarget != null)
     }
 
@@ -138,6 +159,18 @@ class LaunchViewModel(
         val confirm = mutableState.value as? LaunchState.ConfirmServerChange ?: return
         val handshake = confirming ?: return
         if (job?.isActive != true) start { switchTo(confirm.to, handshake) }
+    }
+
+    /** The password is never trimmed, stored or logged. */
+    fun submitPassword(username: String, password: String) {
+        val form = mutableState.value as? LaunchState.SignIn ?: return
+        if (form.busy || form.locked || !form.options.localAuth) return
+        mutableState.value = form.copy(problem = null, serverText = null, canRetry = false, busy = true)
+        start { signIn(form, username, password) }
+    }
+
+    fun setupOpenFailed() {
+        mutableState.update { (it as? LaunchState.SignIn)?.copy(problem = SignInProblem.SetupOpenFailed) ?: it }
     }
 
     fun playStoreUnavailable() {
@@ -251,19 +284,59 @@ class LaunchViewModel(
                 loaded
             }
         } ?: return
-        if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation)
+        if (snapshot.session == null) showSignIn(url, options) else verify(url, options, snapshot.generation, fresh = false)
     }
 
-    /** `/me` for the stored session of [generation]. A pair that can't be checked stays, with Try again. */
-    private suspend fun verify(url: String, options: AuthOptions, generation: Long) {
-        mutableState.value = LaunchState.Working()
+    /**
+     * `/me` for the session of [generation]. A stored pair that can't be
+     * checked stays, with Try again; a [fresh] pair `/me` won't vouch for is
+     * revoked and dropped.
+     */
+    private suspend fun verify(url: String, options: AuthOptions, generation: Long, fresh: Boolean) {
+        if (!fresh) mutableState.value = LaunchState.Working()
         val result = auth.me(url, authorized)
         val now = sessions.state.value
+        val failed = if (fresh) SignInProblem.Failed else null
         when {
             // Expired during the check, or signed out or replaced meanwhile.
-            now.generation != generation || now.session == null -> showSignIn(url, options)
+            now.generation != generation || now.session == null -> showSignIn(url, options, failed)
             result is AuthResult.Ok -> mutableState.value = LaunchState.Ready(url)
-            else -> showSignIn(url, options, SignInProblem.RestoreFailed) { start { verify(url, options, generation) } }
+            fresh -> {
+                storage({ showSignIn(url, options, failed) }) { sessions.signOut(expected = generation) } ?: return
+                showSignIn(url, options, failed)
+            }
+            else -> showSignIn(url, options, SignInProblem.RestoreFailed) { start { verify(url, options, generation, false) } }
+        }
+    }
+
+    private suspend fun signIn(form: LaunchState.SignIn, username: String, password: String) {
+        val url = form.baseUrl
+        val options = form.options
+        val ticket = storage({ showSignIn(url, options) }) { sessions.beginSignIn(url) } ?: return
+        val result = auth.login(url, username, password)
+        if (result is AuthResult.Ok) {
+            autofillEvents.trySend(true)
+            return acceptPair(ticket, result.value, options)
+        }
+        autofillEvents.trySend(false)
+        val rejected = result as? AuthResult.Rejected
+        when (rejected?.status) {
+            401 -> showSignIn(url, options, SignInProblem.InvalidCredentials)
+            // Password sign-in is off: Try again rechecks the server's flags.
+            400 -> showSignIn(url, options, SignInProblem.SsoOnly) { start { check(url) } }
+            409 -> showSignIn(url, options, if (rejected.setupRequired) SignInProblem.SetupRequired else SignInProblem.Failed)
+            429 -> showSignIn(url, options, SignInProblem.RateLimited, rejected.serverText, rejected.retryAfterSeconds)
+            503 -> showSignIn(url, options, SignInProblem.Unavailable)
+            else -> showSignIn(url, options, SignInProblem.Failed)
+        }
+    }
+
+    /** Installs a newly issued pair, then checks it with `/me`: the one path for every sign-in mode. */
+    private suspend fun acceptPair(ticket: AuthTicket, pair: TokenPair, options: AuthOptions) {
+        val url = ticket.server
+        when (val installed = storage({ restore(url, options) }) { sessions.install(ticket, pair) } ?: return) {
+            InstallResult.Superseded -> showSignIn(url, options, SignInProblem.Failed)
+            is InstallResult.Installed -> verify(url, options, installed.snapshot.generation, fresh = true)
         }
     }
 
@@ -281,12 +354,21 @@ class LaunchViewModel(
         url: String,
         options: AuthOptions,
         problem: SignInProblem? = null,
+        serverText: String? = null,
+        lockSeconds: Long? = null,
         retry: (() -> Unit)? = null,
     ) {
-        // TODO(P1-2 PR 3b, PR 4): the password form, then the browser sign-in for an OIDC-only server.
+        // TODO(P1-2 PR 4): an OIDC-only server gets the browser sign-in instead of this block.
         if (!options.localAuth) return block(BlockReason.NoAuthMethods) { start { check(url) } }
         retryAction = retry ?: {}
-        mutableState.value = LaunchState.SignIn(url, options, problem, retry != null)
+        unlock?.cancel()
+        mutableState.value = LaunchState.SignIn(url, options, problem, serverText, retry != null, locked = lockSeconds != null)
+        if (lockSeconds != null) {
+            unlock = viewModelScope.launch {
+                delay(lockSeconds * 1000)
+                mutableState.update { (it as? LaunchState.SignIn)?.copy(locked = false) ?: it }
+            }
+        }
     }
 
     private suspend fun <T> attempt(action: suspend () -> T): Result<T> = try {

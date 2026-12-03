@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.launch
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -19,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
@@ -117,7 +119,16 @@ class LaunchActivity : ComponentActivity() {
                     Button(viewModel::confirmServerChange) { Text(stringResource(R.string.startup_change_server)) }
                     OutlinedButton(viewModel::cancelServerChange) { Text(stringResource(R.string.auth_cancel)) }
                 }
-            is LaunchState.SignIn -> SignInScreen(state, viewModel::retry, viewModel::changeServer)
+            is LaunchState.SignIn -> SignInScreen(
+                state,
+                viewModel.autofill,
+                onSubmit = viewModel::submitPassword,
+                onRetry = viewModel::retry,
+                onOpenSetup = { openSetup(state.baseUrl) },
+                onChangeServer = viewModel::changeServer,
+                // TODO(P1-2 PR 4): onSso = viewModel::startSso, once OidcSignIn can open the browser.
+                onSso = null,
+            )
             is LaunchState.Blocked -> {
                 val (title, body) = state.reason.messages()
                 BlockingScreen(title, body) {
@@ -133,6 +144,15 @@ class LaunchActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /** A 409 `setup_required`: the checked server's own setup page, in the browser. */
+    private fun openSetup(baseUrl: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, "$baseUrl/setup".toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: ActivityNotFoundException) {
+            viewModel.setupOpenFailed()
         }
     }
 

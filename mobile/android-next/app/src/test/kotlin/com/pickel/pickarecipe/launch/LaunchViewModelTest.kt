@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.pickel.pickarecipe.auth.AuthApi
+import com.pickel.pickarecipe.auth.LOGIN_PATH
 import com.pickel.pickarecipe.auth.LOGOUT_PATH
 import com.pickel.pickarecipe.auth.ME_PATH
 import com.pickel.pickarecipe.auth.MemoryPending
@@ -182,7 +183,7 @@ class LaunchViewModelTest {
     }
 
     private fun LaunchViewModel.awaitForm(url: String) =
-        await { it is LaunchState.SignIn && it.baseUrl == url } as LaunchState.SignIn
+        await { it is LaunchState.SignIn && it.baseUrl == url && !it.busy } as LaunchState.SignIn
 
     /** Lets a released reply reach the view model, if it still listens. */
     private fun settle() {
@@ -494,6 +495,154 @@ class LaunchViewModelTest {
         assertEquals(listOf("""{"refresh_token":"${OLD.refreshToken}"}"""), sent("a", LOGOUT_PATH).map { it.body!!.utf8() })
         assertTrue(requests.none { it.headers["Authorization"] != null })
         assertNull(sessions.value)
+    }
+
+    // Password sign-in: Flutter's auth_controller_test signInWithPassword group
+
+    private fun signedIn(a: String, username: String = "cook", password: String = "pass word "): LaunchViewModel {
+        val vm = viewModel(savedStore(a))
+        vm.awaitForm(a)
+        onMain { vm.submitPassword(username, password) }
+        return vm
+    }
+
+    @Test
+    fun aPasswordSignInStoresThePairChecksItAndCommitsAutofill() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        val vm = signedIn(a)
+
+        assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+        assertEquals(Session(a, NEW), sessions.value)
+        assertEquals("Bearer ${NEW.accessToken}", sent("a", ME_PATH).single().headers["Authorization"])
+        assertEquals(true, runBlocking { withTimeout(5_000) { vm.autofill.first() } })
+    }
+
+    @Test
+    fun theLoginSendsThePlatformTheDeviceLabelAndTheUntrimmedPassword() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        signedIn(a, password = " pass word ").await { it is LaunchState.Ready }
+
+        val body = sent("a", LOGIN_PATH).single().body!!.utf8()
+        assertEquals(
+            """{"username":"cook","password":" pass word ","platform":"android","device_label":"Pixel 9"}""",
+            body,
+        )
+    }
+
+    @Test
+    fun aRejectedPasswordStoresNothingAndCancelsAutofill() {
+        val a = base("a")
+        val cases = listOf(
+            reply(401) to SignInProblem.InvalidCredentials,
+            reply(409, """{"setup_required":true}""") to SignInProblem.SetupRequired,
+            reply(503) to SignInProblem.Unavailable,
+            reply(500, "<html>secret</html>") to SignInProblem.Failed,
+        )
+        cases.forEach { (response, problem) ->
+            on("a", LOGIN_PATH, response)
+            val vm = signedIn(a)
+            val form = vm.awaitForm(a)
+            assertEquals(problem, form.problem)
+            assertNull(form.serverText)
+            assertEquals(false, runBlocking { withTimeout(5_000) { vm.autofill.first() } })
+        }
+        assertNull(sessions.value)
+        assertTrue(sent("a", ME_PATH).isEmpty())
+    }
+
+    @Test
+    fun aThrottleShowsTheServerTextAndLocksSubmit() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(429, """{"error":"Slow down: 30 s"}""", "Retry-After" to "30"))
+        val vm = signedIn(a)
+        val form = vm.awaitForm(a)
+
+        assertEquals(SignInProblem.RateLimited, form.problem)
+        assertEquals("Slow down: 30 s", form.serverText)
+        assertTrue(form.locked)
+        onMain { vm.submitPassword("cook", "again") }
+        settle()
+        assertEquals(1, sent("a", LOGIN_PATH).size)
+    }
+
+    @Test
+    fun anSsoOnlyRejectionOffersARecheckOfTheFlags() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(400))
+        val vm = signedIn(a)
+        val form = vm.awaitForm(a)
+        assertEquals(SignInProblem.SsoOnly, form.problem)
+        assertTrue(form.canRetry)
+
+        onMain { vm.retry() }
+        vm.await { it is LaunchState.SignIn && it.problem == null }
+        assertEquals(2, hitsOf("a"))
+    }
+
+    @Test
+    fun aNewPairMeWontVouchForIsRevokedAndDiscarded() {
+        val a = base("a")
+        listOf(reply(200, """{"username":""}"""), reply(503)).forEach { me ->
+            on("a", LOGIN_PATH, reply(200, TOKENS))
+            on("a", ME_PATH, me)
+            on("a", LOGOUT_PATH, reply(200))
+            val vm = signedIn(a)
+            assertEquals(SignInProblem.Failed, vm.awaitForm(a).problem)
+            assertNull(sessions.value)
+        }
+        assertEquals(2, sent("a", LOGOUT_PATH).count { it.body!!.utf8().contains(NEW.refreshToken) })
+    }
+
+    @Test
+    fun aNewSignInRevokesTheRetainedPairEvenWithoutALogoutEndpoint() {
+        val a = base("a")
+        listOf(200, 404).forEach { logout ->
+            sessions.value = Session(a, OLD)
+            on("a", ME_PATH, reply(503), reply(200, ME))
+            on("a", LOGIN_PATH, reply(200, TOKENS))
+            on("a", LOGOUT_PATH, reply(logout))
+            val vm = viewModel(savedStore(a), sessionManager = SessionManager(sessions, pending, api))
+            assertEquals(SignInProblem.RestoreFailed, vm.awaitForm(a).problem)
+
+            onMain { vm.submitPassword("cook", "pass") }
+            assertEquals(LaunchState.Ready(a), vm.await { it is LaunchState.Ready })
+            assertEquals(Session(a, NEW), sessions.value)
+        }
+        assertEquals(2, sent("a", LOGOUT_PATH).count { it.body!!.utf8().contains(OLD.refreshToken) })
+    }
+
+    @Test
+    fun aFailedLoginKeepsTheRetainedPair() {
+        val a = base("a")
+        sessions.value = Session(a, OLD)
+        on("a", ME_PATH, reply(503))
+        on("a", LOGIN_PATH, reply(401))
+        val vm = viewModel(savedStore(a))
+        vm.awaitForm(a)
+
+        onMain { vm.submitPassword("cook", "wrong") }
+        assertEquals(SignInProblem.InvalidCredentials, vm.awaitForm(a).problem)
+        assertEquals(Session(a, OLD), sessions.value)
+        assertTrue(sent("a", LOGOUT_PATH).isEmpty())
+    }
+
+    @Test
+    fun aDoubleSubmitSendsOneLogin() {
+        val a = base("a")
+        on("a", LOGIN_PATH, reply(200, TOKENS))
+        on("a", ME_PATH, reply(200, ME))
+        hold("a$LOGIN_PATH")
+        val vm = signedIn(a)
+        awaitArrival("a$LOGIN_PATH")
+        onMain { vm.submitPassword("cook", "pass word ") }
+        release("a$LOGIN_PATH")
+
+        vm.await { it is LaunchState.Ready }
+        assertEquals(1, sent("a", LOGIN_PATH).size)
     }
 
     // Sign out and server change
