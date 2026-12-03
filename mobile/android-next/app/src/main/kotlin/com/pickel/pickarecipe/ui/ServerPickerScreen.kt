@@ -35,7 +35,7 @@ import com.pickel.pickarecipe.server.isInsecureServerUrl
 import com.pickel.pickarecipe.server.normaliseServerUrl
 
 @Composable
-fun ServerPickerScreen(initial: String, invalid: Boolean, onConnect: (String) -> Unit) {
+fun ServerPickerScreen(initial: String, invalid: Boolean, subPath: Boolean, onConnect: (String) -> Unit) {
     var text by rememberSaveable(initial) { mutableStateOf(initial) }
     val insecure = normaliseServerUrl(text)?.let(::isInsecureServerUrl) == true
     // Addresses read left to right even when the layout is right to left.
@@ -53,12 +53,12 @@ fun ServerPickerScreen(initial: String, invalid: Boolean, onConnect: (String) ->
             textStyle = ltr,
             label = { Text(stringResource(R.string.server_address_label)) },
             placeholder = { Text(stringResource(R.string.server_address_example), style = ltr) },
-            supportingText = if (invalid) {
-                { Text(stringResource(R.string.server_address_invalid)) }
-            } else {
-                null
+            supportingText = when {
+                invalid -> { { Text(stringResource(R.string.server_address_invalid)) } }
+                subPath -> { { Text(stringResource(R.string.server_address_sub_path)) } }
+                else -> null
             },
-            isError = invalid,
+            isError = invalid || subPath,
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 autoCorrectEnabled = false,

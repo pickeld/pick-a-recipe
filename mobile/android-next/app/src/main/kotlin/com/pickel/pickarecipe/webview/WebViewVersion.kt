@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo
 import android.webkit.WebSettings
 import androidx.core.net.toUri
 import androidx.webkit.WebViewCompat
+import com.pickel.pickarecipe.bridge.ParBridge
 
 object WebViewVersion {
     /** Vite 8's default build target and Tailwind 4 both need Chrome 111. */
@@ -46,7 +47,8 @@ object WebViewVersion {
     fun isSupported(context: Context): Boolean {
         val info = current(context)
         return try {
-            isSupported(info?.packageName, info?.versionName) { WebSettings.getDefaultUserAgent(context) }
+            isSupported(info?.packageName, info?.versionName) { WebSettings.getDefaultUserAgent(context) } &&
+                ParBridge.isSupported()
         } catch (e: RuntimeException) {
             // The provider can't be loaded (missing, disabled, mid-update): block, so
             // "Try again" rechecks, rather than hand off to a WebView that won't start.

@@ -1,0 +1,298 @@
+package com.pickel.pickarecipe.web
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import com.pickel.pickarecipe.bridge.BridgeCodec
+import com.pickel.pickarecipe.bridge.Envelope
+import com.pickel.pickarecipe.bridge.ParBridge
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+interface PageHost {
+    /** The canonical server URL from LaunchActivity, without a trailing slash. */
+    val server: String
+    val userAgent: String
+    fun onMessage(page: WebPage, envelope: Envelope)
+
+    /** shouldOverrideUrlLoading for a main-frame navigation; true cancels it. */
+    fun intercept(page: WebPage, request: WebResourceRequest): Boolean
+    fun onUrlChanged(page: WebPage)
+    fun onRendererGone(page: WebPage)
+
+    /**
+     * A main-frame document outside the mount got past [intercept], as a POST
+     * does. The page has already stopped it and gone back to its last URL.
+     */
+    fun onForeignDocument(page: WebPage, url: String, getable: Boolean) {}
+}
+
+/**
+ * One document in one WebView, inside [view] so a renderer crash can swap
+ * the WebView without the screen noticing.
+ */
+class WebPage(private val context: Context, private val host: PageHost) {
+    val view = FrameLayout(context)
+    val mount = ServerMount(host.server)
+    val origin: String = mount.origin
+
+    /** The committed URL; never one outside the mount. */
+    var url: String = ""
+        private set
+    var title: String? = null
+    var overlayOpen = false
+        private set
+
+    private val main = Handler(Looper.getMainLooper())
+    private val gate = DocumentGate()
+    private var shown = false
+    private var restore: ScrollRestore? = null
+    private val restoreStep = Runnable { restoreScroll() }
+    private var pendingVisit: String? = null
+    private var visitMissed: (() -> Unit)? = null
+    private val visitTimeout = Runnable { missVisit() }
+
+    /** The last main-frame request's URL and method, from the network thread. */
+    @Volatile private var mainFrameRequest: Pair<String, String>? = null
+    private var webView = build()
+
+    /** The path and query under the server, for routing. */
+    val path: String get() = pathUnder(host.server, url)
+
+    /** Unsolicited emits wait for onPageFinished and the first visitRendered (see [DocumentGate]). */
+    val canEmit: Boolean get() = gate.ready
+
+    val scrollY: Int get() = webView.scrollY
+
+    fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null) {
+        url = target
+        resetDocument()
+        dropRestore()
+        restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it, SystemClock.uptimeMillis()) }
+        webView.loadUrl(target, headers)
+    }
+
+    fun emit(event: String, data: JsonObject = JsonObject(emptyMap())): Boolean {
+        if (!canEmit) return false
+        webView.evaluateJavascript(BridgeCodec.emitScript(event, data, url), null)
+        return true
+    }
+
+    /** Sends [event] now, or once this document is ready if it is still loading. */
+    fun emitWhenReady(event: String) {
+        if (!gate.queue(event)) emit(event)
+    }
+
+    /**
+     * Runs `navigate` to the bridge [path] and expects that visit to start
+     * within [VISIT_CONFIRM_MS]. [onMissed] runs when the document can't take
+     * it or never starts it; it should load the screen cold.
+     */
+    fun navigate(path: String, action: String, onMissed: () -> Unit) {
+        val data = buildJsonObject {
+            put("path", path)
+            put("action", action)
+        }
+        clearVisit()
+        if (!emit("navigate", data)) return onMissed()
+        if (ServerMount.sameVisit(path, pathUnder(origin, url))) return
+        pendingVisit = path
+        visitMissed = onMissed
+        main.postDelayed(visitTimeout, VISIT_CONFIRM_MS)
+    }
+
+    /** Replies go out as soon as the request arrives. */
+    fun reply(request: Envelope, data: JsonObject) {
+        webView.evaluateJavascript(BridgeCodec.receiveScript(BridgeCodec.reply(request, data, url)), null)
+    }
+
+    /** Every WebView not on screen reports `visibilityState` hidden. */
+    fun setShown(value: Boolean) {
+        if (shown == value) return
+        shown = value
+        if (value) webView.onResume() else webView.onPause()
+    }
+
+    fun recreate() {
+        discard(webView)
+        webView = build()
+        load(url)
+    }
+
+    fun destroy() {
+        dropRestore()
+        discard(webView)
+    }
+
+    private fun discard(old: WebView) {
+        resetDocument()
+        view.removeView(old)
+        // Never from inside the dying WebView's own callback.
+        main.post { old.destroy() }
+    }
+
+    private fun resetDocument() {
+        gate.reset()
+        overlayOpen = false
+        clearVisit()
+    }
+
+    private fun clearVisit() {
+        main.removeCallbacks(visitTimeout)
+        pendingVisit = null
+        visitMissed = null
+    }
+
+    private fun missVisit() {
+        val missed = visitMissed
+        clearVisit()
+        missed?.invoke()
+    }
+
+    private fun handle(envelope: Envelope) {
+        if (envelope.component == BridgeCodec.APP) {
+            when (envelope.event) {
+                "visitStarted" -> {
+                    // Another visit in a document that already rendered: the saved offset was for the first.
+                    if (gate.ready) dropRestore()
+                    confirmVisit(envelope)
+                }
+                "visitRendered" -> {
+                    confirmVisit(envelope)
+                    gate.rendered().forEach { emit(it) }
+                    if (restore != null) {
+                        main.removeCallbacks(restoreStep)
+                        main.post(restoreStep)
+                    }
+                }
+                "overlayState" -> overlayOpen = envelope.data["open"]?.toString() == "true"
+            }
+        }
+        host.onMessage(this, envelope)
+    }
+
+    private fun confirmVisit(envelope: Envelope) {
+        val expected = pendingVisit ?: return
+        if (envelope.string("path")?.let { ServerMount.sameVisit(expected, it) } == true) clearVisit()
+    }
+
+    /** Retried until the page is tall enough for the offset, or [ScrollRestore]'s cap passes; then forgotten. */
+    private fun restoreScroll() {
+        val target = restore ?: return
+        webView.scrollTo(0, target.y)
+        if (target.tick(webView.scrollY, SystemClock.uptimeMillis())) restore = null else main.postDelayed(restoreStep, SCROLL_RETRY_MS)
+    }
+
+    private fun dropRestore() {
+        main.removeCallbacks(restoreStep)
+        restore = null
+    }
+
+    /** After a stopped foreign document: back through history when [lastGood] is the entry before it, else a reload. */
+    private fun returnTo(view: WebView, lastGood: String) {
+        val history = view.copyBackForwardList()
+        val previous = history.currentIndex.takeIf { it > 0 }?.let { history.getItemAtIndex(it - 1)?.url }
+        if (view.canGoBack() && previous == lastGood) view.goBack() else if (lastGood.isNotEmpty()) view.loadUrl(lastGood)
+    }
+
+    // The web app is the UI; only the server's own origin gets the bridge. The touch listener only watches.
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun build(): WebView = WebView(context).apply {
+        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.setSupportMultipleWindows(false)
+        settings.userAgentString = host.userAgent
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        webViewClient = Client()
+        // The user took over: a saved offset no longer applies.
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) dropRestore()
+            false
+        }
+        val self = this
+        ParBridge.install(this, origin) { envelope -> if (webView === self) handle(envelope) }
+        if (!shown) onPause()
+        view.addView(this, 0)
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (view !== webView) return
+            // A new document after the one the saved offset was for.
+            if (gate.ready) dropRestore()
+            resetDocument()
+            if (url == null || url.startsWith("about:") || mount.routeOf(url) != null) return committed(url)
+            // shouldOverrideUrlLoading stops a foreign GET; it never sees a POST, so this keeps that document out.
+            view.stopLoading()
+            val getable = mainFrameRequest?.let { (requested, method) -> requested == url && method == "GET" } == true
+            val lastGood = this@WebPage.url
+            main.post { if (view === webView) returnTo(view, lastGood) }
+            host.onForeignDocument(this@WebPage, url, getable)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (view !== webView) return
+            gate.finished().forEach { emit(it) }
+            CookieManager.getInstance().flush()
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            if (view === webView) committed(url)
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+            request.isForMainFrame && host.intercept(this@WebPage, request)
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) mainFrameRequest = request.url.toString() to request.method
+            return null
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(TAG, "renderer gone, crashed=${detail.didCrash()}")
+            if (view === webView) host.onRendererGone(this@WebPage)
+            return true
+        }
+
+        private fun committed(raw: String?) {
+            if (raw == null || mount.routeOf(raw) == null) return
+            url = raw
+            host.onUrlChanged(this@WebPage)
+        }
+    }
+
+    private companion object {
+        const val TAG = "WebPage"
+        const val VISIT_CONFIRM_MS = 1_000L
+        const val SCROLL_RETRY_MS = 100L
+    }
+}
+
+/** The path, query and nothing else of a same-origin [url], relative to a [server] that may have a subpath. */
+fun pathUnder(server: String, url: String): String {
+    val rest = if (url.startsWith(server) && url.getOrNull(server.length) in listOf(null, '/', '?', '#')) {
+        url.substring(server.length)
+    } else {
+        url.substringAfter("://").let { s -> s.indexOf('/').let { if (it < 0) "" else s.substring(it) } }
+    }
+    val path = rest.substringBefore('#')
+    return if (path.startsWith("/")) path else "/$path"
+}

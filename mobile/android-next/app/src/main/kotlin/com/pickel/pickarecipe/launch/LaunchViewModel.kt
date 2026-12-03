@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pickel.pickarecipe.server.HandshakeClient
 import com.pickel.pickarecipe.server.ServerStore
+import com.pickel.pickarecipe.server.hasServerSubPath
 import com.pickel.pickarecipe.server.normaliseServerUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -16,7 +17,8 @@ import kotlinx.coroutines.launch
 sealed interface LaunchState {
     data object Reading : LaunchState
 
-    data class Picker(val input: String = "", val invalid: Boolean = false) : LaunchState
+    /** [subPath]: the address parsed, but is under a sub-path the web app can't serve from yet. */
+    data class Picker(val input: String = "", val invalid: Boolean = false, val subPath: Boolean = false) : LaunchState
 
     /** [baseUrl] is shown, so a rewrite such as a dropped `user@` prefix is visible. */
     data class Checking(val baseUrl: String) : LaunchState
@@ -31,7 +33,8 @@ sealed interface LaunchState {
 /**
  * Startup: read the saved server, check it, commit it, check the WebView. One
  * attempt runs at a time; starting another cancels it, so a superseded attempt
- * never writes state.
+ * never writes state. A server under a sub-path is refused unless
+ * [subPathsSupported].
  */
 class LaunchViewModel(
     private val store: ServerStore,
@@ -39,6 +42,7 @@ class LaunchViewModel(
     private val webViewSupported: () -> Boolean,
     private val versionCode: Int,
     private val debug: Boolean,
+    private val subPathsSupported: Boolean = false,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<LaunchState>(LaunchState.Reading)
     val state: StateFlow<LaunchState> = mutableState.asStateFlow()
@@ -57,6 +61,7 @@ class LaunchViewModel(
         val busy = mutableState.value.let { it is LaunchState.Checking || it == LaunchState.Saving }
         when {
             url == null -> mutableState.value = LaunchState.Picker(input, invalid = true)
+            refused(url) -> mutableState.value = LaunchState.Picker(input, subPath = true)
             // A second tap before the picker goes away must not start a second request.
             busy && url == candidate -> Unit
             else -> start { check(url) }
@@ -74,6 +79,8 @@ class LaunchViewModel(
     fun playStoreUnavailable() {
         (mutableState.value as? LaunchState.Blocked)?.let { mutableState.value = it.copy(playFailed = true) }
     }
+
+    private fun refused(url: String) = !subPathsSupported && hasServerSubPath(url)
 
     private fun start(work: suspend () -> Unit) {
         job?.cancel()
@@ -94,6 +101,7 @@ class LaunchViewModel(
             value == null -> mutableState.value = LaunchState.Picker()
             // The stored text is never shown: it might hold credentials.
             url == null -> mutableState.value = LaunchState.Picker(invalid = true)
+            refused(url) -> mutableState.value = LaunchState.Picker(url, subPath = true)
             else -> check(url)
         }
     }

@@ -96,8 +96,12 @@ class LaunchViewModelTest {
 
     private fun <T> onMain(block: () -> T): T = runBlocking(main) { block() }
 
-    private fun viewModel(store: ServerStore) = onMain {
-        LaunchViewModel(store, HandshakeClient(appUserAgent(5)), { WebViewVersion.isSupported(webView) }, versionCode = 5, debug = false)
+    // This server tells the addresses apart by path, so most tests allow sub-paths.
+    private fun viewModel(store: ServerStore, subPaths: Boolean = true) = onMain {
+        LaunchViewModel(
+            store, HandshakeClient(appUserAgent(5)), { WebViewVersion.isSupported(webView) },
+            versionCode = 5, debug = false, subPathsSupported = subPaths,
+        )
     }
 
     private fun LaunchViewModel.await(predicate: (LaunchState) -> Boolean): LaunchState = runBlocking {
@@ -247,5 +251,27 @@ class LaunchViewModelTest {
         assertEquals(true, blocked.reason.canChangeServer)
         onMain { vm.changeServer() }
         assertEquals(LaunchState.Picker(), vm.state.value)
+    }
+
+    @Test
+    fun aServerUnderASubPathIsRefusedBeforeAnyRequest() {
+        val b = base("b")
+        val vm = viewModel(ServerStore(dataStore()), subPaths = false)
+        vm.await { it is LaunchState.Picker }
+
+        onMain { vm.submit(b) }
+        assertEquals(LaunchState.Picker(b, subPath = true), vm.state.value)
+        assertEquals(0, hitsOf("b"))
+    }
+
+    @Test
+    fun aSavedServerUnderASubPathOpensThePicker() {
+        val b = base("b")
+        val store = ServerStore(dataStore())
+        runBlocking { store.save(b) }
+        val vm = viewModel(store, subPaths = false)
+
+        assertEquals(LaunchState.Picker(b, subPath = true), vm.await { it !is LaunchState.Reading })
+        assertEquals(0, hitsOf("b"))
     }
 }

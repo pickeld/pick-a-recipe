@@ -73,7 +73,7 @@ class LaunchActivity : ComponentActivity() {
             is LaunchState.Checking -> BlockingScreen(null, R.string.startup_checking, progress = true, address = state.baseUrl) {
                 OutlinedButton(viewModel::changeServer) { Text(stringResource(R.string.startup_change_server)) }
             }
-            is LaunchState.Picker -> ServerPickerScreen(state.input, state.invalid, viewModel::submit)
+            is LaunchState.Picker -> ServerPickerScreen(state.input, state.invalid, state.subPath, viewModel::submit)
             is LaunchState.Blocked -> {
                 val (title, body) = state.reason.messages()
                 BlockingScreen(title, body) {
