@@ -84,4 +84,41 @@ class TimerServiceTest {
         assertFalse(ExactAlarmPrompt.shouldExplain(AlarmMode.WINDOW, explained = true))
         assertFalse(ExactAlarmPrompt.shouldExplain(AlarmMode.EXACT, explained = false))
     }
+
+    @Test
+    fun oneTimerReadsLikeItsOwnCountdown() {
+        assertEquals(ServiceSummary.One(pasta), serviceSummary(one))
+        // A paused or finished timer is not counted.
+        assertEquals(ServiceSummary.One(sauce), serviceSummary(two.toggle("t1", 10_000)))
+        assertEquals(ServiceSummary.One(sauce), serviceSummary(two.finishDue(61_000)))
+    }
+
+    @Test
+    fun severalTimersAreCountedAndTheFirstToEndIsNamed() {
+        assertEquals(ServiceSummary.Many(2, pasta), serviceSummary(two))
+        assertEquals(ServiceSummary.Idle, serviceSummary(none))
+        assertEquals(ServiceSummary.Idle, serviceSummary(one.toggle("t1", 10_000)))
+    }
+
+    @Test
+    fun theRingScreenShowsOnlyATimerThatStillRings() {
+        val rang = two.finishDue(61_000)
+        val t1 = rang.timers.first { it.id == "t1" }
+        assertEquals(t1, ringingTimer(rang, "t1", setOf("t1")))
+        assertNull(ringingTimer(rang, "t2", setOf("t2")))
+        assertNull(ringingTimer(rang, "t1", emptySet()))
+        assertNull(ringingTimer(rang.remove("t1"), "t1", setOf("t1")))
+        assertNull(ringingTimer(rang.add("t1", 60_000, 61_000), "t1", setOf("t1")))
+    }
+
+    @Test
+    fun stoppingOneRingMovesToTheNextStillRinging() {
+        val both = two.finishDue(301_000)
+        val (t1, t2) = both.timers
+        assertEquals(t2, ringingTimer(both, "t2", setOf("t1", "t2")))
+        // t2 silenced: the screen moves on to t1 rather than closing.
+        assertEquals(t1, ringingTimer(both, "t2", setOf("t1")))
+        assertEquals(t1, ringingTimer(both, null, setOf("t1", "t2")))
+        assertNull(ringingTimer(both, "t2", emptySet()))
+    }
 }

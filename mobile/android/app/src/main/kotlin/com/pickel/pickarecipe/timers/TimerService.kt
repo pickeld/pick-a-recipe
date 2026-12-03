@@ -46,7 +46,7 @@ class TimerService : Service() {
     }
 
     private fun enterForeground(state: TimerState): Boolean = try {
-        val notification = TimerNotices.service(this, soonest(state))
+        val notification = TimerNotices.service(this, state)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceCompat.startForeground(this, TimerNotices.SERVICE_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {

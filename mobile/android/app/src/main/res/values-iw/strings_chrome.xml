@@ -19,4 +19,15 @@
     <string name="timers_exact_open">פתיחת ההגדרות</string>
     <string name="timers_exact_later">לא עכשיו</string>
     <string name="timers_service_title">טיימרים פועלים</string>
+    <!-- The running-timers notification with two or more timers: %d is how many run (always 2 or more); timers_service_next names the one that ends first (%1$s, its label). -->
+    <plurals name="timers_service_running">
+        <item quantity="one">טיימר אחד פועל</item>
+        <item quantity="two">%d טיימרים פועלים</item>
+        <item quantity="other">%d טיימרים פועלים</item>
+    </plurals>
+    <string name="timers_service_next">הבא: %1$s</string>
+
+    <!-- The full-screen ring over the lock screen. -->
+    <string name="timers_ring_stop">עצירה</string>
+    <string name="timers_ring_open">פתיחת מצב בישול</string>
 </resources>

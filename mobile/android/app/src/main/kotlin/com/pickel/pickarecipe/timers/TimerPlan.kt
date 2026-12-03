@@ -35,6 +35,23 @@ fun wakeLockMillis(state: TimerState, now: Long): Long {
 /** The running timer that ends first: what the service's notification counts down to. */
 fun soonest(state: TimerState): KitchenTimer? = state.timers.filter { it.running }.minByOrNull { it.endsAt }
 
+/**
+ * What the service's notification says. With one running timer it reads like that timer's own
+ * countdown (label, then recipe), since Android shows a lone group child in the summary's place;
+ * with more, it counts them and names the one that ends first.
+ */
+sealed interface ServiceSummary {
+    data object Idle : ServiceSummary
+    data class One(val timer: KitchenTimer) : ServiceSummary
+    data class Many(val count: Int, val next: KitchenTimer) : ServiceSummary
+}
+
+fun serviceSummary(state: TimerState): ServiceSummary {
+    val running = state.timers.filter { it.running }
+    val next = running.minByOrNull { it.endsAt } ?: return ServiceSummary.Idle
+    return if (running.size == 1) ServiceSummary.One(next) else ServiceSummary.Many(running.size, next)
+}
+
 /** One step that brings the alarms and notifications in line with the store. */
 sealed interface TimerAction {
     data class Schedule(val timer: KitchenTimer, val mode: AlarmMode) : TimerAction

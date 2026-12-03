@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The ring wakes the screen with TimerRingActivity. From API 34 Play grants this only to
+         alarm and calling apps; TimerNotices checks canUseFullScreenIntent and otherwise rings
+         as a heads-up notification. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Browser sign-in: the HTTPS handlers that also serve Custom Tabs. -->
     <!-- P1-4e1: FileChooser pins each picker to a system app, so it must see them. -->
@@ -101,6 +105,14 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
             tools:targetApi="33" />
+
+        <!-- The ring's full-screen intent: over the lock screen, in its own task, out of recents. -->
+        <activity
+            android:name=".timers.TimerRingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:taskAffinity="" />
 
         <!-- P2-7: timer alarms, and their restore after a boot, an update or an exact-alarm grant. -->
         <receiver

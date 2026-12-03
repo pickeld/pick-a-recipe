@@ -72,14 +72,17 @@ object TimerTap {
     fun held(intent: Intent?): Held? =
         intent?.getStringExtra(EXTRA_PATH)?.let { Held(it, intent.getStringExtra(EXTRA_SERVER)) }
 
+    /** The tap itself: also what the ring screen starts once the lock screen is out of the way. */
+    fun intent(context: Context, timer: KitchenTimer): Intent = Intent(context, MainActivity::class.java)
+        .setData("par-timer:${Uri.encode(timer.id)}".toUri())
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        .putExtra(EXTRA_PATH, timer.openPath)
+        .putExtra(EXTRA_SERVER, timer.server)
+
     fun pending(context: Context, timer: KitchenTimer): PendingIntent = PendingIntent.getActivity(
         context,
         0,
-        Intent(context, MainActivity::class.java)
-            .setData("par-timer:${Uri.encode(timer.id)}".toUri())
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(EXTRA_PATH, timer.openPath)
-            .putExtra(EXTRA_SERVER, timer.server),
+        intent(context, timer),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 }
