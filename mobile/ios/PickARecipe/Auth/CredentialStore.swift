@@ -95,45 +95,46 @@ struct SystemKeychain: KeychainItems {
 }
 
 /// Two items, each a whole JSON record, so a verifier is never stored without the state
-/// and server it belongs to. The lock makes take-if-match atomic within the process;
-/// the Share Extension's process waits for P1-6b's file lock.
+/// and server it belongs to. The lock is shared by every instance, since they all reach
+/// the same Keychain items, so take-if-match is atomic within the process and a callback
+/// can be claimed once. The Share Extension's process waits for P1-6b's file lock.
 final class KeychainCredentialStore: CredentialStore {
     static let sessionAccount = "session.v1"
     static let pendingAccount = "pending-sign-in.v1"
 
     private let items: any KeychainItems
-    private let lock = NSLock()
+    private static let lock = NSLock()
 
     init(items: any KeychainItems = SystemKeychain()) {
         self.items = items
     }
 
     func readSession() throws -> StoreRead<Session> {
-        try lock.withLock { try load(Session.self, Self.sessionAccount) { !$0.server.isEmpty } }
+        try Self.lock.withLock { try load(Session.self, Self.sessionAccount) { !$0.server.isEmpty } }
     }
 
     func writeSession(_ session: Session) throws {
-        try lock.withLock { try items.write(JSONEncoder().encode(session), Self.sessionAccount) }
+        try Self.lock.withLock { try items.write(JSONEncoder().encode(session), Self.sessionAccount) }
     }
 
     func clearSession() throws {
-        try lock.withLock { try items.delete(Self.sessionAccount) }
+        try Self.lock.withLock { try items.delete(Self.sessionAccount) }
     }
 
     func readPending() throws -> StoreRead<PendingSignIn> {
-        try lock.withLock { try loadPending() }
+        try Self.lock.withLock { try loadPending() }
     }
 
     func savePending(_ pending: PendingSignIn) throws {
-        try lock.withLock { try items.write(JSONEncoder().encode(pending), Self.pendingAccount) }
+        try Self.lock.withLock { try items.write(JSONEncoder().encode(pending), Self.pendingAccount) }
     }
 
     func clearPending() throws {
-        try lock.withLock { try items.delete(Self.pendingAccount) }
+        try Self.lock.withLock { try items.delete(Self.pendingAccount) }
     }
 
     func clearPending(state: String) throws -> Bool {
-        try lock.withLock {
+        try Self.lock.withLock {
             guard case let .found(pending) = try loadPending(), pending.state == state else { return false }
             try items.delete(Self.pendingAccount)
             return true
@@ -141,7 +142,7 @@ final class KeychainCredentialStore: CredentialStore {
     }
 
     func takePending(server: String, state: String, now: Date) throws -> PendingSignIn? {
-        try lock.withLock {
+        try Self.lock.withLock {
             guard case let .found(pending) = try loadPending(), pending.server == server, pending.state == state else {
                 return nil
             }
