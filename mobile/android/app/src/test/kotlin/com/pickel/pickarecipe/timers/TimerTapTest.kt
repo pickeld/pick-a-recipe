@@ -32,6 +32,17 @@ class TimerTapTest {
     }
 
     @Test
+    fun aPushTapOpensAnyContentPathOnItsOwnServer() {
+        assertEquals("/jobs/abc", TimerTap.tapPath("/jobs/abc", server, server, any = true))
+        assertEquals("/history?job=7", TimerTap.Held("/history?job=7", server, any = true).at(server))
+        assertNull(TimerTap.tapPath("/jobs/abc", server, "https://b.test", any = true))
+        listOf(null, "", "jobs/abc", "//evil.test/jobs", "/auth/app-session?code=x", "/logout", "/api/push", "/jobs/%2e%2e/logout", "/a\nb")
+            .forEach { assertNull("accepted $it", TimerTap.tapPath(it, server, server, any = true)) }
+        // A timer tap stays cook-only.
+        assertNull(TimerTap.Held("/jobs/abc", server).at(server))
+    }
+
+    @Test
     fun aHeldTapOpensNothingBeforeTheGateOpens() {
         val tap = TimerTap.Held("/library/7/cook", server)
         listOf(

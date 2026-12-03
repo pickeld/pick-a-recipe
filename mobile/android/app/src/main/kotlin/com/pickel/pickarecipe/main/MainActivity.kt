@@ -237,8 +237,9 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         setUpInsets()
         setUpBack()
         selectTab(savedInstanceState?.getString(KEY_TAB)?.takeIf { it in tabs } ?: homeTab)
-        // P2-7: the cook page a cold-start timer tap held through startup, checked again here.
-        if (savedInstanceState == null) heldOpen = TimerTap.cookPath(intent.getStringExtra(EXTRA_OPEN_PATH))?.let(TimerTap::HeldOpen)
+        // P2-7: the cook page a cold-start timer tap held through startup, checked again here; P2-9: or a
+        // push's content path. LaunchActivity checked the tap's kind before passing it.
+        if (savedInstanceState == null) heldOpen = TimerTap.contentPath(intent.getStringExtra(EXTRA_OPEN_PATH))?.let(TimerTap::HeldOpen)
     }
 
     private fun setUpTabs() {

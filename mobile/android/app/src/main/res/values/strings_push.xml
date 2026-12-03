@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P2-9: native push. -->
+<resources>
+    <string name="push_channel_jobs">Recipe jobs</string>
+    <string name="push_channel_jobs_description">Tells you when a recipe is saved, fails, or waits for your approval</string>
+</resources>

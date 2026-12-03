@@ -217,3 +217,42 @@ fullscreen (bottom 0 while the keyboard is open). The shell also sets the
 web's `--inset-*` to the same values, as an inline style that wins over the
 `html.native-app` rule reading `env(safe-area-inset-*)`, so `safe-insets`
 works unchanged.
+
+## Push
+
+P2-9. Job notifications come as RFC 8291 Web Push, the same messages the
+browser gets, by one of two routes:
+
+- **UnifiedPush**, when a distributor such as ntfy is installed and the
+  server accepts UnifiedPush endpoints (handshake `features.unifiedpush`,
+  from `PUSH_UNIFIEDPUSH` and `UNIFIEDPUSH_ORIGINS`). The server sends to the
+  distributor's endpoint directly; no Google services needed.
+- **FCM through the push relay** otherwise, when this build carries a
+  Firebase project and the server lists this build's relay in the
+  handshake's `push_relay_origins` (`PUSH_RELAY_ORIGINS`).
+
+Either way the app makes a P-256 key pair and auth secret, keeps them in
+`files/datastore/push.pb` sealed with an AndroidKeyStore key (never backed
+up), registers with `POST /api/push/subscribe`, and decrypts each push itself
+before it posts a notification on the "Recipe jobs" channel. A tap opens the
+push's path, on its own server only, after the same check as a handoff's
+`next`. A push for another account than the one signed in is dropped. Sign-out
+and a server switch unsubscribe first.
+
+Firebase comes from Gradle properties, never from `google-services.json`, and
+the google-services plugin is not used. Without them the app builds and runs
+with FCM off. Pass all four or none:
+
+| Property | Firebase console value | Format |
+|---|---|---|
+| `par.firebase.appId` | Android app ID (`mobilesdk_app_id`) | `1:<digits>:android:<hex>` |
+| `par.firebase.apiKey` | Web API key (`current_key`) | 20-64 of `A-Z a-z 0-9 _ -` |
+| `par.firebase.projectId` | Project ID | lowercase, digits, `-` |
+| `par.firebase.senderId` | Project number (`project_number`) | digits |
+| `par.push.relayOrigin` | The relay this project's service account runs, default `https://push.pickel.me`; empty turns FCM off | `https://<host>` |
+
+For example `./gradlew assembleRelease -Ppar.firebase.appId=… -Ppar.firebase.apiKey=…`.
+None of them is a secret (they ship in every APK), but CI reads them from
+repository secrets like the rest. Register the Android app as
+`com.pickel.pickarecipe`. A debug build is `com.pickel.pickarecipe.debug`:
+its relay registrations need that ID in the relay's `ALLOWED_APP_IDS`.

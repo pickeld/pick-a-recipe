@@ -17,6 +17,13 @@ import com.pickel.pickarecipe.auth.deviceLabel
 import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
+import com.pickel.pickarecipe.push.EncryptedPushStore
+import com.pickel.pickarecipe.push.FirebaseTokens
+import com.pickel.pickarecipe.push.HttpPushApi
+import com.pickel.pickarecipe.push.PushKeyManager
+import com.pickel.pickarecipe.push.PushOwner
+import com.pickel.pickarecipe.push.PushRegistrar
+import com.pickel.pickarecipe.push.UnifiedPushDistributors
 import com.pickel.pickarecipe.server.AndroidFlutterStore
 import com.pickel.pickarecipe.server.FlutterServerImport
 import com.pickel.pickarecipe.server.LegacyImport
@@ -112,6 +119,25 @@ class AppGraph(context: Context) {
         signedInServer = { session.server },
         online = { !NetworkState.sample(app) },
     )
+
+    /** P2-9: the one push subscription, for the signed-in session; FCM through the relay, or UnifiedPush. */
+    val push: PushRegistrar by lazy {
+        val plain = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
+        val api = HttpPushApi(::authorizedClient, plain, userAgent)
+        PushRegistrar(
+            store = EncryptedPushStore.create(app, storeScope),
+            api = api,
+            relay = api,
+            fcm = FirebaseTokens(app),
+            distributors = UnifiedPushDistributors(app, pushKeys),
+            relayOrigin = BuildConfig.PUSH_RELAY_ORIGIN,
+            appId = BuildConfig.APPLICATION_ID,
+            owner = { PushOwner(session.server, session.profile) },
+        )
+    }
+
+    /** The UnifiedPush library reads this app's push keys through it. */
+    val pushKeys by lazy { PushKeyManager { push } }
 
     init {
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }

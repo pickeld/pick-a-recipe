@@ -35,6 +35,28 @@ if (versionNameProp != null && versionNameProp.isBlank()) {
     throw GradleException("versionName must not be blank")
 }
 
+// P2-9: FCM from build-time values instead of google-services.json, so a build without them
+// compiles and runs with FCM off. All four or none; none of them is a secret, but CI keeps them
+// in secrets anyway. See README.md ("Push").
+val firebaseFormats = mapOf(
+    "appId" to Regex("""1:\d{1,20}:android:[0-9a-f]{1,64}"""),
+    "apiKey" to Regex("""[A-Za-z0-9_-]{20,64}"""),
+    "projectId" to Regex("""[a-z][a-z0-9-]{4,29}"""),
+    "senderId" to Regex("""\d{1,20}"""),
+)
+val firebase = firebaseFormats.mapValues { (name, format) ->
+    providers.gradleProperty("par.firebase.$name").orNull?.trim()?.takeIf { it.isNotEmpty() }?.also {
+        if (!format.matches(it)) throw GradleException("par.firebase.$name is not a valid value")
+    }.orEmpty()
+}
+if (firebase.values.any(String::isEmpty) && firebase.values.any(String::isNotEmpty)) {
+    throw GradleException("Pass all of par.firebase.appId, apiKey, projectId and senderId, or none")
+}
+// The relay paired with that Firebase project; the app uses it only when the server lists it.
+val pushRelayOrigin = providers.gradleProperty("par.push.relayOrigin").orNull?.trim() ?: "https://push.pickel.me"
+if (pushRelayOrigin.isNotEmpty() && !Regex("""https://[a-z0-9.-]+""").matches(pushRelayOrigin)) {
+    throw GradleException("par.push.relayOrigin must be https://<host>, with no port or path, or empty")
+}
 
 /** The certificate of [alias] in [file], or null if it cannot be read. */
 fun signerCertificate(file: File, password: String, alias: String): Certificate? = runCatching {
@@ -122,6 +144,11 @@ android {
         versionCode = parsedVersionCode ?: 1
         versionName = versionNameProp ?: "0.0.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${firebase.getValue("appId")}\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase.getValue("apiKey")}\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${firebase.getValue("projectId")}\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"${firebase.getValue("senderId")}\"")
+        buildConfigField("String", "PUSH_RELAY_ORIGIN", "\"$pushRelayOrigin\"")
     }
 
     signingConfigs {
@@ -230,6 +257,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.firebase.messaging) // P2-9
+    implementation(libs.unifiedpush.connector) // P2-9
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)

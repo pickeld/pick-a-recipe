@@ -17,10 +17,13 @@ import com.pickel.pickarecipe.web.pathUnder
  * its recipe there, through the usual route and `navigate`. A shell that is not running hands
  * the tap to LaunchActivity as a [Held] target, which opens it once startup's server, session
  * and handshake checks pass. Only a cook path on the timer's own server ever opens.
+ * P2-9: a push notification's tap rides the same way, marked [Held.any]: any content path
+ * the server could also land a handoff on, on the push's own server.
  */
 object TimerTap {
     private const val EXTRA_PATH = "com.pickel.pickarecipe.timers.OPEN_PATH"
     private const val EXTRA_SERVER = "com.pickel.pickarecipe.timers.SERVER"
+    private const val EXTRA_ANY = "com.pickel.pickarecipe.timers.ANY_PATH"
     private val RECIPE = Regex("/library/([^/]+)(?:/cook)?/?")
 
     /** The cook route's shape, `/library/:recipeId/cook` in contracts/parity.yaml, with a plain id. */
@@ -35,20 +38,26 @@ object TimerTap {
     /** [path] when it is an internal, same-origin cook path a handoff could also land on; otherwise null. */
     fun cookPath(path: String?): String? = path?.takeIf { COOK.matches(it) && safeNext(it) == it }
 
-    /** The path a tap opens in [server]'s shell, or null: not a timer tap, another server's timer, or not a cook path. */
-    fun tapPath(path: String?, timerServer: String?, server: String): String? =
-        cookPath(path)?.takeIf { timerServer == server }
+    /** [path] when it is an internal, same-origin content path a handoff could also land on; otherwise null. */
+    fun contentPath(path: String?): String? = path?.takeIf { it.startsWith("/") && safeNext(it) == it }
+
+    /**
+     * The path a tap opens in [server]'s shell, or null: not a timer tap, another server's tap, or not
+     * a cook path ([any]: not a content path).
+     */
+    fun tapPath(path: String?, timerServer: String?, server: String, any: Boolean = false): String? =
+        (if (any) contentPath(path) else cookPath(path))?.takeIf { timerServer == server }
 
     fun path(intent: Intent?, server: String): String? = held(intent)?.at(server)
 
     /** A tap's raw extras, unchecked until [Held.at] knows the server startup lands on. */
-    data class Held(val path: String?, val server: String?) {
-        fun at(server: String): String? = tapPath(path, this.server, server)
+    data class Held(val path: String?, val server: String?, val any: Boolean = false) {
+        fun at(server: String): String? = tapPath(path, this.server, server, any)
 
         /** Held until the gate opens: nothing before startup is [LaunchState.Ready], then the cook path on its server. */
         fun release(state: LaunchState): String? = (state as? LaunchState.Ready)?.let { at(it.baseUrl) }
 
-        fun into(intent: Intent): Intent = intent.putExtra(EXTRA_PATH, path).putExtra(EXTRA_SERVER, server)
+        fun into(intent: Intent): Intent = intent.putExtra(EXTRA_PATH, path).putExtra(EXTRA_SERVER, server).putExtra(EXTRA_ANY, any)
     }
 
     /**
@@ -70,7 +79,19 @@ object TimerTap {
 
     /** The timer tap [intent] carries, if any. */
     fun held(intent: Intent?): Held? =
-        intent?.getStringExtra(EXTRA_PATH)?.let { Held(it, intent.getStringExtra(EXTRA_SERVER)) }
+        intent?.getStringExtra(EXTRA_PATH)?.let { Held(it, intent.getStringExtra(EXTRA_SERVER), intent.getBooleanExtra(EXTRA_ANY, false)) }
+
+    /** P2-9: a push notification's tap, one per [tag] so each opens its own path. */
+    fun pending(context: Context, server: String, path: String, tag: String): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Held(path, server, any = true).into(
+            Intent(context, MainActivity::class.java)
+                .setData("par-push:${Uri.encode(tag)}".toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        ),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     /** The tap itself: also what the ring screen starts once the lock screen is out of the way. */
     fun intent(context: Context, timer: KitchenTimer): Intent = Intent(context, MainActivity::class.java)
