@@ -1,6 +1,6 @@
 # Maestro smoke flows (Android)
 
-End-to-end smoke tests for the Kotlin app in `mobile/android-next`, run with
+End-to-end smoke tests for the Kotlin app in `mobile/android`, run with
 [Maestro](https://docs.maestro.dev) against an emulator and a local server.
 One set of flows covers English and Hebrew. CI does not run them yet.
 
@@ -38,7 +38,7 @@ runs alone; the 09 pair runs as described in Share-to-import.
 runs JavaScript only, so the strings live in one `.js` file rather than two
 YAML files; one table keeps the en and he keys side by side.
 
-Native strings come from `mobile/android-next/app/src/main/res/values{,-iw}`,
+Native strings come from `mobile/android/app/src/main/res/values{,-iw}`,
 web strings from `ui/frontend/src/locales/{en,he}.ts`. Text selectors are
 regular expressions, so `strings.js` escapes `.` and `()`. The Extract page
 (`home-page.tsx`) is not translated yet, so its placeholder is English in both.
@@ -100,7 +100,7 @@ locale instead.
    test credentials; never reuse them on a real server.
 
 3. **Emulator and app.** Start an emulator with gesture navigation (for
-   `05`), then `cd mobile/android-next && ./gradlew installDebug`. The debug
+   `05`), then `cd mobile/android && ./gradlew installDebug`. The debug
    build is `com.pickel.pickarecipe.debug` (`applicationIdSuffix` in
    `app/build.gradle.kts`). The emulator reaches the host's `localhost` at
    `10.0.2.2`

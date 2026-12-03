@@ -3,7 +3,7 @@
 // ( ) . ? + * [ ] when a string contains them.
 //
 // Sources:
-//   native  mobile/android-next/app/src/main/res/values{,-iw}/strings.xml
+//   native  mobile/android/app/src/main/res/values{,-iw}/strings.xml
 //   web     ui/frontend/src/locales/{en,he}.ts (key named on each line)
 // Entries marked "VERIFY after P1-3" name screens that do not exist yet.
 

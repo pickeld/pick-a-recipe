@@ -1,5 +1,9 @@
 # Pick-a-Recipe — Android app
 
+> The Flutter app this file describes was removed in P1-11; the Android app is
+> now `mobile/android` (Kotlin). The session contract below still applies to
+> every client.
+
 Flutter client for the Pick-a-Recipe server. Asks which instance to talk to,
 then signs in whichever way that instance supports, and talks to the
 `/api/mobile/*` endpoints with JWT bearer tokens.

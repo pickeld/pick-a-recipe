@@ -68,6 +68,11 @@
     <string name="auth_signed_out">התנתקת. יש להתחבר כדי להמשיך.</string>
     <string name="web_external_blocked">אי אפשר לפתוח את הדף הזה באפליקציה.</string>
     <string name="nav_more">עוד</string>
+    <!-- Bottom tab labels: one short word each, so they fit five tabs on a phone. -->
+    <string name="tab_extraction">חילוץ</string>
+    <string name="tab_library">ספרייה</string>
+    <string name="tab_planner">תכנון</string>
+    <string name="tab_shopping">קניות</string>
     <string name="nav_back">חזרה</string>
 
     <!-- Browser sign-in (P1-2 PR 4) -->

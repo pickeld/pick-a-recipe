@@ -26,7 +26,7 @@ import app_contract  # noqa: E402
 GOLDEN = 'contracts/generated/path-config.json'
 # (app root, bundled copy): the copy is required once the app root exists.
 APP_COPIES = (
-    ('mobile/android-next', 'mobile/android-next/app/src/main/assets/json/path-configuration.json'),
+    ('mobile/android', 'mobile/android/app/src/main/assets/json/path-configuration.json'),
     ('mobile/ios', 'mobile/ios/PickARecipe/Resources/path-configuration.json'),
 )
 # In each app root: the bridge level that app speaks. Raise it with the app's handlers for that level.

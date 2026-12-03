@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import mobile_impact as mi  # noqa: E402
 
 LABELS = mi.APPROVED_LABELS
-BOTH_NATIVE = ("mobile/ios/App/Bridge.swift", "mobile/android-next/app/Bridge.kt")
+BOTH_NATIVE = ("mobile/ios/App/Bridge.swift", "mobile/android/app/Bridge.kt")
 
 APP = """\
 from flask import Flask
@@ -142,12 +142,12 @@ class PathTests(GitRepo):
             with self.subTest(native=native):
                 self.assertNeedsCoverage({**trigger, native: "y\n"})
 
-    def test_flutter_android_is_not_android_next(self):
+    def test_the_old_android_next_path_is_not_the_android_app(self):
         _, result = self.check({"ui/push.py": "x\n", BOTH_NATIVE[0]: "x\n",
-                                "mobile/android/app/Main.kt": "x\n"})
+                                "mobile/android-next/app/Main.kt": "x\n"})
         self.assertEqual(result.native_dirs, ("mobile/ios",))
         self.assertFalse(result.passed)
-        self.assertIn("mobile/android-next/", result.errors[0])
+        self.assertIn("mobile/android/", result.errors[0])
 
     def test_labels(self):
         evidence, _ = self.check({"ui/push.py": "x\n"})

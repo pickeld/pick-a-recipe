@@ -13,13 +13,12 @@
 # scripts/version_code.py maps vYY.MM.DD[-N][-rcK] to
 # (YYMMDD*100 + N)*10 + R, with N 0 for the day's first release and R K for
 # -rcK, 9 for the final; the legacy monthly tags v26.12.0 to v26.12.5 keep
-# their old, lower codes. That is the Android versionCode (Flutter now, Kotlin
-# later) and will be the iOS CFBundleVersion. Android versionName is the tag
+# their old, lower codes. That is the Android versionCode and will be the iOS CFBundleVersion. Android versionName is the tag
 # without the 'v', e.g. 26.12.03-2 or 26.12.04-rc1. iOS must not get the tag
 # as its build-name (the docstring in version_code.py says why).
 #
-# Required repository secrets — mobile/android/key.properties.example has the
-# keytool command and setup steps:
+# Required repository secrets (the `apk` key set in
+# mobile/android/key.properties.example):
 #   ANDROID_KEYSTORE_BASE64    base64 of the upload keystore (.jks)
 #   ANDROID_KEYSTORE_PASSWORD  keystore password
 #   ANDROID_KEY_PASSWORD       key password
@@ -143,19 +142,29 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          # Matches jvmTarget in android/app/build.gradle.kts.
+          # Matches jvmTarget in mobile/android/app/build.gradle.kts.
           java-version: '17'
 
-      - name: Set up Flutter
+      - name: Set up Gradle
         # Third-party action, pinned to a commit rather than a movable tag.
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          flutter-version: 3.44.8
-          channel: stable
-          # A hosted runner starts empty, so the SDK does have to be cached
-          # here — unlike on a persistent host, where it survived on local
-          # disk. Same setting ci.yml already uses.
-          cache: true
+          cache-provider: basic
+          # This job holds the signing key: read the cache, never write it.
+          cache-read-only: true
+          validate-wrappers: true
+
+      - name: Ensure Android SDK packages
+        working-directory: mobile/android
+        run: |
+          sdk="${ANDROID_HOME:?Hosted runner did not set ANDROID_HOME}"
+          api="$(sed -n 's/^par\.compileSdk=//p' gradle.properties)"
+          tools="$(sed -n 's/^par\.buildTools=//p' gradle.properties)"
+          if [[ ! -r "$sdk/platforms/android-$api/android.jar" ||
+                ! -x "$sdk/build-tools/$tools/aapt2" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install \
+              "platforms;android-$api" "build-tools;$tools"
+          fi
 
       - name: Restore signing keystore
         working-directory: mobile/android
@@ -166,41 +175,33 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           # No shell tracing in this step: it would echo the passwords.
+          umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/upload.jks
-          # storeFile is resolved relative to android/app.
+          # The `apk` key set; storeFile is resolved relative to app/.
           {
-            printf 'storeFile=upload.jks\n'
-            printf 'storePassword=%s\n' "$STORE_PASSWORD"
-            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'apk.storeFile=upload.jks\n'
+            printf 'apk.storePassword=%s\n' "$STORE_PASSWORD"
+            printf 'apk.keyPassword=%s\n' "$KEY_PASSWORD"
+            printf 'apk.keyAlias=%s\n' "$KEY_ALIAS"
           } > key.properties
           echo "Keystore restored ($(stat -c%s app/upload.jks) bytes)"
 
-      - name: Install dependencies
-        working-directory: mobile
-        run: flutter pub get
-
       - name: Build release APK
-        working-directory: mobile
+        working-directory: mobile/android
         env:
           VERSION: ${{ steps.release.outputs.version }}
           VERSION_CODE: ${{ steps.release.outputs.version_code }}
         run: |
           # Both values come from the release tag. Keep this a universal APK:
-          # --split-per-abi adds offsets that can collide with calendar codes.
-          #
-          # Deliberately not obfuscated. Nothing sensitive is compiled in — the
-          # OIDC client secret stays server-side by design, and the API host and
-          # deep-link scheme are already public in the manifest — so the only
-          # effects would be unreadable crash traces and a published artifact
-          # that differs from the one tested by hand.
-          flutter build apk --release \
-            --dart-define=FLAVOR=prod \
-            --build-name="$VERSION" \
-            --build-number="$VERSION_CODE"
+          # ABI splits add offsets that can collide with calendar codes. No
+          # configuration cache: it would store the signing config on disk.
+          ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease \
+            -Ppar.signingKey=apk \
+            -PversionCode="$VERSION_CODE" \
+            -PversionName="$VERSION"
 
       - name: Verify APK version
-        working-directory: mobile
+        working-directory: mobile/android
         shell: bash
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -217,7 +218,7 @@ jobs:
             echo "::error::No aapt2 or aapt found under $ANDROID_HOME/build-tools"
             exit 1
           fi
-          package=$("$AAPT" dump badging build/app/outputs/flutter-apk/app-release.apk \
+          package=$("$AAPT" dump badging app/build/outputs/apk/release/app-release.apk \
             | grep -m 1 '^package: ' || true)
           if [[ -z $package ]]; then
             echo "::error::aapt printed no package line for the APK"
@@ -231,24 +232,24 @@ jobs:
           fi
 
       - name: Report signing certificate
-        working-directory: mobile
+        working-directory: mobile/android
         run: |
           # Printed so a key change between releases is noticeable: a differing
           # fingerprint means installed users cannot update in place.
           APKSIGNER=$(find "$ANDROID_HOME"/build-tools -name apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs \
-            build/app/outputs/flutter-apk/app-release.apk \
+            app/build/outputs/apk/release/app-release.apk \
             | grep -iE 'certificate DN|SHA-256' || true
 
       - name: Name the asset after the release
         id: asset
-        working-directory: mobile
+        working-directory: mobile/android
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           NAME="pick-a-recipe-$TAG.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "$NAME"
-          echo "path=mobile/$NAME" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/release/app-release.apk "$NAME"
+          echo "path=mobile/android/$NAME" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           ls -lh "$NAME"
 

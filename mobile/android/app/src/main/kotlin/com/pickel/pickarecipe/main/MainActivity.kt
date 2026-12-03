@@ -816,10 +816,10 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         private const val STANDBY_PATH = "/"
 
         private val TAB_ITEMS = mapOf(
-            "extract" to Triple(R.id.tab_extract, R.string.nav_extraction, R.drawable.ic_tab_extract),
-            "library" to Triple(R.id.tab_library, R.string.nav_library, R.drawable.ic_tab_library),
-            "planner" to Triple(R.id.tab_planner, R.string.nav_planner, R.drawable.ic_tab_planner),
-            "shopping" to Triple(R.id.tab_shopping, R.string.nav_shopping, R.drawable.ic_tab_shopping),
+            "extract" to Triple(R.id.tab_extract, R.string.tab_extraction, R.drawable.ic_tab_extract),
+            "library" to Triple(R.id.tab_library, R.string.tab_library, R.drawable.ic_tab_library),
+            "planner" to Triple(R.id.tab_planner, R.string.tab_planner, R.drawable.ic_tab_planner),
+            "shopping" to Triple(R.id.tab_shopping, R.string.tab_shopping, R.drawable.ic_tab_shopping),
             "more" to Triple(R.id.tab_more, R.string.nav_more, R.drawable.ic_tab_more),
         )
 

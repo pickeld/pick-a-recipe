@@ -49,7 +49,7 @@ class DeployNeededTests(unittest.TestCase):
 
     def test_app_skips_changes_outside_the_image(self):
         target = self.commit({
-            'mobile/android-next/app/Main.kt': 'x',
+            'mobile/android/app/Main.kt': 'x',
             'docs/guide.txt': 'x',
             'ui/frontend/FRONTEND_SPEC.md': 'x',
             'contracts/fixtures/handshake.v1.json': '{}',

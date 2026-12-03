@@ -26,11 +26,9 @@
 # artifact, and the upload is skipped with a notice. Play wants the app's
 # first bundle uploaded by hand in Play Console anyway; use that artifact.
 #
-# Build. The Flutter app in mobile/ builds the bundle until P1-11 moves the
-# Kotlin app to mobile/android; then the build step becomes
-# `./gradlew bundleRelease -PversionCode -PversionName`. Same applicationId
-# (com.pickel.pickarecipe) and versionCodes from scripts/version_code.py, so
-# the Kotlin build replaces the Flutter one on the same tracks.
+# Build. `./gradlew bundleRelease -Ppar.signingKey=upload` in mobile/android,
+# with the versionCode from scripts/version_code.py. Same applicationId
+# (com.pickel.pickarecipe) as every earlier bundle, on the same tracks.
 #
 # Like release-apk.yml, only `release` and `workflow_dispatch` trigger this,
 # never `pull_request`: it reads signing secrets in a public repo.
@@ -140,12 +138,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - name: Set up Gradle
+        # Third-party action, pinned to a commit rather than a movable tag.
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          flutter-version: 3.44.8
-          channel: stable
-          cache: true
+          cache-provider: basic
+          # This job holds the signing key: read the cache, never write it.
+          cache-read-only: true
+          validate-wrappers: true
+
+      - name: Ensure Android SDK packages
+        working-directory: mobile/android
+        run: |
+          sdk="${ANDROID_HOME:?Hosted runner did not set ANDROID_HOME}"
+          api="$(sed -n 's/^par\.compileSdk=//p' gradle.properties)"
+          tools="$(sed -n 's/^par\.buildTools=//p' gradle.properties)"
+          if [[ ! -r "$sdk/platforms/android-$api/android.jar" ||
+                ! -x "$sdk/build-tools/$tools/aapt2" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install \
+              "platforms;android-$api" "build-tools;$tools"
+          fi
 
       - name: Restore upload keystore
         working-directory: mobile/android
@@ -155,40 +167,35 @@ jobs:
           KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
         run: |
           # No shell tracing in this step: it would echo the password.
+          umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/upload.p12
-          # PKCS12: one password for the store and the key.
+          # The `upload` key set: PKCS12, one password for the store and the key.
           {
-            printf 'storeFile=upload.p12\n'
-            printf 'storePassword=%s\n' "$STORE_PASSWORD"
-            printf 'keyPassword=%s\n' "$STORE_PASSWORD"
-            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'upload.storeFile=upload.p12\n'
+            printf 'upload.storePassword=%s\n' "$STORE_PASSWORD"
+            printf 'upload.keyAlias=%s\n' "$KEY_ALIAS"
           } > key.properties
 
       - name: Build release bundle
-        working-directory: mobile
+        working-directory: mobile/android
         env:
           VERSION: ${{ steps.release.outputs.version }}
           VERSION_CODE: ${{ steps.release.outputs.version_code }}
         run: |
-          flutter pub get
-          flutter build appbundle --release \
-            --dart-define=FLAVOR=prod \
-            --build-name="$VERSION" \
-            --build-number="$VERSION_CODE"
+          # No configuration cache: it would store the signing config on disk.
+          ./gradlew --no-daemon --no-configuration-cache :app:bundleRelease \
+            -Ppar.signingKey=upload \
+            -PversionCode="$VERSION_CODE" \
+            -PversionName="$VERSION"
 
       - name: Check the bundle is signed with the upload key
-        working-directory: mobile
-        env:
-          STORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+        working-directory: mobile/android
         run: |
-          # A debug-signed bundle would be refused by Play; fail here instead,
-          # with a clearer message.
-          aab=build/app/outputs/bundle/release/app-release.aab
-          want=$(keytool -list -keystore android/app/upload.p12 -storetype PKCS12 \
-            -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" -rfc \
-            | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2)
-          got=$(keytool -printcert -jarfile "$aab" | awk '/SHA256:/ {print $2; exit}')
+          # The pinned Play upload certificate (public), the same value
+          # app/build.gradle.kts checks. Play refuses any other key.
+          want=F3:80:A3:D1:25:43:01:0F:37:9A:40:16:56:A6:DD:20:92:B4:22:D3:86:38:1F:7C:14:BB:00:6A:1E:41:3A:C3
+          got=$(keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab \
+            | awk '/SHA256:/ {print $2; exit}')
           echo "Upload certificate SHA-256: $got"
           if [[ -z $got || $got != "$want" ]]; then
             echo "::error::The bundle is not signed with the upload key"
@@ -199,7 +206,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pick-a-recipe-${{ steps.release.outputs.tag }}.aab
-          path: mobile/build/app/outputs/bundle/release/app-release.aab
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 30
           if-no-files-found: error
 
@@ -228,7 +235,7 @@ jobs:
           printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
           pip install --quiet 'google-auth~=2.40' 'requests~=2.32'
           PLAY_SERVICE_ACCOUNT_FILE="$RUNNER_TEMP/sa.json" python3 scripts/play_publish.py upload \
-            --aab mobile/build/app/outputs/bundle/release/app-release.aab \
+            --aab mobile/android/app/build/outputs/bundle/release/app-release.aab \
             --version-code "$VERSION_CODE" --name "$VERSION" \
             --track internal --status "$STATUS" --notes-file play-notes.json
 

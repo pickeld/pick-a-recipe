@@ -187,16 +187,27 @@ class CliTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_release_apk_builds_with_the_tag_code(self):
-        path = os.path.join(ROOT, ".github", "workflows", "release-apk.yml")
+    def build_step(self, workflow, step):
+        path = os.path.join(ROOT, ".github", "workflows", workflow)
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
-        build = text[text.index("- name: Build release APK"):]
-        build = build[: build.index("\n      - name:", 1)]
-        self.assertIn('--build-number="$VERSION_CODE"', build)
-        self.assertNotIn("run_number", build)
-        self.assertIn('version_code.py -- "$TAG"', text)
+        build = text[text.index(f"- name: {step}"):]
+        return text, build[: build.index("\n      - name:", 1)]
 
+    def test_release_lanes_build_with_the_tag_code_and_their_own_key(self):
+        for workflow, step, task, key in (
+            ("release-apk.yml", "Build release APK", ":app:assembleRelease", "apk"),
+            ("release-play.yml", "Build release bundle", ":app:bundleRelease", "upload"),
+        ):
+            with self.subTest(workflow=workflow):
+                text, build = self.build_step(workflow, step)
+                self.assertIn(task, build)
+                self.assertIn(f"-Ppar.signingKey={key}", build)
+                self.assertIn('-PversionCode="$VERSION_CODE"', build)
+                self.assertIn('-PversionName="$VERSION"', build)
+                self.assertNotIn("run_number", build)
+                self.assertNotIn("flutter", text.lower())
+                self.assertIn('version_code.py -- "$TAG"', text)
 
 if __name__ == "__main__":
     unittest.main()

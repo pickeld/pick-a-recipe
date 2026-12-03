@@ -446,6 +446,12 @@ python main.py "https://www.tiktok.com/@user/video/1234567890"
 python main.py --no-upload "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
+## Mobile apps (iOS + Android)
+
+The Android app (Kotlin, `mobile/android`) and the iOS app (Swift, `mobile/ios`) are native shells around this web app. Each tab is a native screen.
+Android builds come from every release: the APK is attached to the GitHub release, and the AAB goes to Google Play's internal track.
+To use an app, enter your server's address and sign in. See [mobile/android/README.md](mobile/android/README.md) for building and signing.
+
 ## Project Structure
 
 ```

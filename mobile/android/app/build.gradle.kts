@@ -1,78 +1,236 @@
-import java.io.FileInputStream
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.Certificate
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
-    id("dev.flutter.flutter-gradle-plugin")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
-// Release signing is configured via android/key.properties (gitignored, never
-// committed). When absent (dev machines, CI), the build falls back to the debug
-// keys so `flutter build` keeps working. See android/key.properties.example.
-val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("key.properties")
-val hasReleaseKeystore = keystorePropertiesFile.exists()
-if (hasReleaseKeystore) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+val compileSdkMatch = providers.gradleProperty("par.compileSdk").orNull
+    ?.let { Regex("""(\d+)(?:\.(\d+))?""").matchEntire(it) }
+    ?: throw GradleException("par.compileSdk in gradle.properties must look like 37.1 or 36")
+val compileApi = compileSdkMatch.groupValues[1].toInt()
+val compileMinor = compileSdkMatch.groupValues[2].toIntOrNull()
+val buildTools = providers.gradleProperty("par.buildTools").orNull
+    ?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
+    ?: throw GradleException("par.buildTools in gradle.properties must look like 37.0.0")
+
+// Release builds take both from the tag through scripts/version_code.py; never
+// derive them a second way here.
+val versionCodeProp = providers.gradleProperty("versionCode").orNull
+val versionNameProp = providers.gradleProperty("versionName").orNull
+if ((versionCodeProp == null) != (versionNameProp == null)) {
+    throw GradleException("Pass -PversionCode and -PversionName together, or neither")
+}
+val parsedVersionCode = versionCodeProp?.let { raw ->
+    // Digits only: toIntOrNull alone would take "+5" or "-0".
+    raw.takeIf { Regex("^[1-9][0-9]{0,9}$").matches(it) }?.toIntOrNull()?.takeIf { it in 1..2_100_000_000 }
+        ?: throw GradleException("versionCode must be an integer from 1 to 2100000000")
+}
+if (versionNameProp != null && versionNameProp.isBlank()) {
+    throw GradleException("versionName must not be blank")
+}
+
+
+/** The certificate of [alias] in [file], or null if it cannot be read. */
+fun signerCertificate(file: File, password: String, alias: String): Certificate? = runCatching {
+    val store = KeyStore.getInstance(KeyStore.getDefaultType())
+    file.inputStream().use { store.load(it, password.toCharArray()) }
+    store.getCertificate(alias)
+}.getOrNull()
+
+fun sha256(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(":") { "%02X".format(it) }
+
+// The Play upload key's certificate (public). The AAB must be signed with it,
+// never with the app signing key that signs the GitHub APK.
+val uploadCertSha256 = "F3:80:A3:D1:25:43:01:0F:37:9A:40:16:56:A6:DD:20:92:B4:22:D3:86:38:1F:7C:14:BB:00:6A:1E:41:3A:C3"
+
+// P1-11: -Ppar.signingKey picks the key set in key.properties: `apk` (the
+// GitHub APK, ANDROID_KEYSTORE_*) or `upload` (the Play AAB, PLAY_UPLOAD_*).
+// No default, so a lane can never get the other lane's key.
+val signingKey = providers.gradleProperty("par.signingKey").orNull?.takeIf { it == "apk" || it == "upload" }
+val keyPropertiesFile = rootProject.file("key.properties")
+val keyProperties = Properties().apply {
+    if (keyPropertiesFile.isFile) keyPropertiesFile.inputStream().use { load(it) }
+}
+
+/** [name] of the chosen key set; the upload key is PKCS12 with one password. */
+fun keyProperty(name: String): String? {
+    val value = signingKey?.let { keyProperties.getProperty("$it.$name") }?.takeIf { it.isNotBlank() }
+    return if (value == null && signingKey == "upload" && name == "keyPassword") keyProperty("storePassword") else value
+}
+val keystoreFile = keyProperty("storeFile")?.let { file(it) }
+val debugKeystore = file("debug.keystore")
+val missingReleaseInputs = buildList {
+    if (parsedVersionCode == null) addAll(listOf("versionCode", "versionName"))
+    if (signingKey == null) {
+        add("par.signingKey")
+    } else if (!keyPropertiesFile.isFile) {
+        add("key.properties")
+    } else {
+        listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .filter { keyProperty(it) == null }
+            .forEach { add("key.properties:$signingKey.$it") }
+        if (keystoreFile != null && !keystoreFile.isFile) add("key.properties:$signingKey.storeFile (no such file)")
+        if (keystoreFile != null && keystoreFile.isFile) {
+            // Compare the signer, not the path: a renamed copy of the public
+            // debug keystore must not sign a release.
+            val cert = signerCertificate(keystoreFile, keyProperty("storePassword").orEmpty(), keyProperty("keyAlias").orEmpty())
+            when {
+                cert == null -> add("key.properties:$signingKey (keystore cannot be opened, or keyAlias not found)")
+                cert.publicKey.encoded.contentEquals(
+                    signerCertificate(debugKeystore, "android", "androiddebugkey")?.publicKey?.encoded,
+                ) -> add("key.properties:$signingKey.storeFile (signs with the public debug key)")
+                signingKey == "upload" && sha256(cert.encoded) != uploadCertSha256 ->
+                    add("key.properties:upload.storeFile (not the Play upload key)")
+            }
+        }
+    }
+}
+
+// Names what is missing, never the values.
+val verifyReleaseInputs = tasks.register("verifyReleaseInputs") {
+    val missing = missingReleaseInputs
+    doLast {
+        if (missing.isNotEmpty()) {
+            throw GradleException("Release build is missing: ${missing.joinToString()}. See README.md.")
+        }
+    }
 }
 
 android {
     namespace = "com.pickel.pickarecipe"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-        // Core library desugaring enables java.time APIs on lower minSdk levels;
-        // required by flutter_local_notifications when push support lands.
-        isCoreLibraryDesugaringEnabled = true
+    compileSdk {
+        version = release(compileApi) { if (compileMinor != null) minorApiLevel = compileMinor }
     }
+    buildToolsVersion = buildTools
 
     defaultConfig {
         applicationId = "com.pickel.pickarecipe"
-        minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        minSdk = 29
+        // Pinned until the app is tested against API 37 behaviour changes.
+        //noinspection OldTargetApi
+        targetSdk = 36
+        versionCode = parsedVersionCode ?: 1
+        versionName = versionNameProp ?: "0.0.0-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
+        // Public, debug-only key committed so every CI debug APK updates the
+        // last one in place. verifyReleaseInputs refuses it for release.
+        getByName("debug") {
+            storeFile = debugKeystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+        if (signingKey != null && missingReleaseInputs.none { it.startsWith("key.properties") }) {
             create("release") {
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = (keystoreProperties["storeFile"] as String?)?.let { file(it) }
-                storePassword = keystoreProperties["storePassword"] as String
+                storeFile = keystoreFile
+                storePassword = keyProperty("storePassword")
+                keyAlias = keyProperty("keyAlias")
+                keyPassword = keyProperty("keyPassword")
             }
         }
     }
 
     buildTypes {
-        release {
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+        debug {
+            applicationIdSuffix = ".debug"
         }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    androidResources {
+        generateLocaleConfig = true
+        localeFilters += listOf("en", "iw")
+    }
+
+    // URL vectors, the handshake fixture and the callback vectors run on the JVM
+    // and on a device, whose regex engine and URI classes differ from the JVM's;
+    // other contract fixtures only on the JVM. They are read where the server's
+    // tests read them, never copied.
+    val contractFixtures = rootProject.file("../../contracts/fixtures").absolutePath
+    sourceSets {
+        named("test") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add(contractFixtures)
+        }
+        named("androidTest") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add(contractFixtures)
+        }
+    }
+
+    // android.util.Log in LaunchViewModel returns defaults instead of throwing on the JVM.
+    testOptions { unitTests.isReturnDefaultValues = true }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        checkReleaseBuilds = false
+        // These compare pins with whatever upstream published today, so a
+        // release elsewhere would fail an unchanged build. Pins move on purpose.
+        // Reported, but never fail the build.
+        informational += setOf("NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion")
     }
 }
 
-dependencies {
-    // Required whenever isCoreLibraryDesugaringEnabled is true; without it AGP
-    // fails to configure :app:l8DexDesugarLibDebug. Version pinned, resolved
-    // from google() as declared in settings.gradle.kts.
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.lifecycleTasks.registerPreBuild(verifyReleaseInputs)
+    }
 }
 
 kotlin {
     compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
-flutter {
-    source = "../.."
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.appcompat) // P1-9: per-app language below API 33
+    implementation(libs.androidx.fragment)
+    implementation(libs.androidx.splashscreen)
+    implementation(libs.material)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.webkit)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.swiperefreshlayout)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }
