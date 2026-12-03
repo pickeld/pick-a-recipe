@@ -233,6 +233,9 @@ const en = {
     forThisStep: 'For this step',
     awakeOn: 'Screen stays on',
     awakeOff: 'Screen may sleep',
+    wakeHint: "The screen can't be kept on here. Turn off auto-lock while you cook.",
+    wakeHintHttp: 'Browsers keep the screen on only over HTTPS or in the app. Turn off auto-lock while you cook.',
+    dismissHint: 'Dismiss',
   },
   plan: {
     title: 'Meal planner',

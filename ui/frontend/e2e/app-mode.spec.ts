@@ -209,6 +209,18 @@ test('the screen stays on as soon as the app grants the lease', async ({ page })
   await page.goto('/library/a/cook')
   await expect(page.getByRole('button', { name: 'Screen stays on' })).toHaveAttribute('aria-pressed', 'true')
   expect((await sent(page, 'wakeLock', 'set')).map((m) => m.data.enabled)).toEqual([true])
+  await expect(page.getByRole('status')).toHaveCount(0)
+})
+
+test.describe('with an app that refuses the wake lock', () => {
+  test.use({ nativeReplies: { ...NATIVE_REPLIES, 'wakeLock.set': { ok: false } } })
+
+  test('says the screen may sleep instead of pointing at HTTPS', async ({ page }) => {
+    await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
+    await page.goto('/library/a/cook')
+    await expect(page.getByRole('status').filter({ hasText: "The screen can't be kept on here." })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Screen may sleep' })).toHaveAttribute('aria-pressed', 'false')
+  })
 })
 
 test.describe('one WebView per tab', () => {

@@ -9,6 +9,7 @@ import { useDirection } from '@/i18n'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
+import { isNativeApp } from '@/lib/native/app-mode'
 import { appNavigate } from '@/lib/native/navigation'
 import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
@@ -20,11 +21,15 @@ import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
 import { useUnitPreference } from '@/pages/recipe-page'
 
-/** Keep the screen on while cooking: released while hidden, re-acquired when the screen comes back. */
-function useWakeLock(): { supported: boolean; active: boolean; toggle: () => void } {
+/**
+ * Keep the screen on while cooking: released while hidden, re-acquired when the screen comes back.
+ * `unavailable` while nothing can keep it on: no wake lock here (a browser on plain HTTP) or a refused lease.
+ */
+function useWakeLock(): { supported: boolean; active: boolean; unavailable: boolean; toggle: () => void } {
   const [supported] = useState(platform.wakeLock.isSupported)
   const [wanted, setWanted] = useState(supported)
   const [active, setActive] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!supported || !wanted) return
@@ -48,8 +53,11 @@ function useWakeLock(): { supported: boolean; active: boolean; toggle: () => voi
         if (mine !== attempt || !isPageVisible()) return void held()
         release = held
         setActive(true)
+        setFailed(false)
       } catch {
-        if (mine === attempt) setActive(false)
+        if (mine !== attempt) return
+        setActive(false)
+        setFailed(true)
       }
     }
     const onVisibility = () => (isPageVisible() ? void acquire() : drop())
@@ -61,7 +69,38 @@ function useWakeLock(): { supported: boolean; active: boolean; toggle: () => voi
     }
   }, [supported, wanted])
 
-  return { supported, active, toggle: () => setWanted((w) => !w) }
+  return { supported, active, unavailable: !supported || (wanted && failed), toggle: () => setWanted((w) => !w) }
+}
+
+const WAKE_HINT_KEY = 'cook-wake-hint-dismissed'
+
+/** Says why the screen may sleep and what to do instead; dismissed once per device. */
+function WakeLockHint() {
+  const { t } = useTranslation()
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(WAKE_HINT_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  if (dismissed) return null
+  const insecure = !isNativeApp() && typeof window !== 'undefined' && window.isSecureContext === false
+  const dismiss = () => {
+    try {
+      localStorage.setItem(WAKE_HINT_KEY, '1')
+    } catch {
+      // Private mode: hide it for this visit only.
+    }
+    setDismissed(true)
+  }
+  return (
+    <div role="status" className="flex items-center gap-2 border-b bg-muted/50 px-4 py-2 text-sm text-muted-foreground">
+      <SunDim className="size-4 shrink-0" />
+      <p className="flex-1">{insecure ? t('cook.wakeHintHttp') : t('cook.wakeHint')}</p>
+      <Button variant="ghost" size="icon-sm" onClick={dismiss} aria-label={t('cook.dismissHint')}><X /></Button>
+    </div>
+  )
 }
 
 export function CookModePage() {
@@ -120,7 +159,7 @@ export function CookModePage() {
 
   return (
     <div
-      className="flex h-svh flex-col bg-background"
+      className="safe-insets flex h-svh flex-col bg-background"
       onTouchStart={(e) => { touch.current = e.touches[0].clientX }}
       onTouchEnd={(e) => {
         if (touch.current === null) return
@@ -149,6 +188,7 @@ export function CookModePage() {
         <Button variant="outline" size="sm" onClick={() => setShowAll(true)}><List className="size-4" />{t('recipe.ingredients')}</Button>
       </header>
       <Progress value={total ? (Math.min(index, total) / total) * 100 : 0} className="h-1 rounded-none" />
+      {wake.unavailable && <WakeLockHint />}
 
       <main className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
         {finished ? (
@@ -197,7 +237,7 @@ export function CookModePage() {
       </footer>
 
       <Sheet open={showAll} onOpenChange={setShowAll}>
-        <SheetContent side={dir === 'rtl' ? 'left' : 'right'} className="overflow-y-auto">
+        <SheetContent side={dir === 'rtl' ? 'left' : 'right'} className="safe-insets overflow-y-auto">
           <SheetHeader><SheetTitle>{t('recipe.ingredients')}</SheetTitle></SheetHeader>
           <div className="px-4 pb-6">
             <IngredientList
