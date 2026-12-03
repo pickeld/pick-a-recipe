@@ -108,8 +108,9 @@ final class CredentialStoreTests: XCTestCase {
         }
         defer { try? real.clearSession() }
         XCTAssertEqual(try real.readSession(), .found(session))
-        try real.writeSession(Session(server: "https://other.example", pair: session.pair))
-        XCTAssertEqual(try real.readSession(), .found(Session(server: "https://other.example", pair: session.pair)))
+        let other = Session(server: "https://other.example", pair: session.pair)
+        try real.writeSession(other)
+        XCTAssertEqual(try real.readSession(), .found(other))
         try real.clearSession()
         XCTAssertEqual(try real.readSession(), .empty)
     }

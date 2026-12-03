@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The selected server, its signed-in session and the generation, which changes on
 /// every sign-in and sign-out but not on a rotation. `selection` changes whenever the
@@ -38,6 +39,8 @@ struct ClaimedCallback: Sendable, Equatable {
     let ticket: AuthTicket
 }
 
+enum StoredCheck: Sendable, Equatable { case current, adopted, superseded }
+
 /// The calls the session needs from the server. `AuthAPI` is the real one.
 protocol SessionAuth: Sendable {
     func refresh(server: String, refreshToken: String) async throws -> AuthResult<TokenPair>
@@ -62,6 +65,8 @@ actor SessionManager {
 
     /// The source of truth: route on a nil `session` and on the generation.
     private(set) var snapshot = SessionSnapshot(server: nil, session: nil, generation: 0)
+    /// `snapshot`, readable without a hop, so a request is checked right before it starts.
+    private let mirror = Mutex(SessionSnapshot(server: nil, session: nil, generation: 0))
     private var attempt = 0
     private var closing = 0
     /// True when a clear of the session failed, or is under way: the Keychain may still
@@ -79,6 +84,8 @@ actor SessionManager {
     private var committing = false
     private var commitWaiters: [CheckedContinuation<Void, Never>] = []
     private var stateObservers = Observers<SessionSnapshot>()
+    /// The one refresh in flight and the snapshot it renews.
+    private var flight: (expected: SessionSnapshot, task: Task<RefreshOutcome, Never>)?
     private var signedOutObservers = Observers<SignedOut>()
 
     init(store: any CredentialStore, auth: any SessionAuth, clock: @escaping @Sendable () -> Date = { Date() }) {
@@ -221,7 +228,7 @@ actor SessionManager {
     func replace(_ expected: SessionSnapshot, with next: TokenPair) throws -> SessionSnapshot? {
         guard snapshot == expected, let session = expected.session,
               case let .found(stored) = try store.readSession(), stored == session else { return nil }
-        let rotated = Session(server: session.server, pair: next)
+        let rotated = Session(server: session.server, pair: next, signInID: session.signInID)
         try store.writeSession(rotated)
         var published = expected
         published.session = rotated
@@ -266,6 +273,49 @@ actor SessionManager {
         signingOut = (fenced, task)
         try await task.value
         return true
+    }
+
+    // MARK: - Refresh
+
+    /// Joins the refresh of `expected`, or starts `perform` as it. Nil when `expected`
+    /// is no longer the snapshot, for the caller to recheck. The check and the join are
+    /// one actor turn, so a caller that read the old pair can't start a second refresh
+    /// after the first has published. The flight is its own task: no caller's
+    /// cancellation stops it, and the actor is free while it waits on the network.
+    func refreshFlight(for expected: SessionSnapshot,
+                       perform: @escaping @Sendable () async -> RefreshOutcome) -> Task<RefreshOutcome, Never>? {
+        guard snapshot == expected, expected.session != nil else { return nil }
+        if let flight, flight.expected == expected { return flight.task }
+        let task = Task { [weak self] in
+            let outcome = await perform()
+            await self?.landed(expected)
+            return outcome
+        }
+        flight = (expected, task)
+        return task
+    }
+
+    /// The snapshot as of the last actor turn, read synchronously.
+    nonisolated var current: SessionSnapshot { mirror.withLock { $0 } }
+
+    /// Inside the refresh lock: what the Keychain holds for `expected`. Another process
+    /// (the Share Extension) may have rotated the same sign-in while this one waited, and
+    /// its pair is then adopted, already stored, under the same generation. Anything else
+    /// (a sign-out, a switch, another account, an empty item) is `superseded`, and the
+    /// caller must not spend the refresh token.
+    func checkStored(_ expected: SessionSnapshot) throws -> StoredCheck {
+        guard snapshot == expected, let mine = expected.session,
+              case let .found(stored) = try store.readSession(),
+              stored.server == mine.server, stored.signInID == mine.signInID else { return .superseded }
+        guard stored.pair != mine.pair else { return .current }
+        var next = expected
+        next.session = stored
+        publish(next)
+        return .adopted
+    }
+
+    private func landed(_ expected: SessionSnapshot) {
+        if flight?.expected == expected { flight = nil }
     }
 
     // MARK: - Private
@@ -330,6 +380,7 @@ actor SessionManager {
 
     private func publish(_ next: SessionSnapshot) {
         snapshot = next
+        mirror.withLock { $0 = next }
         stateObservers.yield(next)
     }
 
