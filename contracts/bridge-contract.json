@@ -1,6 +1,22 @@
 {
-  "api_level": 1,
+  "api_level": 2,
   "components": {
+    "alert": {
+      "since": 2,
+      "events": {
+        "confirm": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "message": { "type": "string" },
+            "confirmLabel": { "type": "string" },
+            "cancelLabel": { "type": "string" },
+            "destructive": { "type": "boolean" }
+          },
+          "required": ["title", "confirmLabel", "cancelLabel", "destructive"]
+        }
+      }
+    },
     "badges": {},
     "browser": { "events": { "open": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] } } },
     "button": {},
@@ -15,6 +31,34 @@
         "play": { "type": "object", "properties": { "style": { "type": "string", "enum": ["light", "medium", "heavy", "success", "warning", "error", "selection"] } }, "required": ["style"] }
       }
     },
+    "menu": {
+      "since": 2,
+      "events": {
+        "show": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "label": { "type": "string" },
+                  "section": { "type": "number" },
+                  "destructive": { "type": "boolean" },
+                  "disabled": { "type": "boolean" },
+                  "checked": { "type": "boolean" },
+                  "submenu": { "type": "boolean" }
+                },
+                "required": ["id", "label", "section"]
+              }
+            }
+          },
+          "required": ["items"]
+        }
+      }
+    },
     "page": {
       "events": {
         "title": {
@@ -24,12 +68,38 @@
         }
       }
     },
+    "select": {
+      "since": 2,
+      "events": {
+        "show": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" },
+            "value": { "type": "string" },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": { "value": { "type": "string" }, "label": { "type": "string" }, "disabled": { "type": "boolean" } },
+                "required": ["value", "label"]
+              }
+            }
+          },
+          "required": ["options"]
+        }
+      }
+    },
     "share": {
       "events": {
         "open": { "type": "object", "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "text": { "type": "string" } }, "required": ["url"] }
       }
     },
-    "theme": {},
+    "theme": {
+      "since": 2,
+      "events": {
+        "set": { "type": "object", "properties": { "appearance": { "type": "string", "enum": ["light", "dark"] } }, "required": ["appearance"] }
+      }
+    },
     "timers": {
       "events": {
         "start": { "type": "object", "properties": { "id": { "type": "string" }, "seconds": { "type": "number" }, "label": { "type": "string" }, "recipe": { "type": "string" } }, "required": ["id", "seconds", "label", "recipe"] },

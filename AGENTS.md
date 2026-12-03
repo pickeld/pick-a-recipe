@@ -79,7 +79,9 @@ Once the base level has shipped, any bridge contract change requires exactly
 `+1`. The level never decreases or advances by more than one per PR. Anything
 that needs a new capability (a `parity.yaml` rule, a web feature) is gated on
 its level with `since`. The test fails if a rule's `since` is above
-`api_level`.
+`api_level`. A bridge component added after level 1 carries `since` in
+`contracts/bridge-contract.json`; the web uses it only when the app's UA
+`bridge <N>` reaches that level, and keeps its own UI otherwise.
 
 `SHIPPED_API_LEVEL` in `scripts/mobile_impact.py` tracks the highest level
 spoken by a released native build. Level 1 stays open until the first native
@@ -140,10 +142,15 @@ Bridge wire rules, the same for both shells:
   `WebViewCompat.addWebMessageListener`, never `addJavascriptInterface`; iOS
   checks `frameInfo.isMainFrame` and `securityOrigin`. UA detection is not
   authentication.
-- `send()` takes exactly one reply and times out after 5 s. Multi-reply
-  components and per-call timeouts come later (P0-12, P2-1).
+- `send()` takes exactly one reply and times out after 5 s, or after the
+  call's own `timeoutMs`. `alert.confirm`, `menu.show` and `select.show`
+  reply with the user's choice and wait 10 minutes; after that the page
+  treats the dialog as dismissed and drops a late reply. Multi-reply
+  components come later.
 - Native replies within 5 s and acknowledges before any picker or permission
-  prompt.
+  prompt. `alert.confirm`, `menu.show` and `select.show` are the exception:
+  show the dialog at once over the WebView that asked, and reply when it
+  closes, dismissal included.
 - Each tab is its own WebView. An off-screen tab reports
   `document.visibilityState === 'hidden'` and fires `visibilitychange` when it
   changes. On foreground, emit `appResumed` to every loaded WebView.

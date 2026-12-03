@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 
+import { reportTheme } from '@/lib/native/chrome'
+
 type Theme = 'dark' | 'light'
 
 interface ThemeContextValue {
@@ -32,6 +34,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     applyTheme(theme)
+    reportTheme(theme)
   }, [theme])
 
   const setTheme = (next: Theme) => {

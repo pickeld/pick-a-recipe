@@ -1,5 +1,5 @@
 import { nativeAppInfo } from './app-mode.ts'
-import { BRIDGE_API_LEVEL, COMPONENTS, COMPONENT_EVENTS } from './bridge-types.ts'
+import { BRIDGE_API_LEVEL, COMPONENTS, COMPONENT_EVENTS, COMPONENT_SINCE } from './bridge-types.ts'
 import type { BridgePayloadMap, ComponentName, EventName } from './bridge-types.ts'
 
 type Payload = Record<string, unknown>
@@ -55,7 +55,11 @@ export class NativeBridgeTimeoutError extends Error {
   name = 'NativeBridgeTimeoutError'
 }
 
+export type SendOptions = { timeoutMs?: number }
+
 const REPLY_TIMEOUT_MS = 5000
+// setTimeout fires at once for anything longer.
+const MAX_TIMEOUT_MS = 2 ** 31 - 1
 const pending = new Map<string, Pending>()
 const listeners = new Map<AppEventName, Set<Listener>>()
 let adapter: NativeBridgeAdapter | null = null
@@ -144,26 +148,32 @@ export function hasNativeTransport(): boolean {
   return availableAdapter() !== null
 }
 
+/** The app's UA bridge level must reach the component's `since`; a declared component list narrows that further. */
 export function supportsComponent(component: string): boolean {
   if (!isComponent(component) || !hasNativeTransport()) return false
-  const declared = adapter?.supportedComponents ?? defaultAdapter.supportedComponents
-  if (declared) return declared.includes(component)
-  // Every component is level 1 today; a later capability needs a per-component level or list.
   const bridge = nativeAppInfo()?.bridge ?? 0
-  return Number.isSafeInteger(bridge) && bridge >= 1
+  if (!Number.isSafeInteger(bridge) || bridge < COMPONENT_SINCE[component]) return false
+  const declared = adapter?.supportedComponents ?? defaultAdapter.supportedComponents
+  return declared ? declared.includes(component) : true
 }
 
-/** Waits for exactly one reply. Never throws: every failure, including a 5 s timeout, rejects the promise. */
-export async function send(...args: CallArgs): Promise<Payload> {
-  const [component, event, data] = args
+/**
+ * Waits for exactly one reply, for 5 s unless `timeoutMs` says otherwise. Never throws: every failure,
+ * including a timeout or an invalid `timeoutMs`, rejects the promise.
+ */
+export async function send(...args: [...CallArgs, SendOptions?]): Promise<Payload> {
+  const [component, event, data, { timeoutMs = REPLY_TIMEOUT_MS } = {}] = args
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`timeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}`)
+  }
   const target = availableAdapter()
   if (!target) throw new NoNativeBridgeError()
   const message = envelope(component, event, data)
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(message.id)
-      reject(new NativeBridgeTimeoutError(`No native reply to ${component}/${event} within ${REPLY_TIMEOUT_MS} ms`))
-    }, REPLY_TIMEOUT_MS)
+      reject(new NativeBridgeTimeoutError(`No native reply to ${component}/${event} within ${timeoutMs} ms`))
+    }, timeoutMs)
     pending.set(message.id, { component, event, resolve, reject, timer })
     try {
       target.send(message)
