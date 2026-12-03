@@ -612,6 +612,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     override fun onStart() {
         super.onStart()
         foreground = true
+        KitchenTimers.resumed(this) // exact alarms granted while away take over
         if (backgrounded) {
             (pages.values + listOfNotNull(pool.standby)).forEach { it.emitWhenReady("appResumed") }
             timersChanged(KitchenTimers.state(this)) // P2-7: timers that ended while away

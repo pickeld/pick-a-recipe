@@ -7,13 +7,33 @@ enum class AlarmMode {
     /** `setExactAndAllowWhileIdle`: on time, even in Doze. Needs `SCHEDULE_EXACT_ALARM` from API 31. */
     EXACT,
 
-    /** `setWindow` and an ongoing countdown notification, so the time left shows even if the ring is late. */
+    /**
+     * No `SCHEDULE_EXACT_ALARM` grant: [TimerService] keeps the process awake and rings on time.
+     * A `setWindow` alarm and the countdown notifications stay as the fallback, for when the
+     * service cannot start or the process dies.
+     */
     WINDOW,
 }
 
 /** Never `USE_EXACT_ALARM`: without the user's `SCHEDULE_EXACT_ALARM` grant, timers use [AlarmMode.WINDOW]. */
 fun alarmMode(sdk: Int, canScheduleExact: Boolean): AlarmMode =
     if (sdk < Build.VERSION_CODES.S || canScheduleExact) AlarmMode.EXACT else AlarmMode.WINDOW
+
+/** The foreground service runs only while a timer counts down without an exact alarm. */
+fun timerServiceNeeded(state: TimerState, mode: AlarmMode): Boolean =
+    mode == AlarmMode.WINDOW && state.timers.any { it.running }
+
+/** Margin after the next end, so the wake lock outlasts the ring that ends it. */
+const val WAKE_GRACE_MS = 60_000L
+
+/** How long the service holds its wake lock: until the next running timer ends, plus [WAKE_GRACE_MS]. */
+fun wakeLockMillis(state: TimerState, now: Long): Long {
+    val next = state.timers.filter { it.running }.minOfOrNull { it.endsAt } ?: return WAKE_GRACE_MS
+    return (next - now).coerceAtLeast(0L) + WAKE_GRACE_MS
+}
+
+/** The running timer that ends first: what the service's notification counts down to. */
+fun soonest(state: TimerState): KitchenTimer? = state.timers.filter { it.running }.minByOrNull { it.endsAt }
 
 /** One step that brings the alarms and notifications in line with the store. */
 sealed interface TimerAction {

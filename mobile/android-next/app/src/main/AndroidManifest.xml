@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Without the exact-alarm grant, TimerService rings on time: a foreground service of
+         type specialUse that keeps the CPU awake until the next timer ends. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Browser sign-in: the HTTPS handlers that also serve Custom Tabs. -->
     <!-- P1-4e1: FileChooser pins each picker to a system app, so it must see them. -->
@@ -106,6 +111,18 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Kitchen timers without SCHEDULE_EXACT_ALARM. specialUse: no other type covers a
+             user-started countdown, and shortService stops after about 3 minutes. The subtype
+             is what Play Console's foreground service declaration describes. -->
+        <service
+            android:name=".timers.TimerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Kitchen timer: rings a cooking countdown the user started, on time, while the user has not granted exact alarms. Runs only while such a timer counts down and stops when it ends." />
+        </service>
 
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider

@@ -16,13 +16,18 @@ import com.pickel.pickarecipe.R
 
 /**
  * P2-7: a timer's notifications, tagged with its id. The ring sounds as an alarm and repeats
- * until it is tapped or dismissed. The countdown shows only while the alarm may be late.
+ * until it is tapped or dismissed. The countdown shows only without an exact alarm, grouped
+ * under [TimerService]'s notification while the service runs.
  */
 object TimerNotices {
     private const val RING_CHANNEL = "timers_ring"
     private const val COUNTDOWN_CHANNEL = "timers_countdown"
     private const val RING_ID = 1
     private const val COUNTDOWN_ID = 2
+    private const val COUNTDOWN_GROUP = "com.pickel.pickarecipe.timers.COUNTDOWN"
+
+    /** [TimerService]'s foreground notification; untagged, so it never meets a timer's. */
+    const val SERVICE_ID = 3
 
     fun ring(context: Context, timer: KitchenTimer) {
         val notification = NotificationCompat.Builder(context, RING_CHANNEL)
@@ -51,9 +56,37 @@ object TimerNotices {
             .setWhen(timer.endsAt)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
+            .setGroup(COUNTDOWN_GROUP)
             .setContentIntent(TimerTap.pending(context, timer))
             .build()
         post(context, timer.id, COUNTDOWN_ID, notification)
+    }
+
+    /**
+     * The foreground service's notification: the summary of the countdowns, counting down to
+     * the timer that ends first ([next]). Shown by `startForeground`, which needs no
+     * POST_NOTIFICATIONS; without that grant it only appears in the task manager.
+     */
+    fun service(context: Context, next: KitchenTimer?): Notification {
+        channels(context)
+        return NotificationCompat.Builder(context, COUNTDOWN_CHANNEL)
+            .setSmallIcon(R.drawable.ic_timer)
+            .setContentTitle(context.getString(R.string.timers_service_title))
+            .setContentText(next?.label)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+            .setGroup(COUNTDOWN_GROUP)
+            .setGroupSummary(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .apply {
+                if (next != null) {
+                    setShowWhen(true).setWhen(next.endsAt).setUsesChronometer(true).setChronometerCountDown(true)
+                    setContentIntent(TimerTap.pending(context, next))
+                }
+            }
+            .build()
     }
 
     fun hideCountdown(context: Context, id: String) = NotificationManagerCompat.from(context).cancel(id, COUNTDOWN_ID)

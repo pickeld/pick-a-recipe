@@ -10,7 +10,8 @@ import kotlin.math.max
 
 /**
  * P2-7: the process's one [TimerStore], and what keeps the alarms and notifications in line
- * with it. Main thread only: bridge handlers, the alarm receiver and the activity all run there.
+ * with it. Main thread only: bridge handlers, the alarm receiver, [TimerService] and the activity
+ * all run there.
  * The first use in a process finishes the timers that ended while it was gone and restores
  * every alarm.
  */
@@ -20,6 +21,9 @@ object KitchenTimers {
     private val main = Handler(Looper.getMainLooper())
     private var tick: Runnable? = null
     private const val RETRY_MS = 30_000L
+
+    /** The alarm mode the alarms were last planned in; a different one on resume plans them again. */
+    private var applied: AlarmMode? = null
 
     /** Timers rung while their end could not be saved; the later save does not ring them again. */
     private val rungUnsaved = HashSet<String>()
@@ -48,14 +52,25 @@ object KitchenTimers {
     fun reconcile(context: Context) {
         val timers = store(context)
         val before = timers.state
+        val mode = mode(context)
         when (val update = timers.update { it.finishDue(System.currentTimeMillis()) }) {
-            is TimerUpdate.Changed -> follow(context, planUpdate(update, mode(context)), update.after)
-            TimerUpdate.Unchanged -> follow(context, planTimers(before, before, mode(context)), before)
+            is TimerUpdate.Changed -> follow(context, planUpdate(update, mode), update.after, mode)
+            TimerUpdate.Unchanged -> follow(context, planTimers(before, before, mode), before, mode)
             is TimerUpdate.Failed -> {
-                follow(context, planTimers(before, before, mode(context)), before, retry = true)
+                follow(context, planTimers(before, before, mode), before, mode, retry = true)
                 unsaved(context, before, update)
             }
         }
+    }
+
+    /**
+     * The app came back: if the exact-alarm grant changed while it was away (the user just
+     * granted it in Settings), plan every alarm again. The grant's broadcast does the same;
+     * this covers a missed or late broadcast.
+     */
+    fun resumed(context: Context) {
+        store(context)
+        if (mode(context) != applied) reconcile(context)
     }
 
     fun mode(context: Context): AlarmMode {
@@ -68,7 +83,10 @@ object KitchenTimers {
         val timers = store(context)
         val before = timers.state
         return when (val update = timers.update(change)) {
-            is TimerUpdate.Changed -> true.also { follow(context, planUpdate(update, mode(context)), update.after) }
+            is TimerUpdate.Changed -> true.also {
+                val mode = mode(context)
+                follow(context, planUpdate(update, mode), update.after, mode)
+            }
             TimerUpdate.Unchanged -> true
             is TimerUpdate.Failed -> false.also {
                 unsaved(context, before, update)
@@ -88,7 +106,7 @@ object KitchenTimers {
         }
     }
 
-    private fun follow(context: Context, actions: List<TimerAction>, after: TimerState, retry: Boolean = false) {
+    private fun follow(context: Context, actions: List<TimerAction>, after: TimerState, mode: AlarmMode, retry: Boolean = false) {
         val app = context.applicationContext
         for (action in actions) {
             when (action) {
@@ -102,9 +120,14 @@ object KitchenTimers {
             }
         }
         retick(app, after, retry)
+        applied = mode
+        TimerService.sync(app, after, mode)
     }
 
-    /** While the process lives, the next end also finishes on the main looper: on time with the app open, whatever the alarm mode. */
+    /**
+     * While the process lives, the next end also finishes on the main looper: on time with the app
+     * open, whatever the alarm mode, and with the app closed while [TimerService] holds its wake lock.
+     */
     /** After a failed save the next try waits [RETRY_MS], so a full disk never spins the looper. */
     private fun retick(app: Context, state: TimerState, retry: Boolean = false) {
         tick?.let(main::removeCallbacks)

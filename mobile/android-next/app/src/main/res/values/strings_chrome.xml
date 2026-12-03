@@ -12,4 +12,11 @@
     <string name="timers_channel_countdown_description">Shows how long each cooking timer has left</string>
     <string name="timers_done_title">Time\'s up: %1$s</string>
     <string name="timers_done_text">Tap to open cook mode</string>
+
+    <!-- Kitchen timers without the exact-alarm grant: the one-time explanation and the running-timers notification. -->
+    <string name="timers_exact_title">Ring timers on time</string>
+    <string name="timers_exact_message">Unless the app may set alarms and reminders, Android can ring a timer several minutes late. Until you allow it, the app keeps a notification up while a timer runs, so it can ring on time.</string>
+    <string name="timers_exact_open">Open settings</string>
+    <string name="timers_exact_later">Not now</string>
+    <string name="timers_service_title">Kitchen timers running</string>
 </resources>

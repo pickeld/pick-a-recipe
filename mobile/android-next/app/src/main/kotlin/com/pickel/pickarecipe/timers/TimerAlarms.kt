@@ -12,7 +12,7 @@ import androidx.core.net.toUri
 object TimerAlarms {
     const val ACTION_RING = "com.pickel.pickarecipe.timers.RING"
 
-    /** What `setWindow` asks for; from API 31 the system may stretch it to 10 minutes, which the countdown covers. */
+    /** What `setWindow` asks for; from API 31 the system may stretch it to 10 minutes. TimerService rings on time meanwhile. */
     private const val WINDOW_MS = 60_000L
 
     fun schedule(context: Context, timer: KitchenTimer, mode: AlarmMode) {
