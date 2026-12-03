@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -328,6 +329,60 @@ class SessionManagerTest {
         assertThrows(IOException::class.java) { runBlocking { live.clearAbandoned() } }
         assertTrue(note.fenced)
         assertNull(nextProcessClaims(note))
+    }
+
+    @Test
+    fun anAbandonIsFencedOnDiskBeforeItsClearRuns() = runBlocking {
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }
+        live.selectServer(A)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        live.abandonAttempts()
+        live.storeAbandoned()
+        assertTrue(note.fenced)
+        assertNotNull(pending.value)
+        // The process dies here, before any clear: the next one clears the record instead of claiming it.
+        assertNull(nextProcessClaims(note))
+        assertNull(pending.value)
+        assertFalse(note.fenced)
+    }
+
+    @Test
+    fun anAbandonsStoredFenceGoesWithASuccessfulClear() = runBlocking {
+        val note = MemorySignOutNote()
+        val live = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }
+        live.selectServer(A)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        live.abandonAttempts()
+        live.storeAbandoned()
+        live.clearAbandoned()
+        assertNull(pending.value)
+        assertFalse(note.fenced)
+
+        // A clear that ran first leaves nothing to store.
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        live.abandonAttempts()
+        live.clearAbandoned()
+        live.storeAbandoned()
+        assertFalse(note.fenced)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        assertNotNull(nextProcessClaims(note))
+    }
+
+    @Test
+    fun anAbandonWhoseFenceCantBeStoredStaysFencedInMemory() = runBlocking {
+        val note = MemorySignOutNote().apply { failFenceWrites = true }
+        val live = SessionManager(sessions, pending, transport, note, MemoryProfiles()) { NOW }
+        live.selectServer(A)
+        assertTrue(live.savePendingIfCurrent(live.beginSignIn(A), attempt()))
+        live.abandonAttempts()
+        live.storeAbandoned()
+        assertFalse(note.fenced)
+        assertEquals(false, live.attemptMatches("SYNTHETIC-state"))
+        assertNull(live.claimCallback(A, "SYNTHETIC-state"))
+        assertNotNull(pending.value)
+        live.clearAbandoned()
+        assertNull(pending.value)
     }
 
     @Test
