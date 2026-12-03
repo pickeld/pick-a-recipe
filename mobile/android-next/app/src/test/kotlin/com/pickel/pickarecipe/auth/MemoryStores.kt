@@ -48,6 +48,9 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
     /** Holds the next [read], before it reads. */
     @Volatile var holdNextRead: Hold? = null
 
+    /** Holds the next [clear], before it fails or lands. */
+    @Volatile var holdNextClear: Hold? = null
+
     override suspend fun read(): StoreRead<PendingSignIn> {
         holdNextRead?.also { holdNextRead = null }?.pass()
         return nextRead?.also { nextRead = null } ?: value?.let { StoreRead.Found(it) } ?: StoreRead.Empty
@@ -58,6 +61,7 @@ class MemoryPending(@Volatile var value: PendingSignIn? = null) : PendingPersist
     }
 
     override suspend fun clear() {
+        holdNextClear?.also { holdNextClear = null }?.pass()
         if (failClears) throw IOException("disk full")
         value = null
     }

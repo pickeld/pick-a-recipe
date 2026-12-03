@@ -242,7 +242,8 @@ private fun Response.json(): JsonObject? {
 
 private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-private fun isBrowserUrl(text: String): Boolean {
+/** An absolute HTTP(S) URL with a host, and no userinfo or fragment. */
+internal fun isBrowserUrl(text: String): Boolean {
     val uri = try {
         URI(text)
     } catch (e: URISyntaxException) {
