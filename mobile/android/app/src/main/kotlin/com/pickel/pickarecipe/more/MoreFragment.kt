@@ -10,6 +10,8 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
@@ -64,7 +66,7 @@ class MoreFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) =
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            val rows = moreRows(shell?.server.orEmpty(), Build.VERSION.SDK_INT)
+            val rows = moreRows(shell?.server.orEmpty(), Build.VERSION.SDK_INT, AppLocales.current(requireContext()).code)
             val store = AppearanceStore(requireContext())
             setContent {
                 var appearance by remember { mutableStateOf(store.read()) }
@@ -89,8 +91,24 @@ class MoreFragment : Fragment() {
             is MoreAction.OpenPath -> shell?.openPath(action.path)
             MoreAction.ChangeServer -> shell?.changeServer()
             MoreAction.SignOut -> shell?.signOut()
+            is MoreAction.OpenPrivacy -> openInBrowser(action.url)
             is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
+        }
+    }
+
+    /** A Custom Tab, else any browser; a toast when the device has none. */
+    private fun openInBrowser(url: String) {
+        val context = requireContext()
+        val uri = url.toUri()
+        try {
+            CustomTabsIntent.Builder().build().launchUrl(context, uri)
+        } catch (e: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+            } catch (e: ActivityNotFoundException) {
+                Toast.makeText(context, R.string.more_privacy_unavailable, Toast.LENGTH_LONG).show()
+            }
         }
     }
 

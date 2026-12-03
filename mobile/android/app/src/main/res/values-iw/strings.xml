@@ -47,6 +47,8 @@
     <string name="more_language_system">ברירת המחדל של המערכת</string>
     <string name="more_language_reload_body">שינוי השפה טוען מחדש את האפליקציה. שינויים שלא נשמרו בדפים פתוחים יאבדו.</string>
     <string name="more_language_change">שינוי</string>
+    <string name="more_privacy">מדיניות פרטיות</string>
+    <string name="more_privacy_unavailable">אין דפדפן לפתיחת מדיניות הפרטיות.</string>
     <string name="more_sign_out">התנתקות</string>
     <string name="more_sign_out_confirm_title">להתנתק?</string>
     <string name="more_sign_out_confirm_body">כדי להשתמש בשרת הזה צריך יהיה להתחבר שוב.</string>

@@ -18,6 +18,7 @@ class MoreRowsTest {
                 MoreAction.ChangeServer,
                 MoreAction.ChooseAppearance,
                 MoreAction.ChooseLanguage(perApp = true),
+                MoreAction.OpenPrivacy("https://recipes.example/privacy?lang=en"),
                 MoreAction.SignOut,
             ),
             rows.map { it.action },
@@ -32,6 +33,17 @@ class MoreRowsTest {
         val moreRoutes = Regex("""pattern: "([^"]+)", presentation: push, tab: more""").findAll(parity)
             .map { it.groupValues[1] }.toSet()
         assertEquals(moreRoutes, rows.mapNotNull { (it.action as? MoreAction.OpenPath)?.path }.toSet())
+    }
+
+    @Test
+    fun opensThePrivacyPolicyOfTheServerOriginInTheAppLanguage() {
+        assertEquals("https://r.example:8443/privacy?lang=he", privacyUrl("https://r.example:8443", "he"))
+        assertEquals("http://10.0.2.2:5000/privacy?lang=en", privacyUrl("http://10.0.2.2:5000/", "en"))
+        assertEquals(null, privacyUrl("", "en"))
+        assertEquals(null, privacyUrl("not a url", "en"))
+        val hebrew = moreRows("https://r.example", 34, "he").firstNotNullOf { it.action as? MoreAction.OpenPrivacy }
+        assertEquals(MoreAction.OpenPrivacy("https://r.example/privacy?lang=he"), hebrew)
+        assertEquals(null, moreRows("", 34).firstNotNullOfOrNull { it.action as? MoreAction.OpenPrivacy })
     }
 
     @Test
