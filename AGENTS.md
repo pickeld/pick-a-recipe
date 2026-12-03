@@ -12,9 +12,7 @@ server delivers from `contracts/`.
 ## Parity
 
 Every web or backend change must reach both apps: iOS in `mobile/ios` and
-Android in `mobile/android`. Until the Kotlin app replaces the Flutter
-placeholder in `mobile/android`, put new Kotlin work in `mobile/android-next`.
-Server-delivered changes need no native source churn when both apps already
+Android in `mobile/android` (Kotlin). Server-delivered changes need no native source churn when both apps already
 support them. A change with no effect on either app says so in the PR, with
 the reason.
 
@@ -40,7 +38,7 @@ The server compiles `parity.yaml` into the path configuration it serves at
 compiler in `ui/app_contract.py`, run `python scripts/export_path_config.py`
 from the repository root and commit `contracts/generated/path-config.json`
 and any app copies it updates (the bundled offline fallback in
-`mobile/android-next` and `mobile/ios`). Each copy is compiled at the level
+`mobile/android` and `mobile/ios`). Each copy is compiled at the level
 its app pins in `<app root>/.bridge-level`, as `?bridge=<N>` would serve it;
 the exporter fails when the pin is missing. The Server tests job fails when a
 copy is stale; `--check` reports the same without writing. Native readers get
@@ -66,10 +64,8 @@ that implements them:
  `scripts/mobile_impact.py`
 
 The `Mobile impact` check requires triggered PRs to touch both `mobile/ios/`
-and `mobile/android-next/` (until P1-11), or carry `mobile-impact:none` or
-`mobile-impact:server-only`. Explain the impact on both apps in the PR. Until
-both native directories exist, a triggering PR needs an applicable label unless
-it adds both native sides. Labels never bypass the bridge version check. The
+and `mobile/android/`, or carry `mobile-impact:none` or
+`mobile-impact:server-only`. Explain the impact on both apps in the PR. Labels never bypass the bridge version check. The
 check runs main's copy of `scripts/mobile_impact.py`, so a change to the gate
 takes effect after it merges.
 
@@ -89,8 +85,7 @@ that level, and keeps its own UI otherwise. An app's
 newer level (for Android, the P2-2 handlers).
 
 `SHIPPED_API_LEVEL` in `scripts/mobile_impact.py` tracks the highest level
-spoken by a released native build. Level 1 stays open until the first native
-release PR raises the marker. A TestFlight or Play internal-testing build
+spoken by a released native build: 2 since the Android cutover (P1-11). A TestFlight or Play internal-testing build
 counts as a release.
 
 Releases go out on most merges to main, so count support in time, not
@@ -216,7 +211,7 @@ About 600 changed lines or fewer, excluding generated code. Split larger work.
 - Server setup: [README.md](README.md) ("Manual Installation")
 - Frontend development: [ui/README.md](ui/README.md) ("Frontend development")
 - Frontend conventions: [ui/frontend/FRONTEND_SPEC.md](ui/frontend/FRONTEND_SPEC.md)
-- Legacy Flutter app: [mobile/README.md](mobile/README.md)
+- Android app: [mobile/android/README.md](mobile/android/README.md)
 - Release versions (vYY.MM.DD, then -2, -3 for later releases the same UTC
   day) and commit prefixes:
   [.github/workflows/release.yml](.github/workflows/release.yml)

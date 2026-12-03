@@ -1,8 +1,8 @@
 # Pick-a-Recipe for Android (Kotlin)
 
-The native app that will replace the Flutter placeholder in `mobile/android`
-(see the root `AGENTS.md`). Today it picks and checks a server, then opens to
-a placeholder.
+The Android app: a native shell around the web app (see the root
+`AGENTS.md`). It replaced the Flutter placeholder in P1-11, with the same
+package and signing key, so it updates earlier installs in place.
 
 Parity: AGENTS.md has every change reach both native apps. iOS: deferred by
 owner decision 2026-12-02, so this app goes first.
@@ -42,13 +42,11 @@ for debug builds** (alias `androiddebugkey`, passwords `android`, as Android's
 own debug key). `verifyReleaseInputs` refuses it as a release keystore, so a
 release build can never be signed with it.
 
-## Coexisting with the Flutter app
+## Debug and release identity
 
-Until this app ships, `mobile/android` stays the published app and its CI job
-and `release-apk.yml` are unchanged. Debug builds here are
-`com.pickel.pickarecipe.debug`, named "Pick-a-Recipe (dev)", and install next
-to it. Release builds use its
-identity, `com.pickel.pickarecipe`, and replace it.
+Debug builds are `com.pickel.pickarecipe.debug`, named "Pick-a-Recipe (dev)",
+and install next to the released app. Release builds are
+`com.pickel.pickarecipe`.
 
 ## Release builds
 

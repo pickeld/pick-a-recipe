@@ -37,9 +37,9 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-ANDROID_DIR = "mobile/android-next"
+ANDROID_DIR = "mobile/android"
 NATIVE_DIRS = ("mobile/ios", ANDROID_DIR)
-SHIPPED_API_LEVEL = 0
+SHIPPED_API_LEVEL = 2
 APPROVED_LABELS = ("mobile-impact:none", "mobile-impact:server-only")
 
 APP_PY = "ui/app.py"

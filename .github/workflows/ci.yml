@@ -335,44 +335,14 @@ jobs:
           docker logs app
           exit 1
 
-  mobile:
-    name: Android app
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Flutter
-        # Third-party action, pinned to a commit rather than a movable tag.
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: 3.44.8
-          channel: stable
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-      # No APK build here: it pulled Gradle and the Kotlin compiler from GitHub
-      # releases on every run and failed CI whenever that timed out. The APK is
-      # built by release-apk.yml, so a broken Gradle config surfaces there.
-
   mobile-android:
-    name: Android app (Kotlin)
+    name: Android app
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
       run:
         shell: bash
-        working-directory: mobile/android-next
+        working-directory: mobile/android
     steps:
       - uses: actions/checkout@v4
         with:
@@ -499,7 +469,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-debug-apk
-          path: mobile/android-next/app/build/outputs/apk/debug/*.apk
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
           if-no-files-found: error
 
