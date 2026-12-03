@@ -62,7 +62,8 @@ code="$(python3 ../../scripts/version_code.py -- "$tag")"
 ./gradlew :app:bundleRelease -Ppar.signingKey=upload -PversionCode="$code" -PversionName="${tag#v}"
 ```
 
-`verifyReleaseInputs` fails the build and lists what is missing. There is no
+`verifyReleaseInputs` fails the build and lists what is missing, including a
+keystore whose certificate is not the one pinned for its set. There is no
 unsigned or debug-signed fallback. Debug builds and lint need none of this.
 
 ## Startup
