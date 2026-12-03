@@ -6,7 +6,13 @@
 #
 # Every job runs on every pull request regardless of which paths changed. A
 # paths filter would report "skipped" rather than "success", which blocks a
-# required status check instead of satisfying it.
+# required status check instead of satisfying it. Jobs that are slow or pull
+# images skip their steps instead when their inputs did not change
+# (scripts/ci-changed.sh), and still report success.
+#
+# Images are pulled only from our GHCR copies (mirror-base-images.yml), with
+# the run's GITHUB_TOKEN: Docker Hub's pull limit and mirror.gcr.io's shared
+# per-minute quota both failed runs on 2026-12-03.
 name: CI
 
 on:
@@ -22,6 +28,7 @@ concurrency:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   server:
@@ -29,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -56,10 +65,36 @@ jobs:
           "$RUNNER_TEMP/relay-venv/bin/python" -m pip install -r push-relay/requirements-dev.txt
           "$RUNNER_TEMP/relay-venv/bin/python" -m pytest push-relay/tests -q
 
+      - name: Relay image inputs changed
+        id: relay-changes
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          echo "required=$(scripts/ci-changed.sh push-relay/ \
+            .github/workflows/ci.yml .github/workflows/mirror-base-images.yml \
+            scripts/ci-changed.sh scripts/registry-retry.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.relay-changes.outputs.required == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build the push relay image
         # amd64 only, as a pre-merge check; deploy-relay.yml builds and
-        # publishes both architectures after merge.
-        run: docker build -t pick-a-recipe-push-relay:ci push-relay
+        # publishes both architectures after merge. One retry after 60 s on a
+        # registry rate limit.
+        if: steps.relay-changes.outputs.required == 'true'
+        env:
+          REGISTRY_RETRY_ATTEMPTS: '2'
+          REGISTRY_RETRY_DELAY: '60'
+        run: scripts/registry-retry.sh docker build -t pick-a-recipe-push-relay:ci push-relay
 
   frontend:
     name: Web UI
@@ -150,15 +185,51 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Image inputs changed
+        # Build & Deploy builds every change on main anyway; here the image is
+        # built only when what goes into it changed.
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          echo "required=$(scripts/ci-changed.sh Dockerfile .dockerignore 'requirements*.txt' \
+            ui/frontend/package.json ui/frontend/package-lock.json \
+            .github/workflows/ci.yml .github/workflows/deploy.yml .github/workflows/mirror-base-images.yml \
+            scripts/ci-changed.sh scripts/registry-retry.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.changes.outputs.required == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-        with:
-          # From mirror.gcr.io rather than Docker Hub, whose pull limit the
-          # deploys share; the base images in the Dockerfiles come from there too.
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+        # buildkit from our GHCR copy; the Dockerfile's base images come from
+        # there too. One retry after 60 s on a registry rate limit.
+        if: steps.changes.outputs.required == 'true'
+        env:
+          REGISTRY_RETRY_ATTEMPTS: '2'
+          REGISTRY_RETRY_DELAY: '60'
+        run: |
+          docker buildx create --name builder --driver docker-container --use \
+            --driver-opt image=ghcr.io/pickeld/base/buildkit:buildx-stable-1
+          scripts/registry-retry.sh docker buildx inspect --bootstrap builder
 
       - name: Build
+        id: build
+        if: steps.changes.outputs.required == 'true'
+        # One retry after 60 s (below), as a safety net for a registry rate
+        # limit. The action does not expose its log, so any failure retries.
+        continue-on-error: true
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -170,7 +241,22 @@ jobs:
           # alone anyway.
           cache-from: type=gha,scope=image-${{ matrix.arch }}
 
+      - name: Wait before retrying the build
+        if: steps.build.outcome == 'failure'
+        run: sleep 60
+
+      - name: Build (retry)
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: pick-a-recipe:ci
+          cache-from: type=gha,scope=image-${{ matrix.arch }}
+
       - name: Check the native dependencies
+        if: steps.changes.outputs.required == 'true'
         # A successful build does not prove these work: a wheel can install
         # and still fail to load, and ffmpeg and deno are downloaded per
         # architecture. These are what differ between amd64 and arm64.
@@ -182,6 +268,7 @@ jobs:
           '
 
       - name: Check yt-dlp
+        if: steps.changes.outputs.required == 'true'
         # Nothing in the test suite drives yt-dlp for real, and this is the
         # check yt-dlp-update.yml relies on before it releases a new version.
         # It runs the yt-dlp baked into the image, before the startup upgrade
@@ -208,6 +295,7 @@ jobs:
           EOF
 
       - name: Start the app
+        if: steps.changes.outputs.required == 'true'
         # Runs the image's own CMD, so this also covers the yt-dlp upgrade it
         # does on startup. That upgrade can move past the pinned version
         # checked above, so this is the newest yt-dlp at the time of the run.
@@ -459,7 +547,7 @@ jobs:
           required=true
           if have "$from" && have "$head"; then
             if git diff --quiet --no-renames "$from" "$head" -- \
-              mobile/ios/ contracts/ ui/frontend/src/lib/native/ scripts/version_code.py .github/workflows/ci.yml; then
+              mobile/ios/ contracts/ ui/frontend/src/lib/native/ scripts/version_code.py; then
               required=false
             else
               status=$?
@@ -485,7 +573,8 @@ jobs:
     # unacquired for 15 min at a time on 2026-12-03. Move back to `macos-26`
     # once arm64 queues are normal again.
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    # A green run took 8-12 minutes on arm64; the x64 image may be slower.
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash

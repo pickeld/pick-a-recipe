@@ -1,0 +1,75 @@
+# Our own copies of the base images, on GHCR.
+#
+# Docker Hub's pull limit and then mirror.gcr.io's per-minute quota (shared by
+# every GitHub runner) both failed CI and deploys on 2026-12-03. Every build
+# now pulls its base images and buildkit from ghcr.io/pickeld/base/*, which
+# only this workflow writes. It copies the same tags from Docker Hub, logged
+# in, once a week: all architectures, by manifest list, with no rebuild.
+#
+# To add an image: add a line to IMAGES, run this workflow, then point the
+# FROM line at the copy. tests/test_deploy_scripts.py refuses any other source.
+name: Mirror base images
+
+on:
+  schedule:
+    # Mondays 04:17 UTC: picks up the upstream security rebuilds of each tag.
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+  # Only from main: the copies are what every build trusts, so nothing that
+  # has not been reviewed may write them. To add an image, merge its line
+  # here first; the push runs this, and the FROM change follows.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mirror-base-images.yml
+
+concurrency:
+  group: mirror-base-images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    name: Copy base images to GHCR
+    # A dispatch can name any branch; only main's copy of this file may write.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # source on Docker Hub = copy under ghcr.io/pickeld/base/
+      IMAGES: |
+        library/python:3.11-slim=python:3.11-slim
+        library/node:22-alpine=node:22-alpine
+        moby/buildkit:buildx-stable-1=buildkit:buildx-stable-1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy
+        env:
+          REGISTRY_RETRY_DELAY: '60'
+        run: |
+          while IFS='=' read -r source copy; do
+            [[ -n "$source" ]] || continue
+            scripts/registry-retry.sh docker buildx imagetools create \
+              --tag "ghcr.io/pickeld/base/$copy" "docker.io/$source"
+            scripts/registry-retry.sh docker buildx imagetools inspect "ghcr.io/pickeld/base/$copy" \
+              | sed -n '1,/^$/p;/Platform:/p'
+          done <<< "$IMAGES"

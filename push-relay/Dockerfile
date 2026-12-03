@@ -1,6 +1,6 @@
 # Push relay image. Build from this directory: docker build -t pick-a-recipe-push-relay push-relay
-# Through mirror.gcr.io, as in the app's Dockerfile: no Docker Hub pull limit.
-FROM mirror.gcr.io/library/python:3.11-slim
+# Our GHCR copy, as in the app's Dockerfile (mirror-base-images.yml).
+FROM ghcr.io/pickeld/base/python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

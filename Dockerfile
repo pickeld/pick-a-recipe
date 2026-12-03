@@ -1,8 +1,9 @@
-# Base images come through mirror.gcr.io, Google's cache of Docker Hub's
-# official images: same images, no Docker Hub pull limit (deploys failed on
-# it, 2026-12-03). Docker Hub itself is only pushed to.
+# Base images are our own copies of Docker Hub's official images on GHCR,
+# made by .github/workflows/mirror-base-images.yml: same tags, and no shared
+# pull limit (Docker Hub's, then mirror.gcr.io's, failed builds on
+# 2026-12-03). Docker Hub itself is only pushed to.
 # ── Stage 1: build the React SPA ─────────────────────────────────────────────
-FROM mirror.gcr.io/library/node:22-alpine AS node-build
+FROM ghcr.io/pickeld/base/node:22-alpine AS node-build
 
 WORKDIR /build
 
@@ -15,7 +16,7 @@ COPY ui/frontend/ ./
 RUN npm run build
 
 # ── Stage 2: Python application ───────────────────────────────────────────────
-FROM mirror.gcr.io/library/python:3.11-slim
+FROM ghcr.io/pickeld/base/python:3.11-slim
 
 # Install system dependencies for faster-whisper and video processing
 RUN apt-get update && apt-get install -y --no-install-recommends \
