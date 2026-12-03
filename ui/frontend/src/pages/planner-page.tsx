@@ -22,11 +22,9 @@ import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeMenu } from '@/components/ui/native-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox, PageHeader, RecipeImage, errorText } from '@/components/kitchen/bits'
 import { RecipePicker } from '@/components/kitchen/recipe-picker'
@@ -78,21 +76,19 @@ function EntryCard({ entry, compact, onRemove, onLeftovers, onServings, overlay 
         )}
       </div>
       {!overlay && (onRemove || onLeftovers) && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="icon-xs" variant="ghost" className="shrink-0 opacity-60 group-hover:opacity-100" onPointerDown={(e) => e.stopPropagation()} aria-label={t('common.more')}>
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {onServings && <DropdownMenuItem onSelect={onServings}>{t('plan.changeServings')}</DropdownMenuItem>}
-            {onLeftovers && entry.recipe_id && !entry.leftover_of && (
-              <DropdownMenuItem onSelect={onLeftovers}><Repeat />{t('plan.makeLeftovers')}</DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            {onRemove && <DropdownMenuItem variant="destructive" onSelect={onRemove}><Trash2 />{t('plan.remove')}</DropdownMenuItem>}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <NativeMenu
+          align="end"
+          items={[
+            onServings && { label: t('plan.changeServings'), onSelect: onServings },
+            onLeftovers && !!entry.recipe_id && !entry.leftover_of && { label: t('plan.makeLeftovers'), icon: <Repeat />, onSelect: onLeftovers },
+            'separator',
+            onRemove && { label: t('plan.remove'), icon: <Trash2 />, destructive: true, onSelect: onRemove },
+          ]}
+        >
+          <Button size="icon-xs" variant="ghost" className="shrink-0 opacity-60 group-hover:opacity-100" onPointerDown={(e) => e.stopPropagation()} aria-label={t('common.more')}>
+            <MoreHorizontal />
+          </Button>
+        </NativeMenu>
       )}
     </div>
   )
@@ -373,17 +369,21 @@ export function PlannerPage() {
           <>
             <Button variant="outline" size="sm" onClick={() => setPlanOpen(true)}><Sparkles className="size-4" />{t('souschef.planWeek')}</Button>
             <Button variant="outline" size="sm" onClick={() => void toShopping()}><ShoppingCart className="size-4" />{t('plan.toShopping')}</Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button variant="outline" size="icon-sm" aria-label={t('common.more')}><MoreHorizontal /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void copyLastWeek()}><Copy />{t('plan.copyLastWeek')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={async () => { const r = await kitchen.clearPlan(weekStartIso, weekEndIso); void invalidate(); toast.success(t('plan.cleared', { count: r.removed })) }}>
-                  <Eraser />{t('plan.clearWeek')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setIcsOpen(true)}><Link2 />{t('ics.title')}</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <NativeMenu
+              align="end"
+              items={[
+                { label: t('plan.copyLastWeek'), icon: <Copy />, onSelect: () => void copyLastWeek() },
+                {
+                  label: t('plan.clearWeek'),
+                  icon: <Eraser />,
+                  onSelect: async () => { const r = await kitchen.clearPlan(weekStartIso, weekEndIso); void invalidate(); toast.success(t('plan.cleared', { count: r.removed })) },
+                },
+                'separator',
+                { label: t('ics.title'), icon: <Link2 />, onSelect: () => setIcsOpen(true) },
+              ]}
+            >
+              <Button variant="outline" size="icon-sm" aria-label={t('common.more')}><MoreHorizontal /></Button>
+            </NativeMenu>
           </>
         }
       />

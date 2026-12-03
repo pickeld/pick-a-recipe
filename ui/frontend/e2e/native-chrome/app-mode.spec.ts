@@ -17,6 +17,23 @@ async function chooseDelete(page: Page): Promise<void> {
   await page.getByRole('menuitem', { name: 'Delete' }).click()
 }
 
+/** Answers the page's latest request for `component.event`, as the app does once the user chooses. */
+async function answer(page: Page, component: string, event: string, data: (request: Record<string, unknown>) => Record<string, unknown>) {
+  await expect.poll(async () => (await sent(page, component, event)).length).toBeGreaterThan(0)
+  const message = (await sent(page, component, event)).at(-1)!
+  const reply = { id: message.id, component, event, data: data(payload(message)) }
+  await page.evaluate((r) => window.__par?.receive(r), reply)
+}
+
+type WireItem = { id: string; label: string }
+const itemId = (label: string) => (request: Record<string, unknown>) => ({ id: (request.items as WireItem[]).find((i) => i.label === label)?.id ?? null })
+
+/** In the app's menu at bridge 2. */
+async function chooseNativeDelete(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await answer(page, 'menu', 'show', itemId('Delete'))
+}
+
 const DELETE_CONFIRM = {
   title: 'Delete this recipe?',
   message: `"${RECIPE.name}" will be removed from the library for everyone, including plans and shopping lists.`,
@@ -33,7 +50,7 @@ test.describe('at bridge 2', () => {
 
     test('asks in the app dialog, deletes and plays a haptic', async ({ page, calls }) => {
       await openRecipe(page)
-      await expectProposal(page, '/library', () => chooseDelete(page))
+      await expectProposal(page, '/library', () => chooseNativeDelete(page))
       expect(await payloads(page, 'alert', 'confirm')).toEqual([DELETE_CONFIRM])
       expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(1)
       expect(await payloads(page, 'haptic', 'play')).toEqual([{ style: 'heavy' }])
@@ -46,12 +63,36 @@ test.describe('at bridge 2', () => {
 
     test('keeps the recipe and shows no web dialog', async ({ page, calls }) => {
       await openRecipe(page)
-      await chooseDelete(page)
+      await chooseNativeDelete(page)
       await expect.poll(() => payloads(page, 'alert', 'confirm')).toHaveLength(1)
       await expect(page.getByRole('alertdialog')).toHaveCount(0)
       expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(0)
       expect(await payloads(page, 'haptic', 'play')).toEqual([])
     })
+  })
+
+  test('shows the recipe menu in the app, with sections and no web menu', async ({ page, calls }) => {
+    await openRecipe(page)
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await expect.poll(() => payloads(page, 'menu', 'show')).toEqual([{
+      items: [
+        { id: '0', label: 'Edit', section: 0 },
+        { id: '1', label: 'Add photo', section: 0 },
+        { id: '3', label: 'Copy share link', section: 1 },
+        { id: '4', label: 'Revoke share link', section: 1 },
+        { id: '5', label: 'Export JSON', section: 1 },
+        { id: '7', label: 'Review with Sous Chef', section: 2 },
+        { id: '8', label: 'Suggest tags', section: 2 },
+        { id: '9', label: 'Link ingredients to steps', section: 2 },
+        { id: '11', label: 'Delete', section: 3, destructive: true },
+      ],
+    }])
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await answer(page, 'menu', 'show', () => ({ id: null }))
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await answer(page, 'menu', 'show', itemId('Edit'))
+    await expect(page.getByRole('dialog')).toBeVisible()
+    expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(0)
   })
 
   // With no stored choice the theme follows the system setting, so each case sets it.
