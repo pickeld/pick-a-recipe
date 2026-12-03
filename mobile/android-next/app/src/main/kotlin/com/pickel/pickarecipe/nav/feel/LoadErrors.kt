@@ -45,30 +45,34 @@ object LoadErrorPolicy {
 }
 
 /**
- * Renderer deaths. One renderer serves every WebView, so a single death
- * calls back once per WebView within moments: those count as one incident.
- * Past [limit] incidents in [windowMs] the pages stop reloading on their own
- * and show the error view, so a page that kills its renderer cannot loop.
+ * Renderer deaths of one screen's WebView. Each death of the current WebView
+ * generation counts once: the dead view is detached before its replacement
+ * exists, so a late callback from it never reaches the budget. Up to [limit]
+ * deaths in [windowMs] rebuild the WebView; past that the screen shows the
+ * native error view and allocates nothing until the user taps Retry, so a
+ * page that kills its renderer on every load cannot loop.
  */
-class RendererRecovery(
+class RendererBudget(
     private val now: () -> Long,
-    private val limit: Int = 3,
+    private val limit: Int = 2,
     private val windowMs: Long = 60_000,
-    private val burstMs: Long = 2_000,
 ) {
-    enum class Action { RECREATE, SHOW_ERROR, REFILL_STANDBY, DROP_STANDBY }
+    private val deaths = ArrayDeque<Long>()
 
-    private val incidents = ArrayDeque<Long>()
-
-    fun onGone(standby: Boolean): Action {
-        val time = now()
-        while (incidents.isNotEmpty() && time - incidents.first() >= windowMs) incidents.removeFirst()
-        val last = incidents.lastOrNull()
-        if (last == null || time - last > burstMs) incidents.addLast(time)
-        val looping = incidents.size > limit
-        return when {
-            standby -> if (looping) Action.DROP_STANDBY else Action.REFILL_STANDBY
-            else -> if (looping) Action.SHOW_ERROR else Action.RECREATE
-        }
+    /** Records one death; true when the WebView may be rebuilt and reloaded. */
+    fun onDeath(): Boolean {
+        deaths.addLast(now())
+        return allowed
     }
+
+    /** False while the last [windowMs] hold more than [limit] deaths. */
+    val allowed: Boolean
+        get() {
+            val time = now()
+            while (deaths.isNotEmpty() && time - deaths.first() >= windowMs) deaths.removeFirst()
+            return deaths.size <= limit
+        }
+
+    /** The user tapped Retry: a fresh budget. */
+    fun reset() = deaths.clear()
 }

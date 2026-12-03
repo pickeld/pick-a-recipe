@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -14,14 +15,36 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.pickel.pickarecipe.R
-import com.pickel.pickarecipe.web.WebPage
-import com.pickel.pickarecipe.web.WebViewPool
 
 /** Whether the device has a default network; WebPage reads it to pick a start load's cache mode. */
 object NetworkState {
     @Volatile
     var offline = false
         internal set
+
+    /**
+     * Any default network with the internet capability counts, validated or
+     * not: the server may sit on a LAN with no internet. A network whose
+     * capabilities are already gone is offline.
+     */
+    fun offlineFor(hasNetwork: Boolean, hasInternet: Boolean): Boolean = !(hasNetwork && hasInternet)
+
+    /** The default network right now, read synchronously. */
+    fun sample(context: Context): Boolean = runCatching {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val network = connectivity.activeNetwork
+        val caps = network?.let { connectivity.getNetworkCapabilities(it) }
+        offlineFor(network != null, caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true)
+    }.getOrDefault(false) // Unknown: load normally rather than serve a stale cache.
+
+    /**
+     * Before the first tab is selected or restored, so the first start load
+     * already picks the cache when offline. The banner's callback only
+     * registers at onStart, after that load may have begun.
+     */
+    fun seed(context: Context) {
+        offline = sample(context)
+    }
 }
 
 /**
@@ -34,9 +57,14 @@ class OfflineBanner private constructor(
     private val banner: TextView,
     private val onOnline: () -> Unit,
 ) : DefaultLifecycleObserver {
+    private val appContext = context.applicationContext
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private var registered = false
+
+    init {
+        banner.isVisible = NetworkState.offline
+    }
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = post(offline = false)
@@ -45,7 +73,7 @@ class OfflineBanner private constructor(
     }
 
     override fun onStart(owner: LifecycleOwner) {
-        update(connectivity.activeNetwork == null)
+        update(NetworkState.sample(appContext))
         registered = runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess
     }
 
@@ -83,21 +111,5 @@ class OfflineBanner private constructor(
         }
 
         private const val BANNER_COLOR = 0xFF334155.toInt()
-    }
-}
-
-/**
- * onRenderProcessGone for one WebView. The callback already returned true,
- * so the app survives; this swaps the dead WebView for a fresh one.
- */
-fun RendererRecovery.recover(page: WebPage, pool: WebViewPool) {
-    when (onGone(standby = page === pool.standby)) {
-        RendererRecovery.Action.REFILL_STANDBY -> {
-            pool.discard(page)
-            pool.refill()
-        }
-        RendererRecovery.Action.DROP_STANDBY -> pool.discard(page)
-        RendererRecovery.Action.RECREATE -> page.recreate(reload = true)
-        RendererRecovery.Action.SHOW_ERROR -> page.recreate(reload = false)
     }
 }

@@ -1,8 +1,9 @@
 package com.pickel.pickarecipe.nav.feel
 
-import com.pickel.pickarecipe.nav.feel.RendererRecovery.Action
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoadErrorsTest {
@@ -53,34 +54,64 @@ class LoadErrorsTest {
     }
 
     @Test
-    fun oneDeathAcrossEveryWebViewIsOneIncident() {
+    fun backToBackDeathsAreNotMergedIntoOne() {
+        // A page that kills its renderer on every load dies well under 2 s apart.
         var now = 0L
-        val recovery = RendererRecovery({ now }, limit = 1)
-        // Eight screens and the standby all hear about the same death.
-        repeat(8) { assertEquals(Action.RECREATE, recovery.onGone(standby = false)); now += 100 }
-        assertEquals(Action.REFILL_STANDBY, recovery.onGone(standby = true))
+        val budget = RendererBudget({ now }, limit = 2, windowMs = 60_000)
+        assertTrue(budget.onDeath())
+        now += 300
+        assertTrue(budget.onDeath())
+        now += 300
+        assertFalse(budget.onDeath())
+        now += 300
+        assertFalse(budget.onDeath())
+        assertFalse(budget.allowed)
     }
 
     @Test
-    fun repeatedDeathsStopTheReloadLoop() {
+    fun aSlowLoopIsBoundedToo() {
         var now = 0L
-        val recovery = RendererRecovery({ now }, limit = 2, windowMs = 60_000, burstMs = 2_000)
-        assertEquals(Action.RECREATE, recovery.onGone(false))
-        now += 10_000
-        assertEquals(Action.REFILL_STANDBY, recovery.onGone(true))
-        now += 10_000
-        assertEquals(Action.SHOW_ERROR, recovery.onGone(false))
-        assertEquals(Action.DROP_STANDBY, recovery.onGone(true))
+        val budget = RendererBudget({ now }, limit = 2, windowMs = 60_000)
+        assertTrue(budget.onDeath())
+        now += 20_000
+        assertTrue(budget.onDeath())
+        now += 20_000
+        assertFalse(budget.onDeath())
     }
 
     @Test
-    fun oldIncidentsLeaveTheWindow() {
+    fun oldDeathsLeaveTheWindow() {
         var now = 0L
-        val recovery = RendererRecovery({ now }, limit = 1, windowMs = 60_000)
-        assertEquals(Action.RECREATE, recovery.onGone(false))
+        val budget = RendererBudget({ now }, limit = 1, windowMs = 60_000)
+        assertTrue(budget.onDeath())
         now += 60_000
-        assertEquals(Action.RECREATE, recovery.onGone(false))
+        assertTrue(budget.onDeath())
         now += 5_000
-        assertEquals(Action.SHOW_ERROR, recovery.onGone(false))
+        assertFalse(budget.onDeath())
+        now += 54_000 // Deaths at 60 s and 65 s are both still inside.
+        assertFalse(budget.allowed)
+        now += 1_000 // The 60 s one leaves.
+        assertTrue(budget.allowed)
+    }
+
+    @Test
+    fun retryStartsAFreshBudget() {
+        val budget = RendererBudget({ 0L }, limit = 2)
+        repeat(3) { budget.onDeath() }
+        assertFalse(budget.allowed)
+        budget.reset()
+        assertTrue(budget.allowed)
+        assertTrue(budget.onDeath())
+    }
+
+    @Test
+    fun defaultBudgetIsTwoRebuildsPerMinute() {
+        var now = 0L
+        val budget = RendererBudget({ now })
+        assertTrue(budget.onDeath())
+        assertTrue(budget.onDeath())
+        assertFalse(budget.onDeath())
+        now += 60_000
+        assertTrue(budget.allowed)
     }
 }

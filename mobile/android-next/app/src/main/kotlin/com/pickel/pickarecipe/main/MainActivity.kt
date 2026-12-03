@@ -49,9 +49,9 @@ import com.pickel.pickarecipe.nav.feel.InsetController
 import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.feel.SplashCover
+import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.nav.feel.OfflineBanner
-import com.pickel.pickarecipe.nav.feel.RendererRecovery
-import com.pickel.pickarecipe.nav.feel.recover
+import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.server.appUserAgent
 import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.web.PageHost
@@ -90,7 +90,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     private val recovery = AuthRecovery<String> { SystemClock.elapsedRealtime() }
     private val signIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::signInFinished)
     private var signInOpen = false
-    private val rendererRecovery = RendererRecovery({ SystemClock.elapsedRealtime() }) // P1-4d
+    private val standbyBudget = RendererBudget({ SystemClock.elapsedRealtime() }) // P1-4d
     private var selected = ""
     private var foreground = false
     private var backgrounded = false
@@ -103,6 +103,8 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        // P1-4d: before super.onCreate restores any tab, so the first start load sees offline.
+        NetworkState.seed(this)
         super.onCreate(savedInstanceState)
         server = intent.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/') ?: run {
             startActivity(Intent(this, LaunchActivity::class.java))
@@ -426,7 +428,12 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
     }
 
     override fun onRendererGone(page: WebPage) {
-        rendererRecovery.recover(page, pool) // P1-4d
+        // P1-4d: the standby is dropped and refilled within its own budget; a screen rebuilds itself.
+        if (pool.discard(page)) {
+            if (standbyBudget.onDeath()) pool.refill()
+        } else {
+            page.rendererGone()
+        }
     }
 
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
@@ -448,7 +455,7 @@ class MainActivity : FragmentActivity(), ShellHost, ScreenHost, PageHost, Refres
             "visitRendered" -> if (page !== pool.standby) {
                 splash?.release() // P1-4
                 if (page === visiblePage()) insets?.export(page, force = true) // P1-4 insets
-                if (pool.enabled) pool.refill() else pool.enable()
+                if (!pool.enabled) pool.enable() else if (standbyBudget.allowed) pool.refill()
             }
             "overlayState" -> if (page === visiblePage()) updateBack()
             "auth.expired" -> authExpired(page)

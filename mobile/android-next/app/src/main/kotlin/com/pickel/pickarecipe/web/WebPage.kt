@@ -29,6 +29,7 @@ import com.pickel.pickarecipe.nav.feel.FailureKind
 import com.pickel.pickarecipe.nav.feel.LoadErrorPolicy
 import com.pickel.pickarecipe.nav.feel.LoadFailure
 import com.pickel.pickarecipe.nav.feel.NetworkState
+import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.WebFeel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -59,7 +60,11 @@ interface PageHost {
  * One document in one WebView, inside [view] so a renderer crash can swap
  * the WebView without the screen noticing.
  */
-class WebPage(private val context: Context, private val host: PageHost) {
+class WebPage(
+    private val context: Context,
+    private val host: PageHost,
+    now: () -> Long = { SystemClock.elapsedRealtime() },
+) {
     val view = FrameLayout(context).also(WebFeel::container) // P1-4
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
@@ -83,11 +88,13 @@ class WebPage(private val context: Context, private val host: PageHost) {
 
     /** The last main-frame request's URL and method, from the network thread. */
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
-    private var webView = build()
+    // P1-4d: null only while renderer deaths spent the budget; Retry builds the next one.
+    private var webView: WebView? = build()
 
     // P1-4d errors: the native error view over this page.
-    private val errors = ErrorOverlay(view, { load(it.url, scroll = lastScroll) }, { (host as? ShellHost)?.changeServer() })
+    private val errors = ErrorOverlay(view, { retry(it.url) }, { (host as? ShellHost)?.changeServer() })
     private var lastScroll = 0
+    private val budget = RendererBudget(now)
 
     /** The path and query under the server, for routing. */
     val path: String get() = pathUnder(host.server, url)
@@ -95,7 +102,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
     /** Unsolicited emits wait for onPageFinished and the first visitRendered (see [DocumentGate]). */
     val canEmit: Boolean get() = gate.ready
 
-    val scrollY: Int get() = webView.scrollY
+    val scrollY: Int get() = webView?.scrollY ?: lastScroll
 
     fun load(target: String, headers: Map<String, String> = emptyMap(), scroll: Int? = null) {
         url = target
@@ -103,14 +110,17 @@ class WebPage(private val context: Context, private val host: PageHost) {
         resetDocument()
         dropRestore()
         restore = scroll?.takeIf { it > 0 }?.let { ScrollRestore(it, SystemClock.uptimeMillis()) }
+        // P1-4d: out of renderer budget, a navigation only moves the error view's Retry target.
+        val web = webView ?: return errors.show(LoadErrorPolicy.renderer(target))
         errors.hide() // P1-4d
-        webView.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
-        webView.loadUrl(target, headers)
+        web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
+        web.loadUrl(target, headers)
     }
 
     fun emit(event: String, data: JsonObject = JsonObject(emptyMap())): Boolean {
-        if (!canEmit) return false
-        webView.evaluateJavascript(BridgeCodec.emitScript(event, data, url), null)
+        val web = webView
+        if (!canEmit || web == null) return false
+        web.evaluateJavascript(BridgeCodec.emitScript(event, data, url), null)
         return true
     }
 
@@ -139,43 +149,66 @@ class WebPage(private val context: Context, private val host: PageHost) {
 
     /** Replies go out as soon as the request arrives. */
     fun reply(request: Envelope, data: JsonObject) {
-        webView.evaluateJavascript(BridgeCodec.receiveScript(BridgeCodec.reply(request, data, url)), null)
+        webView?.evaluateJavascript(BridgeCodec.receiveScript(BridgeCodec.reply(request, data, url)), null)
     }
 
     // P1-4 insets: shell-side page styling such as the inset CSS variables.
-    fun evaluate(script: String) = webView.evaluateJavascript(script, null)
+    fun evaluate(script: String) { webView?.evaluateJavascript(script, null) }
 
     /** Every WebView not on screen reports `visibilityState` hidden. */
     fun setShown(value: Boolean) {
         if (shown == value) return
         shown = value
-        if (value) webView.onResume() else webView.onPause()
+        webView?.let { if (value) it.onResume() else it.onPause() }
     }
 
-    /** P1-4d: a fresh WebView after a renderer death, back at the last URL and scroll, or the error view. */
-    fun recreate(reload: Boolean = true) {
-        lastScroll = webView.scrollY.takeIf { it > 0 } ?: lastScroll
-        discard(webView)
-        webView = build()
-        if (reload) load(url, scroll = lastScroll) else errors.show(LoadErrorPolicy.renderer(url))
+    /**
+     * P1-4d: the current WebView's renderer died. The dead view is detached
+     * and invalidated first; within budget a fresh one goes back to the last
+     * URL and scroll, otherwise the error view shows and no WebView exists
+     * until Retry.
+     */
+    fun rendererGone() {
+        val dead = webView ?: return
+        lastScroll = dead.scrollY.takeIf { it > 0 } ?: lastScroll
+        webView = null
+        discard(dead)
+        if (budget.onDeath()) {
+            webView = build()
+            load(url, scroll = lastScroll)
+        } else {
+            errors.show(LoadErrorPolicy.renderer(url))
+        }
     }
 
     /** P1-4d: back online, the cache stops winning and a network failure retries itself. */
     fun networkBack() {
-        webView.settings.cacheMode = LoadErrorPolicy.startCacheMode(offline = false)
+        webView?.settings?.cacheMode = LoadErrorPolicy.startCacheMode(offline = false)
         errors.failure?.takeIf { it.kind == FailureKind.NETWORK }?.let { load(it.url, scroll = lastScroll) }
     }
 
     fun destroy() {
         dropRestore()
-        discard(webView)
+        webView?.let(::discard)
+        webView = null
+    }
+
+    /** P1-4d: Retry is the user's call, so it rebuilds a WebView the budget had parked. */
+    private fun retry(target: String) {
+        if (webView == null) {
+            budget.reset()
+            webView = build()
+        }
+        load(target, scroll = lastScroll)
     }
 
     private fun discard(old: WebView) {
         resetDocument()
+        // A view only: a dead renderer's WebView takes no WebView calls but destroy().
+        old.setOnScrollChangeListener(null)
         view.removeView(old)
         // Never from inside the dying WebView's own callback.
-        main.post { old.destroy() }
+        main.post { runCatching { old.destroy() } }
     }
 
     private fun resetDocument() {
@@ -227,8 +260,9 @@ class WebPage(private val context: Context, private val host: PageHost) {
     /** Retried until the page is tall enough for the offset, or [ScrollRestore]'s cap passes; then forgotten. */
     private fun restoreScroll() {
         val target = restore ?: return
-        webView.scrollTo(0, target.y)
-        if (target.tick(webView.scrollY, SystemClock.uptimeMillis())) restore = null else main.postDelayed(restoreStep, SCROLL_RETRY_MS)
+        val web = webView ?: return
+        web.scrollTo(0, target.y)
+        if (target.tick(web.scrollY, SystemClock.uptimeMillis())) restore = null else main.postDelayed(restoreStep, SCROLL_RETRY_MS)
     }
 
     private fun dropRestore() {
@@ -265,7 +299,7 @@ class WebPage(private val context: Context, private val host: PageHost) {
         val self = this
         ParBridge.install(this, origin) { envelope -> if (webView === self) handle(envelope) }
         if (!shown) onPause()
-        setOnScrollChangeListener { _, _, y, _, _ -> lastScroll = y } // P1-4d
+        setOnScrollChangeListener { _, _, y, _, _ -> if (webView === self) lastScroll = y } // P1-4d
         view.addView(this, 0)
     }
 
