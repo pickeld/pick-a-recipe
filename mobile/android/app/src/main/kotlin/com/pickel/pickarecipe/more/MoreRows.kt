@@ -24,6 +24,9 @@ sealed interface MoreAction {
     data class OpenPrivacy(val url: String) : MoreAction
 
     data object SignOut : MoreAction
+
+    /** P3-3: a redacted plain-text report, shared only through the system share sheet. */
+    data object ShareDiagnostics : MoreAction
 }
 
 data class MoreRow(
@@ -55,6 +58,7 @@ fun moreRows(server: String, sdkInt: Int, language: String = "en"): List<MoreRow
         MoreAction.ChooseLanguage(perApp = sdkInt >= Build.VERSION_CODES.TIRAMISU),
     ),
     privacyUrl(server, language)?.let { MoreRow(R.string.more_privacy, R.drawable.ic_more_privacy, MoreAction.OpenPrivacy(it)) },
+    MoreRow(R.string.diagnostics_row, R.drawable.ic_more_diagnostics, MoreAction.ShareDiagnostics),
     MoreRow(R.string.more_sign_out, R.drawable.ic_more_sign_out, MoreAction.SignOut),
 )
 

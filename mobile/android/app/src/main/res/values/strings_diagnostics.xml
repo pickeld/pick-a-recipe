@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- P3-3 "Share diagnostics" in More. Kept apart from strings.xml so parallel work doesn't collide. -->
+<resources>
+    <string name="diagnostics_row">Share diagnostics</string>
+    <string name="diagnostics_confirm_title">Share diagnostics?</string>
+    <string name="diagnostics_confirm_body">This creates a text report for you to send with the app of your choice. It includes the app, Android and WebView versions, your device model, language, the server address without any path, the server\'s version details, recent app exits and recent app warnings.\n\nTokens, cookies, sign-in codes, web addresses\' query parts and email addresses are removed. Nothing is sent unless you share it.</string>
+    <string name="diagnostics_share">Share</string>
+    <string name="diagnostics_chooser_title">Share diagnostics with</string>
+    <string name="diagnostics_subject">Pick-a-Recipe diagnostics</string>
+    <string name="diagnostics_share_failed">No app on this device can share the report.</string>
+</resources>

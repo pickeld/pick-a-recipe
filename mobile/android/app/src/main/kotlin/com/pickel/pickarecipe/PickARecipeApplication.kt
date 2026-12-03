@@ -2,6 +2,7 @@ package com.pickel.pickarecipe
 
 import android.app.Application
 import android.content.Context
+import com.pickel.pickarecipe.diagnostics.AppLog
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -11,6 +12,7 @@ class PickARecipeApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLog.init(cacheDir) // P3-3: earlier runs' warnings for "Share diagnostics"
         // Profiles a sign-out left behind, whatever stopped their deletion before. Not before the
         // stored session is loaded: a stale ledger must not doom the account about to be restored.
         MainScope().launch {
