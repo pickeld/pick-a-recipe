@@ -52,7 +52,9 @@ data class ClaimedCallback(val pending: PendingSignIn, val ticket: AuthTicket)
  *
  * A fenced browser attempt whose clear fails is fenced on disk too, through
  * [SignOutNote.setPendingFenced], so a process that dies before a retry
- * succeeds can't let its successor accept that attempt's callback.
+ * succeeds can't let its successor accept that attempt's callback. An
+ * abandon ([abandonAttempts]) stores its fence before its clear, through
+ * [storeAbandoned].
  */
 class SessionManager(
     private val sessions: SessionPersistence,
@@ -188,11 +190,22 @@ class SessionManager(
     /**
      * Ends every browser attempt and ticket at once, whether or not anything was prepared for them:
      * none can save, claim or install after this. An install that is already committing finishes, and
-     * fences every ticket when it ends. [clearAbandoned] removes the stored record.
+     * fences every ticket when it ends. [storeAbandoned] puts the fence on disk, and [clearAbandoned]
+     * removes the stored record.
      */
     fun abandonAttempts() = lock.withLock {
         if (!committing) attempt++
         attemptUncleared = true
+    }
+
+    /**
+     * Stores the fence [abandonAttempts] set, through [SignOutNote.setPendingFenced], so a process
+     * that dies before [clearAbandoned] succeeds still clears the record at its next [load]. Start it
+     * right after [abandonAttempts]; once a clear has succeeded there is nothing to store, and that
+     * clear drops a fence stored before it. Never throws: a failed write keeps the fence in memory.
+     */
+    suspend fun storeAbandoned() = withContext(NonCancellable) {
+        mutation.withLock { if (lock.withLock { attemptUncleared }) storeFence() }
     }
 
     /**

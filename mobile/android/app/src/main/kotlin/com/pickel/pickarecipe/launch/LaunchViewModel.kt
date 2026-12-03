@@ -403,6 +403,8 @@ class LaunchViewModel(
     /** Ends every browser attempt in [sessions] at once, and answers the waiting callbacks as unclaimed. */
     private fun abandon() {
         sessions.abandonAttempts()
+        // On disk now, not behind the queue: a process that dies before the clear runs still fences it.
+        viewModelScope.launch { sessions.storeAbandoned() }
         queued.forEach { _ -> handled(false) }
         queued.clear()
     }
