@@ -44,6 +44,11 @@ const en = {
     back: 'Back',
     loading: 'Loading…',
     exportFailed: 'Could not export',
+    cancelJob: 'Cancel job',
+    dismissError: 'Dismiss error',
+    removeIngredient: 'Remove ingredient',
+    removeStep: 'Remove step',
+    toggleSidebar: 'Toggle sidebar',
   },
   platform: {
     openFailed: 'The link could not open.',
@@ -143,6 +148,7 @@ const en = {
     notePlaceholder: 'Your private notes on this recipe…',
     addPhoto: 'Add photo',
     makeCover: 'Make cover photo',
+    showPhoto: 'Show photo {{n}}',
     exportJson: 'Export JSON',
     print: 'Print',
     prep: 'Prep',
@@ -430,6 +436,9 @@ const en = {
     lastAdmin: 'The last admin cannot be deleted. Make another account an admin first.',
   },
   users: {
+    setPassword: 'Set a new password',
+    deleteAccount: 'Delete account',
+    cannotDeleteSelf: 'You cannot delete your own account',
     deleteBody: 'Their extractions and history, favorites, ratings, notes, cook log, share links, calendar feed and app sign-ins are deleted with the account. Recipes saved to the Library are kept.',
     resetPasswordBody: 'For {{username}}. The new password applies the next time they sign in. Browser sessions stay signed in, but app sign-ins end.',
     devices: {

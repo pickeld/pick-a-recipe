@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import {
   InfoIcon,
   DownloadIcon,
@@ -135,6 +136,7 @@ interface JobCardProps {
 }
 
 export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
+  const { t } = useTranslation()
   const title = job.video_title ?? truncateUrl(job.url)
   const cancellable = isCancellable(job.status)
 
@@ -183,10 +185,10 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
               variant="destructive"
               size="icon-sm"
               onClick={() => onCancel(job.id)}
-              title="Cancel job"
+              title={t('common.cancelJob')}
             >
               <XIcon />
-              <span className="sr-only">Cancel</span>
+              <span className="sr-only">{t('common.cancel')}</span>
             </Button>
           )}
         </CardAction>
@@ -198,7 +200,7 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
         <div className="space-y-1">
           <Progress value={job.progress} className="h-1.5" />
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="truncate">{messageText}</span>
+            <span className="truncate" aria-live="polite">{messageText}</span>
             <span className="shrink-0 pl-2">{job.progress}%</span>
           </div>
         </div>

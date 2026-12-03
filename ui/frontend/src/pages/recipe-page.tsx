@@ -380,16 +380,16 @@ export function RecipePage() {
             <div className="no-print flex gap-2 overflow-x-auto">
               {recipe.images.map((img, i) => (
                 <div key={img.id} className="group relative shrink-0">
-                  <button type="button" onClick={() => setImageIndex(i)} className={cn('overflow-hidden rounded-md ring-offset-2', i === imageIndex && 'ring-2 ring-primary')}>
+                  <button type="button" onClick={() => setImageIndex(i)} aria-label={t('recipe.showPhoto', { n: i + 1 })} aria-current={i === imageIndex || undefined} className={cn('overflow-hidden rounded-md ring-offset-2', i === imageIndex && 'ring-2 ring-primary')}>
                     <img src={img.url} alt="" className="size-14 object-cover" />
                   </button>
                   <div className="absolute -top-1 -end-1 hidden gap-0.5 group-hover:flex">
                     {i > 0 && (
-                      <button type="button" title={t('recipe.makeCover')} className="rounded-full bg-background p-0.5 shadow" onClick={async () => { await kitchen.setCover(recipe.id, img.id); setImageIndex(0); invalidate() }}>
+                      <button type="button" title={t('recipe.makeCover')} aria-label={t('recipe.makeCover')} className="rounded-full bg-background p-0.5 shadow" onClick={async () => { await kitchen.setCover(recipe.id, img.id); setImageIndex(0); invalidate() }}>
                         <Star className="size-3" />
                       </button>
                     )}
-                    <button type="button" title={t('common.delete')} className="rounded-full bg-background p-0.5 shadow" onClick={async () => { await kitchen.deleteImage(recipe.id, img.id); setImageIndex(0); invalidate() }}>
+                    <button type="button" title={t('common.delete')} aria-label={t('common.delete')} className="rounded-full bg-background p-0.5 shadow" onClick={async () => { await kitchen.deleteImage(recipe.id, img.id); setImageIndex(0); invalidate() }}>
                       <Trash2 className="size-3" />
                     </button>
                   </div>

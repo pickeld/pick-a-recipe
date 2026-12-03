@@ -6,6 +6,7 @@ import { installSocketLifecycle } from '@/lib/socket'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AppShell } from '@/components/app-shell'
 import { NativeNavigationHost, RenderedOutlet } from '@/components/native-navigation-host'
+import { RouteAnnouncer } from '@/components/route-focus'
 import { ModalRoutes } from '@/components/route-dialog'
 import { Toaster } from '@/components/ui/sonner'
 import { TimerAlerts } from '@/components/kitchen/timers'
@@ -115,6 +116,7 @@ export default function App() {
             mobileOffset={{ bottom: 'calc(16px + var(--inset-bottom))' }}
           />
           <TimerAlerts />
+          <RouteAnnouncer />
         </BrowserRouter>
       </ThemeProvider>
     </QueryClientProvider>

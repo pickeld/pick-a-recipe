@@ -238,6 +238,7 @@ function UserRow({
   onResetPassword: () => void
   onDelete: () => void
 }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
 
   const toggleAdmin = useMutation({
@@ -289,7 +290,8 @@ function UserRow({
         variant="ghost"
         size="icon"
         onClick={onResetPassword}
-        title="Set a new password"
+        title={t('users.setPassword')}
+        aria-label={t('users.setPassword')}
       >
         <KeyRoundIcon />
       </Button>
@@ -298,7 +300,8 @@ function UserRow({
         size="icon"
         onClick={onDelete}
         disabled={isSelf || (user.is_admin && lastAdmin)}
-        title={isSelf ? 'You cannot delete your own account' : 'Delete account'}
+        title={isSelf ? t('users.cannotDeleteSelf') : t('users.deleteAccount')}
+        aria-label={t('users.deleteAccount')}
       >
         <Trash2Icon />
       </Button>

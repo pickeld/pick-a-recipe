@@ -73,7 +73,7 @@ export function AppSidebar() {
             )}
           </NavLink>
           {badges[item.key] > 0 && (
-            <SidebarMenuBadge className={cn('top-1.5 rounded-full px-1.5', item.key === 'tasks' ? 'bg-destructive text-white' : 'bg-foreground/10')}>
+            <SidebarMenuBadge className={cn('top-1.5 rounded-full px-1.5', item.key === 'tasks' ? 'bg-destructive text-white dark:text-background' : 'bg-foreground/10')}>
               {badges[item.key]}
             </SidebarMenuBadge>
           )}
@@ -133,7 +133,7 @@ export function AppSidebar() {
             </Button>
             <Separator orientation="vertical" className="h-5" />
             <a href="/logout" aria-label={t('nav.logout')}>
-              <Button variant="ghost" size="icon" title={t('nav.logout')}>
+              <Button variant="ghost" size="icon" title={t('nav.logout')} aria-label={t('nav.logout')}>
                 <LogOut className="size-4 rtl:-scale-x-100" />
               </Button>
             </a>

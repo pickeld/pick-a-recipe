@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { isNativeApp } from '@/lib/native/app-mode'
 import { post } from '@/lib/native/bridge'
 import { installClickInterceptor, installNavigation, setBrowserNavigator } from '@/lib/native/navigation'
+import { RouteFocus } from '@/components/route-focus'
 
 const fullPath = (location: Location) => location.pathname + location.search + location.hash
 
@@ -80,6 +81,8 @@ export function RenderedOutlet() {
     <>
       <Outlet />
       <RenderedMarker />
+      {/* After the marker, so in the app its frame runs after visitRendered */}
+      <RouteFocus />
     </>
   )
 }
