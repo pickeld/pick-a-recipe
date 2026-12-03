@@ -1,0 +1,18 @@
+# Share-to-import, part 3 of 3: after the SEND intent, the app is in front on
+# the Extract tab with the shared URL in the input (home-page.tsx reads ?url=).
+# Does not launch the app: launchApp would replace the shared intent.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 09 share import (check)
+tags: [share]
+---
+- runFlow: common/setup.yaml
+# VERIFY after P1-3: the activity that declares the ACTION_SEND text/plain
+# filter routes EXTRA_TEXT to /?url=<text> on the Extract tab, and does not
+# start an extraction by itself (no auto=1).
+- extendedWaitUntil:
+    visible:
+      id: tab_extract
+      selected: true
+    timeout: 20000
+- assertVisible: ${output.cfg.shareUrl}
+- assertNotVisible: ${output.cfg.recipe}

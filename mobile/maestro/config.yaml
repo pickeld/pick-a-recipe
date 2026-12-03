@@ -1,0 +1,18 @@
+# Workspace config for `maestro test mobile/maestro`. The 09 share flows need
+# an adb step between them, so a directory run leaves them out; README
+# "Share-to-import" runs them by hand. common/ holds subflows only.
+flows:
+  - "*"
+  - "!09-*"
+executionOrder:
+  continueOnFailure: true
+  flowsOrder:
+    - 00-launch
+    - 01-pick-server
+    - 02-sign-in
+    - 03-tabs
+    - 04-open-recipe
+    - 05-back-navigation
+    - 06-shopping-check-off
+    - 07-cook-timer
+    - 08-sign-out

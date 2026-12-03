@@ -1,0 +1,34 @@
+# Sign out from the native More screen: back to sign-in on the same server,
+# and a relaunch stays signed out.
+appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
+name: 08 sign out
+tags: [smoke]
+---
+- runFlow: common/signed-in.yaml
+- tapOn:
+    id: tab_more # VERIFY after P1-3: tab testTag
+# VERIFY after P1-3: More row testTag more_sign_out, its label, and whether a
+# confirmation dialog follows (testTag signout_confirm).
+- assertVisible: ${output.s.moreSignOut}
+- tapOn:
+    id: more_sign_out
+- runFlow:
+    when:
+      visible:
+        id: signout_confirm
+    commands:
+      - tapOn:
+          id: signout_confirm
+- extendedWaitUntil:
+    visible:
+      id: signin_username # VERIFY after P1-3: sign-in testTag (P1-2 5/6)
+    timeout: 15000
+# Sign-out keeps the server: no picker.
+- assertNotVisible: ${output.s.pickerTitle}
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: signin_username
+    timeout: 20000
+- assertNotVisible:
+    id: tab_extract
