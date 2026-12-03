@@ -10,7 +10,7 @@ import { toISODate } from '@/lib/kitchen-format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 import { errorText } from '@/components/kitchen/bits'
 import { FormFooter, RouteDialog } from '@/components/route-dialog'
 
@@ -51,12 +51,13 @@ function AddToPlanForm({ recipeId, recipeName, defaultServings, onDone }: {
         </div>
         <div className="grid gap-1.5">
           <Label>{t('plan.slot')}</Label>
-          <Select value={slot} onValueChange={(v) => setSlot(v as Slot)}>
-            <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {SLOTS.map((s) => <SelectItem key={s} value={s}>{t(`plan.slots.${s}`)}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <NativeSelect
+            value={slot}
+            onValueChange={(v) => setSlot(v as Slot)}
+            title={t('plan.slot')}
+            className="w-full"
+            options={SLOTS.map((s) => ({ value: s, label: t(`plan.slots.${s}`) }))}
+          />
         </div>
         <div className="col-span-2 grid gap-1.5">
           <Label htmlFor="plan-serv">{t('plan.servings')}</Label>

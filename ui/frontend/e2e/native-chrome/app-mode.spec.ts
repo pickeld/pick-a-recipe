@@ -97,6 +97,19 @@ test.describe('at bridge 2', () => {
     expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(0)
   })
 
+  test('picks the library sort in the app', async ({ page }) => {
+    await page.goto('/library')
+    const sort = page.getByRole('button', { name: 'Sort' })
+    await expect(sort).toHaveText('Newest')
+    await sort.click()
+    await answer(page, 'select', 'show', () => ({ value: 'name' }))
+    await expect(sort).toHaveText('Name')
+    await expect(page).toHaveURL(/[?&]sort=name\b/)
+    const [request] = await payloads(page, 'select', 'show')
+    expect(request).toMatchObject({ title: 'Sort', value: 'newest', options: expect.arrayContaining([{ value: 'name', label: 'Name' }]) })
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+  })
+
   // With no stored choice the theme follows the system setting, so each case sets it.
   for (const appearance of ['dark', 'light'] as const) {
     test.describe(`with a ${appearance} system theme`, () => {
@@ -122,5 +135,26 @@ test.describe('at bridge 1', () => {
     expect(callsTo(calls, 'DELETE', `/api/kitchen/recipes/${RECIPE_ID}`)).toHaveLength(1)
     expect(await payloads(page, 'alert', 'confirm')).toEqual([])
     expect(await payloads(page, 'theme', 'set')).toEqual([])
+  })
+})
+
+const MILK = {
+  id: 1, list_id: 1, food: 'Milk', quantity: null, unit: '', aisle: 'dairy', checked: false, excluded: false, position: 0,
+  note: '', sources: [], manual: true, updated_at: '2026-01-01T00:00:00Z',
+}
+
+test.describe('haptics', () => {
+  test('play on a cook step change and a shopping check-off', async ({ page }) => {
+    await page.goto(`${DETAIL}/cook?servings=4`)
+    await expect(page.getByText('Simmer the tomatoes.')).toBeVisible()
+    await page.getByRole('button', { name: 'Finish' }).click()
+    await expect.poll(() => payloads(page, 'haptic', 'play')).toEqual([{ style: 'selection' }])
+
+    await page.route('**/api/kitchen/shopping', (route) =>
+      route.fulfill({ json: { list_id: 1, groups: [{ aisle: 'dairy', items: [MILK] }], checked: [], excluded: [], aisles: ['dairy'] } }))
+    await page.goto('/shopping')
+    // A click, not check(): without a sync fixture the item does not stay checked, and check() would click again.
+    await page.getByRole('checkbox', { name: 'Milk' }).click()
+    await expect.poll(() => payloads(page, 'haptic', 'play')).toEqual([{ style: 'light' }])
   })
 })

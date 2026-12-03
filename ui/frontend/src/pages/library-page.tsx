@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ChipsInput, EmptyState, Minutes, PageHeader, Rating, RecipeImage, errorText } from '@/components/kitchen/bits'
 import { EMPTY_EDITOR, RecipeEditor, valuesToPatch } from '@/components/kitchen/recipe-editor'
@@ -195,12 +195,13 @@ export function LibraryPage() {
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('library.search')} className="ps-8" type="search" enterKeyHint="search" />
         </div>
-        <Select value={sort} onValueChange={setSort}>
-          <SelectTrigger className="w-44" aria-label={t('library.sort')}><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {SORTS.map((s) => <SelectItem key={s} value={s}>{t(`library.sorts.${s}`)}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <NativeSelect
+          value={sort}
+          onValueChange={setSort}
+          className="w-44"
+          aria-label={t('library.sort')}
+          options={SORTS.map((s) => ({ value: s, label: t(`library.sorts.${s}`) }))}
+        />
         <Button variant={favorites ? 'default' : 'outline'} size="sm" onClick={() => setFavorites((f) => !f)} aria-pressed={favorites}>
           <Heart className={cn('size-4', favorites && 'fill-current')} />{t('library.favorites')}
         </Button>
@@ -219,13 +220,16 @@ export function LibraryPage() {
               </Button>
             ))}
             {collections && collections.collections.length > 0 && (
-              <Select value={collection ? String(collection) : 'all'} onValueChange={(v) => setCollection(v === 'all' ? null : Number(v))}>
-                <SelectTrigger size="sm" className="ms-auto w-48"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('library.allCollections')}</SelectItem>
-                  {collections.collections.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <NativeSelect
+                value={collection ? String(collection) : 'all'}
+                onValueChange={(v) => setCollection(v === 'all' ? null : Number(v))}
+                size="sm"
+                className="ms-auto w-48"
+                options={[
+                  { value: 'all', label: t('library.allCollections') },
+                  ...collections.collections.map((c) => ({ value: String(c.id), label: c.name })),
+                ]}
+              />
             )}
           </div>
           {tags && tags.tags.length > 0 && (

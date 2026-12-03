@@ -14,7 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
@@ -26,12 +26,12 @@ function DuplicateSelect({ value, onChange }: { value: OnDuplicate; onChange: (v
   return (
     <div className="flex items-center gap-2 text-sm">
       <Label className="shrink-0">{t('import.duplicates')}</Label>
-      <Select value={value} onValueChange={(v) => onChange(v as OnDuplicate)}>
-        <SelectTrigger className="h-8 w-40"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {(['skip', 'replace', 'keep_both'] as const).map((o) => <SelectItem key={o} value={o}>{t(`import.onDuplicate.${o}`)}</SelectItem>)}
-        </SelectContent>
-      </Select>
+      <NativeSelect
+        value={value}
+        onValueChange={(v) => onChange(v as OnDuplicate)}
+        className="h-8 w-40"
+        options={(['skip', 'replace', 'keep_both'] as const).map((o) => ({ value: o, label: t(`import.onDuplicate.${o}`) }))}
+      />
     </div>
   )
 }

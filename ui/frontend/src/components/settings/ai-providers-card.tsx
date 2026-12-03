@@ -11,13 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 
 function slugify(name: string): string {
   return (
@@ -142,15 +136,13 @@ export function ModelField({
                 onChange={e => setSearch(e.target.value)}
               />
             </div>
-            <Select value={sort} onValueChange={v => setSort(v as 'newest' | 'cheapest')}>
-              <SelectTrigger size="sm" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="newest">Newest</SelectItem>
-                <SelectItem value="cheapest">Cheapest</SelectItem>
-              </SelectContent>
-            </Select>
+            <NativeSelect
+              value={sort}
+              onValueChange={v => setSort(v as 'newest' | 'cheapest')}
+              size="sm"
+              className="w-28"
+              options={[{ value: 'newest', label: 'Newest' }, { value: 'cheapest', label: 'Cheapest' }]}
+            />
           </div>
           <ul className="max-h-72 overflow-y-auto" role="listbox" aria-label="Models">
             {shown.length === 0 && (
@@ -353,21 +345,13 @@ export function AiProvidersCard({
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <Label>Provider</Label>
-                  <Select
+                  <NativeSelect
                     value={kind.value}
                     onValueChange={v => changeKind(index, provider, KINDS.find(k => k.value === v)!)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {KINDS.map(k => (
-                        <SelectItem key={k.value} value={k.value}>
-                          {k.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    title="Provider"
+                    className="w-full"
+                    options={KINDS}
+                  />
                 </div>
               </div>
 

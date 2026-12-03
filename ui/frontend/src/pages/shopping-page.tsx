@@ -10,6 +10,7 @@ import { ApiError } from '@/lib/api'
 import { idbGet, idbSet } from '@/lib/idb'
 import { kitchen, type ShoppingItem, type ShoppingPayload } from '@/lib/kitchen'
 import { formatAmount } from '@/lib/kitchen-format'
+import { platform } from '@/lib/platform'
 import { applyQueue, enqueue, nowIso, remapTempId, type QueuedOp } from '@/lib/shopping-queue'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
@@ -19,7 +20,7 @@ import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeMenu } from '@/components/ui/native-menu'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox, EmptyState, PageHeader, errorText } from '@/components/kitchen/bits'
 
 const QUEUE_KEY = 'shopping:queue'
@@ -117,7 +118,15 @@ function ItemRow({ item, aisles, onUpdate, onRemove }: {
   const amount = formatAmount(item.quantity, item.unit)
   return (
     <li className="group flex items-center gap-3 px-3 py-2">
-      <Checkbox checked={item.checked} onChange={(v) => onUpdate({ checked: v })} label={item.food} className="size-5" />
+      <Checkbox
+        checked={item.checked}
+        onChange={(v) => {
+          if (v) void platform.haptic.play('light')
+          onUpdate({ checked: v })
+        }}
+        label={item.food}
+        className="size-5"
+      />
       <div className={cn('min-w-0 flex-1', item.checked && 'text-muted-foreground line-through')}>
         <p className="leading-tight" dir="auto">
           {amount && <span className="font-semibold tabular-nums">{amount}{item.unit ? ` ${item.unit}` : ''} </span>}
@@ -215,12 +224,13 @@ export function ShoppingPage() {
         actions={
           <>
             {lists && (
-              <Select value={activeId ? String(activeId) : undefined} onValueChange={(v) => selectList(Number(v))}>
-                <SelectTrigger className="w-44" aria-label={t('shopping.list')}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {lists.lists.map((l) => <SelectItem key={l.id} value={String(l.id)}>{l.name}{l.open_items ? ` (${l.open_items})` : ''}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <NativeSelect
+                value={activeId ? String(activeId) : undefined}
+                onValueChange={(v) => selectList(Number(v))}
+                className="w-44"
+                aria-label={t('shopping.list')}
+                options={lists.lists.map((l) => ({ value: String(l.id), label: `${l.name}${l.open_items ? ` (${l.open_items})` : ''}` }))}
+              />
             )}
             <NativeMenu
               align="end"
