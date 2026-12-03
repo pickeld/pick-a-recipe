@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.auth
 
+import java.io.IOException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.NonCancellable
@@ -59,6 +60,9 @@ class SessionManager(
     /** True when memory dropped a session the disk may still hold. */
     private var uncleared = false
 
+    /** True when a sign-out couldn't clear its browser attempt from disk: no callback may claim that record. */
+    private var attemptUncleared = false
+
     /** The source of truth: route on a null [SessionSnapshot.session] and on the generation. */
     val state: StateFlow<SessionSnapshot> = mutableState.asStateFlow()
 
@@ -71,22 +75,23 @@ class SessionManager(
 
     /**
      * Reads the stored session. A record that had to be reset clears both
-     * records and invalidates the session in memory; an expired browser
-     * attempt is dropped. A session a failed clear left on disk is removed
-     * first, without touching a browser attempt started since. Throws
-     * IOException on a disk failure.
+     * records and publishes no session, even one that read intact; an expired
+     * browser attempt is dropped. A session or browser attempt a failed
+     * sign-out left on disk is removed first, without touching a browser
+     * attempt started since. Throws IOException on a disk failure.
      */
     suspend fun load(): SessionSnapshot = mutation.withLock {
         if (lock.withLock { uncleared }) clearSession()
+        if (lock.withLock { attemptUncleared }) clearPending()
         val stored = sessions.read()
         val attemptRecord = pending.read()
         val recovered = stored == StoreRead.Recovered || attemptRecord == StoreRead.Recovered
         if (recovered) {
             clearBoth()
         } else if (attemptRecord is StoreRead.Found && attemptRecord.value.isExpiredAt(clock())) {
-            pending.clear()
+            clearPending()
         }
-        val session = (stored as? StoreRead.Found)?.value
+        val session = (stored as? StoreRead.Found)?.value.takeUnless { recovered }
         lock.withLock {
             val current = mutableState.value
             // A sign-out that started while this read is still clearing the disk.
@@ -107,13 +112,13 @@ class SessionManager(
             }
             current.server
         }
-        if (previous != null && previous != server) pending.clear()
+        if (previous != null && previous != server) clearPending()
     }
 
     /** A new attempt for [server]: the previous browser attempt ends, a retained pair stays. */
     suspend fun beginSignIn(server: String): AuthTicket = mutation.withLock {
         val ticket = lock.withLock { AuthTicket(server, mutableState.value.generation, ++attempt) }
-        pending.clear()
+        clearPending()
         ticket
     }
 
@@ -124,12 +129,21 @@ class SessionManager(
         isCurrent(ticket)
     }
 
-    /** Takes the matching live record for the selected [server], with a ticket to finish it under. */
+    /**
+     * Takes the matching live record for the selected [server], with a ticket
+     * to finish it under. A sign-out that fences while the record is being
+     * taken wins: the record stays taken and no ticket is issued.
+     */
     suspend fun claimCallback(server: String, state: String, nowMillis: Long = clock()): ClaimedCallback? =
         mutation.withLock {
-            if (lock.withLock { closing > 0 || mutableState.value.server != server }) return@withLock null
+            val before = lock.withLock {
+                attempt.takeUnless { closing > 0 || attemptUncleared || mutableState.value.server != server }
+            } ?: return@withLock null
             val record = pending.takeIfMatch(server, state, nowMillis) ?: return@withLock null
-            ClaimedCallback(record, lock.withLock { AuthTicket(server, mutableState.value.generation, ++attempt) })
+            lock.withLock {
+                if (attempt != before) return@withLock null
+                ClaimedCallback(record, AuthTicket(server, mutableState.value.generation, ++attempt))
+            }
         }
 
     /**
@@ -195,8 +209,9 @@ class SessionManager(
      * Fences the session and any attempt at once, then ends the session on its
      * server ([remote]) before clearing the device, which happens even if that
      * fails. Once fenced, both finish even if the caller is cancelled. False
-     * when [expected] is no longer the generation. Throws IOException if the
-     * device can't be cleared; calling again retries.
+     * when [expected] is no longer the generation. The session and the browser
+     * attempt are cleared independently; throws IOException if either can't
+     * be, and an attempt left on disk can't be claimed. Calling again retries.
      */
     suspend fun signOut(remote: Boolean = true, expected: Long? = null): Boolean {
         val (captured, fenced, fencedAttempt) = lock.withLock {
@@ -210,8 +225,20 @@ class SessionManager(
             withContext(NonCancellable) {
                 if (remote && captured != null) transport.logout(captured.server, captured.pair.refreshToken)
                 mutation.withLock {
-                    if (lock.withLock { attempt == fencedAttempt }) pending.clear()
-                    clearSessionIf(fenced)
+                    val attemptFailure = try {
+                        if (lock.withLock { attempt == fencedAttempt }) clearPending()
+                        null
+                    } catch (e: IOException) {
+                        lock.withLock { attemptUncleared = true }
+                        e
+                    }
+                    try {
+                        clearSessionIf(fenced)
+                    } catch (e: IOException) {
+                        attemptFailure?.let(e::addSuppressed)
+                        throw e
+                    }
+                    attemptFailure?.let { throw it }
                 }
             }
         } finally {
@@ -243,9 +270,14 @@ class SessionManager(
         lock.withLock { uncleared = false }
     }
 
+    private suspend fun clearPending() {
+        pending.clear()
+        lock.withLock { attemptUncleared = false }
+    }
+
     private suspend fun clearBoth() {
         clearSession()
-        pending.clear()
+        clearPending()
     }
 
     private suspend fun revokeUnless(ticket: AuthTicket, pair: TokenPair) {

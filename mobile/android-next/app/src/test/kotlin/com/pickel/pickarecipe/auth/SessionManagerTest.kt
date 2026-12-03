@@ -125,6 +125,37 @@ class SessionManagerTest {
     }
 
     @Test
+    fun aSignOutWhileACallbackTakesItsRecordWins() = runBlocking {
+        manager.selectServer(A)
+        assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
+        val hold = Hold().also { pending.holdNextTake = it }
+        val claiming = async(start = CoroutineStart.UNDISPATCHED) { manager.claimCallback(A, "SYNTHETIC-state") }
+        hold.entered.await()
+        val signingOut = async(start = CoroutineStart.UNDISPATCHED) { manager.signOut(remote = false) }
+        hold.release.complete(Unit)
+        assertNull(claiming.await())
+        assertTrue(signingOut.await())
+        assertNull(pending.value)
+        assertNull(sessions.value)
+    }
+
+    @Test
+    fun aFailedAttemptClearStillClearsTheSessionAndKeepsTheAttemptUnclaimable() = runBlocking {
+        signIn(FIRST)
+        assertTrue(manager.savePendingIfCurrent(manager.beginSignIn(A), attempt()))
+        pending.failClears = true
+        assertThrows(IOException::class.java) { runBlocking { manager.signOut(remote = false) } }
+        assertNull(sessions.value)
+        assertNull(manager.claimCallback(A, "SYNTHETIC-state"))
+        assertEquals(attempt(), pending.value)
+        pending.failClears = false
+        assertNull(manager.load().session)
+        assertNull(pending.value)
+        val nextLaunch = SessionManager(sessions, MemoryPending(), transport).apply { selectServer(A) }
+        assertNull(nextLaunch.load().session)
+    }
+
+    @Test
     fun aFailedRemoteLogoutStillClearsTheDevice() = runBlocking {
         signIn(FIRST)
         transport.onLogout = { AuthResult.Transport }
@@ -282,6 +313,14 @@ class SessionManagerTest {
         pending.value = attempt()
         manager.load()
         assertEquals(attempt(), pending.value)
+    }
+
+    @Test
+    fun aRecoveredAttemptRecordPublishesNoSession() = runBlocking {
+        sessions.value = Session(A, FIRST)
+        pending.nextRead = StoreRead.Recovered
+        assertNull(manager.load().session)
+        assertNull(sessions.value)
     }
 
     @Test
