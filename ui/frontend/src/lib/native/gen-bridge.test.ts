@@ -88,6 +88,19 @@ describe('gen-bridge output', () => {
     }
   })
 
+  it('emits each root event\'s since level next to its payload, 1 when absent, and rejects one outside 1..api_level', () => {
+    const output = generate(withEvents({ b: {}, a: { since: 1, type: 'object', properties: { x: { type: 'string' } } } }))
+    assert.match(output, /export const APP_EVENT_SINCE = \{\n {2}'a': 1,\n {2}'b': 1,\n\} as const/)
+    assert.match(output, /export type APayload = \{ 'x'\?: string \}\n/)
+    assert.match(generate({ api_level: 2, components: {}, events: { lang: { since: 2 } } }), /\n {2}'lang': 2,\n/)
+    assert.match(generate(contract), /\n {2}'language': 2,\n {2}'localeChanged': 2,\n/)
+    for (const since of [0, 3, 1.5, '2']) {
+      assert.throws(() => normalize({ api_level: 2, components: {}, events: { lang: { since } } }), /\/events\/lang\/since: must be an integer from 1 to api_level 2/)
+    }
+    // Component events take their component's level.
+    assert.throws(() => normalize({ api_level: 2, components: { page: { events: { title: { type: 'object', since: 2 } } } }, events: {} }), /\/components\/page\/events\/title\/since: unsupported keyword/)
+  })
+
   it('rejects malformed component events with the contract path', () => {
     const page = (events: unknown) => ({ ...contract, components: { page: { events } } })
     const cases: Array<[unknown, RegExp]> = [
