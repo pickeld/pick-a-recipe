@@ -1,0 +1,216 @@
+package com.pickel.pickarecipe.nav
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.fragment.app.commit
+import androidx.fragment.app.commitNow
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.web.WebPage
+import java.util.UUID
+
+/** What screens ask of the navigator. */
+interface ScreenHost {
+    /** The screen's page, loading its URL again if it was trimmed or the screen was restored. */
+    fun attachPage(screen: WebScreenFragment): WebPage
+    fun detachPage(screen: WebScreenFragment)
+    fun screenRemoved(screen: WebScreenFragment)
+    fun visibilityChanged()
+    fun rootFor(tab: String): Fragment
+    fun titleFor(key: String?): CharSequence?
+}
+
+/**
+ * One web screen. Its WebView stays alive while other screens cover it, so
+ * back shows the live page; the arguments keep its URL and scroll for a
+ * reload after a trim or a restore.
+ */
+class WebScreenFragment : Fragment() {
+    private val args get() = requireArguments()
+    val screenId: String get() = args.getString(ARG_ID)!!
+    val isRoot: Boolean get() = args.getBoolean(ARG_ROOT)
+    val fullscreen: Boolean get() = args.getBoolean(ARG_FULLSCREEN)
+    var url: String
+        get() = args.getString(ARG_URL)!!
+        set(value) = args.putString(ARG_URL, value)
+    var scroll: Int
+        get() = args.getInt(ARG_SCROLL)
+        set(value) = args.putInt(ARG_SCROLL, value)
+
+    private val host get() = requireActivity() as ScreenHost
+    private var toolbar: MaterialToolbar? = null
+    private var content: FrameLayout? = null
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        val context = inflater.context
+        val toolbar = MaterialToolbar(context).apply {
+            isVisible = !fullscreen
+            if (!isRoot) {
+                setNavigationIcon(R.drawable.ic_arrow_back)
+                setNavigationContentDescription(R.string.nav_back)
+                setNavigationOnClickListener { requireActivity().onBackPressedDispatcher.onBackPressed() }
+            }
+        }
+        val content = FrameLayout(context)
+        this.toolbar = toolbar
+        this.content = content
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        if (!isHidden) showPage()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        if (!hidden) showPage()
+        host.visibilityChanged()
+    }
+
+    /** Puts the page in this screen, reloading it if it was trimmed. */
+    fun showPage() {
+        val content = content ?: return
+        val page = host.attachPage(this)
+        if (page.view.parent !== content) {
+            (page.view.parent as? ViewGroup)?.removeView(page.view)
+            content.addView(page.view)
+        }
+        showTitle(page.title)
+    }
+
+    fun showTitle(title: String?) {
+        toolbar?.title = title ?: host.titleFor(args.getString(ARG_TITLE_KEY))
+    }
+
+    override fun onDestroyView() {
+        host.detachPage(this)
+        toolbar = null
+        content = null
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        if (isRemoving) host.screenRemoved(this)
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val ARG_ID = "id"
+        private const val ARG_URL = "url"
+        private const val ARG_SCROLL = "scroll"
+        private const val ARG_TITLE_KEY = "title_key"
+        private const val ARG_ROOT = "root"
+        private const val ARG_FULLSCREEN = "fullscreen"
+
+        fun create(url: String, titleKey: String?, root: Boolean = false, fullscreen: Boolean = false) =
+            WebScreenFragment().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_ID, UUID.randomUUID().toString())
+                    putString(ARG_URL, url)
+                    putString(ARG_TITLE_KEY, titleKey)
+                    putBoolean(ARG_ROOT, root)
+                    putBoolean(ARG_FULLSCREEN, fullscreen)
+                }
+            }
+    }
+}
+
+/** One tab: its child FragmentManager's back stack is the tab's stack of screens. */
+class TabFragment : Fragment() {
+    val tabId: String get() = requireArguments().getString(ARG_TAB)!!
+    private val host get() = requireActivity() as ScreenHost
+    private val stackListener = FragmentManager.OnBackStackChangedListener { host.visibilityChanged() }
+
+    val depth: Int get() = childFragmentManager.backStackEntryCount
+
+    val top: Fragment? get() = childFragmentManager.fragments.lastOrNull { !it.isRemoving }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
+        FrameLayout(inflater.context).apply { id = R.id.tab_stack }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        childFragmentManager.addOnBackStackChangedListener(stackListener)
+        if (childFragmentManager.fragments.isEmpty()) {
+            childFragmentManager.commitNow { add(R.id.tab_stack, host.rootFor(tabId)) }
+        }
+    }
+
+    override fun onDestroyView() {
+        childFragmentManager.removeOnBackStackChangedListener(stackListener)
+        super.onDestroyView()
+    }
+
+    fun push(screen: Fragment) {
+        val below = top
+        childFragmentManager.commit {
+            setReorderingAllowed(true)
+            setCustomAnimations(R.animator.screen_enter, R.animator.screen_exit, R.animator.screen_pop_enter, R.animator.screen_pop_exit)
+            below?.let { hide(it) }
+            add(R.id.tab_stack, screen)
+            addToBackStack(null)
+        }
+    }
+
+    fun popToRoot() {
+        val fm = childFragmentManager
+        if (fm.backStackEntryCount > 0) fm.popBackStack(fm.getBackStackEntryAt(0).id, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+    }
+
+    companion object {
+        private const val ARG_TAB = "tab"
+
+        fun create(tab: String) = TabFragment().apply { arguments = Bundle().apply { putString(ARG_TAB, tab) } }
+    }
+}
+
+/** The `modal` presentation: one web screen in a bottom sheet over the current screen. */
+class WebSheetFragment : BottomSheetDialogFragment() {
+    private val host get() = requireActivity() as ScreenHost
+
+    val screen: WebScreenFragment? get() = childFragmentManager.findFragmentById(R.id.sheet_stack) as? WebScreenFragment
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
+        FrameLayout(inflater.context).apply {
+            id = R.id.sheet_stack
+            minimumHeight = resources.displayMetrics.heightPixels / 2
+        }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        if (screen == null) {
+            val child = WebScreenFragment().apply { arguments = requireArguments().getBundle(ARG_SCREEN) }
+            childFragmentManager.commitNow { add(R.id.sheet_stack, child) }
+        }
+        host.visibilityChanged()
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        host.visibilityChanged()
+    }
+
+    override fun onDestroy() {
+        // A child is not itself removing when its parent is, so the sheet releases its page.
+        if (isRemoving) screen?.let { host.screenRemoved(it) }
+        super.onDestroy()
+    }
+
+    companion object {
+        const val TAG = "sheet"
+        private const val ARG_SCREEN = "screen"
+
+        fun create(screen: WebScreenFragment) = WebSheetFragment().apply {
+            arguments = Bundle().apply { putBundle(ARG_SCREEN, screen.requireArguments()) }
+        }
+    }
+}

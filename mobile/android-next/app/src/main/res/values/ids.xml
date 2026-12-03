@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stable ids, so restored fragments and the tab bar find their containers. -->
+    <item name="tab_stack" type="id" />
+    <item name="sheet_stack" type="id" />
+    <item name="tab_extract" type="id" />
+    <item name="tab_library" type="id" />
+    <item name="tab_planner" type="id" />
+    <item name="tab_shopping" type="id" />
+    <item name="tab_more" type="id" />
+</resources>

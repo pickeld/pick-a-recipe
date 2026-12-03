@@ -50,4 +50,14 @@
     <string name="more_sign_out_confirm_title">Sign out?</string>
     <string name="more_sign_out_confirm_body">You will need to sign in again to use this server.</string>
     <string name="more_cancel">Cancel</string>
+
+    <!-- Mirrors nav.* in ui/frontend/src/locales/en.ts. -->
+    <string name="nav_import">Import</string>
+    <string name="nav_cook_log">Cook log</string>
+    <string name="nav_tasks">Tasks</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_logout">Log out</string>
+    <!-- Native only. -->
+    <string name="nav_more">More</string>
+    <string name="nav_back">Back</string>
 </resources>
