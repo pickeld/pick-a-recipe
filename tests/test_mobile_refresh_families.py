@@ -154,7 +154,7 @@ class TestIssuanceAndRotation(unittest.TestCase):
         self.assertEqual(self.res['status'], 200)
         self.assertEqual(self.res['no_store'], 'no-store')
         self.assertEqual(self.res['pair_keys'],
-                         ['access_token', 'expires_in', 'refresh_token', 'token_type'])
+                         ['access_token', 'account_id', 'expires_in', 'refresh_token', 'token_type'])
         self.assertEqual(self.res['expires_in'], 900)
 
     def test_claims_are_exact_and_in_a_fixed_order(self):
@@ -258,7 +258,8 @@ class TestExpiryAndRejection(unittest.TestCase):
                              'WHERE jti = ?',
                              (T - 10, T - 1000, claims(fam['refresh_token'])['jti']))
                 conn.commit()
-            stale = mobile_auth._derive_pair(row(fam['refresh_token']))['refresh_token']
+            with database.get_db() as conn:
+                stale = mobile_auth._derive_pair(conn.cursor(), row(fam['refresh_token']))['refresh_token']
             stale_rotate = mobile_auth.rotate(stale)
             mobile_auth.logout(stale)
             successor_alive = me(successor['access_token'])

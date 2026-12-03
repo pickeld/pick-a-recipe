@@ -2,5 +2,6 @@
   "access_token": "SYNTHETIC-access",
   "refresh_token": "SYNTHETIC-refresh",
   "token_type": "Bearer",
-  "expires_in": 900
+  "expires_in": 900,
+  "account_id": "SYNTHETIC-account"
 }

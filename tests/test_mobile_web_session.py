@@ -164,7 +164,7 @@ class TestMint(unittest.TestCase):
 
     def test_the_code_is_returned_once_and_never_cached(self):
         self.assertEqual(self.res['status'], 200)
-        self.assertEqual(self.res['keys'], ['code'])
+        self.assertEqual(self.res['keys'], ['account_id', 'code'])
         self.assertEqual(self.res['code_length'], 43)
         self.assertEqual(self.res['no_store'], ['no-store'] * 3)
 
@@ -197,6 +197,67 @@ class TestMint(unittest.TestCase):
             fixture = json.load(fh)
         self.assertEqual(sorted(fixture), self.res['keys'])
         self.assertIsInstance(fixture['code'], str)
+
+
+class TestAccountId(unittest.TestCase):
+    """account_id: one random value per account, the same in every token pair and code."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _run_web("""
+            import re
+            database.claim_first_local_admin('boss', hashed())
+            database.create_local_user('cook', hashed())
+            first = login('boss').get_json()
+            again = login('boss').get_json()
+            refreshed = app.test_client().post('/api/mobile/auth/refresh', json={
+                'refresh_token': first['refresh_token']}).get_json()
+            web = mint(first['access_token']).get_json()
+            cook = login('cook').get_json()
+            cook_id = database.get_user('cook')['id']
+
+            # A restore to an older backup, or a fresh database at the same
+            # address, hands cook's row id to someone else.
+            database.delete_user('cook')
+            with database.get_db() as conn:
+                conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'users'", (cook_id - 1,))
+                conn.commit()
+            database.create_local_user('chef', hashed())
+            chef = login('chef').get_json()
+
+            # The boot migration fills in rows that predate the column, and
+            # leaves every existing value alone on the next boot.
+            with database.get_db() as conn:
+                conn.execute('UPDATE users SET account_uid = NULL WHERE username = ?', ('chef',))
+                conn.commit()
+            database.init_db()
+            backfilled = database.get_user('chef')['account_uid']
+            database.init_db()
+            boss_after_boots = database.get_user('boss')['account_uid']
+            emit(first=first['account_id'], again=again['account_id'],
+                 refreshed=refreshed['account_id'], web=web['account_id'],
+                 cook=cook['account_id'], chef=chef['account_id'],
+                 chef_reused_id=database.get_user('chef')['id'] == cook_id,
+                 backfilled=backfilled, chef_after=database.get_user('chef')['account_uid'],
+                 boss_after_boots=boss_after_boots,
+                 shape=bool(re.fullmatch(r'[0-9a-f]{32}', first['account_id'])))
+        """)
+
+    def test_it_is_an_opaque_random_string(self):
+        self.assertTrue(self.res['shape'])
+
+    def test_it_stays_the_same_across_sign_ins_refreshes_codes_and_boots(self):
+        self.assertEqual({self.res['again'], self.res['refreshed'], self.res['web'],
+                          self.res['boss_after_boots']}, {self.res['first']})
+
+    def test_another_account_never_shares_it_even_on_a_reused_row_id(self):
+        self.assertNotEqual(self.res['cook'], self.res['first'])
+        self.assertTrue(self.res['chef_reused_id'])
+        self.assertNotEqual(self.res['chef'], self.res['cook'])
+
+    def test_rows_without_one_get_one_at_boot(self):
+        self.assertRegex(self.res['backfilled'], r'^[0-9a-f]{32}$')
+        self.assertEqual(self.res['chef_after'], self.res['backfilled'])
 
 
 class TestRedeem(unittest.TestCase):
