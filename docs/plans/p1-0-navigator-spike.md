@@ -475,7 +475,57 @@ Hotwire's overlay to go before most taps, and 954 ms once. What still fails:
 - `cookie_persistence` stays partial: `network_process_kill` is unmeasured by
   design.
 
-The full profile is next, on this code.
+### Full run ([47027695775](https://github.com/pickeld/pick-a-recipe/actions/runs/47027695775), `791a9ec`, API 36 rerun once)
+
+The first attempt's API 36 job lost A entirely, to the emulator rather than
+the app. A ran first after boot, and Android killed its process during
+`signin` with "ANR in com.pickarecipe.spike.hotwire … failed to complete
+startup". CPU pressure was at 90%, WebView's first load took 6 s, and Google
+Play services ANR'd at the same moment. Rerunning only that job on the same
+SHA gave API 36 data (samples tagged `47027695775-2`; API 35 is attempt 1).
+
+The handoff passed on every job, and every job signed in through it: the
+same three samples as in run 5, verbatim.
+
+| API | Variant | Methods passed | Failed |
+|---|---|---|---|
+| 35 | A | 16/17 | `predictiveBack` |
+| 35 | B | 19/20 | `predictiveBack` |
+| 36 | A | 16/17 | `predictiveBack` |
+| 36 | B | 19/20 | `predictiveBack` |
+
+Push-to-paint, full profile: 15 repeat samples per block, two blocks, pool
+order alternated. Each cell is block 1 / block 2, in ms.
+
+| API | Variant | Pool | first | repeat p50 | repeat p90 |
+|---|---|---|---|---|---|
+| 35 | A | n/a | 1994 / 1926 | 1111 / 833 | 1285 / 1063 |
+| 35 | B | off | 1895 / 1715 | 1824 / 1628 | 2151 / 2200 |
+| 35 | B | standby | 2600 / 1911 | 529 / 583 | 626 / 736 |
+| 36 | A | n/a | 1605 / 3395 | 1200 / 975 | 1399 / 1127 |
+| 36 | B | off | 2971 / 2286 | 1690 / 2106 | 2341 / 2227 |
+| 36 | B | standby | 1993 / 1817 | 581 / 551 | 767 / 707 |
+
+**Pool gate: pool size one for Android**, on both levels and in both
+blocks. API 35: p90 gains of 1525 and 1463 ms (71% and 67%), memory delta
++9.9 MiB. API 36: 1575 and 1520 ms (67% and 68%), +0.5 MiB. No correctness
+regression. These are emulator numbers, not device claims. A, which has no
+pool, is faster than B cold and slower than B with the standby.
+
+Still failing:
+
+- **Hebrew `overlay_cancel` in `predictive_back`**: A on both levels and B on
+  API 36. The counters are identical before and after, so the right-edge
+  cancel gesture started no back callback. It is the same failure in runs 4
+  and 5 and in both apps, while the English cancel passes. That points at the
+  driver's RTL cancel swipe, so the predictive-back evidence for Hebrew
+  cancel is missing, not failed by the apps.
+- **`missing_route`**: B's `native_error_shown` fails on both levels, as
+  designed (P0-11a has no failure event). `rendered_posted` was also true for
+  A on API 35 and B on API 36: a `visitRendered` was posted for a route that
+  failed. Not investigated; P1-3 should check it with the failure event.
+- `cookie_persistence` stays partial: `network_process_kill` is unmeasured by
+  design.
 
 ### Contract issues from the lanes
 
