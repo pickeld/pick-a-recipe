@@ -96,7 +96,7 @@ class DownloadRulesTest {
     }
 
     @Test
-    fun dataUrlsAreCappedBeforeDecoding() {
+    fun dataUrlsAreCappedOnDecodedBytes() {
         val base64 = "data:application/octet-stream;base64," + "AAAA".repeat(10) // 30 bytes
         assertNotNull(DownloadRules.decodeDataUrl(base64, maxBytes = 32))
         assertNull(DownloadRules.decodeDataUrl(base64, maxBytes = 16))
@@ -104,6 +104,28 @@ class DownloadRulesTest {
         assertNotNull(DownloadRules.decodeDataUrl(plain, maxBytes = 40))
         assertNull(DownloadRules.decodeDataUrl(plain, maxBytes = 39))
         assertEquals(25 * 1024 * 1024, DownloadRules.MAX_DATA_BYTES)
+    }
+
+    @Test
+    fun escapingAndWhitespaceDoNotCountAgainstTheCap() {
+        // Three characters per byte: 40 bytes in a 120-character payload.
+        val escaped = "data:application/octet-stream," + "%FF".repeat(40)
+        assertEquals(40, DownloadRules.decodeDataUrl(escaped, maxBytes = 40)!!.second.size)
+        assertNull(DownloadRules.decodeDataUrl(escaped, maxBytes = 39))
+        val escaped64 = "data:application/octet-stream;base64," + "%41%41%41%41".repeat(10) // 30 bytes
+        assertEquals(30, DownloadRules.decodeDataUrl(escaped64, maxBytes = 30)!!.second.size)
+        assertNull(DownloadRules.decodeDataUrl(escaped64, maxBytes = 29))
+        val spaced64 = "data:application/json;base64,eyJh" + "%20".repeat(500) + "IjoxfQ=="
+        assertArrayEquals(json, DownloadRules.decodeDataUrl(spaced64, maxBytes = json.size)!!.second)
+        assertNull(DownloadRules.decodeDataUrl("data:application/json;base64,eyJhIjoxfQ===", maxBytes = 100))
+    }
+
+    @Test
+    fun theFragmentIsNotPartOfTheFile() {
+        assertEquals("hello", String(DownloadRules.decodeDataUrl("data:text/plain,hello#top")!!.second))
+        assertArrayEquals(json, DownloadRules.decodeDataUrl("data:application/json;base64,eyJhIjoxfQ==#x")!!.second)
+        assertEquals("a#b", String(DownloadRules.decodeDataUrl("data:text/plain,a%23b")!!.second))
+        assertNull(DownloadRules.decodeDataUrl("data:text/plain#x,hello"))
     }
 
     @Test

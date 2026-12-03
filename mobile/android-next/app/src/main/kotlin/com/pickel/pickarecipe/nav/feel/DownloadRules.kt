@@ -78,20 +78,26 @@ object DownloadRules {
     }
 
     /**
-     * A `data:` URL's MIME type and bytes, or null when it is malformed or would decode to more than
-     * [maxBytes]. The bound is checked on the URL's length, before anything is allocated.
+     * A `data:` URL's MIME type and bytes, or null when it is malformed or decodes to more than
+     * [maxBytes]. The `#fragment` belongs to the URL, not the file. The cap is on decoded bytes,
+     * however the payload is escaped, and decoding stops at the first byte past it.
      */
     fun decodeDataUrl(url: String, maxBytes: Int = MAX_DATA_BYTES): Pair<String, ByteArray>? {
         if (!url.regionMatches(0, "data:", 0, 5, ignoreCase = true)) return null
-        val comma = url.indexOf(',').takeIf { it > 0 } ?: return null
+        val end = url.indexOf('#').let { if (it < 0) url.length else it }
+        val comma = url.indexOf(',').takeIf { it in 1 until end } ?: return null
         val meta = url.substring(5, comma).split(';').map { it.trim() }
         val base64 = meta.drop(1).any { it.equals("base64", ignoreCase = true) }
-        // Base64 is 4 characters per 3 bytes; anything else at least 1 character per byte.
-        val payload = (url.length - comma - 1).toLong()
-        if ((if (base64) payload / 4 * 3 + 2 else payload) > maxBytes) return null
         val mime = meta.first().ifEmpty { "text/plain" }.lowercase()
-        val raw = percentDecode(url.substring(comma + 1)) ?: return null
-        val bytes = if (base64) decodeBase64(raw) ?: return null else raw
+        val bytes = if (base64) {
+            val text = Base64Text(maxBytes)
+            if (!percentDecode(url, comma + 1, end, text::add)) return null
+            decodeBase64(text.bytes()) ?: return null
+        } else {
+            val out = CappedBytes(maxBytes)
+            if (!percentDecode(url, comma + 1, end, out::add)) return null
+            out.bytes()
+        }
         return mime to bytes
     }
 
@@ -100,24 +106,72 @@ object DownloadRules {
      * bytes, so a binary `%FF` survives (a String round trip turns it into U+FFFD). `+` stays `+`.
      * Null on a truncated or non-hex escape.
      */
-    fun percentDecode(s: String): ByteArray? {
-        val out = ByteArrayOutputStream(s.length)
-        var i = 0
-        while (i < s.length) {
-            if (s[i] == '%') {
-                if (i + 2 >= s.length) return null
+    fun percentDecode(s: String): ByteArray? = CappedBytes(Int.MAX_VALUE).takeIf { percentDecode(s, 0, s.length, it::add) }?.bytes()
+
+    /**
+     * [percentDecode] of `s[from, to)`, one byte at a time into [sink]; false on a bad escape or
+     * as soon as [sink] refuses a byte, so a payload past its cap costs no more than the cap.
+     */
+    private fun percentDecode(s: String, from: Int, to: Int, sink: (Int) -> Boolean): Boolean {
+        var i = from
+        var escape = -1
+        while (i < to) {
+            if (escape < i) escape = s.indexOf('%', i).let { if (it < 0 || it >= to) to else it }
+            if (i == escape) {
+                if (i + 2 >= to) return false
                 val hi = Character.digit(s[i + 1], 16)
                 val lo = Character.digit(s[i + 2], 16)
-                if (hi < 0 || lo < 0) return null
-                out.write(hi * 16 + lo)
+                if (hi < 0 || lo < 0 || !sink(hi * 16 + lo)) return false
                 i += 3
             } else {
-                val end = s.indexOf('%', i).let { if (it < 0) s.length else it }
-                out.write(s.substring(i, end).toByteArray(Charsets.UTF_8))
-                i = end
+                // A bounded run at a time, never splitting a surrogate pair.
+                var stop = minOf(escape, i + UTF8_RUN)
+                if (stop < escape && Character.isHighSurrogate(s[stop - 1])) stop++
+                for (b in s.substring(i, stop).toByteArray(Charsets.UTF_8)) if (!sink(b.toInt() and 0xFF)) return false
+                i = stop
             }
         }
-        return out.toByteArray()
+        return true
+    }
+
+    private const val UTF8_RUN = 8 * 1024
+
+    /** Bytes up to [maxBytes]; the first one past it is refused. */
+    private class CappedBytes(private val maxBytes: Int) {
+        private val out = ByteArrayOutputStream()
+
+        fun add(b: Int): Boolean {
+            if (out.size() >= maxBytes) return false
+            out.write(b)
+            return true
+        }
+
+        fun bytes(): ByteArray = out.toByteArray()
+    }
+
+    /**
+     * A base64 payload's characters without ASCII whitespace, for [decodeBase64]. The first one
+     * that would decode past [maxBytes] is refused: k data characters are 6k/8 bytes, and at most
+     * two `=` end them.
+     */
+    private class Base64Text(private val maxBytes: Int) {
+        private val out = ByteArrayOutputStream()
+        private var data = 0L
+        private var padding = 0
+
+        fun add(b: Int): Boolean {
+            val c = b.toChar()
+            if (c in BASE64_WHITESPACE) return true
+            if (c == '=') {
+                if (++padding > 2) return false
+            } else if (++data * 6 / 8 > maxBytes) {
+                return false
+            }
+            out.write(b)
+            return true
+        }
+
+        fun bytes(): ByteArray = out.toByteArray()
     }
 
     /** `download.save`'s base64 payload, or null when it is not base64 or decodes to more than [maxBytes]. */
