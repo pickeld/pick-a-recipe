@@ -3,9 +3,9 @@ import XCTest
 @testable import PickARecipe
 
 private struct FixtureHandshake: HandshakeClient {
-    let body: Data
+    let outcome: HandshakeOutcome
 
-    func fetch(_ url: URL, userAgent: String) async throws -> HandshakeOutcome { .response(status: 200, body: body) }
+    func fetch(_ url: URL, userAgent: String) async throws -> HandshakeOutcome { outcome }
 }
 
 private struct NoProbe: LocalNetworkProbing {
@@ -38,10 +38,12 @@ private final class CoordinatorHarness {
     let values = MemoryValues()
     let coordinator: AppCoordinator
 
-    init(features: [String: Bool] = ["mobile_auth": true, "local_auth": true, "oidc": false]) {
+    init(features: [String: Bool] = ["mobile_auth": true, "local_auth": true, "oidc": false],
+         handshakeOutcome: HandshakeOutcome? = nil) {
         values.values[ServerStore.key] = rootServer
+        let outcome = handshakeOutcome ?? .response(status: 200, body: handshake(features))
         coordinator = AppCoordinator(window: window, store: ServerStore(store: values),
-                                     client: FixtureHandshake(body: handshake(features)), probe: NoProbe(),
+                                     client: FixtureHandshake(outcome: outcome), probe: NoProbe(),
                                      sessions: flowParts.manager, api: flowParts.api)
     }
 
@@ -65,12 +67,82 @@ final class AppCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testChangeServerClearsTheAddressAndShowsThePicker() async {
+    func testChangeServerSignsOutBeforeTheAddressGoes() async throws {
         let h = CoordinatorHarness()
+        try await h.flowParts.storeSession(rootServer)
+        await h.flowParts.api.enqueueMe(.success(alice))
         h.coordinator.start()
-        await until { h.root is SignInViewController }
+        await until { h.root is SignedInViewController }
+
+        var asked = 0
+        h.coordinator.confirmServerChange = {
+            asked += 1
+            return asked > 1
+        }
         h.coordinator.handle(.change)
-        XCTAssertTrue(h.root is ServerPickerViewController)
+        await until { asked == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(h.root is SignedInViewController, "Cancel keeps the server and the session")
+        XCTAssertEqual(h.values.values[ServerStore.key], rootServer)
+
+        h.coordinator.handle(.change)
+        await until { h.root is ServerPickerViewController }
         XCTAssertNil(h.values.values[ServerStore.key])
+        let loggedOut = await h.flowParts.sessionAuth.loggedOut
+        XCTAssertEqual(loggedOut, ["\(rootServer) SYNTHETIC-r1"])
+        let session = await h.flowParts.session
+        XCTAssertNil(session)
+    }
+
+    @MainActor
+    func testChangeServerAsksAboutAStoredSessionTheHandshakeNeverReached() async throws {
+        let h = CoordinatorHarness(handshakeOutcome: .failed(.badServerResponse))
+        try await h.flowParts.storeSession(rootServer)
+        h.coordinator.start()
+        await until { ((h.root as? ServerStatusViewController)?.status).map { $0 != .checking } ?? false }
+
+        var asked = 0
+        h.coordinator.confirmServerChange = {
+            asked += 1
+            return false
+        }
+        h.coordinator.handle(.change)
+        await until { asked == 1 }
+        await until { !h.coordinator.isChanging }
+        XCTAssertEqual(h.values.values[ServerStore.key], rootServer, "Cancel keeps the address")
+        let session = await h.flowParts.session
+        XCTAssertNotNil(session, "and the Keychain session")
+        let loggedOut = await h.flowParts.sessionAuth.loggedOut
+        XCTAssertEqual(loggedOut, [])
+    }
+
+    @MainActor
+    func testReplacingTheScreenUnderTheQuestionAnswersCancel() async throws {
+        let h = CoordinatorHarness()
+        h.window.makeKeyAndVisible()
+        let gate = Gate()
+        try await h.flowParts.storeSession(rootServer)
+        await h.flowParts.api.enqueueMe(.success(alice))
+        await h.flowParts.api.setBeforeMe { await gate.wait() }
+        h.coordinator.start()
+        await until { (h.root as? ServerStatusViewController)?.status == .verifyingSession }
+
+        h.coordinator.handle(.change)
+        await until { h.coordinator.isAsking }
+        await gate.release()
+        await until { h.root is SignedInViewController }
+        await until { !h.coordinator.isChanging }
+        XCTAssertFalse(h.coordinator.isAsking)
+        XCTAssertEqual(h.values.values[ServerStore.key], rootServer)
+        let session = await h.flowParts.session
+        XCTAssertNotNil(session)
+
+        var asked = 0
+        h.coordinator.confirmServerChange = {
+            asked += 1
+            return false
+        }
+        h.coordinator.handle(.change)
+        await until { asked == 1 }
     }
 }
