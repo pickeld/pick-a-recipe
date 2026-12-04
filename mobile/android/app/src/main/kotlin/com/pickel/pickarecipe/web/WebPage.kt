@@ -90,6 +90,11 @@ class WebPage(
     val view = FrameLayout(context).also(WebFeel::container).apply { // P1-4
         // PAR-042: the frame is never a TalkBack stop of its own; the WebView's tree and the overlays in it stay.
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        // P3-1: it holds input focus for a pushed screen until the page rendered (see [focusContent]):
+        // not a TalkBack node, so the move is silent, and Back never gets focus meanwhile.
+        isFocusable = true
+        isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
     }
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
@@ -131,6 +136,13 @@ class WebPage(
     /** P3-1: the held visit started, so the next render reveals, even of a route it redirected to. */
     private var revealOnRender = false
     private val revealCap = Runnable { reveal() }
+    /** P3-1: the route last loaded or navigated to has rendered (shown, if a reveal held it). */
+    private var routeRendered = false
+    /** P3-1: [focusContent] waits for [routeRendered] to hand input focus to the WebView. */
+    private var focusOnRender = false
+    private val focusStep = Runnable { focusWeb() }
+    /** P3-1: offline, a route that never renders (its lazy chunk can't load) shows the error view. */
+    private val renderCap = Runnable { renderMissed() }
 
     /** The last main-frame request's URL and method, from the network thread. */
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
@@ -179,6 +191,7 @@ class WebPage(
         }
         if (!errors.retrying) errors.hide() // P1-4d; P3-1: after Retry, until it renders or fails
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
+        armRenderCap()
         web.loadUrl(target, headers)
         return true
     }
@@ -208,6 +221,8 @@ class WebPage(
         clearVisit()
         if (!emit("navigate", data)) return onMissed()
         if (ServerMount.sameVisit(path, pathUnder(origin, url))) return
+        routeRendered = false
+        armRenderCap()
         if (!shown) {
             revealAfter = path
             revealOnRender = false
@@ -241,10 +256,41 @@ class WebPage(
         webView?.let { if (value) it.onResume() else it.onPause() }
     }
 
-    /** P3-1: a pushed screen's content takes input focus, which TalkBack follows, so Back never holds it. */
+    /**
+     * P3-1: a pushed screen's content takes input focus, which TalkBack follows, so Back never holds it.
+     * The frame holds it first, silently; the WebView gets it only once the route rendered and the web
+     * had time to focus its h1. Chromium turns that DOM focus into TalkBack's focus only while the WebView
+     * has input focus, and a WebView focused earlier is read as itself: "Webview" with the title of
+     * whatever its document showed (the standby's stale "Extraction").
+     */
     fun focusContent(web: Boolean = true) {
         if (errors.failure != null) return errors.focus()
-        if (web) webView?.takeIf { !it.hasFocus() }?.requestFocus()
+        val webView = webView ?: return
+        if (!web || webView.hasFocus()) return
+        view.requestFocus()
+        if (routeRendered) focusWebSoon() else focusOnRender = true
+    }
+
+    private fun focusWebSoon() {
+        focusOnRender = false
+        main.removeCallbacks(focusStep)
+        main.postDelayed(focusStep, WEB_FOCUS_DELAY_MS)
+    }
+
+    /** Only while the frame still holds focus: a tap or a TalkBack move since then wins. */
+    private fun focusWeb() {
+        if (view.isFocused && errors.failure == null) webView?.requestFocus()
+    }
+
+    private fun armRenderCap() {
+        main.removeCallbacks(renderCap)
+        main.postDelayed(renderCap, RENDER_CAP_MS)
+    }
+
+    private fun renderMissed() {
+        if (routeRendered || errors.failure != null || !NetworkState.offline) return
+        reveal()
+        errors.show(LoadErrorPolicy.unrendered(url))
     }
 
     private fun reveal() {
@@ -286,6 +332,8 @@ class WebPage(
     fun destroy() {
         dropRestore()
         main.removeCallbacks(revealCap)
+        main.removeCallbacks(focusStep)
+        main.removeCallbacks(renderCap)
         WakeLock.documentGone(context, view) // P2-6
         VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
         webView?.let(::discard)
@@ -319,6 +367,7 @@ class WebPage(
         overlay.reset()
         clearVisit()
         reveal()
+        routeRendered = false
     }
 
     private fun clearVisit() {
@@ -350,13 +399,19 @@ class WebPage(
                 "visitRendered" -> {
                     confirmVisit(envelope)
                     val held = revealAfter
-                    if (held == null || revealOnRender || envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true) reveal()
+                    val current = held == null || revealOnRender || envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true
+                    if (current) {
+                        reveal()
+                        routeRendered = true
+                        main.removeCallbacks(renderCap)
+                    }
                     gate.rendered().forEach(::emitQueued)
                     if (restore != null) {
                         main.removeCallbacks(restoreStep)
                         main.post(restoreStep)
                     }
-                    errors.hide() // P1-4d
+                    errors.hide() // P1-4d; P3-1: with focus on the view, the frame takes it back
+                    if (current && (focusOnRender || view.isFocused)) focusWebSoon()
                 }
                 "overlayState" -> overlay.reported(envelope.data["open"]?.toString() == "true")
             }
@@ -506,6 +561,9 @@ class WebPage(
         const val VISIT_CONFIRM_MS = 1_000L
         const val SCROLL_RETRY_MS = 100L
         const val REVEAL_CAP_MS = 3_000L
+        /** After visitRendered: the web focuses its h1 in the next frame once shown. */
+        const val WEB_FOCUS_DELAY_MS = 300L
+        const val RENDER_CAP_MS = 5_000L
     }
 }
 

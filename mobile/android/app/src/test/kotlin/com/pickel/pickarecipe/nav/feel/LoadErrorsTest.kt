@@ -161,4 +161,23 @@ class LoadErrorsTest {
         assertFalse(budgets.of("screen-1").parked)
         assertTrue(budgets.of("screen-1").onDeath())
     }
+
+    @Test
+    fun aScreenThatNeverRendersOfflineIsANetworkFailure() {
+        // Retried once back online, as any network failure is.
+        assertEquals(FailureKind.NETWORK, LoadErrorPolicy.unrendered(url).kind)
+        assertEquals(url, LoadErrorPolicy.unrendered(url).url)
+    }
+
+    @Test
+    fun tryingAgainStaysUpForItsMinimumBeforeAFailureReplacesIt() {
+        // An offline reload fails in the same moment: the failure waits the whole minimum.
+        assertEquals(RETRY_MIN_MS, retryHoldMs(startedAt = 1_000, now = 1_000))
+        assertEquals(RETRY_MIN_MS - 400, retryHoldMs(startedAt = 1_000, now = 1_400))
+        // A failure after the minimum (or the 15 s cap) shows at once.
+        assertEquals(0L, retryHoldMs(startedAt = 1_000, now = 1_000 + RETRY_MIN_MS))
+        assertEquals(0L, retryHoldMs(startedAt = 1_000, now = 16_000))
+        // A clock that went backwards never holds longer than the minimum.
+        assertEquals(RETRY_MIN_MS, retryHoldMs(startedAt = 5_000, now = 1_000))
+    }
 }

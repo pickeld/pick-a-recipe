@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.nav.feel
 
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -39,8 +40,25 @@ class ErrorOverlay(
         private set
     /** P3-1: a Retry that neither renders nor fails within [RETRY_CAP_MS] gives the failure back. */
     private val retryCap = Runnable { retryFailed() }
+    /** P3-1: when Retry was tapped, so "Trying again…" stays up [RETRY_MIN_MS] before a failure replaces it. */
+    private var retryStarted = 0L
+    private var queued: LoadFailure? = null
+    private val showQueued = Runnable { queued?.let { queued = null; showNow(it) } }
 
     fun show(failure: LoadFailure) {
+        // P3-1: offline, the reload fails in the same moment; TalkBack would only hear the error again.
+        val wait = if (retrying) retryHoldMs(retryStarted, SystemClock.uptimeMillis()) else 0L
+        if (wait > 0) {
+            queued = failure
+            parent.removeCallbacks(showQueued)
+            parent.postDelayed(showQueued, wait)
+            return
+        }
+        showNow(failure)
+    }
+
+    private fun showNow(failure: LoadFailure) {
+        dropQueued()
         this.failure = failure
         retrying = false
         parent.removeCallbacks(retryCap)
@@ -65,14 +83,17 @@ class ErrorOverlay(
     }
 
     /**
-     * P3-1: Retry keeps the overlay up, with a "Trying again" reason, so a reload
-     * that fails at once (offline) changes the head and is announced again
-     * instead of a hide and show TalkBack merges into nothing.
+     * P3-1: Retry keeps the overlay up, with a "Trying again" reason its live region
+     * announces; a failure within [RETRY_MIN_MS] waits until then (see [show]), so
+     * the reason is heard before the error is announced again, instead of a hide and
+     * show TalkBack merges into nothing.
      */
     fun retry() {
         val head = head ?: return
         retrying = true
-        head.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+        retryStarted = SystemClock.uptimeMillis()
+        dropQueued()
+        head.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         message?.setText(R.string.error_retrying)
         val context = parent.context
         head.contentDescription = context.getString(R.string.error_pane_title, context.getString(R.string.error_title), context.getString(R.string.error_retrying))
@@ -97,12 +118,14 @@ class ErrorOverlay(
     fun hide() {
         failure = null
         retrying = false
+        dropQueued()
         parent.removeCallbacks(retryCap)
         val view = root ?: return
         val hadFocus = view.hasFocus()
         restorePage()
-        // P3-1: focus goes back to the page, not to the first focusable view (Back) when the head disappears.
-        if (hadFocus) (0 until parent.childCount).map(parent::getChildAt).firstOrNull { it !== view && it.isVisible }?.requestFocus()
+        // P3-1: focus goes back to the page, not to the first focusable view (Back) when the head disappears:
+        // to the page's own frame when it can hold focus, which hands it to the WebView once the page rendered.
+        if (hadFocus && !(parent.isFocusable && parent.requestFocus())) (0 until parent.childCount).map(parent::getChildAt).firstOrNull { it !== view && it.isVisible }?.requestFocus()
         view.isVisible = false
     }
 
@@ -120,6 +143,11 @@ class ErrorOverlay(
     private fun restorePage() {
         hidden.forEach { (view, mode) -> view.importantForAccessibility = mode }
         hidden = emptyList()
+    }
+
+    private fun dropQueued() {
+        queued = null
+        parent.removeCallbacks(showQueued)
     }
 
     /** P3-1: the Details toggle tells TalkBack whether the details are showing. */
@@ -209,3 +237,9 @@ class ErrorOverlay(
         const val RETRY_CAP_MS = 15_000L
     }
 }
+
+/** P3-1: how long "Trying again…" ([ErrorOverlay.retry]) still stays up at [now] before a failure may replace it. */
+internal fun retryHoldMs(startedAt: Long, now: Long, min: Long = RETRY_MIN_MS): Long = (startedAt + min - now).coerceIn(0, min)
+
+/** P3-1: long enough for TalkBack to finish saying "Trying again…". */
+internal const val RETRY_MIN_MS = 1_200L

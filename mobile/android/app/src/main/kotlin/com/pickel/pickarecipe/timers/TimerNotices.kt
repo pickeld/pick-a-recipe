@@ -14,12 +14,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.locale.AppLocales
 
 /**
  * P2-7: a timer's notifications, tagged with its id. The ring sounds as an alarm and repeats
  * until it is tapped or dismissed; where allowed, it also wakes the screen with [TimerRingActivity]. The countdown shows only without an exact alarm, grouped
  * under [TimerService]'s notification while the service runs, which on API 36.1+ may instead be
- * a Live Update for the timer that ends first (TimerLive.kt).
+ * a Live Update for the timer that ends first (TimerLive.kt). Their own words are in the app's
+ * language ([AppLocales.localized]), not the application or service context's; a timer's label
+ * and recipe are the page's.
  */
 object TimerNotices {
     private const val RING_CHANNEL = "timers_ring"
@@ -32,10 +35,11 @@ object TimerNotices {
     const val SERVICE_ID = 3
 
     fun ring(context: Context, timer: KitchenTimer) {
+        val words = AppLocales.localized(context)
         val notification = NotificationCompat.Builder(context, RING_CHANNEL)
             .setSmallIcon(R.drawable.ic_timer)
-            .setContentTitle(context.getString(R.string.timers_done_title, timer.label))
-            .setContentText(timer.recipe.ifEmpty { context.getString(R.string.timers_done_text) })
+            .setContentTitle(words.getString(R.string.timers_done_title, timer.label))
+            .setContentText(timer.recipe.ifEmpty { words.getString(R.string.timers_done_text) })
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -72,6 +76,7 @@ object TimerNotices {
      */
     fun service(context: Context, state: TimerState, live: Boolean = liveUpdates(context), now: Long = System.currentTimeMillis()): Notification {
         channels(context)
+        val words = AppLocales.localized(context)
         val summary = serviceSummary(state)
         val next = when (summary) {
             ServiceSummary.Idle -> null
@@ -79,10 +84,10 @@ object TimerNotices {
             is ServiceSummary.Many -> summary.next
         }
         val (title, text) = when (summary) {
-            ServiceSummary.Idle -> context.getString(R.string.timers_service_title) to null
+            ServiceSummary.Idle -> words.getString(R.string.timers_service_title) to null
             is ServiceSummary.One -> summary.timer.label to summary.timer.recipe.takeIf { it.isNotEmpty() }
-            is ServiceSummary.Many -> context.resources.getQuantityString(R.plurals.timers_service_running, summary.count, summary.count) to
-                context.getString(R.string.timers_service_next, summary.next.label)
+            is ServiceSummary.Many -> words.resources.getQuantityString(R.plurals.timers_service_running, summary.count, summary.count) to
+                words.getString(R.string.timers_service_next, summary.next.label)
         }
         val builder = NotificationCompat.Builder(context, COUNTDOWN_CHANNEL)
             .setSmallIcon(R.drawable.ic_timer)
@@ -110,10 +115,11 @@ object TimerNotices {
      */
     private fun promote(context: Context, builder: NotificationCompat.Builder, timer: KitchenTimer, now: Long) {
         val progress = liveProgress(timer, now)
+        val words = AppLocales.localized(context)
         val chip = when (val it = liveChip(timer.endsAt - now)) {
             null -> null
-            is LiveChip.Minutes -> context.getString(R.string.timers_live_minutes, it.count)
-            is LiveChip.Hours -> context.getString(R.string.timers_live_hours, it.count)
+            is LiveChip.Minutes -> words.getString(R.string.timers_live_minutes, it.count)
+            is LiveChip.Hours -> words.getString(R.string.timers_live_hours, it.count)
         }
         builder.setRequestPromotedOngoing(true)
             .setShortCriticalText(chip)
@@ -165,8 +171,9 @@ object TimerNotices {
 
     private fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val ring = NotificationChannel(RING_CHANNEL, context.getString(R.string.timers_channel_ring), NotificationManager.IMPORTANCE_HIGH).apply {
-            description = context.getString(R.string.timers_channel_ring_description)
+        val words = AppLocales.localized(context)
+        val ring = NotificationChannel(RING_CHANNEL, words.getString(R.string.timers_channel_ring), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = words.getString(R.string.timers_channel_ring_description)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             enableVibration(true)
             setSound(
@@ -177,8 +184,8 @@ object TimerNotices {
                     .build(),
             )
         }
-        val countdown = NotificationChannel(COUNTDOWN_CHANNEL, context.getString(R.string.timers_channel_countdown), NotificationManager.IMPORTANCE_LOW).apply {
-            description = context.getString(R.string.timers_channel_countdown_description)
+        val countdown = NotificationChannel(COUNTDOWN_CHANNEL, words.getString(R.string.timers_channel_countdown), NotificationManager.IMPORTANCE_LOW).apply {
+            description = words.getString(R.string.timers_channel_countdown_description)
             setShowBadge(false)
         }
         manager.createNotificationChannels(listOf(ring, countdown))

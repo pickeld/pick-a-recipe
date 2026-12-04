@@ -114,7 +114,9 @@ class WebScreenFragment : Fragment() {
         showTitle(page.title)
         // P3-1: focus moves straight from the screen below to this page, before the one below
         // goes GONE at the end of its exit animation and hands focus to the first focusable
-        // view here, Back. TalkBack follows input focus; the web then focuses its h1.
+        // view here, Back. The page's frame holds it silently until the route rendered, then
+        // the WebView takes it and TalkBack follows the web's h1 (WebPage.focusContent).
+        // A sheet's page does the same, so its Back is not where input focus rests either.
         // Shown again on a pop, only an error view takes focus: the WebView could bring back a
         // focused field, and with it the keyboard.
         val arriving = !shownOnce
