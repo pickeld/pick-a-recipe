@@ -705,7 +705,7 @@ const he = {
     compatibleHint: 'השתמשו במפתח של אותו שירות. שרת מקומי כמו Ollama לא צריך מפתח.',
     openaiHint: 'צרו מפתח סודי בפלטפורמה של OpenAI. מנוי ChatGPT לא כולל מפתח API.',
     openaiLink: 'מפתחות API של OpenAI',
-    geminiHint: 'צרו מפתח ב־Google AI Studio והדביקו אותו כאן. מנוי Gemini Pro או Advanced באפליקציית Gemini לא כולל מפתח API. אחר כך הגדירו את המודל ל־gemini-3.6-flash, שמרו ובחרו בספק הזה ל"מתכונים וסו שף" תחת "משימות בינה מלאכותית". Gemini קורא את הסרטון ואת הטקסט שעל המסך. הגדירו את "דיבור לטקסט" ל"כבוי", כי Gemini לא יכול לתמלל שמע.',
+    geminiHint: 'צרו מפתח ב־Google AI Studio והדביקו אותו כאן. מנוי Gemini Pro או Advanced באפליקציית Gemini לא כולל מפתח API. אחר כך הגדירו את המודל ל־gemini-3.6-flash, שמרו ובחרו בספק הזה ל"מתכונים וסו שף" תחת "משימות בינה מלאכותית". Gemini קורא את הסרטון ואת הטקסט שעל המסך. הגדירו את "דיבור לטקסט" ל"כבוי (רק טקסט מהמסך)", כי Gemini לא יכול לתמלל שמע.',
     geminiLink: 'Google AI Studio',
     anthropicHint: 'צרו מפתח במסוף של Anthropic.',
     anthropicLink: 'מסוף Anthropic',

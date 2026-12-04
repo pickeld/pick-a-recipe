@@ -705,7 +705,7 @@ const en = {
     compatibleHint: 'Use the key from that service. A local server such as Ollama needs no key.',
     openaiHint: 'Create a secret key on the OpenAI platform. A ChatGPT subscription does not include an API key.',
     openaiLink: 'OpenAI API keys',
-    geminiHint: 'Create a key in Google AI Studio and paste it here. A Gemini Pro or Advanced subscription in the Gemini app does not include an API key. Then set the model to gemini-3.6-flash, save, and choose this provider for Recipes & Sous Chef under AI Tasks. Gemini reads the video and the on-screen text. Set Speech to text to Off, because Gemini cannot transcribe audio.',
+    geminiHint: 'Create a key in Google AI Studio and paste it here. A Gemini Pro or Advanced subscription in the Gemini app does not include an API key. Then set the model to gemini-3.6-flash, save, and choose this provider for Recipes & Sous Chef under AI Tasks. Gemini reads the video and the on-screen text. Set Speech to text to Off (on-screen text only), because Gemini cannot transcribe audio.',
     geminiLink: 'Google AI Studio',
     anthropicHint: 'Create a key in the Anthropic console.',
     anthropicLink: 'Anthropic console',

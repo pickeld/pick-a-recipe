@@ -38,7 +38,8 @@ test.describe('at bridge 2', () => {
     await expect(page).toHaveTitle('Cook mode')
     const progress = page.getByRole('progressbar', { name: 'Progress through the recipe' })
     await expect(progress).toHaveAttribute('aria-valuenow', '0')
-    await expect(progress).toHaveAttribute('aria-valuetext', '0%')
+    // The name is in the value text too, since TalkBack 16 skips a progressbar's aria-label in WebView 151+.
+    await expect(progress).toHaveAttribute('aria-valuetext', 'Progress through the recipe: 0%')
 
     const both = [timer('t1', 'Simmer', 600), timer('t2', 'Rest', 30)]
     await report(page, both, 1)

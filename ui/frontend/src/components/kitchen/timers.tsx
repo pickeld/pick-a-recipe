@@ -75,6 +75,8 @@ export function TimerAlerts() {
  * mode's sits in a header outside <main>), else main's first h2. Never <main> itself, which a
  * screen reader would read out whole.
  */
+// The bare 'h1' is the screen's own h1 (cook mode keeps it in <header>, outside <main>); route dialogs
+// portal after main, so nothing else comes first. Never <main> itself: TalkBack reads all of it.
 function focusPage() {
   const target = ['main h1', 'h1', 'main h2'].map((q) => document.querySelector<HTMLElement>(q)).find(Boolean)
   if (!target) return

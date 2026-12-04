@@ -27,7 +27,11 @@ export function claimDocumentTitle(title: string, target: TitleTarget = document
   }
 }
 
-/** Sets the route's title, unless a page claimed the title. */
+/**
+ * Sets the route's title, unless a page claimed the title. Releasing a claim does not restore the
+ * route's title: that relies on every release coming with a route change (React runs the page's
+ * unmount cleanup before the next usePageTitle effect). Claim only from a route's own page.
+ */
 export function setRouteTitle(title: string, target: TitleTarget = document): void {
   if (claims === 0) target.title = title
 }

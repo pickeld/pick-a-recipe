@@ -92,13 +92,14 @@ function AppNotificationsCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4 max-w-md">
-          <Label id="app-push-toggle-label" htmlFor="app-push-toggle" className="font-normal">
+          <Label htmlFor="app-push-toggle" className="font-normal">
             {t('notifications.app.toggle')}
           </Label>
           <Switch
             id="app-push-toggle"
-            // Named outright: Android WebView left a disabled switch with only its state ("Off, Switch").
-            aria-labelledby="app-push-toggle-label"
+            // aria-label, not the <label> alone or aria-labelledby: Android WebView 151+ puts a name from a
+            // label element where TalkBack 16 doesn't read it, and the switch spoke only "Off, Switch".
+            aria-label={t('notifications.app.toggle')}
             checked={status?.enabled === true}
             // Turning off stays possible even when the server stopped offering push.
             disabled={status === null || busy || (!status.enabled && (!supported || blocked))}
@@ -181,13 +182,13 @@ function BrowserNotificationsCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4 max-w-md">
-          <Label id="push-toggle-label" htmlFor="push-toggle" className="font-normal">
+          <Label htmlFor="push-toggle" className="font-normal">
             {t('notifications.browser.toggle')}
           </Label>
           <Switch
             id="push-toggle"
-            // Named outright: Android WebView left a disabled switch with only its state ("Off, Switch").
-            aria-labelledby="push-toggle-label"
+            // aria-label: see the app switch above.
+            aria-label={t('notifications.browser.toggle')}
             checked={subscribed}
             disabled={!supported || blocked || busy || loading}
             onCheckedChange={handleToggle}
