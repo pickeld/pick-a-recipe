@@ -70,15 +70,26 @@ export function TimerAlerts() {
   return null
 }
 
-/** Running timers, pinned to the bottom of the screen on every page. */
-export function TimerTray() {
+/**
+ * Running timers, pinned to the bottom of the screen on every page. `inline` puts them in the page flow
+ * instead, for a page with its own bottom bar (cook mode), so they take room above it rather than cover it.
+ */
+export function TimerTray({ inline = false }: { inline?: boolean }) {
   const { t } = useTranslation()
   const { timers } = useTimers()
   const run = useTimerCommand()
 
   if (!timers.length) return null
   return (
-    <div className="no-print fixed bottom-[calc(1rem+var(--inset-bottom))] start-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap justify-center gap-2 rtl:translate-x-1/2">
+    <div
+      data-timer-tray
+      className={cn(
+        'no-print flex flex-wrap justify-center gap-2',
+        inline
+          ? 'shrink-0 px-4 py-2'
+          : 'fixed bottom-[calc(1rem+var(--inset-bottom))] start-1/2 z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2 rtl:translate-x-1/2',
+      )}
+    >
       {timers.map((timer) => (
         <div
           key={timer.id}

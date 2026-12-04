@@ -154,11 +154,11 @@ const TILE_TONES = {
 
 function StatTile({ icon, label, value, tone }: { icon: ReactNode; label: string; value: string; tone: keyof typeof TILE_TONES }) {
   return (
-    <div className="flex items-center gap-2.5 rounded-xl border bg-card p-2.5">
+    <div data-stat-tile className="flex items-center gap-2.5 rounded-xl border bg-card p-2.5">
       <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg [&_svg]:size-4.5', TILE_TONES[tone])}>{icon}</span>
       <div className="min-w-0">
-        <p className="truncate text-xs text-muted-foreground">{label}</p>
-        <p className="truncate font-semibold tabular-nums">{value}</p>
+        <p className="text-xs leading-tight break-words text-muted-foreground">{label}</p>
+        <p className="leading-snug font-semibold break-words tabular-nums">{value}</p>
       </div>
     </div>
   )
@@ -509,13 +509,16 @@ export function RecipePage() {
             </div>
           )}
           {shown.description && <p className="text-muted-foreground" dir={contentDir ?? 'auto'} lang={active?.lang}>{shown.description}</p>}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {recipe.total_minutes ? <StatTile icon={<Clock />} tone="sky" label={t('recipe.totalTime')} value={minutesLabel(recipe.total_minutes)} /> : null}
-            {isoToMinutes(recipe.prep_time) ? <StatTile icon={<Timer />} tone="violet" label={t('recipe.prep')} value={minutesLabel(isoToMinutes(recipe.prep_time))} /> : null}
-            <StatTile icon={<Users />} tone="emerald" label={t('recipe.servings')} value={String(target)} />
-            {recipe.nutrition?.per_serving.calories ? (
-              <StatTile icon={<Flame />} tone="orange" label={t('nutrition.perServing')} value={t('library.kcal', { value: Math.round(recipe.nutrition.per_serving.calories) })} />
-            ) : null}
+          {/* Columns from the column's width, not the window's: the two-column layout leaves a narrow main column on a foldable. */}
+          <div className="@container">
+            <div className="grid grid-cols-2 gap-2 @xl:grid-cols-4">
+              {recipe.total_minutes ? <StatTile icon={<Clock />} tone="sky" label={t('recipe.totalTime')} value={minutesLabel(recipe.total_minutes)} /> : null}
+              {isoToMinutes(recipe.prep_time) ? <StatTile icon={<Timer />} tone="violet" label={t('recipe.prep')} value={minutesLabel(isoToMinutes(recipe.prep_time))} /> : null}
+              <StatTile icon={<Users />} tone="emerald" label={t('recipe.servings')} value={String(target)} />
+              {recipe.nutrition?.per_serving.calories ? (
+                <StatTile icon={<Flame />} tone="orange" label={t('nutrition.perServing')} value={t('library.kcal', { value: Math.round(recipe.nutrition.per_serving.calories) })} />
+              ) : null}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <div className="no-print"><Rating value={recipe.user.rating} onChange={(v) => meta.mutate({ rating: v })} /></div>
