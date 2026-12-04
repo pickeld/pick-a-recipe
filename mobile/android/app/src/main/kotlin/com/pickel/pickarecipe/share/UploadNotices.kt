@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.text.BidiFormatter
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -22,6 +23,9 @@ internal sealed interface UploadNotice {
 
     /** Anything else: the sheet's own [title] and [body]; a tap opens the app. */
     data class Ended(@StringRes val title: Int, @StringRes val body: Int) : UploadNotice
+
+    /** A file that was not imported: the sheet's text for [problem], with the server's [limit] where it names one. */
+    data class Failed(val problem: FileProblem, val limit: Long? = null) : UploadNotice
 }
 
 /**
@@ -30,7 +34,7 @@ internal sealed interface UploadNotice {
  */
 internal fun noticeOf(outcome: ShareOutcome, server: String): UploadNotice? = when (outcome) {
     is ShareOutcome.Started -> UploadNotice.Started(server, outcome.jobId)
-    is ShareOutcome.Failed -> problemText(outcome.problem).let { (title, body) -> UploadNotice.Ended(title, body) }
+    is ShareOutcome.Failed -> UploadNotice.Failed(outcome.problem, outcome.limit)
     ShareOutcome.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body)
     ShareOutcome.Unreachable -> UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)
     is ShareOutcome.Busy -> UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
@@ -73,12 +77,11 @@ internal object UploadNotices {
                 context.getString(R.string.share_started_body),
                 TimerTap.pending(context, notice.server.trimEnd('/'), "/jobs/${Uri.encode(notice.jobId)}", tag),
             )
-            is UploadNotice.Ended -> Triple(
-                context.getString(notice.title),
-                context.getString(notice.body),
-                context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
-                    PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                },
+            is UploadNotice.Ended -> Triple(context.getString(notice.title), context.getString(notice.body), launch(context))
+            is UploadNotice.Failed -> Triple(
+                context.getString(problemText(notice.problem).first),
+                problemBody(context, notice.problem, notice.limit, BidiFormatter.getInstance()),
+                launch(context),
             )
         }
         val notification = NotificationCompat.Builder(context, CHANNEL)
@@ -91,6 +94,10 @@ internal object UploadNotices {
             .setContentIntent(tap)
             .build()
         NotificationManagerCompat.from(context).notify(tag, ID, notification)
+    }
+
+    private fun launch(context: Context) = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+        PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     /** The sheet is in sight again: it says the rest itself. */

@@ -28,8 +28,12 @@ sealed interface ShareOutcome {
     /** Shared files were read into staged batch [token], which `/import/<token>/options` reviews. */
     data class Staged(val token: String) : ShareOutcome
 
-    /** A shared file the server, or the check before sending it, won't import. Trying again won't help. */
-    data class Failed(val problem: FileProblem) : ShareOutcome
+    /**
+     * A shared file the server, or the check before sending it, won't import. Trying again won't
+     * help. [limit] is the server's cap the text names: bytes for [FileProblem.VideoTooLarge],
+     * seconds for [FileProblem.VideoTooLong]; null when unknown.
+     */
+    data class Failed(val problem: FileProblem, val limit: Long? = null) : ShareOutcome
 
     /** No session for the selected server, or the server ended it: the app has to sign in. */
     data object SignedOut : ShareOutcome

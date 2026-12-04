@@ -181,9 +181,19 @@
     <string name="share_confirm_video_body_size">Pick-a-Recipe יעלה את הסרטון (%1$s) לשרת שלך ויחלץ ממנו את המתכון.</string>
     <string name="share_uploading">הסרטון עולה… אפשר לסגור את החלון: ההעלאה תימשך, והתראה תספר איך היא הסתיימה.</string>
     <string name="share_uploading_unseen">הסרטון עולה… כשההתראות כבויות רק החלון הזה יכול לספר איך ההעלאה הסתיימה. אם יוצאים ממנו, הוא יחכה באפליקציות האחרונות; אם סוגרים אותו, ההעלאה תימשך, אבל שום דבר לא יספר איך היא הסתיימה.</string>
-    <string name="share_video_too_large_body">סרטון צריך להיות קטן מ-95MB.</string>
+    <string name="share_video_too_large_body">סרטון צריך להיות קטן מ-%1$s.</string>
     <string name="share_video_too_long_title">הסרטון ארוך מדי</string>
     <string name="share_video_too_long_body">אורך סרטון יכול להיות עד 20 דקות.</string>
+    <plurals name="share_video_too_long_minutes">
+        <item quantity="one">אורך סרטון יכול להיות עד דקה אחת.</item>
+        <item quantity="two">אורך סרטון יכול להיות עד %1$d דקות.</item>
+        <item quantity="other">אורך סרטון יכול להיות עד %1$d דקות.</item>
+    </plurals>
+    <plurals name="share_video_too_long_seconds">
+        <item quantity="one">אורך סרטון יכול להיות עד שנייה אחת.</item>
+        <item quantity="two">אורך סרטון יכול להיות עד %1$d שניות.</item>
+        <item quantity="other">אורך סרטון יכול להיות עד %1$d שניות.</item>
+    </plurals>
     <string name="share_video_unsupported_body">אפשר לשתף סרטון MP4, MOV, 3GP, WebM או MKV.</string>
     <string name="share_video_unreadable_title">לא ניתן לקרוא את הסרטון</string>
     <string name="share_video_unreadable_body">השרת שלך לא מצא בקובץ הזה סרטון שאפשר לנגן.</string>
