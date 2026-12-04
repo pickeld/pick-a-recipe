@@ -6,10 +6,10 @@ import { toast } from 'sonner'
 import { formatClock } from '@/lib/kitchen-format'
 import type { StepTimer } from '@/lib/kitchen'
 import { isPageVisible } from '@/lib/platform'
-import { addTime, beep, remaining, removeTimer, startTimer, togglePause, useTimers, watchTimers } from '@/lib/timer-store'
+import { addTime, beep, remaining, removeTimer, togglePause, useTimers, watchTimers } from '@/lib/timer-store'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { useMinutesLabel } from '@/components/kitchen/bits'
+import { startStepTimer, useStepTimerLabel } from '@/components/kitchen/timer-label'
 
 /** Runs a timer command and says so when it could not reach the timer's owner. */
 function useTimerCommand() {
@@ -25,15 +25,12 @@ function useTimerCommand() {
 
 export function TimerChip({ timer, recipe, className }: { timer: StepTimer; recipe: string; className?: string }) {
   const { t } = useTranslation()
-  const minutes = useMinutesLabel()
   const run = useTimerCommand()
-  const label = timer.max_seconds
-    ? `${minutes(Math.round(timer.seconds / 60))}–${minutes(Math.round(timer.max_seconds / 60))}`
-    : timer.seconds < 60 ? t('time.s', { count: timer.seconds }) : minutes(Math.round(timer.seconds / 60))
+  const label = useStepTimerLabel()(timer)
   return (
     <button
       type="button"
-      onClick={() => run(() => startTimer(timer.max_seconds ?? timer.seconds, timer.label || label, recipe))}
+      onClick={() => run(() => startStepTimer(timer, label, recipe))}
       className={cn('inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary/20', className)}
       title={t('timers.start')}
     >
