@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import { VoiceError, type VoiceErrorCode, type VoiceHeard, type VoiceLang, type VoiceStatus } from './platform.ts'
 import {
   AUTO_LISTEN_MS,
+  STATUS_RECHECK_MS,
   TAP_LISTEN_MS,
   createVoiceMachine,
   hintView,
@@ -424,6 +425,34 @@ describe('voice cook machine: status', () => {
     voice.statuses[0].reply.resolve(STATUS)
     await flush()
     assert.deepEqual(seen.statuses, [newest])
+  })
+
+  it('a first answer with neither speak nor listen is asked again once, later', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { machine, voice, seen } = setup()
+    const none = { ...STATUS, speak: false, listen: false, listenReason: 'unsupported' as const }
+    machine.checkStatus('en')
+    voice.statuses[0].reply.resolve(none)
+    await flush()
+    assert.equal(voice.statuses.length, 1)
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 2)
+    voice.statuses[1].reply.resolve(none)
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 2)
+    assert.deepEqual(seen.statuses, [none, none])
+  })
+
+  it('cancelStatus also cancels a pending re-check', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { machine, voice } = setup()
+    machine.checkStatus('en')
+    voice.statuses[0].reply.resolve({ ...STATUS, speak: false, listen: false, listenReason: 'unsupported' })
+    await flush()
+    machine.cancelStatus()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 1)
   })
 
   it('cancelStatus drops a reply still on its way', async () => {

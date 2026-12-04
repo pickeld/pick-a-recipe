@@ -6,6 +6,8 @@ export type VoiceHint = VoiceErrorCode | 'timerFailed' | 'downloading'
 
 export const TAP_LISTEN_MS = 8000
 export const AUTO_LISTEN_MS = 6000
+/** A cold app may answer the first status before its speech engine has bound: that answer is asked again once, this much later. */
+export const STATUS_RECHECK_MS = 4000
 
 /** The part of `platform.voice` the machine drives. */
 export type VoicePort = {
@@ -46,11 +48,17 @@ export function createVoiceMachine(voice: VoicePort, host: () => VoiceHost) {
   // True while a listen is open on the native side, so a speak can close it first: never both at once.
   let listening = false
   let statusRequest = 0
+  let recheck: ReturnType<typeof setTimeout> | undefined
+  let rechecked = false
 
   const checkStatus = (lang: VoiceLang) => {
     const mine = ++statusRequest
     void voice.status(lang).then((next) => {
-      if (mine === statusRequest) host().setStatus(next)
+      if (mine !== statusRequest) return
+      host().setStatus(next)
+      if (next.speak || next.listen || rechecked) return
+      rechecked = true
+      recheck = setTimeout(refresh, STATUS_RECHECK_MS)
     })
   }
   const refresh = () => {
@@ -160,6 +168,7 @@ export function createVoiceMachine(voice: VoicePort, host: () => VoiceHost) {
     /** Drops any status reply still on its way. */
     cancelStatus: () => {
       statusRequest += 1
+      clearTimeout(recheck)
     },
     refresh,
     halt,

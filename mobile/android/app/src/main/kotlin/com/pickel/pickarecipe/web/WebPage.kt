@@ -449,10 +449,10 @@ class WebPage(
         // P1-4d errors: end.
 
         private fun committed(raw: String?) {
-            if (raw == null || mount.routeOf(raw) == null) return
+            val route = raw?.let(mount::routeOf) ?: return
             url = raw
             WakeLock.visited(context, view, raw) // P2-6
-            VoiceBridge.visited(context, view, raw) // wave 2: navigation away stops voice
+            VoiceBridge.visited(context, view, raw, route) // wave 2: navigation away stops voice
             host.onUrlChanged(this@WebPage)
         }
     }
