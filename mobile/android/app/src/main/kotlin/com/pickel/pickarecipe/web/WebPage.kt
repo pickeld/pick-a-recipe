@@ -357,7 +357,7 @@ class WebPage(
 
     // The web app is the UI; only the server's own origin gets the bridge. The touch listener only watches.
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    private fun build(): WebView = WebView(context).apply {
+    private fun build(): WebView = NamedWebView(context).apply {
         // Before anything else touches it: this WebView never uses the default profile.
         bindProfile(this, profile)
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
