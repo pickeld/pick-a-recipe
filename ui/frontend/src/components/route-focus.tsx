@@ -25,6 +25,13 @@ const findHeading = () => document.querySelector<HTMLElement>('main h1') ?? docu
 const focused = () => (document.activeElement === document.body ? null : document.activeElement)
 
 /**
+ * Set on <html> to the router's pathname (no basename, so `location.pathname`) once this screen's focus is
+ * settled: its h1 focused, or its title announced. The Android app waits for it before the WebView takes input
+ * focus (WebPage.focusWhenSettled): Chromium speaks the focused h1 only when focus is already there by then.
+ */
+const markSettled = (path: string) => document.documentElement.setAttribute('data-route-settled', path)
+
+/**
  * After a new screen paints (in the app, in the frame after visitRendered; on a hidden page, such as the app's
  * standby WebView, once it is shown), moves focus to its h1 and announces its title. Never focuses <main>:
  * TalkBack would read the whole screen. Rules: lib/route-focus.ts.
@@ -37,6 +44,7 @@ export function RouteFocus() {
   useLayoutEffect(() => {
     if (!isNewScreen(lastPath, pathname, isNativeApp())) {
       lastPath = pathname
+      markSettled(pathname)
       return
     }
     const before = focused()
@@ -55,6 +63,7 @@ export function RouteFocus() {
       }
       const region = document.getElementById(ANNOUNCER_ID)
       if (region && needsAnnouncement(title, heading, isNativeApp())) region.textContent = announcementText(region.textContent ?? '', title)
+      markSettled(pathname)
     }
 
     const start = () => {

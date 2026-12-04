@@ -140,7 +140,11 @@ class WebPage(
     private var routeRendered = false
     /** P3-1: [focusContent] waits for [routeRendered] to hand input focus to the WebView. */
     private var focusOnRender = false
-    private val focusStep = Runnable { focusWeb() }
+    private val focusStep = Runnable { focusWhenSettled() }
+    /** When [focusWebSoon] started waiting for the web's focus to settle. */
+    private var focusWaitStarted = 0L
+    /** P3-1: a route that never counts as rendered still gets the WebView focused after [RENDER_CAP_MS]. */
+    private val focusFallback = Runnable { if (focusOnRender) { focusOnRender = false; focusWeb() } }
     /** P3-1: offline, a route that never renders (its lazy chunk can't load) shows the error view. */
     private val renderCap = Runnable { renderMissed() }
 
@@ -268,16 +272,40 @@ class WebPage(
         val webView = webView ?: return
         if (!web || webView.hasFocus()) return
         view.requestFocus()
-        if (routeRendered) focusWebSoon() else focusOnRender = true
+        if (routeRendered) return focusWebSoon()
+        focusOnRender = true
+        main.removeCallbacks(focusFallback)
+        main.postDelayed(focusFallback, RENDER_CAP_MS)
     }
 
+    /**
+     * After the route rendered, the web may still wait up to 3 s for its h1 (data loading, see
+     * route-focus.tsx). The WebView takes input focus once the web marked the screen settled, or
+     * after [FOCUS_CAP_MS]; an older web without the mark is settled once its h1 has focus.
+     */
     private fun focusWebSoon() {
         focusOnRender = false
+        main.removeCallbacks(focusFallback)
         main.removeCallbacks(focusStep)
-        main.postDelayed(focusStep, WEB_FOCUS_DELAY_MS)
+        focusWaitStarted = SystemClock.uptimeMillis()
+        main.postDelayed(focusStep, FOCUS_POLL_MS)
     }
 
-    /** Only while the frame still holds focus: a tap or a TalkBack move since then wins. */
+    private fun focusWhenSettled() {
+        val web = webView ?: return
+        if (!view.isFocused || errors.failure != null) return
+        if (SystemClock.uptimeMillis() - focusWaitStarted >= FOCUS_CAP_MS) return focusWeb()
+        val generation = document.generation
+        web.evaluateJavascript(ROUTE_SETTLED_SCRIPT) { result ->
+            if (webView !== web || document.generation != generation) return@evaluateJavascript
+            if (result == "true") focusWeb() else main.postDelayed(focusStep, FOCUS_POLL_MS)
+        }
+    }
+
+    /**
+     * Only while the frame still holds input focus: a tap or a key press since then wins. A TalkBack
+     * swipe moves only accessibility focus, so it does not stop this.
+     */
     private fun focusWeb() {
         if (view.isFocused && errors.failure == null) webView?.requestFocus()
     }
@@ -288,7 +316,8 @@ class WebPage(
     }
 
     private fun renderMissed() {
-        if (routeRendered || errors.failure != null || !NetworkState.offline) return
+        // During Retry the old failure is still set; the queue in ErrorOverlay.show keeps "Trying again…" up.
+        if (routeRendered || (errors.failure != null && !errors.retrying) || !NetworkState.offline) return
         reveal()
         errors.show(LoadErrorPolicy.unrendered(url))
     }
@@ -333,6 +362,7 @@ class WebPage(
         dropRestore()
         main.removeCallbacks(revealCap)
         main.removeCallbacks(focusStep)
+        main.removeCallbacks(focusFallback)
         main.removeCallbacks(renderCap)
         WakeLock.documentGone(context, view) // P2-6
         VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
@@ -501,7 +531,9 @@ class WebPage(
             gate.finished().forEach(::emitQueued)
             cookies.flush()
             // P3-1: a document that never says visitRendered hides the view; a retry that failed unnamed shows it again.
-            if (errors.retrying) if (mainFrame.ok) errors.hide() else errors.retryFailed()
+            // Offline, a document from the cache may still fail to render (its lazy chunk can't load): the view stays
+            // up until visitRendered hides it or the render cap shows the failure again.
+            if (errors.retrying) if (!mainFrame.ok) errors.retryFailed() else if (!NetworkState.offline) errors.hide()
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 
@@ -561,8 +593,14 @@ class WebPage(
         const val VISIT_CONFIRM_MS = 1_000L
         const val SCROLL_RETRY_MS = 100L
         const val REVEAL_CAP_MS = 3_000L
-        /** After visitRendered: the web focuses its h1 in the next frame once shown. */
-        const val WEB_FOCUS_DELAY_MS = 300L
+        /** After visitRendered: how often to ask whether the web's focus settled, and how long at most (its cap is 3 s). */
+        const val FOCUS_POLL_MS = 100L
+        const val FOCUS_CAP_MS = 3_500L
+        /** True once route-focus.tsx marked this screen settled; with an older web, once its h1 has focus. */
+        const val ROUTE_SETTLED_SCRIPT =
+            "(function(){var d=document.documentElement.getAttribute('data-route-settled');" +
+                "if(d!==null)return d===location.pathname;" +
+                "var a=document.activeElement;return !!a&&a.hasAttribute('data-route-focus')})()"
         const val RENDER_CAP_MS = 5_000L
     }
 }

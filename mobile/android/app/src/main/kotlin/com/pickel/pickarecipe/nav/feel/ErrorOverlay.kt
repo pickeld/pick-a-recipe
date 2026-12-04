@@ -107,7 +107,8 @@ class ErrorOverlay(
      * long: the old failure shows again, announced, with a working Retry.
      */
     fun retryFailed() {
-        if (retrying) failure?.let(::show)
+        // A failure the retry already queued is the newer one; it shows when the hold ends.
+        if (retrying && queued == null) failure?.let(::show)
     }
 
     /** P3-1: a screen shown again with the view up puts input focus on its heading, which TalkBack follows. */
