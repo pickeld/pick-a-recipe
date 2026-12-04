@@ -23,6 +23,7 @@ class PickARecipeApplication : Application() {
         // stored session is loaded: a stale ledger must not doom the account about to be restored.
         MainScope().launch {
             graph.sessionManager.loaded.first { it }
+            graph.widgets.refreshAll() // a widget drawn before a sign-out this process never saw
             graph.profiles.sweep()
         }
     }

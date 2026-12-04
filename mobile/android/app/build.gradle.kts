@@ -266,3 +266,10 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
 }
+
+// Home-screen widgets (Glance).
+dependencies {
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
+    testImplementation(libs.androidx.glance.appwidget.testing)
+}
