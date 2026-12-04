@@ -55,8 +55,16 @@ def build_recipe_user_payload(
     audio_transcript: str,
     visual_text: str = "",
     previous_attempt_error: str | None = None,
+    linked_recipe: dict | None = None,
 ) -> dict[str, Any]:
-    """Packet Chef sends the model. On-screen text outranks audio on conflict."""
+    """Packet Chef sends the model. On-screen text outranks audio on conflict.
+
+    ``linked_recipe`` is the creator's written recipe linked from the
+    description (linked_recipe.find_linked_recipe). Precedence: its
+    ingredient amounts win over amounts from the transcript or the on-screen
+    text; the video stays the source, so steps and anything the page lacks
+    still come from the video.
+    """
     payload: dict[str, Any] = {
         "source_url": source_url,
         "description": description or "",
@@ -74,6 +82,15 @@ def build_recipe_user_payload(
             "keep the steps in source order and never invent headings."
         ),
     }
+    if linked_recipe:
+        payload["linked_written_recipe"] = linked_recipe
+        payload["quantity_rule"] = (
+            "linked_written_recipe is the creator's own written recipe for this video. "
+            "Take every ingredient amount and unit from it when it lists that ingredient, "
+            "even when on_screen_text or audio_transcript says otherwise. "
+            "For ingredients it does not list, prefer on_screen_text, then audio_transcript. "
+            "Never invent a quantity or unit; use empty strings if not clearly present."
+        )
     if previous_attempt_error:
         payload["previous_attempt_error"] = previous_attempt_error
         payload["correction_hint"] = (
@@ -263,6 +280,7 @@ class Chef:
         *,
         visual_text: str = "",
         model: str | None = None,
+        linked_recipe: dict | None = None,
     ):
         logger.info("[AI Recipe] Initializing Chef...")
         self.session = AiSession(model=model)
@@ -270,6 +288,7 @@ class Chef:
         self.description = description
         self.transcription = transcription
         self.visual_text = visual_text or ""
+        self.linked_recipe = linked_recipe
         logger.info(
             f"[AI Recipe] Chef initialized. Audio {len(transcription)} chars, "
             f"on-screen {len(self.visual_text)} chars"
@@ -307,6 +326,7 @@ class Chef:
             description=self.description,
             audio_transcript=self.transcription,
             visual_text=self.visual_text,
+            linked_recipe=self.linked_recipe,
         )
 
         extraction = self._extract_recipe(

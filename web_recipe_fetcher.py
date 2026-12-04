@@ -57,7 +57,7 @@ def is_video_url(url: str) -> bool:
     return any(domain in host for domain in _VIDEO_DOMAINS)
 
 
-def fetch_web_recipe(url: str) -> dict:
+def fetch_web_recipe(url: str, *, timeout: float = 20, max_bytes: int | None = None) -> dict:
     """Fetch a recipe web page and return extracted content.
 
     Returns a dict with:
@@ -68,18 +68,21 @@ def fetch_web_recipe(url: str) -> dict:
         image_url    str|None – best candidate image URL
     """
     session = create_http_session()
-    logger.info(f"[WebRecipeFetcher] Fetching {url}")
+    # Without query or fragment: a shared link may carry a token there.
+    logger.info("[WebRecipeFetcher] Fetching %s", url.split("#", 1)[0].split("?", 1)[0])
 
-    resp = safe_get(session, url, headers=_BROWSER_HEADERS, timeout=20)
+    resp = safe_get(session, url, headers=_BROWSER_HEADERS, timeout=timeout,
+                    stream=max_bytes is not None)
     resp.raise_for_status()
 
     content_type = resp.headers.get("content-type", "")
     if "html" not in content_type:
+        resp.close()
         raise ValueError(
             f"URL does not appear to be an HTML page (content-type: {content_type})"
         )
 
-    html = resp.text
+    html = resp.text if max_bytes is None else _read_capped_html(resp, max_bytes)
 
     structured = _extract_schema_recipe(html)
     title = _extract_title(html, structured)
@@ -103,6 +106,23 @@ def fetch_web_recipe(url: str) -> dict:
         "page_text": page_text,
         "image_url": image_url,
     }
+
+
+def _read_capped_html(resp, max_bytes: int) -> str:
+    """The body of a streamed response, refusing one over ``max_bytes``."""
+    body = bytearray()
+    try:
+        for chunk in resp.iter_content(chunk_size=65536):
+            body += chunk
+            if len(body) > max_bytes:
+                raise ValueError(f"Page is larger than {max_bytes} bytes")
+    finally:
+        resp.close()
+    charset = "charset=" in resp.headers.get("content-type", "").lower()
+    try:
+        return bytes(body).decode(resp.encoding if charset and resp.encoding else "utf-8", errors="replace")
+    except LookupError:  # an unknown charset name
+        return bytes(body).decode("utf-8", errors="replace")
 
 
 def download_image(image_url: str, dest_dir: str) -> str | None:
