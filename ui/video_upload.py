@@ -84,6 +84,18 @@ FILE_FIELD = 'video'
 # Allowance for the boundary lines, part headers and the text fields.
 _FORM_SLACK = 64 * 1024
 _CHUNK = 64 * 1024
+# RFC 2046 caps a boundary at 70 characters.
+_BOUNDARY_MAX = 70
+# Werkzeug's MultipartDecoder applies max_form_memory_size to its whole
+# buffer, not to form fields: it is the bytes held back from the last chunk
+# (a CR or LF near the end that could start a boundary line, up to the
+# boundary's length plus 4) plus the next chunk. With the cap at _CHUNK, any
+# carry-over refused the next chunk as "a form field is too large", so most
+# real videos failed. The cap now bounds the buffer: one chunk plus room for
+# the carry-over and a part's headers. Form fields are capped in _decode.
+_DECODER_BUFFER_MAX = _CHUNK + _FORM_SLACK
+# Fields this module does not read are skipped, but capped all the same.
+_OTHER_FIELD_MAX = max(FIELD_MAX.values())
 _RECEIVE_DEADLINE = 30 * 60
 _RECEIVING = threading.BoundedSemaphore(2)
 ACTIVE_PER_USER = 3
@@ -189,6 +201,8 @@ def receive(stream, content_type: str | None, content_length: int | None) -> Rec
     boundary = options.get('boundary', '')
     if mimetype != 'multipart/form-data' or not boundary:
         raise UploadRejected(400, 'bad_request', 'Send the video as multipart/form-data')
+    if len(boundary) > _BOUNDARY_MAX:
+        raise UploadRejected(400, 'bad_request', 'The multipart boundary is too long')
     body_max = MAX_BYTES + _FORM_SLACK
     if content_length is not None and content_length > body_max:
         raise UploadRejected(413, 'too_large', 'The video is larger than the upload limit')
@@ -211,9 +225,10 @@ def receive(stream, content_type: str | None, content_length: int | None) -> Rec
 
 
 def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str], int, str]:
-    decoder = MultipartDecoder(boundary, max_form_memory_size=_FORM_SLACK, max_parts=8)
+    decoder = MultipartDecoder(boundary, max_form_memory_size=_DECODER_BUFFER_MAX, max_parts=8)
     fields: dict[str, str] = {}
     part: tuple[str, str, bytearray] | None = None  # (kind, name, text buffer)
+    skipped = 0
     seen_file = False
     file_name = ''
     total = written = 0
@@ -251,6 +266,10 @@ def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str]
                         buf += event.data
                         if len(buf) > FIELD_MAX[name]:
                             raise UploadRejected(413, 'too_large', f'{name} is too long')
+                    else:
+                        skipped += len(event.data)
+                        if skipped > _OTHER_FIELD_MAX:
+                            raise UploadRejected(413, 'too_large', 'A form field is too large')
                     if not event.more_data:
                         if kind == 'field':
                             try:
@@ -264,6 +283,7 @@ def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str]
             if not chunk:
                 raise UploadRejected(400, 'bad_request', 'The upload ended early')
     except RequestEntityTooLarge:
+        # Too many parts, or part headers that overflow the decoder buffer.
         raise UploadRejected(413, 'too_large', 'A form field is too large')
     except ValueError:
         raise UploadRejected(400, 'bad_request', 'The multipart body is malformed')
