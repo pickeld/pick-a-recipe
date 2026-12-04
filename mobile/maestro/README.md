@@ -2,12 +2,8 @@
 
 End-to-end smoke tests for the Kotlin app in `mobile/android`, run with
 [Maestro](https://docs.maestro.dev) against an emulator and a local server.
-One set of flows covers English and Hebrew. CI does not run them yet.
-
-Most flows target screens that land with P1-2 5/6 (native sign-in) and P1-3
-(tabs, More, WebView host). Until then only `00-launch` and the first half of
-`01-pick-server` can pass. Every selector written ahead of the code carries a
-`VERIFY after P1-3` comment, listed [below](#verify-list).
+One set of flows covers English and Hebrew. They run on demand, locally or
+through the `Maestro (Android)` workflow; no push or pull request runs them.
 
 ## Files
 
@@ -17,183 +13,176 @@ Most flows target screens that land with P1-2 5/6 (native sign-in) and P1-3
 | `01-pick-server` | Malformed address refused; `SERVER_URL` passes the handshake; saved across a relaunch |
 | `02-sign-in` | Wrong password refused; right one lands on Extract; session survives a relaunch |
 | `03-tabs` | Five tabs open their roots; native More rows; each tab keeps its own stack |
-| `04-open-recipe` | Seeded recipe opens from Library; up returns to the Library root |
+| `04-open-recipe` | Seeded recipe opens from Library; the toolbar's up button returns to the Library root |
 | `05-back-navigation` | Back and the predictive back gesture, with and without an open sheet; tab root goes to Extract; Extract exits |
 | `06-shopping-check-off` | Seeded item checks off and back on (leaves it unchecked) |
 | `07-cook-timer` | Cook mode is full screen; a step timer starts and is dismissed; exit returns to the recipe |
-| `08-sign-out` | Sign out from More returns to sign-in on the same server; stays signed out after a relaunch |
-| `09-share-import`, `09-share-import-check` | Shared URL opens on Extract; needs an adb step, see [Share-to-import](#share-to-import) |
+| `08-sign-out` | Sign out from More, confirmed, returns to sign-in on the same server; stays signed out after a relaunch |
+| `09-share-import`, `09-share-import-check` | A shared URL opens the share sheet with that link; Cancel closes it. Needs an adb step, see [Share-to-import](#share-to-import) |
 
 `common/` holds subflows (`launch-clean`, `pick-server`, `sign-in`,
 `signed-in`, `open-recipe`) and `strings.js`. `config.yaml` sets the run order
 and leaves the 09 flows out of a directory run. Every flow except
 `09-share-import-check` starts from `launchApp: clearState: true`, so each one
-runs alone; the 09 pair runs as described in Share-to-import.
+runs alone. `ci/seed.py` seeds a server, `ci/run-flows.sh` runs everything on
+a booted emulator.
+
+## Selectors
+
+The app sets no Compose `testTag`s, so the flows find native screens by their
+text: the server picker, sign-in, More and the dialogs. Each string in
+`common/strings.js` names its resource (`values{,-iw}/strings*.xml`) or web
+locale key (`ui/frontend/src/locales/{en,he}.ts`). The tab bar is the one
+native view with ids: `tab_extract`, `tab_library`, `tab_planner`,
+`tab_shopping` and `tab_more` from `res/values/ids.xml`, used as the menu item
+ids in `MainActivity`; the selected tab reports `selected: true`.
+
+Text selectors are regular expressions matched against the whole text, so
+`strings.js` escapes `.`, `?` and `()`. The Extract page (`home-page.tsx`) is
+not translated yet, so its placeholder is English in both.
 
 ## English and Hebrew
 
 `common/setup.yaml` runs `common/strings.js`, which puts the strings for
-`LOCALE` in `output.s` and the run settings in `output.cfg`. Flows use
-`${output.s.connect}`, `${output.cfg.server}` and so on. Maestro's `runScript`
-runs JavaScript only, so the strings live in one `.js` file rather than two
-YAML files; one table keeps the en and he keys side by side.
+`LOCALE` in `output.s` and the run settings in `output.cfg`. Maestro's
+`runScript` runs JavaScript only, so the strings live in one `.js` file with
+the en and he keys side by side.
 
-Native strings come from `mobile/android/app/src/main/res/values{,-iw}`,
-web strings from `ui/frontend/src/locales/{en,he}.ts`. Text selectors are
-regular expressions, so `strings.js` escapes `.` and `()`. The Extract page
-(`home-page.tsx`) is not translated yet, so its placeholder is English in both.
+`LOCALE` only picks the strings. The device must also run in that language:
+native strings follow the app's locale, and the web app picks Hebrew when the
+WebView's first language starts with `he` or `iw`
+(`ui/frontend/src/lib/language.ts`). Use a Hebrew device:
 
-`LOCALE` only picks the strings. The app must also run in that language:
+- `maestro start-device --platform android --device-locale he_IL` creates an
+  emulator in that locale
+  ([docs.maestro.dev, test in different locales](https://docs.maestro.dev/maestro-flows/flow-control-and-logic/test-in-different-locales));
+- or boot an emulator with `-change-locale he-IL`, as the workflow does.
 
-- **Per-app language (Android 13+).** Settings > Apps > Pick-a-Recipe (dev) >
-  Language > עברית. The app lists Hebrew there because it builds with
-  `generateLocaleConfig` ([developer.android.com/guide/topics/resources/app-languages](https://developer.android.com/guide/topics/resources/app-languages)).
-  From a shell, recent Android images have
-  `adb shell cmd locale set-app-locales com.pickel.pickarecipe.debug --locales iw`;
-  developer.android.com does not document that command, so check
-  `adb shell cmd locale help` on your image first.
-- **Whole device.** `maestro start-device --platform android --device-locale he_IL`
-  creates an emulator in that locale; `maestro test` itself cannot set one
-  ([docs.maestro.dev, test in different locales](https://docs.maestro.dev/maestro-flows/flow-control-and-logic/test-in-different-locales)).
-
-Android names Hebrew `iw`, as in the app's `values-iw` folder
-([app-languages sample `locale_config.xml`](https://developer.android.com/guide/topics/resources/app-languages)).
-The web app picks Hebrew when the WebView's first language starts with `he` or
-`iw` (`ui/frontend/src/lib/language.ts`). `clearState` wipes the web app's
-saved language choice. Whether it also wipes the per-app language is not
-confirmed. If the Hebrew run shows English after a reset, use the device
-locale instead.
+A per-app language (Settings > Apps > Pick-a-Recipe (dev) > Language) is not
+enough: `clearState` may reset it, and the flows clear state at every start.
 
 ## Run locally
 
-1. **Server.** Start it from the root `docker-compose.yml`. Native sign-in needs
-   `JWT_SECRET_KEY`, which that file does not set, so add a local, uncommitted
-   `docker-compose.override.yml`:
-
-   ```yaml
-   services:
-     pick-a-recipe:
-       build: .   # test the checked-out code, not :latest
-       environment:
-         - JWT_SECRET_KEY=maestro-local-only
-   ```
-
-   Then `docker compose up -d --build`. Use a fresh volume for a fresh seed
-   (`docker compose down -v` wipes it).
-
-2. **Seed the server.** The flows need one user, one recipe with a timed step
-   and one shopping item. Run this once against an empty server:
+1. **Server.** From the repository root, with the app's Python dependencies
+   (README "Manual Installation") and the web app built
+   (`cd ui/frontend && npm ci && npm run build`):
 
    ```bash
-   S=http://localhost:5006 J=$(mktemp)
-   curl -fsS -c "$J" -H 'Content-Type: application/json' "$S/api/setup" \
-     -d '{"username":"maestro","password":"maestro-smoke-pass","confirm_password":"maestro-smoke-pass"}'
-   curl -fsS -b "$J" -c "$J" -H 'Content-Type: application/json' "$S/auth/local/login" \
-     -d '{"username":"maestro","password":"maestro-smoke-pass"}'
-   curl -fsS -b "$J" -H 'Content-Type: application/json' "$S/api/kitchen/recipes" \
-     -d '{"name":"Maestro soup","servings":2,"ingredients":["1 onion"],"steps":["Simmer the onion for 3 minutes.","Serve."]}'
-   curl -fsS -b "$J" -H 'Content-Type: application/json' "$S/api/kitchen/shopping/items" \
-     -d '{"food":"Maestro lemons"}'
+   mkdir -p /tmp/par-maestro
+   PYTHONPATH="$PWD" DATA_DIR=/tmp/par-maestro JWT_SECRET_KEY=maestro-local-only \
+     python ui/app.py
    ```
 
-   TODO: a committed seed step once CI runs these flows. These are throwaway
-   test credentials; never reuse them on a real server.
+   Native sign-in needs `JWT_SECRET_KEY`; `AUTH_MODE` stays `local`, the
+   default, so the app shows its password form. Use an empty `DATA_DIR`:
+   seeding runs first-run setup.
 
-3. **Emulator and app.** Start an emulator with gesture navigation (for
-   `05`), then `cd mobile/android && ./gradlew installDebug`. The debug
-   build is `com.pickel.pickarecipe.debug` (`applicationIdSuffix` in
+2. **Seed.** One admin user, one recipe with a timed step, one shopping item:
+
+   ```bash
+   python mobile/maestro/ci/seed.py --server http://localhost:5006
+   ```
+
+   These are throwaway test credentials; never seed a real server with them.
+
+3. **Emulator and app.** Start an emulator (API 34 or 35; the workflow uses
+   34, `google_apis`, `x86_64`, `pixel_6`), then
+   `cd mobile/android && ./gradlew installDebug`. The debug build is
+   `com.pickel.pickarecipe.debug` (`applicationIdSuffix` in
    `app/build.gradle.kts`). The emulator reaches the host's `localhost` at
    `10.0.2.2`
    ([developer.android.com/studio/run/emulator-networking-address](https://developer.android.com/studio/run/emulator-networking-address)).
 
-4. **Run.** Install the Maestro CLI ([docs.maestro.dev](https://docs.maestro.dev)), then from the repository root:
+4. **Run.** Install the Maestro CLI ([docs.maestro.dev](https://docs.maestro.dev)),
+   then from the repository root either the whole set, as CI runs it:
 
    ```bash
-   maestro test mobile/maestro                           # English, defaults
-   maestro test -e LOCALE=he mobile/maestro              # Hebrew, after the locale switch above
-   maestro test -e SERVER_URL=http://10.0.2.2:5006 mobile/maestro/02-sign-in.yaml
+   APK=mobile/android/app/build/outputs/apk/debug/app-debug.apk LOCALE=en \
+     mobile/maestro/ci/run-flows.sh
    ```
+
+   or single flows:
+
+   ```bash
+   maestro test -e APP_ID=com.pickel.pickarecipe.debug mobile/maestro
+   maestro test -e LOCALE=he -e APP_ID=com.pickel.pickarecipe.debug mobile/maestro/02-sign-in.yaml
+   ```
+
+   `run-flows.sh` also switches the emulator to gesture navigation, which
+   `05` needs. Output lands in `maestro-out/<locale>/`.
 
 ### Variables
 
-Pass with `-e NAME=value`. Defaults are in `common/strings.js`.
+Pass with `-e NAME=value`. Defaults are in `common/strings.js` (and the flow
+headers for `APP_ID`).
 
 | Name | Default | Use |
 | --- | --- | --- |
-| `APP_ID` | `com.pickel.pickarecipe.debug` | Release builds are `com.pickel.pickarecipe` |
+| `APP_ID` | `com.pickel.pickarecipe.debug` | Release builds are `com.pickel.pickarecipe`. Pass it explicitly: see [Open checks](#open-checks) |
 | `LOCALE` | `en` | `en` or `he`: which strings the flows expect |
 | `SERVER_URL` | `http://10.0.2.2:5006` | Typed into the picker. An `http://` address also checks the HTTP warning |
 | `USERNAME`, `PASSWORD` | `maestro`, `maestro-smoke-pass` | The seeded account |
 | `RECIPE_NAME`, `SHOPPING_ITEM` | `Maestro soup`, `Maestro lemons` | The seeded data |
 | `SHARE_URL` | `https://example.com/maestro-share` | Text sent by the share intent |
 
+## In CI
+
+`.github/workflows/maestro.yml` runs only on `workflow_dispatch` (Actions >
+Maestro (Android) > Run workflow, on any branch). Per locale (`en`, `he`) it
+builds the debug APK, builds the web app, starts the server with a temporary
+data dir, seeds it with `ci/seed.py`, boots an API 34 emulator with
+`reactivecircus/android-emulator-runner` (the Hebrew one with
+`-change-locale he-IL`), and runs `ci/run-flows.sh`. The artifact
+`maestro-<locale>` holds the JUnit report, Maestro's screenshots and logs, and
+the server log.
+
 ## Share-to-import
 
-Maestro has no command that sends an Android intent, so the share test is three
-steps. The `am start` options (`-a`, `-t`, `--es`, `-n`) are documented at
-[developer.android.com/tools/adb](https://developer.android.com/tools/adb), and
-a text share is `ACTION_SEND` with `text/plain` and `EXTRA_TEXT`
-([developer.android.com/training/sharing/receive](https://developer.android.com/training/sharing/receive)).
+Maestro has no command that sends an Android intent, so the share test is
+three steps. `ShareActivity` declares the `ACTION_SEND` `text/plain` filter;
+`-n` names it, so no chooser appears
+([developer.android.com/tools/adb](https://developer.android.com/tools/adb)).
 
 ```bash
 APP=com.pickel.pickarecipe.debug URL=https://example.com/maestro-share
-maestro test mobile/maestro/09-share-import.yaml        # signs in, then Home
+maestro test -e APP_ID=$APP mobile/maestro/09-share-import.yaml   # signs in, then Home
 adb shell am start -a android.intent.action.SEND -t text/plain \
   --es android.intent.extra.TEXT "$URL" \
-  -n "$APP/com.pickel.pickarecipe.launch.LaunchActivity"
-maestro test -e SHARE_URL="$URL" mobile/maestro/09-share-import-check.yaml
+  -n "$APP/com.pickel.pickarecipe.share.ShareActivity"
+maestro test -e APP_ID=$APP -e SHARE_URL="$URL" mobile/maestro/09-share-import-check.yaml
 ```
 
-`-n` names the activity, so no chooser appears. Which activity declares the
-share filter is decided in P1-3 (see the VERIFY list). For a cold start, run
-`adb shell am force-stop "$APP"` before `am start`.
+The check taps Cancel, so no import starts on the server.
 
 ## Not covered
 
-- The real Android Sharesheet UI (the intent is sent straight to the app),
-  images or files shared in, and a share while signed out.
+- The real Android Sharesheet UI (the intent goes straight to the app),
+  images or files shared in, a share while signed out, and Import itself.
 - Single sign-on (browser sign-in and its callback), `/setup`, the external
   browser, and account creation.
 - Server picker error screens other than a malformed address (unreachable,
   TLS, too old, update app or server), and the WebView update screen.
 - Push notifications, timer alerts when the app is in the background, wake lock.
-- Pull-to-refresh, offline shopping sync, dark mode, the Language and
-  Appearance rows' effects, rotation, tablets and three-button navigation.
+- Pull-to-refresh, offline shopping, dark mode, the Language and Appearance
+  rows' effects, rotation, tablets and three-button navigation.
 - Typing Hebrew text: every typed value is ASCII (addresses, credentials).
 - A cancelled predictive back gesture (swipe and return).
 
-## VERIFY list
+## Open checks
 
-Each item is a `VERIFY after P1-3` comment. When P1-3 (and P1-2 5/6) land,
-check it on a device with `maestro hierarchy`, fix the flow and drop the
-comment. Compose `testTag`s reach Maestro as resource ids only under
-`Modifier.semantics { testTagsAsResourceId = true }` high in the tree
-([developer.android.com/develop/ui/compose/testing/interoperability](https://developer.android.com/develop/ui/compose/testing/interoperability)).
+What the code cannot settle; each is a `VERIFY` comment in the flow. Confirm
+on the first emulator run with `maestro hierarchy`, then fix the flow and drop
+the comment.
 
-1. Sign-in screen testTags `signin_username`, `signin_password`,
-   `signin_submit`, `signin_error` (`common/sign-in.yaml`,
-   `common/pick-server.yaml`, `01`, `02`, `08`).
-2. Tab bar testTags `tab_extract`, `tab_library`, `tab_planner`,
-   `tab_shopping`, `tab_more`, and that the current tab reports
-   `selected: true` (`common/sign-in.yaml`, `common/open-recipe.yaml`, `03`,
-   `05`, `06`, `08`, `09`).
-3. More rows: testTags `more_tasks`, `more_server_account`, `more_appearance`,
-   `more_language`, `more_sign_out`, and labels Tasks, Import, Cook log,
-   Settings, Log out in both languages (`03`, `05`, `08`,
-   `common/strings.js`). The labels are borrowed from the web's `nav.*` keys.
-4. Sign-out confirmation: whether one exists, testTag `signout_confirm` (`08`).
-5. Top bar up button testTag `nav_up` (`04`).
-6. The web checkbox's `aria-label` and checked state reach Maestro through the
-   WebView, so `text` + `checked` finds the checkbox (`06`).
-7. Cook mode (`fullscreen`) hides the tab bar (`07`).
-8. With the native `timers` bridge component, the web timer tray still shows
-   Pause and Dismiss; if not, use the native timer's testTags (`07`).
-9. The predictive back edge swipe (start at 1% of the width) is taken as a
-   back gesture on the test emulator, not as a WebView scroll (`05`).
-10. The activity that receives `ACTION_SEND text/plain` (the README command
-    assumes `LaunchActivity`), and that the share opens `/?url=<text>` on
-    Extract without starting an extraction (`09-share-import-check`).
+1. The WebView reports the Extract input's placeholder as hint text (`03`).
+2. The WebView exposes the shopping checkbox with its `aria-label` and checked
+   state (`06`).
+3. The predictive back edge swipe (start at 1% of the width) is taken as a
+   back gesture, not as a WebView scroll (`05`).
+4. A filled native field is found by its value (`01` taps `not a server` to
+   empty the address field), since Compose shows the label only while empty.
 
-Also confirm on first run: that `appId: ${APP_ID || "..."}` with a default
-resolves in the header, and that the `"*"` pattern in `config.yaml` does not
-pick up `config.yaml` itself.
+Also unconfirmed: whether `appId: ${APP_ID || "..."}` falls back when
+`APP_ID` is not passed (the workflow and `run-flows.sh` always pass it), and
+whether `-change-locale` takes on the CI image (`run-flows.sh` falls back to
+setting `persist.sys.locale` as root).

@@ -1,0 +1,150 @@
+# Maestro smoke flows (mobile/maestro) on an Android emulator against a
+# local server, once per locale.
+#
+# Dispatch only: an emulator run takes a while and can flake, so it never
+# runs (or emails) on routine pushes. Run it from the Actions tab, on any
+# branch. mobile/maestro/README.md has the details and the local equivalent.
+name: Maestro (Android)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: maestro-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Maestro CLI release, and the SHA-256 of its maestro.zip from that
+  # release's checksums_sha256.txt.
+  MAESTRO_VERSION: '2.12.1'
+  MAESTRO_SHA256: 54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7
+  APP_ID: com.pickel.pickarecipe.debug
+
+jobs:
+  flows:
+    name: Flows (${{ matrix.locale }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        locale: [en, he]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        # Third-party action, pinned to a commit rather than a movable tag.
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+          validate-wrappers: true
+
+      - name: Ensure Android SDK packages
+        working-directory: mobile/android
+        run: |
+          sdk="${ANDROID_HOME:?Hosted runner did not set ANDROID_HOME}"
+          api="$(sed -n 's/^par\.compileSdk=//p' gradle.properties)"
+          tools="$(sed -n 's/^par\.buildTools=//p' gradle.properties)"
+          [[ "$api" =~ ^[0-9]+(\.[0-9]+)?$ && "$tools" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::Invalid par.compileSdk or par.buildTools"; exit 1; }
+          if [[ ! -r "$sdk/platforms/android-$api/android.jar" ||
+                ! -x "$sdk/build-tools/$tools/aapt2" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install \
+              "platforms;android-$api" "build-tools;$tools"
+          fi
+
+      - name: Build debug APK
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/frontend/package-lock.json
+
+      - name: Build the web app
+        working-directory: ui/frontend
+        run: npm ci && npm run build
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Start and seed the server
+        # Throwaway data dir and JWT secret: this server lives for one run.
+        run: |
+          pip install -r requirements.txt
+          mkdir -p "$RUNNER_TEMP/par-data"
+          PYTHONPATH="$PWD" DATA_DIR="$RUNNER_TEMP/par-data" \
+            JWT_SECRET_KEY="maestro-ci-$GITHUB_RUN_ID" PORT=5006 HOST=0.0.0.0 \
+            nohup python ui/app.py > "$RUNNER_TEMP/server.log" 2>&1 &
+          python mobile/maestro/ci/seed.py --server http://localhost:5006 --wait 120 \
+            || { cat "$RUNNER_TEMP/server.log"; exit 1; }
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" \
+            "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run flows on the emulator
+        # Third-party action, pinned to a commit rather than a movable tag.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          APK: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          LOCALE: ${{ matrix.locale }}
+          # The emulator reaches the host's localhost at 10.0.2.2.
+          SERVER_URL: http://10.0.2.2:5006
+          OUT: maestro-out
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+            ${{ matrix.locale == 'he' && '-change-locale he-IL' || '' }}
+          # Each script line runs on its own, so the steps live in one file.
+          script: bash mobile/maestro/ci/run-flows.sh
+
+      - name: Server log
+        if: always()
+        run: mkdir -p maestro-out && cp "$RUNNER_TEMP/server.log" maestro-out/ || true
+
+      - name: Upload Maestro output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-${{ matrix.locale }}
+          path: |
+            maestro-out/
+            ~/.maestro/tests/
+          retention-days: 14
+          if-no-files-found: warn

@@ -56,6 +56,7 @@ class DeployNeededTests(unittest.TestCase):
             'ui/frontend/FRONTEND_SPEC.md': 'x',
             'contracts/fixtures/handshake.v1.json': '{}',
             '.github/workflows/release-android.yml': 'x',
+            '.github/workflows/maestro.yml': 'x',
             'push-relay/relay.py': 'v2',
         })
         self.assertEqual(self.needed('app', self.base, target), 'false')

@@ -23,7 +23,7 @@ answer() { echo "$2" >&2; echo "$1"; exit 0; }
 app_skips() {
   case $1 in
     mobile/*|docs/*|*.md|contracts/fixtures/*|push-relay/*) return 0 ;;
-    .github/workflows/release-*.yml) return 0 ;;
+    .github/workflows/release-*.yml|.github/workflows/maestro.yml) return 0 ;;
   esac
   return 1
 }
