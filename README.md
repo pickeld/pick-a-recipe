@@ -271,6 +271,17 @@ Access is gated on group membership: users need `OIDC_USER_GROUP` (default
 (default `admins`). **Set `OIDC_USER_GROUP=` (empty) to let every authenticated
 user in**, which is what you want from a provider that does not publish groups.
 
+Each sign-in records on the account whether the groups made it an admin, and
+every request (browser, app or app WebView) reads the role from that record,
+never from the session cookie. The record is trusted for **24 hours**: after
+that the account works as a plain user until its next sign-in through the
+provider, which re-reads the groups and restores admin rights. An admin who
+needs them again opens `/auth/login`, or signs out and in. So removing someone
+from `OIDC_ADMIN_GROUP` takes effect at their next sign-in, and within 24 hours
+at most. A sign-in the provider's groups refuse drops the role at once. Being
+removed from `OIDC_USER_GROUP` does not end sessions that are already open;
+delete the account under Users for that.
+
 Groups are read from the claim named by `OIDC_GROUPS_CLAIM` (default `groups`),
 accepting a list of names, a space- or comma-separated string, or a list of
 objects with `name`/`path`. Keycloak's leading `/` on path-style groups is

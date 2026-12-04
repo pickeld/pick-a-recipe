@@ -175,6 +175,11 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         pass
     _rebuild_legacy_users_table(conn)
     _ensure_account_uids(conn)
+    # When the identity provider last confirmed this account's role (epoch
+    # seconds). NULL for local accounts and for OIDC rows from before the
+    # column: under OIDC those count as non-admin until their next sign-in
+    # (account_role.is_admin).
+    _add_column(cursor, 'ALTER TABLE users ADD COLUMN role_checked_at INTEGER')
 
     job_columns = {
         'retry_from_history_id': 'INTEGER',
@@ -470,8 +475,10 @@ def upsert_oidc_user(
     Users are identified by their stable OIDC subject (`sub`). On first login a
     unique username is derived from preferred_username/email; if taken by a
     different subject, a numeric suffix is appended. Admin flag mirrors group
-    membership at login time.
+    membership at login time, and role_checked_at records when, since that
+    record is trusted only for account_role.ROLE_TTL_SECONDS.
     """
+    checked_at = int(time.time())
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('SELECT * FROM users WHERE oidc_sub = ?', (sub,))
@@ -479,9 +486,10 @@ def upsert_oidc_user(
         if row:
             cursor.execute(
                 '''UPDATE users
-                   SET email = ?, name = ?, avatar_url = ?, is_admin = ?
+                   SET email = ?, name = ?, avatar_url = ?, is_admin = ?,
+                       role_checked_at = ?
                    WHERE id = ?''',
-                (email, name, avatar_url, int(is_admin), row['id']),
+                (email, name, avatar_url, int(is_admin), checked_at, row['id']),
             )
             conn.commit()
             return get_user(row['username'])
@@ -496,12 +504,25 @@ def upsert_oidc_user(
             n += 1
 
         cursor.execute(
-            '''INSERT INTO users (username, oidc_sub, email, name, avatar_url, is_admin)
-               VALUES (?, ?, ?, ?, ?, ?)''',
-            (final_username, sub, email, name, avatar_url, int(is_admin)),
+            '''INSERT INTO users (username, oidc_sub, email, name, avatar_url, is_admin,
+                                  role_checked_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)''',
+            (final_username, sub, email, name, avatar_url, int(is_admin), checked_at),
         )
         conn.commit()
         return get_user(final_username)
+
+
+def demote_oidc_user(sub: str) -> None:
+    """Record that the provider refused `sub` a sign-in: no admin rights from now.
+
+    Group membership no longer grants access, so it grants no role either. The
+    row stays; deleting accounts is a separate decision.
+    """
+    with get_db() as conn:
+        conn.execute('UPDATE users SET is_admin = 0, role_checked_at = ? WHERE oidc_sub = ?',
+                     (int(time.time()), sub))
+        conn.commit()
 
 
 def ensure_local_user(username: str, *, is_admin: bool = True) -> Dict[str, Any]:

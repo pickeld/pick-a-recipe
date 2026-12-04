@@ -666,8 +666,9 @@ class TestSingleSignOn(unittest.TestCase):
         self.assertFalse(self.res['first'])
         self.assertTrue(self.res['promoted'])
 
-    def test_ordinary_sso_cookies_are_unchanged(self):
-        self.assertFalse(self.res['plain_role'])
+    def test_ordinary_sso_cookies_follow_the_row_too(self):
+        # The cookie's own is_admin claim is ignored: the row was promoted.
+        self.assertTrue(self.res['plain_role'])
         self.assertEqual(self.res['plain_after'], 200)
 
     def test_ending_the_family_signs_the_cookie_out(self):
