@@ -442,7 +442,8 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
-- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" }})
+- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": <whole seconds where this step starts in the video, or -1> }})
+- "start_s": audio_transcript may begin each line with a time marker [mm:ss] (or [h:mm:ss]). Give each step the marker of the line where the cook starts doing or saying that step, in whole seconds (e.g. [01:05] is 65). Use -1 when audio_transcript has no markers or you cannot tell. Never guess a time from the order of steps alone.
 
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
@@ -498,7 +499,7 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
-- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" }})
+- "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": -1 }})
 
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:

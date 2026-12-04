@@ -1,3 +1,4 @@
+import math
 import os
 import subprocess
 import sys
@@ -30,6 +31,10 @@ class Transcriber:
         self.compute_type = compute_type
         self.model = None
         self.audio_path = self._get_audio_path()
+        # Timed segments of the last transcribe(): [{"start": seconds, "text"}].
+        # None when the text came from a provider (plain text, no timings) or
+        # nothing was transcribed.
+        self.segments: list[dict] | None = None
 
     def _get_audio_path(self):
         # Store audio in the same dish folder as the video
@@ -188,6 +193,7 @@ class Transcriber:
                      recipe is written in afterwards, and forcing it garbles
                      a video spoken in any other language.
         """
+        self.segments = None
         if config.TRANSCRIPTION_MODE == "off":
             logger.info(
                 "[Transcribe] Speech to text is off; continuing with visual text only."
@@ -241,7 +247,9 @@ class Transcriber:
         detected = getattr(info, "language", None)
         if detected:
             logger.info("[Transcribe] Spoken language: %s", detected)
-        return " ".join(seg.text.strip() for seg in segments).strip()
+        timed = timed_segments(segments)
+        self.segments = timed
+        return " ".join(seg["text"] for seg in timed).strip()
 
     def extract_visual_text(self) -> str:
         """Extract on-screen text from the video using the configured provider.
@@ -362,6 +370,27 @@ Return a JSON object with:
 - "other_text": any remaining on-screen text
 If the same overlay appears in several frames, include it once. But keep a line that appears under two different headings (e.g. "1 onion" under Sauce and under Marinade) once per heading.
 {language_rule}"""
+
+
+def timed_segments(segments) -> list[dict]:
+    """faster-whisper segments as ``[{"start": seconds, "text": str}]``.
+
+    Empty segments are dropped. A start that is not a finite number >= 0
+    becomes 0, so one bad timing never loses the text.
+    """
+    out: list[dict] = []
+    for seg in segments:
+        text = str(getattr(seg, "text", "") or "").strip()
+        if not text:
+            continue
+        try:
+            start = float(getattr(seg, "start", 0) or 0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if not math.isfinite(start) or start < 0:
+            start = 0.0
+        out.append({"start": round(start, 2), "text": text})
+    return out
 
 
 def _plain_visual_text(raw: str) -> str:

@@ -93,10 +93,21 @@ def _require_every_property(schema: dict[str, Any]) -> None:
             value.pop("default", None)
 
 
+# A step's start_s is unknown. The extraction schema uses -1 rather than null:
+# providers disagree on nullable types in structured output, and every other
+# field here is a plain type. Our side turns it into None (valid_start_s).
+NO_START = -1
+
+# Upper bound for a start second when the video's length is unknown: 12 hours.
+MAX_START_S = 12 * 60 * 60
+
+
 class HowToStep(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     text: str
     section: str = ""
+    # Second of the source video where this step starts, NO_START when unknown.
+    start_s: int = NO_START
 
 
 class Ingredient(BaseModel):
@@ -343,28 +354,96 @@ def is_step_section(item: Any) -> bool:
     return isinstance(item.get("itemListElement"), list) and not str(item.get("text") or "").strip()
 
 
-def clean_steps(steps: Any) -> list[dict[str, str]]:
+def valid_start_s(value: Any, duration: float | None = None) -> int | None:
+    """``value`` as a step's start second, or None when it is not a usable one.
+
+    A usable start is an integer (a whole float such as 12.0 counts) from 0 up
+    to ``duration`` when the video's length is known, else up to MAX_START_S.
+    Anything else (NO_START, a bool, a string, a fraction) is None: a bad
+    timing is dropped, never an error.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if not isinstance(value, int) or value < 0:
+        return None
+    limit = duration if duration and duration > 0 else MAX_START_S
+    return value if value <= limit else None
+
+
+def _step_key(text: Any) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def carry_step_times(previous: Any, steps: list[Any]) -> list[Any]:
+    """Give each edited step without a start the start of an unchanged one.
+
+    Editors send steps back as text and section only. A step whose text is
+    the same as a stored step's (ignoring spacing and case) keeps that step's
+    start second; each stored start is used once. A changed step has none.
+    """
+    pool: dict[str, list[int]] = {}
+    for item in previous if isinstance(previous, list) else []:
+        if isinstance(item, dict):
+            start = valid_start_s(item.get("start_s"))
+            if start is not None:
+                pool.setdefault(_step_key(item.get("text")), []).append(start)
+    out: list[Any] = []
+    for step in steps:
+        if isinstance(step, str):
+            step = {"text": step}
+        if isinstance(step, dict) and not is_step_section(step) and valid_start_s(step.get("start_s")) is None:
+            times = pool.get(_step_key(step.get("text")))
+            if times:
+                step = {**step, "start_s": times.pop(0)}
+        out.append(step)
+    return out
+
+
+def bound_step_times(steps: list[dict], duration: float | None, *, timed: bool) -> list[dict]:
+    """Keep each step's start only when the transcript had timings and it fits the video.
+
+    ``timed`` is False when the model saw no time markers (a remote
+    transcript, no speech, a web page): any start it gave is a guess.
+    """
+    out = []
+    for step in steps:
+        start = valid_start_s(step.get("start_s"), duration) if timed else None
+        step = {k: v for k, v in step.items() if k != "start_s"}
+        if start is not None:
+            step["start_s"] = start
+        out.append(step)
+    return out
+
+
+def clean_steps(steps: Any) -> list[dict[str, Any]]:
     """Normalize recipeInstructions to flat HowToSteps with an optional section.
 
-    Accepts strings, {text, section} dicts and Schema.org HowToSection groups
+    Accepts strings, {text, section, start_s} dicts and Schema.org HowToSection groups
     (flattened, each child taking the section name). Steps are never reordered:
     a section that returns later stays a separate run. A single section that
     covers every step is no section. The "section" key is omitted when empty, so
-    recipes without step sections keep their exact shape.
+    recipes without step sections keep their exact shape. "start_s" (the
+    step's second in the source video) is likewise kept only when valid.
     """
     flat: list[tuple[str, str]] = []
+    starts: list[int | None] = []
 
     def add(item: Any, section: str) -> None:
+        start = None
         if isinstance(item, dict):
             text = str(item.get("text") or "").strip()
             if not section:
                 section = clean_section(item.get("section"))
+            start = valid_start_s(item.get("start_s"))
         elif isinstance(item, str):
             text = item.strip()
         else:
             return
         if text:
             flat.append((text, section))
+            starts.append(start)
 
     for step in steps if isinstance(steps, list) else []:
         if is_step_section(step):
@@ -387,11 +466,13 @@ def clean_steps(steps: Any) -> list[dict[str, str]]:
     if len(sections) == 1:
         flat = [(text, "") for text, _ in flat]
 
-    out: list[dict[str, str]] = []
-    for text, section in flat:
-        step = {"@type": "HowToStep", "text": text}
+    out: list[dict[str, Any]] = []
+    for (text, section), start in zip(flat, starts):
+        step: dict[str, Any] = {"@type": "HowToStep", "text": text}
         if section:
             step["section"] = section
+        if start is not None:
+            step["start_s"] = start
         out.append(step)
     return out
 

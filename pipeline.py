@@ -9,6 +9,7 @@ Supports two source types:
 from __future__ import annotations
 
 import base64
+import json
 import os
 from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
@@ -92,6 +93,24 @@ def _no_target_result(recipe_data, image_path, stats) -> PipelineResult:
     )
 
 
+def _read_segments(path: str) -> list[dict] | None:
+    """Timed segments cached beside transcription.txt, or None (absent or unreadable)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, list) else None
+
+
+def _video_seconds(transcriber: Transcriber) -> float | None:
+    """The video's length in seconds, or None when ffprobe cannot tell."""
+    try:
+        return transcriber._get_video_duration() or None
+    except OSError:
+        return None
+
+
 def run_extraction_pipeline(
     url: str,
     reporter: ProgressReporter,
@@ -152,6 +171,9 @@ def run_extraction_pipeline(
         # Off means ignore audio entirely, including a transcription left over
         # from an earlier run. Writing an empty cache here would also stick:
         # turning speech to text back on would keep reusing that empty file.
+        # Timed transcript segments, from local Whisper only: they give each
+        # step its start second in the video.
+        segments: list[dict] | None = None
         if config.TRANSCRIPTION_MODE == "off":
             reporter.update("transcribe", "Speech to text is off", 50)
             transcription = ""
@@ -167,11 +189,13 @@ def run_extraction_pipeline(
             # those files were written while Whisper was forced into the
             # recipe language and can contain wrong amounts.
             audio_cache = os.path.join(dish_dir, "transcription.txt")
+            segments_cache = os.path.join(dish_dir, "transcription_segments.json")
 
             if os.path.exists(audio_cache):
                 reporter.update("transcribe", "Using cached transcription", 40)
                 with open(audio_cache, "r", encoding="utf-8") as f:
                     transcription = f.read()
+                segments = _read_segments(segments_cache)
             else:
                 try:
                     transcription = transcriber.transcribe()
@@ -186,6 +210,12 @@ def run_extraction_pipeline(
                 if transcription is not None:
                     with open(audio_cache, "w", encoding="utf-8") as f:
                         f.write(transcription)
+                    segments = getattr(transcriber, "segments", None)
+                    if segments is not None:
+                        with open(segments_cache, "w", encoding="utf-8") as f:
+                            json.dump(segments, f, ensure_ascii=False)
+                    elif os.path.exists(segments_cache):
+                        os.remove(segments_cache)
             if transcription is None:
                 transcription = ""
                 reporter.update("transcribe", "Could not read the audio; reading the on-screen text", 50)
@@ -264,6 +294,8 @@ def run_extraction_pipeline(
             transcription=transcription,
             visual_text=visual_text,
             linked_recipe=linked,
+            segments=segments,
+            duration_s=_video_seconds(transcriber) if segments else None,
         )
         recipe_data = chef.create_recipe()
         if not recipe_data:

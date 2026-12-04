@@ -281,6 +281,10 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # The file name a video was shared under, for recipes from an uploaded
     # video (source_kind 'upload'). Display only, at most 200 characters.
     ("recipes", "source_file_name", "TEXT"),
+    # The second of the source video where a step starts (local Whisper
+    # timings, see chef.timed_transcript). NULL when unknown: web pages,
+    # manual and imported recipes, remote transcription, edited steps.
+    ("recipe_steps", "start_s", "INTEGER"),
 ]
 
 
