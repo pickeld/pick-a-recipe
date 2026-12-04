@@ -222,6 +222,8 @@ def _get_or_create_secret_key():
 # Health endpoints (intentionally unauthenticated so container/orchestrator
 # health probes can reach them). /healthz is a cheap liveness ping; /api/health
 # runs the yt-dlp + LLM checks and returns 200 when healthy, 503 otherwise.
+# Only an admin sees the checks themselves (provider, base URL, model) and may
+# ask for ?probe=1, which calls out to the network and is rate limited.
 @app.route('/healthz')
 def healthz():
     return jsonify({'status': 'ok'}), 200
@@ -229,13 +231,37 @@ def healthz():
 
 @app.route('/api/health')
 def api_health():
+    import health_probe_limit
+
     probe = request.args.get('probe') in ('1', 'true', 'yes')
+    identity = _current_identity()
+    is_admin = bool(identity and identity['is_admin'])
+    if probe and not is_admin:
+        if identity is None:
+            return _private_json({'error': 'Authentication required'}, 401)
+        return _private_json({'error': 'Admin access required'}, 403)
+    if probe:
+        admin = str(identity.get('user_id') or identity['username'])
+        wait = health_probe_limit.acquire(admin)
+        if wait:
+            response = _private_json(
+                {'error': 'Too many health probes; try again shortly',
+                 'code': 'rate_limited'}, 429)
+            response.headers['Retry-After'] = str(int(wait + 0.999))
+            return response
     try:
         from health import run_health_checks
         report = run_health_checks(probe_network=probe)
     except Exception as exc:
-        return jsonify({'ok': False, 'error': str(exc)}), 503
-    return jsonify(report), (200 if report['ok'] else 503)
+        body = {'ok': False, 'status': 'error'}
+        if is_admin:
+            body['error'] = str(exc)
+        return _private_json(body, 503)
+    status = 200 if report['ok'] else 503
+    summary = {'ok': report['ok'], 'status': 'ok' if report['ok'] else 'unhealthy'}
+    if not is_admin:
+        return _private_json(summary, status)
+    return _private_json({**summary, **report}, status)
 
 
 app.secret_key = _get_or_create_secret_key()
