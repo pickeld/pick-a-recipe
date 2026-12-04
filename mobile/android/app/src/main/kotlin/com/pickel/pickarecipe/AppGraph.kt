@@ -40,6 +40,7 @@ import com.pickel.pickarecipe.session.LoadedProfiles
 import com.pickel.pickarecipe.session.PrefsProfileLedger
 import com.pickel.pickarecipe.session.ProfileJanitor
 import com.pickel.pickarecipe.session.SessionAccess
+import com.pickel.pickarecipe.session.SessionEnds
 import com.pickel.pickarecipe.session.SessionManagerAccess
 import com.pickel.pickarecipe.session.WebSessionHandoff
 import com.pickel.pickarecipe.share.selectedSession
@@ -165,6 +166,31 @@ class AppGraph(context: Context) {
         }
         return sessionManager.state.value.takeIf { it.session != null && it.session.server == it.server }
     }
+
+    private val sessionEnds = SessionEnds()
+
+    /**
+     * Calls [listener] each time the signed-in session ends: a sign-out, an expiry or revocation,
+     * a server switch, or a new sign-in over it (see `watchSessionEnds`). Never for the state the
+     * process starts with, nor for a token rotation. One collector serves every listener, from
+     * [startSessionEnds]; a listener runs on its coroutine, so it must not block, and launches any
+     * suspending work in a scope of its own. A listener that throws is logged; the others still run.
+     */
+    fun onSessionEnded(listener: () -> Unit) {
+        sessionEnds.add(listener)
+    }
+
+    /**
+     * Calls [listener] each time a session starts (a sign-in, one over a held session, or the stored
+     * one restored), after [onSessionEnded]'s listeners for the one it replaced. Same rules as
+     * [onSessionEnded]; a token rotation is no start.
+     */
+    fun onSessionStarted(listener: () -> Unit) {
+        sessionEnds.addStart(listener)
+    }
+
+    /** Starts the one collector behind [onSessionEnded]; PickARecipeApplication.onCreate calls it. */
+    fun startSessionEnds() = sessionEnds.start(storeScope, sessionManager.state)
 
     init {
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
