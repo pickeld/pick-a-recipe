@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'react-router'
+import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { HomeIcon, ListChecksIcon } from 'lucide-react'
@@ -10,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { api } from '@/lib/api'
+import { jobTitle } from '@/lib/job-title'
 import { appNavigate } from '@/lib/native/navigation'
 import { hasNativeToast } from '@/lib/platform'
 import { useJobRoom, useSocketEvent, useTransitionEvent } from '@/lib/socket'
@@ -25,6 +27,7 @@ function formatTimestamp(raw: string): string {
 
 export function JobPage() {
   const { jobId } = useParams<{ jobId: string }>()
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [cancelling, setCancelling] = useState(false)
   const [retrying, setRetrying] = useState(false)
@@ -45,15 +48,16 @@ export function JobPage() {
   })
 
   useEffect(() => {
-    if (job?.video_title) {
-      document.title = `${job.video_title} — Pick-a-Recipe`
+    const title = job && jobTitle(job, t)
+    if (title) {
+      document.title = `${title} — Pick-a-Recipe`
     } else {
-      document.title = 'Job Progress — Pick-a-Recipe'
+      document.title = `${t('nav.jobProgress')} — Pick-a-Recipe`
     }
     return () => {
       document.title = 'Pick-a-Recipe'
     }
-  }, [job?.video_title])
+  }, [job, t])
 
   useJobRoom(jobId)
 
@@ -88,12 +92,12 @@ export function JobPage() {
         if (data.job_id !== jobId) return
         invalidate()
         if (hasNativeToast()) return
-        toast.error(data.error?.trim() || 'The job failed.', {
+        toast.error(data.error?.trim() || t('job.failed'), {
           duration: Infinity,
           id: `job-failed-${data.job_id}`,
         })
       },
-      [jobId, invalidate],
+      [jobId, invalidate, t],
     ),
   )
 
@@ -125,28 +129,28 @@ export function JobPage() {
     setCancelling(true)
     try {
       await api.cancelJob(jobId)
-      toast.success('Job cancelled')
+      toast.success(t('job.cancelled'))
       invalidate()
     } catch {
-      toast.error('Failed to cancel job')
+      toast.error(t('job.cancelFailed'))
     } finally {
       setCancelling(false)
     }
-  }, [jobId, invalidate])
+  }, [jobId, invalidate, t])
 
   const handleRetry = useCallback(async () => {
     if (!job) return
     setRetrying(true)
     try {
       const data = await api.retryJob({ url: job.url })
-      toast.success('Retry started')
+      toast.success(t('job.retryStarted'))
       appNavigate(`/jobs/${data.job_id}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Retry failed')
+      toast.error(err instanceof Error ? err.message : t('job.retryFailed'))
     } finally {
       setRetrying(false)
     }
-  }, [job])
+  }, [job, t])
 
   const is404 =
     isError &&
@@ -160,13 +164,13 @@ export function JobPage() {
         <Button variant="ghost" size="sm" asChild>
           <AppLink to="/">
             <HomeIcon className="size-4" />
-            Home
+            {t('job.home')}
           </AppLink>
         </Button>
         <Button variant="ghost" size="sm" asChild>
           <AppLink to="/tasks">
             <ListChecksIcon className="size-4" />
-            Tasks
+            {t('nav.tasks')}
           </AppLink>
         </Button>
       </div>
@@ -181,12 +185,11 @@ export function JobPage() {
       {is404 && (
         <Card>
           <CardHeader>
-            <CardTitle>Job not found</CardTitle>
+            <CardTitle>{t('job.notFound')}</CardTitle>
             <CardDescription>
-              Job <span className="font-mono text-xs">{jobId}</span> does not exist or has been
-              removed.{' '}
+              {t('job.notFoundBody')} <span className="font-mono text-xs" dir="ltr">{jobId}</span>{' '}
               <AppLink to="/" className="underline underline-offset-4 hover:text-foreground">
-                Go home
+                {t('job.goHome')}
               </AppLink>
             </CardDescription>
           </CardHeader>
@@ -196,8 +199,8 @@ export function JobPage() {
       {isError && !is404 && (
         <Card>
           <CardHeader>
-            <CardTitle>Failed to load job</CardTitle>
-            <CardDescription>{error instanceof Error ? error.message : 'Unknown error'}</CardDescription>
+            <CardTitle>{t('job.loadFailed')}</CardTitle>
+            <CardDescription>{error instanceof Error ? error.message : t('job.unknownError')}</CardDescription>
           </CardHeader>
         </Card>
       )}
@@ -211,11 +214,10 @@ export function JobPage() {
                 ? undefined
                 : async () => {
                     const confirmed = await confirm({
-                      title: 'Cancel this job?',
-                      message:
-                        'The job will be stopped and cannot be resumed. You can start a new job from the same URL if needed.',
-                      confirmLabel: 'Cancel job',
-                      cancelLabel: 'Keep running',
+                      title: t('tasks.cancelTitle'),
+                      message: t('tasks.cancelBody'),
+                      confirmLabel: t('common.cancelJob'),
+                      cancelLabel: t('tasks.keepRunning'),
                       destructive: true,
                     })
                     if (confirmed) await handleCancel()
@@ -232,9 +234,9 @@ export function JobPage() {
           {confirmDialog}
 
           <p className="text-xs text-muted-foreground text-center">
-            Created {formatTimestamp(job.created_at)}
+            {t('job.created', { time: formatTimestamp(job.created_at) })}
             {job.updated_at !== job.created_at && (
-              <> &middot; Updated {formatTimestamp(job.updated_at)}</>
+              <> &middot; {t('job.updated', { time: formatTimestamp(job.updated_at) })}</>
             )}
           </p>
         </>

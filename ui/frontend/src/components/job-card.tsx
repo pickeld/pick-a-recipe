@@ -16,6 +16,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardAction }
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { jobSource, jobTitle } from '@/lib/job-title'
 import { cn } from '@/lib/utils'
 import type { Job, JobStatus, PipelineStage } from '@/types'
 import { PIPELINE_STAGES } from '@/types'
@@ -28,16 +29,6 @@ const STAGE_ICONS: Record<string, React.ReactNode> = {
   image: <ImageIcon className="size-3.5" />,
   evaluate: <BotIcon className="size-3.5" />,
   upload: <CloudUploadIcon className="size-3.5" />,
-}
-
-const STAGE_LABELS: Record<string, string> = {
-  info: 'Info',
-  download: 'Download',
-  transcribe: 'Transcribe',
-  visual: 'Visual',
-  image: 'Image',
-  evaluate: 'Evaluate',
-  upload: 'Upload',
 }
 
 function statusBadgeVariant(
@@ -56,19 +47,6 @@ function statusBadgeVariant(
       return 'outline'
     default:
       return 'secondary'
-  }
-}
-
-function statusLabel(status: JobStatus): string {
-  switch (status) {
-    case 'queued': return 'Queued'
-    case 'running': return 'Running'
-    case 'awaiting_approval': return 'Awaiting Approval'
-    case 'uploading': return 'Uploading'
-    case 'completed': return 'Completed'
-    case 'failed': return 'Failed'
-    case 'cancelled': return 'Cancelled'
-    case 'expired': return 'Expired'
   }
 }
 
@@ -93,6 +71,7 @@ interface StageTrackerProps {
 }
 
 function StageTracker({ currentStage, status }: StageTrackerProps) {
+  const { t } = useTranslation()
   const displayStage = resolvedDisplayStage(currentStage)
   const currentIndex = PIPELINE_STAGES.indexOf(displayStage as PipelineStage)
 
@@ -108,7 +87,7 @@ function StageTracker({ currentStage, status }: StageTrackerProps) {
         return (
           <div
             key={stage}
-            title={STAGE_LABELS[stage]}
+            title={t(`job.stages.${stage}`)}
             className={cn(
               'flex size-6 items-center justify-center rounded-full transition-colors',
               isError
@@ -137,12 +116,14 @@ interface JobCardProps {
 
 export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
   const { t } = useTranslation()
-  const title = job.video_title ?? truncateUrl(job.url)
+  const title = jobTitle(job, t) ?? truncateUrl(job.url)
+  const source = jobSource(job.url)
+  const statusLabel = (status: JobStatus) => t(`job.status.${status}`)
   const cancellable = isCancellable(job.status)
 
   const messageText = (() => {
     if (job.status === 'queued' && job.queue_position) {
-      return `Queued — position ${job.queue_position}`
+      return t('job.queuedAt', { position: job.queue_position })
     }
     return job.stage_message ?? statusLabel(job.status)
   })()
@@ -160,7 +141,7 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
               title
             )}
           </CardTitle>
-          <CardDescription className="truncate text-xs">{job.url}</CardDescription>
+          {source && <CardDescription className="truncate text-xs">{source}</CardDescription>}
         </div>
         <CardAction className="flex items-start gap-1.5">
           {job.status === 'queued' && job.queue_position != null && (
@@ -221,12 +202,11 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
                 onClick={() => onRetry(job)}
               >
                 <RotateCcwIcon />
-                Retry
+                {t('job.retry')}
               </Button>
             )}
             <p className="text-xs text-muted-foreground">
-              To report this, set <span className="font-mono">LOG_LEVEL=debug</span>, restart,
-              repeat it, and paste the container log into a bug report.
+              {t('job.reportHint', { flag: 'LOG_LEVEL=debug' })}
             </p>
           </div>
         )}

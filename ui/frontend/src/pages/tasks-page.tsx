@@ -20,6 +20,7 @@ import {
   BookIcon,
 } from 'lucide-react'
 import { api } from '@/lib/api'
+import { jobTitle } from '@/lib/job-title'
 import { appNavigate } from '@/lib/native/navigation'
 import { useSocketEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
@@ -51,6 +52,7 @@ import { ExternalLink } from '@/components/external-link'
 import { RecipeView } from '@/components/recipe-view'
 import { RecipeEditForm } from '@/components/recipe-edit-form'
 import { ImagePicker } from '@/components/image-picker'
+import { ScreenHeading } from '@/components/screen-heading'
 import { cn } from '@/lib/utils'
 
 // ===== Row model =====
@@ -144,7 +146,9 @@ function tsOf(row: TaskRow): number {
   return isNaN(t) ? 0 : t
 }
 
-function normalizeJob(t: Job): TaskRow {
+type Translate = (key: string) => string
+
+function normalizeJob(t: Job, tr: Translate): TaskRow {
   return {
     kind: 'job',
     key: String(t.id),
@@ -152,7 +156,7 @@ function normalizeJob(t: Job): TaskRow {
     historyId: null,
     status: t.status,
     bucket: bucketOf(t.status),
-    title: t.video_title || hostOf(t.url) || 'Untitled',
+    title: jobTitle(t, tr) || hostOf(t.url) || tr('job.untitled'),
     url: t.url || '',
     message: t.stage_message || '',
     error: t.error_message || '',
@@ -169,7 +173,7 @@ function normalizeJob(t: Job): TaskRow {
   }
 }
 
-function normalizeHistory(r: CombinedItem): TaskRow {
+function normalizeHistory(r: CombinedItem, tr: Translate): TaskRow {
   return {
     kind: 'history',
     key: 'h' + r.id,
@@ -177,7 +181,7 @@ function normalizeHistory(r: CombinedItem): TaskRow {
     historyId: r.id,
     status: r.status,
     bucket: bucketOf(r.status),
-    title: r.recipe_name || r.video_title || hostOf(r.url) || 'Untitled Recipe',
+    title: jobTitle(r, tr) || hostOf(r.url) || tr('job.untitled'),
     url: r.url || '',
     message: '',
     error: r.error_message || '',
@@ -194,7 +198,7 @@ function normalizeHistory(r: CombinedItem): TaskRow {
   }
 }
 
-function mergeRows(jobs: Job[], recipes: CombinedItem[]): TaskRow[] {
+function mergeRows(jobs: Job[], recipes: CombinedItem[], tr: Translate): TaskRow[] {
   const byJobId = new Map(jobs.map((t) => [String(t.id), t]))
 
   const superseded = new Set(
@@ -212,9 +216,9 @@ function mergeRows(jobs: Job[], recipes: CombinedItem[]): TaskRow[] {
       continue
     }
     if (twinKey) byJobId.delete(twinKey)
-    rows.push(normalizeHistory(r))
+    rows.push(normalizeHistory(r, tr))
   }
-  byJobId.forEach((t) => rows.push(normalizeJob(t)))
+  byJobId.forEach((t) => rows.push(normalizeJob(t, tr)))
 
   rows.sort((a, b) => {
     const wa = BUCKET_ORDER[a.bucket] ?? 9
@@ -802,8 +806,8 @@ export function TasksPage() {
 
   const rows = useMemo<TaskRow[]>(() => {
     if (!tasksData || !recipesData) return []
-    return mergeRows(tasksData.tasks || [], recipesData.items || [])
-  }, [tasksData, recipesData])
+    return mergeRows(tasksData.tasks || [], recipesData.items || [], t)
+  }, [tasksData, recipesData, t])
 
   const counts = tasksData?.counts ?? {}
 
@@ -1025,7 +1029,7 @@ export function TasksPage() {
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
       <div>
-        <h1 className="text-xl font-semibold">{t('nav.tasks')}</h1>
+        <ScreenHeading className="text-xl font-semibold">{t('nav.tasks')}</ScreenHeading>
         <p className="text-sm text-muted-foreground">
           Live jobs up top — everything that finished settles below as Done
         </p>

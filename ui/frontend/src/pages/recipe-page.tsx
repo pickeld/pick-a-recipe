@@ -165,6 +165,7 @@ function StatTile({ icon, label, value, tone }: { icon: ReactNode; label: string
 }
 
 export function RecipePage() {
+  const NameHeading = isNativeApp() ? 'h1' : 'h2'
   const { recipeId = '' } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
@@ -458,7 +459,8 @@ export function RecipePage() {
 
         <div className="grid content-start gap-3">
           <div className="flex items-start justify-between gap-3">
-            <h2 className="flex-1 text-2xl font-bold tracking-tight sm:text-3xl" dir={contentDir ?? 'auto'} lang={active?.lang}>{shown.name}</h2>
+            {/* The app's title bar says "Library", so there the recipe name is the page's one h1. */}
+            <NameHeading className="flex-1 text-2xl font-bold tracking-tight sm:text-3xl" dir={contentDir ?? 'auto'} lang={active?.lang}>{shown.name}</NameHeading>
             <Button
               variant="ghost"
               size="icon"
