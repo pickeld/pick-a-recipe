@@ -44,6 +44,14 @@ export function RouteFocus() {
   useLayoutEffect(() => {
     if (!isNewScreen(lastPath, pathname, isNativeApp())) {
       lastPath = pathname
+      // In the app, the same path again (a title change, a remounted outlet) with nothing focused: the native
+      // hand-off would find no element and keep the WebView unfocused, so the h1 would never be read.
+      const heading = isNativeApp() && focused() === null ? findHeading() : null
+      if (heading) {
+        if (!heading.hasAttribute('tabindex')) heading.tabIndex = -1
+        heading.dataset.routeFocus = ''
+        heading.focus({ preventScroll: true })
+      }
       markSettled(pathname)
       return
     }

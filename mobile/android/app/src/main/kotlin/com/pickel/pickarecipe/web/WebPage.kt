@@ -95,6 +95,8 @@ class WebPage(
         isFocusable = true
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
+        // A tap, a key press or the error view took focus: the wait is over (see [focusContent]).
+        setOnFocusChangeListener { _, has -> if (!has) endFocusWait() }
     }
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
@@ -141,10 +143,24 @@ class WebPage(
     /** P3-1: [focusContent] waits for [routeRendered] to hand input focus to the WebView. */
     private var focusOnRender = false
     private val focusStep = Runnable { focusWhenSettled() }
+    /** Bumped when a poll chain starts, so a script answer from an earlier chain posts no second one. */
+    private var focusRun = 0
     /** When [focusWebSoon] started waiting for the web's focus to settle. */
     private var focusWaitStarted = 0L
-    /** P3-1: a route that never counts as rendered still gets the WebView focused after [RENDER_CAP_MS]. */
-    private val focusFallback = Runnable { if (focusOnRender) { focusOnRender = false; focusWeb() } }
+    /** P3-1: a route that never counts as rendered still gets its hand-off after [RENDER_CAP_MS]. */
+    private val focusFallback = Runnable {
+        if (focusOnRender) {
+            focusOnRender = false
+            focusWaitStarted = SystemClock.uptimeMillis() - FOCUS_CAP_MS
+            focusWhenSettled()
+        }
+    }
+    /** P3-1: told true while the frame holds input focus for the web, false once that wait ends. */
+    private var focusWaiting: ((Boolean) -> Unit)? = null
+    /** Whether [focusContent]'s `waiting` was told true and not yet false. */
+    val waitingForFocus: Boolean get() = focusWaiting != null
+    /** However the hand-off goes (a hung renderer answers no script), Back comes back. */
+    private val focusWaitCap = Runnable { endFocusWait() }
     /** P3-1: offline, a route that never renders (its lazy chunk can't load) shows the error view. */
     private val renderCap = Runnable { renderMissed() }
 
@@ -257,6 +273,8 @@ class WebPage(
         if (shown == value) return
         shown = value
         if (value && revealAfter != null) return // P3-1: shown once the navigate renders
+        // P3-1 round 5: shown again with the frame still holding focus (the watch stopped while hidden).
+        if (value && routeRendered && !focusOnRender && view.isFocused && webView?.hasFocus() == false) pollFocus(0L)
         webView?.let { if (value) it.onResume() else it.onPause() }
     }
 
@@ -267,11 +285,19 @@ class WebPage(
      * has input focus, and a WebView focused earlier is read as itself: "Webview" with the title of
      * whatever its document showed (the standby's stale "Extraction").
      */
-    fun focusContent(web: Boolean = true) {
+    fun focusContent(web: Boolean = true, waiting: (Boolean) -> Unit = {}) {
         if (errors.failure != null) return errors.focus()
         val webView = webView ?: return
         if (!web || webView.hasFocus()) return
         view.requestFocus()
+        // Round 4: TalkBack puts its own focus on the first node of a changed screen while the input
+        // focus is on a view it can't read; the screen hides its Back from TalkBack meanwhile.
+        if (view.isFocused) {
+            endFocusWait()
+            focusWaiting = waiting
+            waiting(true)
+            main.postDelayed(focusWaitCap, RENDER_CAP_MS + FOCUS_CAP_MS)
+        }
         if (routeRendered) return focusWebSoon()
         focusOnRender = true
         main.removeCallbacks(focusFallback)
@@ -286,28 +312,65 @@ class WebPage(
     private fun focusWebSoon() {
         focusOnRender = false
         main.removeCallbacks(focusFallback)
-        main.removeCallbacks(focusStep)
         focusWaitStarted = SystemClock.uptimeMillis()
-        main.postDelayed(focusStep, FOCUS_POLL_MS)
+        // Round 5: a render after the fallback waits again, so Back stays hidden until this wait is over too.
+        if (focusWaiting != null) {
+            main.removeCallbacks(focusWaitCap)
+            main.postDelayed(focusWaitCap, FOCUS_CAP_MS + FOCUS_GRACE_MS)
+        }
+        pollFocus(FOCUS_POLL_MS)
+    }
+
+    private fun pollFocus(delay: Long) {
+        focusRun++
+        main.removeCallbacks(focusStep)
+        main.postDelayed(focusStep, delay)
     }
 
     private fun focusWhenSettled() {
-        val web = webView ?: return
-        if (!view.isFocused || errors.failure != null) return
-        if (SystemClock.uptimeMillis() - focusWaitStarted >= FOCUS_CAP_MS) return focusWeb()
+        val web = webView ?: return endFocusWait()
+        if (!view.isFocused || errors.failure != null) return endFocusWait()
+        if (!shown) return // setShown(true) asks again; the cap brings Back back meanwhile
+        val timedOut = SystemClock.uptimeMillis() - focusWaitStarted >= FOCUS_CAP_MS
         val generation = document.generation
+        val run = focusRun
         web.evaluateJavascript(ROUTE_SETTLED_SCRIPT) { result ->
-            if (webView !== web || document.generation != generation) return@evaluateJavascript
-            if (result == "true") focusWeb() else main.postDelayed(focusStep, FOCUS_POLL_MS)
+            if (webView !== web) return@evaluateJavascript endFocusWait()
+            if (run != focusRun) return@evaluateJavascript
+            // A new document since: the answer was the old one's, so ask the new one.
+            if (document.generation != generation) {
+                main.postDelayed(focusStep, FOCUS_POLL_MS)
+                return@evaluateJavascript
+            }
+            when (focusHandoff(result, timedOut)) {
+                FocusHandoff.WAIT -> main.postDelayed(focusStep, FOCUS_POLL_MS)
+                FocusHandoff.FOCUS -> focusWeb()
+                FocusHandoff.SKIP -> {
+                    // Round 5: Back comes back, but while the frame keeps input focus, a later DOM focus (a late
+                    // h1, a dialog, a tapped control) still hands off: Chromium reports it only to a focused WebView.
+                    endFocusWait()
+                    main.postDelayed(focusStep, FOCUS_WATCH_MS)
+                }
+            }
         }
     }
 
     /**
      * Only while the frame still holds input focus: a tap or a key press since then wins. A TalkBack
-     * swipe moves only accessibility focus, so it does not stop this.
+     * swipe moves only accessibility focus, so it does not stop this. [NamedWebView] keeps its own
+     * focus event quiet, so TalkBack hears only Chromium's event for the focused element; with
+     * needInitialFocus off, Chromium leaves that element focused instead of moving to the first control.
      */
     private fun focusWeb() {
         if (view.isFocused && errors.failure == null) webView?.requestFocus()
+        endFocusWait()
+    }
+
+    private fun endFocusWait() {
+        val waiting = focusWaiting ?: return
+        focusWaiting = null
+        main.removeCallbacks(focusWaitCap)
+        waiting(false)
     }
 
     private fun armRenderCap() {
@@ -364,6 +427,7 @@ class WebPage(
         main.removeCallbacks(focusStep)
         main.removeCallbacks(focusFallback)
         main.removeCallbacks(renderCap)
+        endFocusWait()
         WakeLock.documentGone(context, view) // P2-6
         VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
         webView?.let(::discard)
@@ -489,6 +553,8 @@ class WebPage(
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         settings.setSupportMultipleWindows(false)
+        // Round 4: focusing the WebView must not move the page's focus (its h1) to the first control.
+        settings.setNeedInitialFocus(false)
         settings.userAgentString = host.userAgent
         WebFeel.install(this) // P1-4: background, text zoom, long-press
         cookies.setAcceptCookie(true)
@@ -596,13 +662,35 @@ class WebPage(
         /** After visitRendered: how often to ask whether the web's focus settled, and how long at most (its cap is 3 s). */
         const val FOCUS_POLL_MS = 100L
         const val FOCUS_CAP_MS = 3_500L
-        /** True once route-focus.tsx marked this screen settled; with an older web, once its h1 has focus. */
+        /** Past [FOCUS_CAP_MS], time for the last script answer before Back comes back regardless. */
+        const val FOCUS_GRACE_MS = 1_000L
+        /** After a skip, how often to ask whether the web focused an element since. */
+        const val FOCUS_WATCH_MS = 500L
+        /**
+         * Two digits for [focusHandoff]: settled (route-focus.tsx marked this screen; with an older web,
+         * its h1 has focus), then whether any element other than the body has focus.
+         */
         const val ROUTE_SETTLED_SCRIPT =
-            "(function(){var d=document.documentElement.getAttribute('data-route-settled');" +
-                "if(d!==null)return d===location.pathname;" +
-                "var a=document.activeElement;return !!a&&a.hasAttribute('data-route-focus')})()"
+            "(function(){var e=document.documentElement,a=document.activeElement;" +
+                "var f=!!a&&a!==document.body&&a!==e;var d=e.getAttribute('data-route-settled');" +
+                "var s=d!==null?d===location.pathname:f&&a.hasAttribute('data-route-focus');" +
+                "return (s?'1':'0')+(f?'1':'0')})()"
         const val RENDER_CAP_MS = 5_000L
     }
+}
+
+internal enum class FocusHandoff { WAIT, FOCUS, SKIP }
+
+/**
+ * P3-1 round 4: what the frame does with `WebPage.ROUTE_SETTLED_SCRIPT`'s [result] (JSON, as evaluateJavascript
+ * gives it). Once settled, or [timedOut], the WebView takes input focus only when an element has DOM focus:
+ * with none, Chromium reports its root, which TalkBack reads as "<title>, Webview".
+ */
+internal fun focusHandoff(result: String?, timedOut: Boolean): FocusHandoff {
+    val digits = result?.trim()?.removeSurrounding("\"").orEmpty()
+    val settled = digits.getOrNull(0) == '1'
+    if (!settled && !timedOut) return FocusHandoff.WAIT
+    return if (digits.getOrNull(1) == '1') FocusHandoff.FOCUS else FocusHandoff.SKIP
 }
 
 /** What shows [url] again: never a handoff's one-time `/auth/` URL, but its content [fallback], or the root. */

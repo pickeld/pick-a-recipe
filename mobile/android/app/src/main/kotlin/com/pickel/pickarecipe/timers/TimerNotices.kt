@@ -159,7 +159,12 @@ object TimerNotices {
     fun ringing(context: Context): Set<String> = context.getSystemService(NotificationManager::class.java)
         .activeNotifications.filter { it.id == RING_ID && it.tag != null }.mapTo(mutableSetOf()) { it.tag }
 
+    /** Android 13+ needs POST_NOTIFICATIONS for any notification to show, the foreground service's included. */
+    fun canPost(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
     private fun post(context: Context, tag: String, id: Int, notification: Notification) {
+        // Checked inline, as lint's MissingPermission wants it.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
