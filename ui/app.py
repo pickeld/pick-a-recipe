@@ -1951,7 +1951,11 @@ def create_upload_job():
         _intake_release(ticket)
         return refuse(429, 'too_many_uploads', 'Wait for your other uploaded videos to finish', 60)
     try:
-        received = video_upload.receive(request.stream, request.content_type, request.content_length)
+        # Every way this can fail (a short or stalled body, a dropped
+        # connection, any exception) releases the key below, so the client's
+        # retry with the same key is handled rather than answered 409.
+        received = video_upload.receive(request.stream, request.content_type, request.content_length,
+                                        sock=request.environ.get('werkzeug.socket'))
         try:
             probed = video_upload.probe(received.path, received.demuxer)
             url = video_upload.store(received, user_id, probed)

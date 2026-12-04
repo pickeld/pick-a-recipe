@@ -39,7 +39,7 @@
     {"status": 401, "code": null, "when": "not signed in (the standard API 401 body)"},
     {"status": 403, "code": "forbidden", "when": "a browser marks the request Sec-Fetch-Site cross-site or same-site (another site's form)"},
     {"status": 408, "code": "timeout", "when": "the body took more than 30 minutes to arrive"},
-    {"status": 409, "code": "busy", "when": "a request with this Idempotency-Key is still running; Retry-After"},
+    {"status": 409, "code": "busy", "when": "a request with this Idempotency-Key is still running; Retry-After. A request that ended without queueing a job (a short, stalled or malformed body, a dropped connection, any error) frees its key at once, so its retry is handled normally"},
     {"status": 413, "code": "too_large", "when": "the file passes max_bytes (Content-Length or counted while streaming), or a text field passes its limit; the body adds max_bytes, this server's limit. A 413 without this JSON body comes from a proxy in front of the server"},
     {"status": 415, "code": "unsupported_type", "when": "the part type is not video, or the first bytes are not MP4/MOV/3GP or WebM/MKV (HEIF/AVIF images included)"},
     {"status": 422, "code": "unreadable", "when": "ffprobe finds no video stream or no duration"},
@@ -47,6 +47,7 @@
     {"status": 429, "code": "rate_limited", "when": "more than jobs_per_minute_per_user queued; Retry-After"},
     {"status": 429, "code": "too_many_uploads", "when": "active_uploads_per_user uploaded videos are still queued or running; Retry-After"},
     {"status": 503, "code": "busy", "when": "other uploads are still arriving, or the Idempotency-Key store is full; Retry-After"},
+    {"status": 503, "code": "stalled", "when": "no bytes of the body arrived for 25 seconds (the client lost its network); no Retry-After: send it again with the same Idempotency-Key, which this answer has freed. A client that knows no stalled code reads it as any 503 without Retry-After"},
     {"status": 503, "code": "storage_full", "when": "the server volume cannot hold another full-size upload; Retry-After"}
   ],
   "error_body": {"error": "human-readable English message", "code": "one of the codes above", "max_bytes": "too_large only: this server's limit in bytes"}

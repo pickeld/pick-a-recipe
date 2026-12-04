@@ -11,6 +11,9 @@ Every step treats the file as hostile:
   arrives. Reading stops once the file passes MAX_BYTES (or the whole body
   passes MAX_BYTES plus a small allowance for the text fields), with or
   without a Content-Length. Nothing is buffered whole in memory.
+- Stalls: a body that stops arriving is given up after READ_IDLE_TIMEOUT
+  seconds with no bytes, so a phone that lost its network mid-upload does not
+  hold the Idempotency-Key (and a receiving slot) until the connection dies.
 - Type: the client's file name never picks anything, not even the extension.
   A sanitized copy (display_file_name) is kept only to show the user which
   file the recipe came from; it is never part of a path. The
@@ -47,7 +50,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
-from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.exceptions import ClientDisconnected, RequestEntityTooLarge
 from werkzeug.http import parse_options_header
 from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 
@@ -97,6 +100,14 @@ _DECODER_BUFFER_MAX = _CHUNK + _FORM_SLACK
 # Fields this module does not read are skipped, but capped all the same.
 _OTHER_FIELD_MAX = max(FIELD_MAX.values())
 _RECEIVE_DEADLINE = 30 * 60
+# A phone that loses its network mid-upload (airplane mode, a dead cell)
+# sends no FIN or RST, so without this a read on its connection blocks until
+# the kernel gives up on it, hours later, or forever. All that time the
+# request holds its Idempotency-Key, and every retry with that key (which the
+# app sends on purpose, in case the first one did queue a job) gets 409 busy.
+# Kept under job_intake.claim's 30 s wait: a retry that arrives after the
+# dead request's last byte waits for it to give up, then goes ahead.
+READ_IDLE_TIMEOUT = 25
 _RECEIVING = threading.BoundedSemaphore(2)
 ACTIVE_PER_USER = 3
 # Keep this much free on the uploads volume after a full-size upload.
@@ -192,8 +203,14 @@ def check_capacity(path: str | None = None) -> None:
         raise UploadRejected(503, 'storage_full', 'The server is low on disk space; try again later', 600)
 
 
-def receive(stream, content_type: str | None, content_length: int | None) -> Received:
+def receive(stream, content_type: str | None, content_length: int | None, sock=None) -> Received:
     """Read a multipart body into a temp file under uploads_dir().
+
+    ``sock`` is the client connection under the stream, when the server gives
+    it (Werkzeug's ``werkzeug.socket``): its reads then time out after
+    READ_IDLE_TIMEOUT seconds with no bytes. The timeout stays set; Werkzeug
+    closes every connection after one request, and it also bounds the server's
+    drain of an unread body after a refusal.
 
     Raises UploadRejected; the temp file is gone by then.
     """
@@ -208,8 +225,17 @@ def receive(stream, content_type: str | None, content_length: int | None) -> Rec
         raise UploadRejected(413, 'too_large', 'The video is larger than the upload limit')
     if not _RECEIVING.acquire(blocking=False):
         raise UploadRejected(503, 'busy', 'Other uploads are still arriving; try again shortly', 30)
-    fd, tmp = tempfile.mkstemp(prefix='recv-', suffix='.part', dir=uploads_dir())
     try:
+        fd, tmp = tempfile.mkstemp(prefix='recv-', suffix='.part', dir=uploads_dir())
+    except BaseException:
+        _RECEIVING.release()
+        raise
+    try:
+        if sock is not None:
+            try:
+                sock.settimeout(READ_IDLE_TIMEOUT)
+            except OSError:
+                pass
         with os.fdopen(fd, 'wb') as out:
             fields, size, file_name = _decode(stream, boundary.encode('latin-1'), out, body_max)
         if size == 0:
@@ -235,7 +261,10 @@ def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str]
     deadline = time.monotonic() + _RECEIVE_DEADLINE
     try:
         while True:
-            chunk = stream.read(_CHUNK)
+            try:
+                chunk = stream.read(_CHUNK)
+            except (ClientDisconnected, OSError) as exc:
+                raise _cut_off(exc) from exc
             total += len(chunk)
             if total > body_max:
                 raise UploadRejected(413, 'too_large', 'The video is larger than the upload limit')
@@ -290,6 +319,25 @@ def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str]
     if not seen_file:
         raise UploadRejected(400, 'bad_request', 'The "video" file field is missing')
     return fields, written, file_name
+
+
+def _cut_off(exc: BaseException) -> UploadRejected:
+    """The refusal for a body read that failed: the client went away or stalled.
+
+    Werkzeug's LimitedStream (a body with a Content-Length) turns a short read
+    and any OSError, a socket timeout included, into ClientDisconnected; the
+    OSError is then its context.
+
+    A stall is answered 503 ``stalled`` with no Retry-After, not 408
+    ``timeout``: a client treats ``timeout`` (the 30-minute deadline) as final,
+    while a stall is a network loss that a retry with the same key gets past.
+    A client that knows no ``stalled`` reads it by its status, as a server it
+    could not reach.
+    """
+    cause = exc if isinstance(exc, OSError) else exc.__context__
+    if isinstance(cause, TimeoutError):
+        return UploadRejected(503, 'stalled', f'No data arrived for {READ_IDLE_TIMEOUT} seconds; send it again')
+    return UploadRejected(400, 'bad_request', 'The upload ended early')
 
 
 def sniff(path: str) -> str:
