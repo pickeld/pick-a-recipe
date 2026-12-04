@@ -49,8 +49,22 @@ sealed interface TimerUpdate {
  * once it is saved, so the list in memory, every `timersChanged` and every alarm describe a
  * list a new process would also read.
  */
-class TimerStore(private val file: TimerFile) {
-    var state: TimerState = file.read()
+class TimerStore(private val file: TimerFile, now: () -> Long = System::currentTimeMillis) {
+    /**
+     * A timer stored by an older build gets its run length here ([TimerState.withLegacyLengths]),
+     * saved at once so a later process keeps the same length instead of guessing a shorter one.
+     */
+    var state: TimerState = file.read().let { read ->
+        read.withLegacyLengths(now()).also { seeded ->
+            if (seeded != read) {
+                try {
+                    file.write(seeded)
+                } catch (e: IOException) {
+                    // Kept in memory; the next saved change writes it.
+                }
+            }
+        }
+    }
         private set
     private val listeners = LinkedHashSet<(TimerState) -> Unit>()
 

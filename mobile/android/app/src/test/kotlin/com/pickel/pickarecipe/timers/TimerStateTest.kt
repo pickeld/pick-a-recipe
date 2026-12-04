@@ -145,4 +145,41 @@ class TimerStateTest {
         assertEquals(TimerState(), TimerFile(file).read())
         dir.deleteRecursively()
     }
+
+    @Test
+    fun aTimerExtendedByAnOlderBuildKeepsItsBarAcrossTheUpgrade() {
+        // Old build: a 2 min timer started at 0, "+1 min" at 20 s moved only endsAt.
+        val legacy = TimerState(3, listOf(timer(endsAt = 180_000, duration = 120.0)))
+        val seeded = legacy.withLegacyLengths(now = 22_000)
+        assertEquals(3, seeded.revision)
+        assertEquals(158_000L, seeded.timers.single().lengthMs)
+        assertEquals(LiveProgress(158, 0), liveProgress(seeded.timers.single(), now = 22_000))
+        // No second reset once the time left drops under the duration.
+        assertEquals(LiveProgress(158, 60), liveProgress(seeded.timers.single(), now = 82_000))
+        assertEquals(LiveProgress(158, 158), liveProgress(seeded.timers.single(), now = 180_000))
+        // Time added on the new build counts from there.
+        assertEquals(218_000L, seeded.add("t1", 60_000, now = 82_000).timers.single().lengthMs)
+    }
+
+    @Test
+    fun onlyLegacyTimersLongerThanTheirDurationGetALength() {
+        val plain = timer(id = "plain", endsAt = 100_000, duration = 120.0)
+        val known = timer(id = "known", endsAt = 300_000, duration = 120.0).copy(lengthMs = 240_000)
+        val done = timer(id = "done", endsAt = 300_000, duration = 120.0).copy(done = true)
+        val state = TimerState(1, listOf(plain, known, done))
+        assertSame(state, state.withLegacyLengths(now = 0))
+        val paused = TimerState(1, listOf(timer(endsAt = 0, duration = 60.0).copy(pausedLeft = 90_000)))
+        assertEquals(90_000L, paused.withLegacyLengths(now = 500_000).timers.single().lengthMs)
+    }
+
+    @Test
+    fun theStoreSavesALegacyLengthSoALaterProcessKeepsIt() {
+        val dir = Files.createTempDirectory("timers").toFile()
+        val file = File(dir, "kitchen-timers.json")
+        TimerFile(file).write(TimerState(3, listOf(timer(endsAt = 180_000, duration = 120.0))))
+        assertEquals(158_000L, TimerStore(TimerFile(file)) { 22_000 }.state.timers.single().lengthMs)
+        // Later, with less time left than the duration, the saved length still holds.
+        assertEquals(158_000L, TimerStore(TimerFile(file)) { 100_000 }.state.timers.single().lengthMs)
+        dir.deleteRecursively()
+    }
 }
