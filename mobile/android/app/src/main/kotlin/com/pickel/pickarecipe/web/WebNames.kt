@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.web
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.WebView
@@ -17,6 +18,15 @@ import java.util.Locale
  */
 internal class NamedWebView(context: Context) : WebView(context) {
     private var wrapped: Pair<AccessibilityNodeProvider, AccessibilityNodeProvider>? = null
+
+    /**
+     * P3-1 round 4: the WebView's own focus event, sent as it takes input focus, has TalkBack read it as
+     * "Webview" (before or instead of the focused h1, or after a tap). Chromium reports the focused web
+     * element itself, through the parent, never through this method, so only the host's event is dropped.
+     */
+    override fun sendAccessibilityEvent(eventType: Int) {
+        if (eventType != AccessibilityEvent.TYPE_VIEW_FOCUSED) super.sendAccessibilityEvent(eventType)
+    }
 
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
         val original = super.getAccessibilityNodeProvider()

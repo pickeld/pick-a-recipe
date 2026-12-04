@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import androidx.activity.ComponentDialog
 import androidx.activity.addCallback
@@ -121,12 +122,21 @@ class WebScreenFragment : Fragment() {
         // focused field, and with it the keyboard.
         val arriving = !shownOnce
         shownOnce = true
-        if (!isRoot) content.post { if (this.page === page && !isHidden) page.focusContent(web = arriving) }
+        // Round 4: until then TalkBack's own pick for the changed screen must not be Back; it reads the title.
+        if (!isRoot) content.post { if (this.page === page && !isHidden) page.focusContent(web = arriving, waiting = ::hideBack) }
         // A sheet's child gets its view only after the sheet's onViewCreated has
         // asked for visibility, when this page was not registered yet; ask again
         // now, or the page stays hidden (blank) until the app comes back to the
         // foreground. Tabs re-derive visibility from their back-stack changes.
         if (parentFragment is WebSheetFragment) host.visibilityChanged()
+    }
+
+    /** P3-1 round 4: Back out of TalkBack's reach while the page's frame holds input focus; a tap still works. */
+    private fun hideBack(hidden: Boolean) {
+        val toolbar = toolbar ?: return
+        val back = (0 until toolbar.childCount).map(toolbar::getChildAt)
+            .firstOrNull { it is ImageButton && it.contentDescription == toolbar.navigationContentDescription } ?: return
+        back.importantForAccessibility = if (hidden) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
 
     fun showTitle(title: String?) {

@@ -995,6 +995,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
 
     override fun onPostResume() {
         super.onPostResume()
+        KitchenTimers.resumed(this) // P3-1: a notification grant from the prompt over this activity posts the countdowns
         resumeQueue.resumed() // PAR-069, PAR-070
     }
 

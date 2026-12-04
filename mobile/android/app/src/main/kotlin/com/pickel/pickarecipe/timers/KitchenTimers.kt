@@ -28,6 +28,12 @@ object KitchenTimers {
     /** Whether they were planned for a Live Update; the user can turn promotion off in Settings. */
     private var appliedLive: Boolean? = null
 
+    /**
+     * Whether the notification grant was there when they were last planned: a countdown posted before it
+     * stays hidden, so the grant (from the prompt a timer start opens, or Settings) posts them again.
+     */
+    private var appliedPost: Boolean? = null
+
     /** Timers rung while their end could not be saved; the later save does not ring them again. */
     private val rungUnsaved = HashSet<String>()
 
@@ -70,11 +76,12 @@ object KitchenTimers {
      * The app came back: if the exact-alarm grant changed while it was away (the user just
      * granted it in Settings), plan every alarm again. The grant's broadcast does the same;
      * this covers a missed or late broadcast. The Live Update guard alarm calls it too: in a
-     * new process the store's first use already plans everything again.
+     * new process the store's first use already plans everything again. Also on every resume, which
+     * follows the notification prompt: a new grant posts the countdowns and the service's notice again.
      */
     fun resumed(context: Context) {
         store(context)
-        if (mode(context) != applied || liveChanged(context)) reconcile(context)
+        if (mode(context) != applied || liveChanged(context) || appliedPost != TimerNotices.canPost(context)) reconcile(context)
     }
 
     /** Whether the user turned promotion on or off since the countdowns were last planned. */
@@ -134,6 +141,7 @@ object KitchenTimers {
         retick(app, after, retry)
         applied = mode
         appliedLive = live
+        appliedPost = TimerNotices.canPost(app)
         TimerService.sync(app, after, mode)
     }
 
