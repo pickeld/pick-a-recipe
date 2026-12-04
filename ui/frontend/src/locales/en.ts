@@ -319,6 +319,7 @@ const en = {
   },
   voice: {
     on: 'Voice on: steps are read aloud',
+    onCommandsOnly: 'Voice on: commands only',
     off: 'Voice off',
     listen: 'Listen for a command',
     stopListening: 'Stop listening',

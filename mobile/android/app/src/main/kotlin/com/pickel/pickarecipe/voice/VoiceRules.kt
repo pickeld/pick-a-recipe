@@ -86,6 +86,12 @@ object VoiceRules {
     /** A bind started at [startedAt] that has not completed by [now] is hung (the service died before onInit). */
     fun bindStuck(startedAt: Long, now: Long): Boolean = now - startedAt >= BIND_STUCK_MS
 
+    /** How long after onInit an engine may still be filling in its offline voices. */
+    const val ENGINE_FRESH_MS = 2000L
+
+    /** Whether an engine connected at [connectedAt] is still settling, so a missing offline voice is worth another look. */
+    fun engineFresh(connectedAt: Long, now: Long): Boolean = connectedAt > 0 && now - connectedAt < ENGINE_FRESH_MS
+
     /** Pause before binding again after a bind that failed at once (a TTS service just killed). */
     const val BIND_RETRY_MS = 300L
 
