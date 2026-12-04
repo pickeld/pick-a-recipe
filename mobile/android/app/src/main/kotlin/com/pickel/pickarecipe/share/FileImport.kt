@@ -9,9 +9,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.ProtocolException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -100,6 +102,8 @@ internal class CappedStreamBody(
                 if (length != null && total > length) throw FileProblemException(FileProblem.Unreadable)
                 sink.emitCompleteSegments()
             }
+            // Shorter than the provider said: the declared Content-Length would never be met.
+            if (length != null && total < length) throw FileProblemException(FileProblem.Unreadable)
         }
     }
 
@@ -178,14 +182,23 @@ class FileImporter(client: OkHttpClient, private val files: SharedFiles) {
             }
             val request = Request.Builder().url(endpoint).header("Accept", "application/json").post(body.build()).build()
             val call = client.newCall(request)
-            // Closing the sheet stops the upload instead of letting it run to the end.
-            val cancel = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
-            try {
-                call.execute().use { response ->
-                    fileOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
+            coroutineScope {
+                // Closing the sheet cancels the call at once: a watcher on another IO thread, since
+                // execute() blocks this one until the server answers and never sees the cancel.
+                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        call.cancel()
+                    }
                 }
-            } finally {
-                cancel.dispose()
+                try {
+                    call.execute().use { response ->
+                        fileOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
+                    }
+                } finally {
+                    watcher.cancel()
+                }
             }
         } catch (e: FileProblemException) {
             ShareOutcome.Failed(e.problem)

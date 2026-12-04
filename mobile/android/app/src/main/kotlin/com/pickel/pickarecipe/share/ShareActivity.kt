@@ -54,7 +54,7 @@ class ShareActivity : AppCompatActivity() {
                 val importer = ShareImporter(graph.authorizedClient())
                 val files = FileImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
                 ShareViewModel(
-                    shared = sharedContentOf(intent, contentResolver, packageName),
+                    shared = sharedContentOf(intent, this@ShareActivity),
                     saved = createSavedStateHandle(),
                     session = { selectedSession(graph.sessionManager, servers) },
                     importer = { server, item, key ->

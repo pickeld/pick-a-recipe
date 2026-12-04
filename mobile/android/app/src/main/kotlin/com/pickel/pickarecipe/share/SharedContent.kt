@@ -1,10 +1,12 @@
 package com.pickel.pickarecipe.share
 
-import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Process
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
+import java.io.ByteArrayOutputStream
 
 /** What `POST /api/kitchen/import/photos` reads at most (import_api.MAX_PHOTOS); it drops the rest. */
 internal const val MAX_PHOTOS = 8
@@ -39,7 +41,11 @@ sealed interface Shared {
  * the intent's ClipData ([clipUris]) only when it has none: some apps fill one, some the other.
  * Each stream's type is [typeOf] (the provider's `ContentResolver.getType`), else the intent's
  * declared [type]; the upload checks the bytes as well. A `text/` share imports its link as
- * before, whatever streams it carries.
+ * before, whatever streams it carries. [ownProvider] says whether a URI that passes the name
+ * check still belongs to this app (the real resolver's view of it).
+ *
+ * Only the streams that would be imported are typed and resolved, and typing stops at the first
+ * one that is not an image: each is a binder call to the sender, made before the sheet shows.
  */
 fun parseShare(
     action: String?,
@@ -49,6 +55,7 @@ fun parseShare(
     extraStreams: List<String>,
     clipUris: List<String>,
     ownPackage: String,
+    ownProvider: (String) -> Boolean = { false },
     typeOf: (String) -> String?,
 ): Shared {
     if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return Shared.None
@@ -62,10 +69,14 @@ fun parseShare(
     }
     val streams = extraStreams.ifEmpty { clipUris }.distinct()
     if (streams.isEmpty() || streams.any { !readable(it, ownPackage) }) return Shared.Unsupported
-    val kinds = streams.map { (typeOf(it) ?: type)?.lowercase()?.substringBefore(';')?.trim() }
+    val kept = streams.take(MAX_PHOTOS)
+    if (kept.any(ownProvider)) return Shared.Unsupported
+    fun kind(uri: String) = (typeOf(uri) ?: type)?.lowercase()?.substringBefore(';')?.trim()
+    val first = kind(kept.first())
     return when {
-        kinds.all { it?.startsWith("image/") == true } -> Shared.Photos(streams.take(MAX_PHOTOS), streams.size)
-        streams.size == 1 && kinds.single() == "application/pdf" -> Shared.Pdf(streams.single())
+        first == "application/pdf" -> if (streams.size == 1) Shared.Pdf(streams.single()) else Shared.Unsupported
+        first?.startsWith("image/") == true && kept.drop(1).all { kind(it)?.startsWith("image/") == true } ->
+            Shared.Photos(kept, streams.size)
         else -> Shared.Unsupported
     }
 }
@@ -75,15 +86,63 @@ fun parseShare(
  * let any app have the share upload this app's private files.
  */
 private fun readable(uri: String, ownPackage: String): Boolean {
-    val rest = uri.takeIf { it.startsWith("content://", ignoreCase = true) }?.substring(10) ?: return false
-    val authority = rest.substringBefore('/').substringAfterLast('@').lowercase()
-    if (authority.isEmpty()) return false
-    return authority.split(';').none { it == ownPackage.lowercase() || it.startsWith("${ownPackage.lowercase()}.") }
+    val authority = shareAuthority(uri) ?: return false
+    val own = ownPackage.lowercase()
+    return authority.split(';').none { it == own || it.startsWith("$own.") }
 }
 
-/** [parseShare] on a real intent; [resolver] tells each stream's type. Cheap: no stream is opened. */
-fun sharedContentOf(intent: Intent?, resolver: ContentResolver, ownPackage: String): Shared {
+/**
+ * The provider authority a `content:` [uri] reaches, as the resolver finds it: the authority
+ * ends at `/`, `\`, `?` or `#` (android.net.Uri), is percent-decoded (`Uri.getAuthority`), and
+ * loses a `userId@` prefix. Checking the raw text instead would let `com%2Epickel…` through.
+ */
+internal fun shareAuthority(uri: String): String? {
+    if (!uri.startsWith("content://", ignoreCase = true)) return null
+    val raw = uri.substring(10).takeWhile { it !in "/\\?#" }
+    return percentDecoded(raw).substringAfterLast('@').lowercase().ifEmpty { null }
+}
+
+/** `%XX` escapes as UTF-8 bytes, as `Uri.decode` reads them; everything else as it is. */
+private fun percentDecoded(text: String): String {
+    val out = StringBuilder()
+    val bytes = ByteArrayOutputStream()
+    var i = 0
+    while (i < text.length) {
+        val high = text.getOrNull(i + 1)?.digitToIntOrNull(16)
+        val low = text.getOrNull(i + 2)?.digitToIntOrNull(16)
+        val byte = if (text[i] == '%' && high != null && low != null) high * 16 + low else null
+        if (byte != null) {
+            bytes.write(byte)
+            i += 3
+            continue
+        }
+        if (bytes.size() > 0) out.append(bytes.toString(Charsets.UTF_8.name())).also { bytes.reset() }
+        out.append(text[i++])
+    }
+    if (bytes.size() > 0) out.append(bytes.toString(Charsets.UTF_8.name()))
+    return out.toString()
+}
+
+/**
+ * Whether [uri]'s provider, as Android parses and resolves it, is this app's. One that doesn't
+ * resolve (another app's, hidden by package visibility) is left to the name check.
+ */
+private fun ownedByThisApp(context: Context, uri: String, cache: MutableMap<String, Boolean>): Boolean {
+    val authority = uri.toUri().authority?.substringAfterLast('@') ?: return true
+    return cache.getOrPut(authority) {
+        try {
+            val info = context.packageManager.resolveContentProvider(authority, 0)
+            info != null && (info.packageName == context.packageName || info.applicationInfo?.uid == Process.myUid())
+        } catch (e: RuntimeException) {
+            true
+        }
+    }
+}
+
+/** [parseShare] on a real intent; [context]'s resolver tells each stream's type. No stream is opened. */
+fun sharedContentOf(intent: Intent?, context: Context): Shared {
     intent ?: return Shared.None
+    val owners = mutableMapOf<String, Boolean>()
     val extra = when (intent.action) {
         Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         Intent.ACTION_SEND_MULTIPLE ->
@@ -98,10 +157,11 @@ fun sharedContentOf(intent: Intent?, resolver: ContentResolver, ownPackage: Stri
         intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT),
         extra.map(Uri::toString),
         clip.map(Uri::toString),
-        ownPackage,
+        context.packageName,
+        ownProvider = { ownedByThisApp(context, it, owners) },
     ) { uri ->
         try {
-            resolver.getType(uri.toUri())
+            context.contentResolver.getType(uri.toUri())
         } catch (e: SecurityException) {
             null
         }

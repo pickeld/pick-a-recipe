@@ -8,8 +8,10 @@ import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
@@ -132,6 +134,26 @@ class FileImporterTest {
         assertTrue(files.maxRead <= 64 * 1024)
         files.sizes["c://big"] = 10
         assertEquals(ShareOutcome.Failed(FileProblem.Unreadable), upload(Shared.Photos(listOf("c://big"))))
+    }
+
+    @Test
+    fun `a stream shorter than the provider's size is unreadable, not unreachable`() {
+        files.bytes["c://short"] = JPEG
+        files.sizes["c://short"] = JPEG.size + 100L
+        assertEquals(ShareOutcome.Failed(FileProblem.Unreadable), upload(Shared.Photos(listOf("c://short"))))
+    }
+
+    @Test
+    fun `closing the sheet cancels an upload the server has not answered`() {
+        files.bytes["c://1"] = JPEG
+        server.enqueue(MockResponse.Builder().code(200).body(STAGED).headersDelay(60, TimeUnit.SECONDS).build())
+        val scope = CoroutineScope(Dispatchers.Default)
+        val job = scope.launch { importer.upload(base, Shared.Photos(listOf("c://1"))) }
+        server.takeRequest()
+        val started = System.nanoTime()
+        job.cancel()
+        runBlocking { withTimeout(5_000) { job.join() } }
+        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(5))
     }
 
     @Test

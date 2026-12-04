@@ -8,6 +8,8 @@ private const val OWN = "com.pickel.pickarecipe"
 
 class SharedContentTest {
     private val types = mutableMapOf<String, String?>()
+    private val typed = mutableListOf<String>()
+    private var own: (String) -> Boolean = { false }
 
     private fun uri(n: Int) = "content://media/external/images/$n"
 
@@ -17,7 +19,7 @@ class SharedContentTest {
         streams: List<String> = emptyList(),
         clip: List<String> = emptyList(),
         text: String? = null,
-    ) = parseShare(action, type, text, null, streams, clip, OWN) { types[it] }
+    ) = parseShare(action, type, text, null, streams, clip, OWN, own) { typed += it; types[it] }
 
     private fun images(vararg n: Int) = n.map(::uri).onEach { types[it] = "image/jpeg" }
 
@@ -90,6 +92,45 @@ class SharedContentTest {
         assertEquals(Shared.Unsupported, parse(streams = listOf("content://$OWN.files/x")))
         assertEquals(Shared.Unsupported, parse(streams = listOf("content://$OWN/x")))
         assertEquals(Shared.Unsupported, parse(Intent.ACTION_SEND_MULTIPLE, streams = images(1) + "content://$OWN.files/x"))
+    }
+
+    @Test
+    fun `an own provider hidden by percent-encoding, a userId or a stray separator is still refused`() {
+        listOf(
+            "content://com%2Epickel%2Epickarecipe.files/camera/x.jpg",
+            "content://com.pickel.pickarecipe%2efiles/camera/x.jpg",
+            "content://10@$OWN.files/x",
+            "content://%31%30%40$OWN.files/x",
+            "content://$OWN\\files/x",
+            "content://$OWN?x/y",
+            "content://$OWN#x",
+            "content://%63om.pickel.pickarecipe.files/x",
+        ).forEach { uri ->
+            types[uri] = "image/jpeg"
+            assertEquals(uri, Shared.Unsupported, parse(streams = listOf(uri)))
+        }
+        assertEquals(OWN + ".files", shareAuthority("content://com%2Epickel%2Epickarecipe.files/camera/x.jpg"))
+        assertEquals("media", shareAuthority("content://media/external/images/1"))
+        assertEquals("a%zb", shareAuthority("content://a%zb/x"))
+    }
+
+    @Test
+    fun `a URI the resolver finds in this app is refused, whatever its text says`() {
+        val all = images(1, 2)
+        own = { it == all[1] }
+        assertEquals(Shared.Unsupported, parse(Intent.ACTION_SEND_MULTIPLE, streams = all))
+    }
+
+    @Test
+    fun `only the photos that would be imported are typed, and typing stops at the first other type`() {
+        val all = images(*IntArray(300) { it + 1 })
+        types[all[100]] = "application/pdf"
+        assertEquals(Shared.Photos(all.take(MAX_PHOTOS), 300), parse(Intent.ACTION_SEND_MULTIPLE, streams = all))
+        assertEquals(MAX_PHOTOS, typed.size)
+        typed.clear()
+        types[all[1]] = "video/mp4"
+        assertEquals(Shared.Unsupported, parse(Intent.ACTION_SEND_MULTIPLE, streams = all))
+        assertEquals(2, typed.size)
     }
 
     @Test
