@@ -301,6 +301,8 @@ _SCRIPT = """
     uploads = os.path.join(os.environ['DATA_DIR'], 'uploads')
     out = {}
     out['anon'] = client.post('/api/jobs/upload', data={}).status_code
+    out['anon_limits'] = client.get('/api/jobs/upload').status_code
+    out['limits'] = client.get('/api/jobs/upload', headers=auth).get_json()
     out['cross_site'] = up(headers={**auth, 'Sec-Fetch-Site': 'same-site'})['status']
     out['first'] = up('upload-0001-abcdef')
     out['again'] = up('upload-0001-abcdef')
@@ -346,6 +348,9 @@ def test_http_upload_contract():
 
     assert res['anon'] == 401
     assert res['cross_site'] == 403
+    assert res['anon_limits'] == 401
+    assert res['limits'] == {'max_bytes': video_upload.MAX_BYTES, 'max_seconds': video_upload.MAX_SECONDS}
+    assert set(res['limits']) == set(fixture['limits_endpoint']['response'])
     first = res['first']
     assert first['status'] == 200
     for key, value in fixture['response'].items():

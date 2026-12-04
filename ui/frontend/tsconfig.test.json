@@ -19,6 +19,7 @@
     "src/lib/timer-backend.test.ts",
     "src/lib/socket.test.ts",
     "src/lib/offline-cache.test.ts",
+    "src/lib/video-upload.test.ts",
     "../../scripts/gen-bridge.d.mts",
     "playwright.config.ts",
     "e2e/**/*.ts"

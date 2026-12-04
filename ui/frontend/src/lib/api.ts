@@ -30,6 +30,15 @@ function tellAppAuthExpired(): boolean {
   return authExpiredPosted
 }
 
+/**
+ * Session expired / not logged in → the native sign-in screen or the
+ * server-rendered login takes over. /login is the fallback when the app's
+ * bridge cannot be reached. For requests made outside request() (an upload).
+ */
+export function signInAgain(): void {
+  if (!isNativeApp() || !tellAppAuthExpired()) window.location.href = '/login'
+}
+
 export async function request<T>(
   path: string,
   init?: RequestInit & { json?: unknown; handle401?: boolean },
@@ -49,10 +58,7 @@ export async function request<T>(
   // needs to: a 401 there means the password was wrong, and bouncing to /login
   // would reload the page and discard the message explaining why.
   if (res.status === 401 && !handle401) {
-    // Session expired / not logged in → the native sign-in screen or the
-    // server-rendered login takes over. /login is the fallback when the app's
-    // bridge cannot be reached.
-    if (!isNativeApp() || !tellAppAuthExpired()) window.location.href = '/login'
+    signInAgain()
     throw new ApiError(401, 'Not authenticated')
   }
 
@@ -73,6 +79,8 @@ export async function request<T>(
 
 export const api = {
   // ===== Jobs =====
+  /** This server's upload limits (contracts/fixtures/job-upload.v1.json limits_endpoint). */
+  uploadLimits: () => request<import('./video-upload.ts').UploadLimits>('/api/jobs/upload'),
   createJob: (url: string) =>
     request<import('@/types').StartJobResult>('/api/jobs', {
       method: 'POST',
