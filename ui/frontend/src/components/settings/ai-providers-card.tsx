@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { PlusIcon, SearchIcon, ServerIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 
 import { api } from '@/lib/api'
@@ -26,9 +27,9 @@ function slugify(name: string): string {
   )
 }
 
-function usd(value: number | null): string {
+function usd(value: number | null, t: TFunction): string {
   if (value === null) return '?'
-  if (value === 0) return 'free'
+  if (value === 0) return t('aiProviders.price.freeLower')
   return `$${value < 0.1 ? value.toFixed(3) : value < 10 ? value.toFixed(2) : value.toFixed(0)}`
 }
 
@@ -37,16 +38,16 @@ function contextSize(tokens: number | null): string {
   return tokens >= 1_000_000 ? `${+(tokens / 1_000_000).toFixed(1)}M` : `${Math.round(tokens / 1000)}K`
 }
 
-function priceLine(model: CatalogModel): string {
-  if (model.unit === 'minute') return model.input_cost === 0 ? 'Free' : `${usd(model.input_cost)} / min`
-  if (model.input_cost === 0 && model.output_cost === 0) return 'Free'
-  return `${usd(model.input_cost)} in · ${usd(model.output_cost)} out`
+function priceLine(model: CatalogModel, t: TFunction): string {
+  if (model.unit === 'minute') return model.input_cost === 0 ? t('aiProviders.price.free') : t('aiProviders.price.perMinute', { price: usd(model.input_cost, t) })
+  if (model.input_cost === 0 && model.output_cost === 0) return t('aiProviders.price.free')
+  return t('aiProviders.price.inOut', { input: usd(model.input_cost, t), output: usd(model.output_cost, t) })
 }
 
-function priceSummary(model: CatalogModel): string {
-  const unit = model.unit === 'minute' ? 'of audio' : 'per million tokens'
-  const context = model.context ? ` · ${contextSize(model.context)} context` : ''
-  return `${model.id}: ${priceLine(model)} ${unit}${context}.`
+function priceSummary(model: CatalogModel, t: TFunction): string {
+  const price = t(model.unit === 'minute' ? 'aiProviders.price.audio' : 'aiProviders.price.tokens', { price: priceLine(model, t) })
+  const context = model.context ? ` · ${t('aiProviders.price.context', { size: contextSize(model.context) })}` : ''
+  return `${model.id}: ${price}${context}.`
 }
 
 // Unknown prices sort last, so "cheapest" never opens on a model nobody can price.
@@ -62,7 +63,7 @@ const blendedCost = (m: CatalogModel) =>
 export function ModelField({
   catalog,
   task = 'chat',
-  label = 'Model',
+  label,
   value,
   defaultModel = '',
   onChange,
@@ -80,6 +81,7 @@ export function ModelField({
   /** Shown under the field, and marks it invalid. */
   error?: string
 }) {
+  const { t } = useTranslation()
   const listId = useId()
   const errorId = useId()
   const [browsing, setBrowsing] = useState(false)
@@ -106,7 +108,7 @@ export function ModelField({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={listId}>{label}</Label>
+        <Label htmlFor={listId}>{label ?? t('aiProviders.model')}</Label>
         {models.length > 0 && (
           <button
             type="button"
@@ -114,7 +116,7 @@ export function ModelField({
             aria-expanded={browsing}
             onClick={() => setBrowsing(v => !v)}
           >
-            {browsing ? 'Hide models' : `Browse ${models.length} models`}
+            {browsing ? t('aiProviders.hideModels') : t('aiProviders.browseModels', { count: models.length })}
           </button>
         )}
       </div>
@@ -143,7 +145,8 @@ export function ModelField({
               <Input
                 type="search"
                 enterKeyHint="search"
-                placeholder="Search models"
+                placeholder={t('aiProviders.searchModels')}
+                aria-label={t('aiProviders.searchModels')}
                 className="h-8 ps-7 text-sm"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
@@ -154,15 +157,16 @@ export function ModelField({
               onValueChange={v => setSort(v as 'newest' | 'cheapest')}
               size="sm"
               className="w-28"
-              options={[{ value: 'newest', label: 'Newest' }, { value: 'cheapest', label: 'Cheapest' }]}
+              aria-label={t('aiProviders.sortModels')}
+              options={[{ value: 'newest', label: t('aiProviders.newest') }, { value: 'cheapest', label: t('aiProviders.cheapest') }]}
             />
           </div>
-          <ul className="max-h-72 overflow-y-auto" role="listbox" aria-label="Models">
+          <ul className="max-h-72 overflow-y-auto" role="listbox" aria-label={t('aiProviders.models')}>
             {shown.length === 0 && (
-              <li className="px-2 py-3 text-center text-xs text-muted-foreground">No model matches.</li>
+              <li role="none" className="px-2 py-3 text-center text-xs text-muted-foreground">{t('aiProviders.noModelMatches')}</li>
             )}
             {shown.map(model => (
-              <li key={model.id}>
+              <li key={model.id} role="none">
                 <button
                   type="button"
                   role="option"
@@ -181,9 +185,9 @@ export function ModelField({
                     <span className="block truncate font-mono text-[11px] text-muted-foreground">{model.id}</span>
                   </span>
                   <span className="shrink-0 text-end text-xs tabular-nums">
-                    <span className="block">{priceLine(model)}</span>
+                    <span className="block">{priceLine(model, t)}</span>
                     {model.context && (
-                      <span className="block text-muted-foreground">{contextSize(model.context)} context</span>
+                      <span className="block text-muted-foreground">{t('aiProviders.price.context', { size: contextSize(model.context) })}</span>
                     )}
                   </span>
                 </button>
@@ -194,10 +198,10 @@ export function ModelField({
       )}
       <p className="text-xs text-muted-foreground">
         {selected
-          ? priceSummary(selected)
+          ? priceSummary(selected, t)
           : isLoading
-            ? 'Loading models…'
-            : `Any model name works.${models.length ? ' Prices are in USD.' : ''}`}
+            ? t('aiProviders.loadingModels')
+            : t(models.length ? 'aiProviders.anyModelUsd' : 'aiProviders.anyModel')}
       </p>
     </div>
   )
@@ -212,6 +216,7 @@ interface Kind {
   /** Fixed endpoint for a known gateway, so its base URL never has to be typed. */
   base_url?: string
   key_placeholder?: string
+  /** key_hint and key_link_label are locale keys here; the server's api_types carry text. */
   key_hint?: string
   key_url?: string
   key_link_label?: string
@@ -229,15 +234,15 @@ const KINDS: Kind[] = [
     api_type: 'openai-compatible',
     base_url: OPENROUTER_URL,
     key_placeholder: 'sk-or-...',
-    key_hint: 'One key reaches models from OpenAI, Google, Anthropic, Meta and more, paid from one balance.',
+    key_hint: 'aiProviders.openrouterHint',
     key_url: 'https://openrouter.ai/keys',
-    key_link_label: 'Create an OpenRouter key',
+    key_link_label: 'aiProviders.openrouterLink',
   },
   {
     value: 'openai-compatible',
     label: 'Other OpenAI-compatible (Groq, Ollama…)',
     api_type: 'openai-compatible',
-    key_hint: 'Use the key from that service. A local server such as Ollama needs no key.',
+    key_hint: 'aiProviders.compatibleHint',
     key_url: '',
   },
 ]
@@ -279,6 +284,9 @@ export function AiProvidersCard({
   const catalogFor = useCatalogFor()
   const warning = pendingModelWarning(data?.model_warning, providers)
   const warningText = warning ? modelWarningMessage(warning) : null
+  const baseId = useId()
+  // The kind's own label also names a new provider, so only the display is translated.
+  const kindOptions = KINDS.map(k => ({ value: k.value, label: k.value === 'openai-compatible' ? t('aiProviders.otherCompatible') : k.label }))
 
   function update(index: number, patch: Partial<AiProvider>) {
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
@@ -316,13 +324,9 @@ export function AiProvidersCard({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <ServerIcon className="size-4" />
-          AI Providers
+          {t('aiProviders.title')}
         </CardTitle>
-        <CardDescription>
-          Your AI accounts: OpenAI, Gemini, Claude, OpenRouter, a local Ollama or any
-          other OpenAI-compatible endpoint. Each has a key and a default model. Which
-          account does which job is chosen under AI Tasks below.
-        </CardDescription>
+        <CardDescription>{t('aiProviders.description')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {warningText && (
@@ -337,18 +341,17 @@ export function AiProvidersCard({
           </div>
         )}
         {rows.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No providers yet. Add one to start extracting recipes.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('aiProviders.empty')}</p>
         )}
 
         {rows.map((provider, index) => {
           const spec = apiTypes[provider.api_type]
           const kind = kindOf(provider)
           const keyPlaceholder = kind.key_placeholder ?? spec?.key_placeholder ?? 'sk-...'
-          const keyHint = kind.key_hint ?? spec?.key_hint
+          const keyHint = kind.key_hint ? t(kind.key_hint) : spec?.key_hint
           const keyUrl = kind.key_url ?? spec?.key_url
-          const keyLinkLabel = kind.key_link_label ?? spec?.key_link_label
+          const keyLinkLabel = kind.key_link_label ? t(kind.key_link_label) : spec?.key_link_label
+          const fieldId = (field: string) => `${baseId}-${index}-${field}`
           return (
             <div
               key={index}
@@ -356,8 +359,9 @@ export function AiProvidersCard({
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
-                  <Label>Name</Label>
+                  <Label htmlFor={fieldId('name')}>{t('aiProviders.name')}</Label>
                   <Input
+                    id={fieldId('name')}
                     type="text"
                     placeholder="OpenAI"
                     autoComplete="off"
@@ -374,21 +378,23 @@ export function AiProvidersCard({
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <Label>Provider</Label>
+                  <Label htmlFor={fieldId('kind')}>{t('aiProviders.provider')}</Label>
                   <NativeSelect
+                    id={fieldId('kind')}
                     value={kind.value}
                     onValueChange={v => changeKind(index, provider, KINDS.find(k => k.value === v)!)}
-                    title="Provider"
+                    title={t('aiProviders.provider')}
                     className="w-full"
-                    options={KINDS}
+                    options={kindOptions}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
-                  <Label>API key</Label>
+                  <Label htmlFor={fieldId('key')}>{t('aiProviders.apiKey')}</Label>
                   <Input
+                    id={fieldId('key')}
                     type="password"
                     placeholder={keyPlaceholder}
                     autoComplete="off"
@@ -413,7 +419,7 @@ export function AiProvidersCard({
                   )}
                 </div>
                 <ModelField
-                  label="Default model"
+                  label={t('aiProviders.defaultModel')}
                   catalog={catalogFor(provider)}
                   value={provider.model}
                   onChange={model => update(index, { model })}
@@ -428,8 +434,9 @@ export function AiProvidersCard({
 
               {spec?.needs_base_url && !kind.base_url && (
                 <div className="flex flex-col gap-1.5">
-                  <Label>Base URL</Label>
+                  <Label htmlFor={fieldId('url')}>{t('aiProviders.baseUrl')}</Label>
                   <Input
+                    id={fieldId('url')}
                     type="url"
                     placeholder="https://api.groq.com/openai/v1"
                     autoComplete="off"
@@ -441,10 +448,7 @@ export function AiProvidersCard({
                     value={provider.base_url}
                     onChange={e => update(index, { base_url: e.target.value })}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Where this endpoint lives. A local server (Ollama, LM Studio,
-                    vLLM) needs no API key.
-                  </p>
+                  <p className="text-xs text-muted-foreground">{t('aiProviders.baseUrlHint')}</p>
                 </div>
               )}
 
@@ -456,7 +460,7 @@ export function AiProvidersCard({
                   onClick={() => onChange(rows.filter((_, i) => i !== index))}
                 >
                   <Trash2Icon />
-                  Remove
+                  {t('aiProviders.remove')}
                 </Button>
               </div>
             </div>
@@ -466,7 +470,7 @@ export function AiProvidersCard({
         <div>
           <Button type="button" variant="secondary" onClick={add}>
             <PlusIcon />
-            Add provider
+            {t('aiProviders.add')}
           </Button>
         </div>
       </CardContent>

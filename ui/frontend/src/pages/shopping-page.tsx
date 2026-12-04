@@ -12,6 +12,7 @@ import { formatAmount } from '@/lib/kitchen-format'
 import { platform } from '@/lib/platform'
 import { scopedKey } from '@/lib/offline-cache'
 import { shoppingListText } from '@/lib/shopping-text'
+import { listName } from '@/lib/shopping-list-name'
 import { applyQueue, nowIso, type QueuedOp } from '@/lib/shopping-queue'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
@@ -207,10 +208,11 @@ export function ShoppingPage() {
   }
 
   const openCount = view?.groups.reduce((n, g) => n + g.items.length, 0) ?? 0
+  const activeName = listName(lists?.lists.find((l) => l.id === activeId)?.name ?? '', t('shopping.title'))
 
   const shareList = async () => {
     if (!view) return
-    const title = lists?.lists.find((l) => l.id === activeId)?.name || t('shopping.title')
+    const title = activeName || t('shopping.title')
     const text = shoppingListText(view.groups, { title, aisle: (a) => t(`aisles.${a}`) })
     if (!text) return
     try {
@@ -233,7 +235,7 @@ export function ShoppingPage() {
                 onValueChange={(v) => selectList(Number(v))}
                 className="w-44"
                 aria-label={t('shopping.list')}
-                options={lists.lists.map((l) => ({ value: String(l.id), label: `${l.name}${l.open_items ? ` (${l.open_items})` : ''}` }))}
+                options={lists.lists.map((l) => ({ value: String(l.id), label: `${listName(l.name, t('shopping.title'))}${l.open_items ? ` (${l.open_items})` : ''}` }))}
               />
             )}
             <Button variant="outline" size="sm" onClick={() => void shareList()} disabled={!openCount}>
@@ -254,9 +256,8 @@ export function ShoppingPage() {
                   icon: <Trash2 />,
                   destructive: true,
                   onSelect: async () => {
-                    const name = lists?.lists.find((l) => l.id === activeId)?.name ?? ''
                     const confirmed = await confirm({
-                      title: t('shopping.deleteListTitle', { name }),
+                      title: t('shopping.deleteListTitle', { name: activeName }),
                       message: t('shopping.deleteListBody'),
                       confirmLabel: t('shopping.deleteList'),
                       destructive: true,
@@ -277,7 +278,7 @@ export function ShoppingPage() {
                   icon: <Trash2 />,
                   onSelect: async () => {
                     const confirmed = await confirm({
-                      title: t('shopping.clearAllTitle', { name: lists?.lists.find((l) => l.id === activeId)?.name ?? '' }),
+                      title: t('shopping.clearAllTitle', { name: activeName }),
                       message: t('shopping.clearAllBody'),
                       confirmLabel: t('shopping.clearAll'),
                       destructive: true,
