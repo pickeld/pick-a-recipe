@@ -184,7 +184,7 @@ def test_ffmpeg_inputs_pin_the_demuxer_and_file_protocol():
 @needs_ffmpeg
 def test_probe_reads_duration_and_caps_it(tmp_path, monkeypatch):
     mp4 = _make_video(tmp_path / 'a.mp4', seconds=2)
-    assert 1.5 < video_upload.probe(str(mp4), 'mov') < 2.5
+    assert 1.5 < video_upload.probe(str(mp4), 'mov').duration < 2.5
     monkeypatch.setattr(video_upload, 'MAX_SECONDS', 1)
     with pytest.raises(UploadRejected) as exc:
         video_upload.probe(str(mp4), 'mov')
@@ -284,7 +284,7 @@ _SCRIPT = """
     auth = {'Authorization': 'Bearer ' + mobile_auth.start_family('admin', user_id=user['id'])['access_token']}
     starts = []
     app_module.get_job_manager().start_job = lambda job_id, *a, **k: starts.append(job_id)
-    video_upload.probe = lambda path, demuxer: 2.0  # ffprobe has its own tests
+    video_upload.probe = lambda path, demuxer: video_upload.Probed(2.0, True)  # ffprobe has its own tests
     client = app.test_client()
     head = b'\\x00\\x00\\x00\\x18ftypisom\\x00\\x00\\x02\\x00isomiso2'
 
