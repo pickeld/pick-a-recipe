@@ -13,6 +13,16 @@ test.describe('the first screen of a WebView document', () => {
     await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
     await open(page, '/library/a/cook')
     await expect(page.getByRole('heading', { level: 1, name: 'Recipe A' })).toBeFocused()
+    // The native toolbar shows "Cook mode": TalkBack says the h1 alone.
+    await expect(page.locator(announcer)).toHaveText('')
+  })
+
+  test('a recipe names the document after itself, not "Library"', async ({ page }) => {
+    await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
+    await open(page, '/library/a')
+    await expect(page.getByRole('heading', { level: 1, name: 'Recipe A' })).toBeFocused()
+    await expect(page).toHaveTitle('Recipe A')
+    await expect(page.locator(announcer)).toHaveText('')
   })
 
   test('waits until the standby WebView is shown', async ({ page }) => {

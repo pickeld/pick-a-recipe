@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, useQueryClient } from '@tanstack/react-query'
 import { backgroundLocation } from '@/lib/modal-route'
@@ -119,20 +119,35 @@ function AppRoutes() {
   )
 }
 
-/** Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults. */
+const inApp = isNativeApp()
+
+/**
+ * Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults.
+ *
+ * Sonner (2.0.8) always renders its live-region <section>, named "Notifications" and focusable (tabindex -1, which
+ * nothing uses: its Alt+T hotkey focuses the toast list). The app still shows sonner toasts (only socket toasts go
+ * native), so the live region stays; it just gets no name and no tabindex there. An unnamed <section> is no region,
+ * so TalkBack no longer stops on it while it is empty.
+ */
 function AppToaster() {
-  return (
+  const ref = useRef<HTMLDivElement>(null)
+  // Once, on mount: sonner 2.0.8 keeps the same <section> for its lifetime. Re-check this on a sonner
+  // upgrade; e2e/library-shopping/app-mode.spec.ts fails if the tab stop comes back.
+  useLayoutEffect(() => {
+    if (inApp) ref.current?.querySelector('section')?.removeAttribute('tabindex')
+  }, [])
+  const toaster = (
     <Toaster
       position="bottom-center"
       richColors
       closeButton
       offset={{ bottom: 'calc(24px + var(--inset-bottom))' }}
       mobileOffset={{ bottom: 'calc(16px + var(--inset-bottom))' }}
+      {...(inApp ? { customAriaLabel: '' } : {})}
     />
   )
+  return inApp ? <div ref={ref} className="contents">{toaster}</div> : toaster
 }
-
-const inApp = isNativeApp()
 
 export default function App() {
   return (

@@ -35,9 +35,16 @@ export function shouldTakeFocus(active: FocusedElement | null): boolean {
   return !active.closest?.('[role="dialog"], [role="alertdialog"]')
 }
 
-/** A focused heading that already reads the title is announced by the screen reader; a second announcement would repeat it. */
-export function needsAnnouncement(title: string, focusedHeading: string | null): boolean {
-  return title !== '' && focusedHeading?.trim() !== title
+/**
+ * A focused heading that already reads the title is announced by the screen reader; a second announcement would
+ * repeat it. In the app any focused heading is enough: the native toolbar shows the route's title and the
+ * document title names the WebView, so announcing it too makes TalkBack say the title before the heading.
+ */
+export function needsAnnouncement(title: string, focusedHeading: string | null, inApp = false): boolean {
+  if (title === '') return false
+  // An empty h1 (a skeleton while data loads) reads nothing, so the title is still announced.
+  if (focusedHeading === null || focusedHeading.trim() === '') return true
+  return !inApp && focusedHeading.trim() !== title
 }
 
 /**

@@ -54,7 +54,7 @@ export function RouteFocus() {
         heading = target.textContent
       }
       const region = document.getElementById(ANNOUNCER_ID)
-      if (region && needsAnnouncement(title, heading)) region.textContent = announcementText(region.textContent ?? '', title)
+      if (region && needsAnnouncement(title, heading, isNativeApp())) region.textContent = announcementText(region.textContent ?? '', title)
     }
 
     const start = () => {

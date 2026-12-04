@@ -409,7 +409,7 @@ export function LibraryPage() {
           aria-label={t('library.sort')}
           options={SORTS.map((s) => ({ value: s, label: t(`library.sorts.${s}`) }))}
         />
-        <Button variant={favorites ? 'default' : 'outline'} size="sm" onClick={() => setFavorites((f) => !f)} aria-pressed={favorites}>
+        <Button variant={favorites ? 'default' : 'outline'} size="sm" onClick={() => setFavorites((f) => !f)} role="switch" aria-checked={favorites} aria-label={t('library.favoritesOnly')}>
           <Heart className={cn('size-4', favorites && 'fill-current')} />{t('library.favorites')}
         </Button>
         <Button variant={showFilters || filtersActive ? 'secondary' : 'outline'} size="sm" onClick={() => setShowFilters((s) => !s)} aria-expanded={showFilters}>
