@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,12 +62,16 @@ internal data class ShoppingShown(val server: String?, val state: ShoppingWidget
  */
 class ShoppingWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val changes = context.appGraph.widgets.shoppingChanges
+        val widgets = context.appGraph.widgets
+        val changes = widgets.shoppingChanges
         val first = loadShopping(context)
         provideContent {
             val shown by remember { changes.map { loadShopping(context) } }.collectAsState(first)
             val open = actionStartActivity(openAppIntent(context, shown.server, SHOPPING_PATH))
-            GlanceTheme(colors = WidgetColors) { ShoppingContent(shown.state, open) { res, args -> context.getString(res, *args) } }
+            val locale by widgets.localeChanges.collectAsState()
+            key(locale) {
+                GlanceTheme(colors = WidgetColors) { ShoppingContent(shown.state, open) { res, args -> context.getString(res, *args) } }
+            }
         }
     }
 }

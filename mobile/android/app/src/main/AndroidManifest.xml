@@ -295,6 +295,15 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/plan_widget_info" />
         </receiver>
+        <!-- The widgets redrawn in a new system language. A protected system broadcast, exempt
+             from the implicit-broadcast ban; the system delivers it to a receiver not exported. -->
+        <receiver
+            android:name=".widget.LocaleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider

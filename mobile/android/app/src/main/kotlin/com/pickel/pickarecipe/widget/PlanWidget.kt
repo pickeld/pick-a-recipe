@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +51,8 @@ class PlanWidget : GlanceAppWidget() {
         val first = loadPlan(context)
         provideContent {
             val shown by remember { widgets.planChanges.map { loadPlan(context) } }.collectAsState(first)
-            GlanceTheme(colors = WidgetColors) { PlanContent(shown) }
+            val locale by widgets.localeChanges.collectAsState()
+            key(locale) { GlanceTheme(colors = WidgetColors) { PlanContent(shown) } }
         }
     }
 }
@@ -91,8 +93,10 @@ object PlanRefresh {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
-    fun now(context: Context) {
-        val request = OneTimeWorkRequestBuilder<PlanRefreshWorker>().setConstraints(online).build()
+    /** A refresh in [delayMillis]; one already waiting is kept, and covers this ask too. */
+    fun now(context: Context, delayMillis: Long = 0) {
+        val request = OneTimeWorkRequestBuilder<PlanRefreshWorker>().setConstraints(online)
+            .setInitialDelay(delayMillis.coerceAtLeast(0), TimeUnit.MILLISECONDS).build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
     }
 

@@ -236,22 +236,34 @@ class AppGraph(context: Context) {
             )
         }
         (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(offlineShopping::foregrounded))
-        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(widgets::foregrounded)) // the plan widget's refresh
-        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground { shortcuts.foregrounded() }) // recent-recipe shortcuts
+        // The plan widget's refresh, on a start and when the app is left (an edit just made shows).
+        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(widgets::foregrounded, left = widgets::backgrounded))
+        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground({ shortcuts.foregrounded() })) // recent-recipe shortcuts
     }
 }
 
-/** Calls [started] whenever an activity of this process starts. */
-private class Foreground(private val started: () -> Unit) : Application.ActivityLifecycleCallbacks {
-    override fun onActivityStarted(activity: Activity) = started()
+/**
+ * Calls [started] whenever an activity of this process starts, and [left] when the last started
+ * one stops for good (not a configuration change's recreation).
+ */
+private class Foreground(private val started: () -> Unit, private val left: () -> Unit = {}) : Application.ActivityLifecycleCallbacks {
+    private var running = 0
+
+    override fun onActivityStarted(activity: Activity) {
+        running++
+        started()
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        running = (running - 1).coerceAtLeast(0)
+        if (running == 0 && !activity.isChangingConfigurations) left()
+    }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
 
     override fun onActivityResumed(activity: Activity) = Unit
 
     override fun onActivityPaused(activity: Activity) = Unit
-
-    override fun onActivityStopped(activity: Activity) = Unit
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
