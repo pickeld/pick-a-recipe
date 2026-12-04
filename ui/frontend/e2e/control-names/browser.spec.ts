@@ -1,10 +1,10 @@
 import { DETAIL, RECIPE, expect, test } from '../nav-pr2/fixtures.ts'
 
-test('recipe sections are h3 under the recipe name, and the favourite button names its action', async ({ page }) => {
+test('recipe sections are h3 under the recipe name, and the favourite heart is a switch', async ({ page }) => {
   await page.goto(DETAIL)
   await expect(page.getByRole('heading', { level: 2, name: RECIPE.name })).toBeVisible()
   for (const name of ['Ingredients', 'Steps', 'Nutrition']) await expect(page.getByRole('heading', { level: 3, name, exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Add to favorites' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Favorite', exact: true })).toHaveAttribute('aria-checked', 'false')
   await expect(page.getByRole('button', { name: 'More actions' })).toHaveAttribute('aria-haspopup', 'menu')
 })
 

@@ -213,8 +213,6 @@ const en = {
     ...pl('stars', '{{count}} star', '{{count}} stars'),
     notePlaceholder: 'Your private notes on this recipe…',
     noteLabel: 'Private notes',
-    addFavorite: 'Add to favorites',
-    unfavorite: 'Remove from favorites',
     addPhoto: 'Add photo',
     makeCover: 'Make cover photo',
     showPhoto: 'Show photo {{n}}',

@@ -477,7 +477,9 @@ export function RecipePage() {
               variant="ghost"
               size="icon"
               className="no-print shrink-0"
-              aria-label={t(recipe.user.favorite ? 'recipe.unfavorite' : 'recipe.addFavorite')}
+              role="switch"
+              aria-checked={recipe.user.favorite}
+              aria-label={t('library.favorite')}
               onClick={() => meta.mutate({ favorite: !recipe.user.favorite })}
             >
               <Heart className={cn('size-5', recipe.user.favorite && 'fill-rose-500 text-rose-500')} />

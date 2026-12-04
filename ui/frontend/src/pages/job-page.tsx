@@ -42,10 +42,9 @@ export function JobPage() {
     },
   })
 
-  useEffect(() => {
-    // Named after its recipe, over the route's own "Job progress".
-    return claimDocumentTitle(documentTitle((job && jobTitle(job, t)) || t('nav.jobProgress'), isNativeApp()))
-  }, [job, t])
+  // Named after its recipe, over the route's own "Job progress".
+  const heading = (job && jobTitle(job, t)) || t('nav.jobProgress')
+  useEffect(() => claimDocumentTitle(documentTitle(heading, isNativeApp())), [heading])
 
   useJobRoom(jobId)
 
@@ -148,6 +147,8 @@ export function JobPage() {
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-8 space-y-6">
+      {/* From the first frame, so route focus lands on it at once; the native title bar and the card show it. */}
+      {isNativeApp() && <h1 className="sr-only">{heading}</h1>}
       <div className="flex items-center gap-2">
         <Button variant="ghost" size="sm" asChild>
           <AppLink to="/">
