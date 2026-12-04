@@ -2,7 +2,10 @@ import { expect, setVisibility, startVisibility, stubShopping, test } from '../f
 import { failWrites, unreachableMe } from './shared.ts'
 
 test('a fresh user can edit the shopping list even when the first offline writes fail', async ({ page, context }) => {
-  await stubShopping(context)
+  // The stub server never stores a tick, so a synced tick is refetched unchecked: hold the sync until the
+  // tick has been seen queued, then check that it reached the server.
+  let server: 'ok' | 'unreachable' = 'unreachable'
+  const synced = await stubShopping(context, () => server)
   // Every housekeeping write of the activation fails; the scope must activate anyway.
   const storage = await failWrites(page)
   await page.goto('/shopping')
@@ -11,6 +14,10 @@ test('a fresh user can edit the shopping list even when the first offline writes
   await storage.allowWrites()
   await item.click()
   await expect(item).toBeChecked()
+  await expect(page.getByText('1 pending')).toBeVisible()
+  server = 'ok'
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  await expect.poll(() => synced).toEqual([[expect.objectContaining({ op: 'update', id: 1, patch: { checked: true } })]])
 })
 
 test('the offline scope activates once the page is back on screen after /api/me failed', async ({ page, context }) => {
