@@ -7,7 +7,8 @@ it and gives its Schema.org recipe to Chef next to the transcript.
 Precedence (see chef.build_recipe_user_payload): the written recipe's
 ingredient amounts win over amounts from the transcript or on-screen text.
 The video stays the recipe's source (``url``) and attribution; the page is
-only recorded in ``isBasedOn``.
+only recorded in ``isBasedOn``, and the library shows it as the recipe's
+"Based on" link (``linkedRecipe``, see kitchen/recipes.py schema_based_on).
 
 Outbound fetch rules:
 - at most one link per video: the best-ranked candidate, and no second try

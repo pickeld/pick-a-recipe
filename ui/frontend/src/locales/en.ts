@@ -208,6 +208,7 @@ const en = {
     source: 'Original',
     fromUploadedVideo: 'From an uploaded video',
     fromCreator: 'from',
+    basedOn: 'Based on:',
     deleteTitle: 'Delete this recipe?',
     deleteBody: '"{{name}}" will be removed from the library for everyone, including plans and shopping lists.',
     deleteFailed: 'Could not delete the recipe',

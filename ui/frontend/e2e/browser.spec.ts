@@ -54,6 +54,37 @@ test('a recipe from a video credits its creator on the recipe page and the publi
   }
 })
 
+test('a video recipe links the written recipe it was based on, on the recipe page and the public share', async ({ page }) => {
+  const basedOn = { url: 'https://chef.example/recipes/smash?utm_source=yt#print', name: 'Smash burgers' }
+  const video = { ...recipe('b', 'https://www.tiktok.com/@cookwithme/video/2'), source_kind: 'video', based_on: basedOn }
+  await page.route(/\/api\/kitchen\/recipes\/b$/, (route) => route.fulfill({ json: video }))
+  await page.route(/\/api\/public\/share\/tok-b/, (route) => route.fulfill({ json: video }))
+
+  for (const path of ['/library/b', '/s/tok-b']) {
+    await page.goto(path)
+    const credit = page.getByTestId('based-on')
+    await expect(credit).toHaveText('Based on: Smash burgers ↗')
+    const link = credit.getByRole('link', { name: 'Smash burgers' })
+    await expect(link).toHaveAttribute('href', basedOn.url)
+    await expect(link).toHaveAttribute('title', 'https://chef.example/recipes/smash')
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  }
+})
+
+test('no based-on link without one, or when its URL is not http(s)', async ({ page }) => {
+  const plain = { ...recipe('n'), based_on: null }
+  const unsafe = { ...recipe('j'), based_on: { url: 'javascript:alert(1)', name: 'Smash burgers' } }
+  await page.route(/\/api\/kitchen\/recipes\/n$/, (route) => route.fulfill({ json: plain }))
+  await page.route(/\/api\/kitchen\/recipes\/j$/, (route) => route.fulfill({ json: unsafe }))
+  await page.route(/\/api\/public\/share\/tok-n/, (route) => route.fulfill({ json: plain }))
+  for (const [path, name] of [['/library/n', 'Recipe N'], ['/library/j', 'Recipe J'], ['/s/tok-n', 'Recipe N']]) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { name })).toBeVisible()
+    await expect(page.getByTestId('based-on')).toHaveCount(0)
+  }
+})
+
 test('a recipe from an uploaded video says so and names the file', async ({ page }) => {
   const uploaded = { ...recipe('u'), source_kind: 'upload', source_file_name: 'IMG_1234.MOV' }
   await page.route(/\/api\/kitchen\/recipes\/u$/, (route) => route.fulfill({ json: uploaded }))

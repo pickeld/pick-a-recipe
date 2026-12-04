@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
 
 import { StepVideoLink } from '@/components/kitchen/step-video-link'
-import { NUTRIENT_KEYS, type Creator, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
+import { basedOnLink } from '@/lib/based-on'
+import { NUTRIENT_KEYS, type BasedOn, type Creator, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
 import { ingredientText, stepServings } from '@/lib/kitchen-format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -28,6 +29,21 @@ export function CreatorCredit({ creator, className }: { creator: Creator | null 
       ) : (
         <bdi>{creator.name}</bdi>
       )}
+    </span>
+  )
+}
+
+/** "Based on: <page> ↗", the creator's written recipe a video recipe was based on. */
+export function BasedOnCredit({ basedOn, className }: { basedOn: BasedOn | null | undefined; className?: string }) {
+  const { t } = useTranslation()
+  const link = basedOnLink(basedOn)
+  if (!link) return null
+  return (
+    <span className={cn('text-muted-foreground', className)} data-testid="based-on">
+      {t('recipe.basedOn')}{' '}
+      <ExternalLink href={link.href} title={link.shown} className="text-primary hover:underline">
+        <bdi dir="auto">{link.label}</bdi> <span aria-hidden="true">↗</span>
+      </ExternalLink>
     </span>
   )
 }

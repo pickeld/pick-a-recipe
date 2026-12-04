@@ -307,6 +307,8 @@ def run_extraction_pipeline(
         if linked:
             # The video stays the source and attribution; the page is noted.
             recipe_data["isBasedOn"] = linked["url"]
+            # For the library's "Based on" link (kitchen/recipes.py schema_based_on).
+            recipe_data["linkedRecipe"] = {"url": linked["url"], "name": linked.get("name") or ""}
 
         reporter.update("evaluate", "Recipe created successfully", 90)
 

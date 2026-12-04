@@ -208,6 +208,7 @@ const he = {
     source: 'מקור',
     fromUploadedVideo: 'מסרטון שהועלה',
     fromCreator: 'מאת',
+    basedOn: 'מבוסס על:',
     deleteTitle: 'למחוק את המתכון?',
     deleteBody: '"{{name}}" יימחק מהספרייה של כולם, כולל מהתכנון ומרשימות הקניות.',
     deleteFailed: 'לא ניתן היה למחוק את המתכון',
