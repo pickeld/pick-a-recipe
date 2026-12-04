@@ -44,6 +44,10 @@ if [[ "$LOCALE" == he && ! "$(device_locale)" =~ ^(he|iw) ]]; then
 fi
 echo "Device locale: $(device_locale)"
 
+# Android's one-time "Viewing full screen" notice covers cook mode (07) on a
+# fresh emulator; mark it as seen.
+adb shell settings put secure immersive_mode_confirmations confirmed || true
+
 # 05-back-navigation's edge swipe needs gesture navigation.
 adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural || true
 
