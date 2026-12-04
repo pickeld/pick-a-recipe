@@ -189,7 +189,8 @@
     <string name="share_confirm_video_title">Import this video?</string>
     <string name="share_confirm_video_body">Pick-a-Recipe will upload this video to your server and extract the recipe from it.</string>
     <string name="share_confirm_video_body_size">Pick-a-Recipe will upload this video (%1$s) to your server and extract the recipe from it.</string>
-    <string name="share_uploading">Uploading the video… Keep this open until it finishes.</string>
+    <string name="share_uploading">Uploading the video… You can close this: the upload goes on, and a notification says how it went.</string>
+    <string name="share_uploading_unseen">Uploading the video… With notifications off only this window can say how it went. If you leave, you\'ll find it in Recent apps; if you close it, the upload goes on, but nothing will say how it went.</string>
     <string name="share_video_too_large_body">A video must be under 95 MB.</string>
     <string name="share_video_too_long_title">This video is too long</string>
     <string name="share_video_too_long_body">A video can be up to 20 minutes long.</string>
@@ -204,5 +205,9 @@
     <string name="share_server_full_body">It has no room for another video right now. Try again later.</string>
     <string name="share_proxy_too_large_body">Your server, or a proxy in front of it, refused a file this large.</string>
     <string name="share_upload_notice_started_title">Video uploaded</string>
+    <string name="share_upload_progress_title">Uploading a video</string>
+    <string name="share_upload_checking">The server is checking the video…</string>
+    <string name="share_upload_stopped_title">The upload was stopped</string>
+    <string name="share_upload_stopped_body">Android stopped the upload: it limits how long an app may upload in the background each day. Share the video again later.</string>
     <string name="share_video_outlived_token_body">The upload took longer than your server accepts. Try again on a faster connection, such as Wi-Fi.</string>
 </resources>

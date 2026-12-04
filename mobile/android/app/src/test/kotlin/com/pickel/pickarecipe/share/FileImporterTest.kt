@@ -216,7 +216,7 @@ class FileImporterTest {
         val session = Session(base, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account"))
         val saved = SavedStateHandle()
         val shared = Shared.Photos(listOf("c://1"))
-        val vm = ShareViewModel(shared, saved, { session }, { s, item, _ -> importer.upload(s, item) })
+        val vm = ShareViewModel(shared, saved, { session }, { s, item, _, _ -> importer.upload(s, item) })
         assertEquals(ShareState.Confirm(shared), vm.state.value)
         assertEquals(0, server.requestCount)
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -228,7 +228,7 @@ class FileImporterTest {
             Dispatchers.resetMain()
         }
         // A restored sheet opens the same batch and sends nothing more.
-        val restored = ShareViewModel(shared, saved, { session }, { _, _, _ -> error("posted twice") })
+        val restored = ShareViewModel(shared, saved, { session }, { _, _, _, _ -> error("posted twice") })
         assertEquals(ShareState.Staged(base, "tok_123-x"), restored.state.value)
         assertEquals(1, server.requestCount)
     }

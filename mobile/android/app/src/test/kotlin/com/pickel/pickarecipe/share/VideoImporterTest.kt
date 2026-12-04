@@ -243,15 +243,6 @@ class VideoImporterTest {
     }
 
     @Test
-    fun `only a video's upload holds the sheet open against stray taps and back`() {
-        assertTrue(holdsOpen(ShareState.Working(Shared.Video("c://v"))))
-        assertFalse(holdsOpen(ShareState.Working(Shared.Link("https://example.com/r"))))
-        assertFalse(holdsOpen(ShareState.Working(Shared.Pdf("c://p"))))
-        assertFalse(holdsOpen(ShareState.Confirm(Shared.Video("c://v"))))
-        assertFalse(holdsOpen(ShareState.Unreachable(Shared.Video("c://v"))))
-    }
-
-    @Test
     fun `a provider size of 0 is unknown, so the stream is counted`() {
         files.endless["c://zero"] = 200_000
         files.sizes["c://zero"] = 0
@@ -319,9 +310,8 @@ class VideoImporterTest {
             video,
             saved,
             { current },
-            { s, item, key -> importer.upload(s, item as Shared.Video, key) },
+            { s, item, key, _ -> importer.upload(s, item as Shared.Video, key) },
             newKey = { "key-share-${++minted}" },
-            progress = importer.progress,
         )
         Dispatchers.setMain(UnconfinedTestDispatcher())
         try {
@@ -340,7 +330,7 @@ class VideoImporterTest {
 
             // Process death mid-upload: nothing restarts by itself, and the tap reuses the key.
             val lost = SavedStateHandle(mapOf(ShareViewModel.KEY_IDEMPOTENCY to "key-share-1", ShareViewModel.KEY_ACCOUNT to shareAccount(session)))
-            val restored = ShareViewModel(video, lost, { session }, { s, item, key -> importer.upload(s, item as Shared.Video, key) })
+            val restored = ShareViewModel(video, lost, { session }, { s, item, key, _ -> importer.upload(s, item as Shared.Video, key) })
             assertEquals(ShareState.Confirm(video), restored.state.value)
             assertEquals(2, uploads)
             reply(200, QUEUED)
@@ -351,7 +341,7 @@ class VideoImporterTest {
             // Another account in use: back to Confirm, nothing uploaded.
             val other = Session(base, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-other"))
             val bound = SavedStateHandle(mapOf(ShareViewModel.KEY_IDEMPOTENCY to "key-share-1", ShareViewModel.KEY_ACCOUNT to shareAccount(session)))
-            val switched = ShareViewModel(video, bound, { other }, { s, item, key -> importer.upload(s, item as Shared.Video, key) })
+            val switched = ShareViewModel(video, bound, { other }, { s, item, key, _ -> importer.upload(s, item as Shared.Video, key) })
             switched.confirm()
             assertEquals(ShareState.Confirm(video, switchedTo = base), switched.state.value)
             assertEquals(3, uploads)
@@ -362,9 +352,9 @@ class VideoImporterTest {
 
     @Test
     fun `a video the provider says is too large is refused before the sheet asks`() {
-        val vm = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES + 1), SavedStateHandle(), { null }, { _, _, _ -> error("posted") })
+        val vm = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES + 1), SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
         assertEquals(ShareState.Failed(FileProblem.VideoTooLarge), vm.state.value)
-        val ok = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES), SavedStateHandle(), { null }, { _, _, _ -> error("posted") })
+        val ok = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES), SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
         assertEquals(ShareState.Confirm(Shared.Video("c://v", size = MAX_VIDEO_BYTES)), ok.state.value)
     }
 
@@ -446,42 +436,26 @@ class VideoImporterTest {
     private var took = 0L
 
     @Test
-    fun `an upload that ends out of sight posts its outcome with the sheet's own text, one in sight does not`() {
-        val video = Shared.Video("c://v")
-        val working = ShareState.Working(video)
-        fun end(now: ShareState, visible: Boolean = false, canNotify: Boolean = true) = uploadEnd(working, now, visible, canNotify)
-        assertEquals(UploadEnd.Notify(UploadNotice.Started("https://r", "job-7")), end(ShareState.Started(video, "https://r", "job-7")))
+    fun `an upload that ends with no sheet in sight posts its outcome with the sheet's own text`() {
+        assertEquals(UploadNotice.Started("https://r", "job-7"), noticeOf(ShareOutcome.Started("job-7"), "https://r"))
         assertEquals(
-            UploadEnd.Notify(UploadNotice.Ended(R.string.share_started_title, R.string.share_started_body)),
-            end(ShareState.Started(video)),
+            UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body),
+            noticeOf(ShareOutcome.Unreachable, "https://r"),
+        )
+        assertEquals(UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body), noticeOf(ShareOutcome.Busy(0), "https://r"))
+        assertEquals(
+            UploadNotice.Ended(R.string.share_too_large_title, R.string.share_proxy_too_large_body),
+            noticeOf(ShareOutcome.Failed(FileProblem.ProxyTooLarge), "https://r"),
         )
         assertEquals(
-            UploadEnd.Notify(UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body), keepListed = true),
-            end(ShareState.Unreachable(video)),
+            UploadNotice.Ended(R.string.share_upload_stopped_title, R.string.share_upload_stopped_body),
+            noticeOf(ShareOutcome.Failed(FileProblem.VideoUploadStopped), "https://r"),
         )
-        // The sheet's Retry stays reachable from Recents; the notice's tap opens only the app.
-        assertEquals(true, (end(ShareState.Busy(video)) as UploadEnd.Notify).keepListed)
-        assertEquals(false, (end(ShareState.Failed(FileProblem.VideoUnreadable)) as UploadEnd.Notify).keepListed)
         assertEquals(
-            UploadEnd.Notify(UploadNotice.Ended(R.string.share_too_large_title, R.string.share_proxy_too_large_body)),
-            end(ShareState.Failed(FileProblem.ProxyTooLarge)),
+            UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body),
+            noticeOf(ShareOutcome.SignedOut, "https://r"),
         )
-        assertNull(end(ShareState.Unreachable(video), visible = true))
-        assertNull(uploadEnd(working, working, visible = false, canNotify = true))
-        assertNull(uploadEnd(ShareState.Confirm(video), working, visible = false, canNotify = true))
-        val link = Shared.Link("https://example.com/r")
-        assertNull(uploadEnd(ShareState.Working(link), ShareState.Started(link, "https://r", "job-7"), visible = false, canNotify = true))
-    }
-
-    @Test
-    fun `an outcome no notice can show keeps the task in Recents`() {
-        val video = Shared.Video("c://v")
-        val working = ShareState.Working(video)
-        assertEquals(UploadEnd.KeepListed, uploadEnd(working, ShareState.Failed(FileProblem.VideoUnreadable), visible = false, canNotify = false))
-        assertEquals(UploadEnd.KeepListed, uploadEnd(working, ShareState.Started(video, "https://r", "job-7"), visible = false, canNotify = false))
-        // Another account is in use now: only the sheet can ask again.
-        assertEquals(UploadEnd.KeepListed, uploadEnd(working, ShareState.Confirm(video, "https://other"), visible = false, canNotify = true))
-        assertNull(uploadEnd(working, ShareState.Failed(FileProblem.VideoUnreadable), visible = true, canNotify = false))
+        assertNull(noticeOf(ShareOutcome.Staged("t"), "https://r"))
     }
 
     @Test
