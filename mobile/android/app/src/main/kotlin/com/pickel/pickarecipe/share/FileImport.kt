@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -26,6 +27,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import okio.BufferedSink
 import okio.source
 
@@ -47,6 +49,33 @@ enum class FileProblem {
 
     /** The server answered and will not import it. */
     Refused,
+
+    /** A video past the server's default cap (95 MiB). */
+    VideoTooLarge,
+
+    /** A video longer than the server's 20 minutes. */
+    VideoTooLong,
+
+    /** Not an MP4, MOV, 3GP, WebM or MKV video, by type or by its first bytes. */
+    VideoUnsupported,
+
+    /** 422 unreadable: the server found no video stream or no duration in it. */
+    VideoUnreadable,
+
+    /** 429 too_many_uploads: three uploaded videos of this user are still queued or running. */
+    TooManyUploads,
+
+    /** 503 storage_full: the server has no room for another full-size upload. */
+    ServerFull,
+
+    /** 408 timeout: the body took longer than the server's 30 minutes to arrive; the same link would time out again. */
+    VideoUploadTooSlow,
+
+    /** A 401 after an upload that outlived the access token (a proxy held the body): a faster link is needed. */
+    VideoUploadOutlivedToken,
+
+    /** 413 without the server's code: a proxy in front of it refused a body this large. */
+    ProxyTooLarge,
 }
 
 /** The shared files, as the share grant lets this activity read them. */
@@ -61,7 +90,8 @@ interface SharedFiles {
 class ResolverFiles(private val resolver: ContentResolver) : SharedFiles {
     override fun size(uri: String): Long? = try {
         resolver.query(uri.toUri(), arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it >= 0 } else null
+            // Some providers say 0 when they don't know: unknown, so the stream gets counted.
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it > 0 } else null
         }
     } catch (e: RuntimeException) {
         null
@@ -76,7 +106,8 @@ internal class FileProblemException(val problem: FileProblem) : ProtocolExceptio
 
 /**
  * A shared file as a request part: opened anew for every write (the 401 refresh resends it),
- * streamed in small chunks, and cut off past [cap] bytes whatever the provider said its size was.
+ * streamed in small chunks, and cut off past [cap] bytes whatever the provider said its size was,
+ * with [tooLarge] as the reason. A file longer than its declared [length] is [FileProblem.Unreadable] first.
  */
 internal class CappedStreamBody(
     private val files: SharedFiles,
@@ -84,6 +115,8 @@ internal class CappedStreamBody(
     private val cap: Long,
     private val type: MediaType,
     private val length: Long?,
+    private val onWritten: ((Long) -> Unit)? = null,
+    private val tooLarge: FileProblem = FileProblem.TooLarge,
 ) : RequestBody() {
     override fun contentType() = type
 
@@ -93,14 +126,16 @@ internal class CappedStreamBody(
         val stream = openOrProblem(files, uri)
         stream.source().use { source ->
             var total = 0L
+            onWritten?.invoke(0)
             while (true) {
                 val read = source.read(sink.buffer, CHUNK)
                 if (read == -1L) break
                 total += read
-                if (total > cap) throw FileProblemException(FileProblem.TooLarge)
                 // Longer than the provider said: the file changed under the share.
                 if (length != null && total > length) throw FileProblemException(FileProblem.Unreadable)
+                if (total > cap) throw FileProblemException(tooLarge)
                 sink.emitCompleteSegments()
+                onWritten?.invoke(total)
             }
             // Shorter than the provider said: the declared Content-Length would never be met.
             if (length != null && total < length) throw FileProblemException(FileProblem.Unreadable)
@@ -112,7 +147,7 @@ internal class CappedStreamBody(
     }
 }
 
-private fun openOrProblem(files: SharedFiles, uri: String): InputStream = try {
+internal fun openOrProblem(files: SharedFiles, uri: String): InputStream = try {
     files.open(uri)
 } catch (e: FileNotFoundException) {
     throw FileProblemException(FileProblem.Unreadable)
@@ -133,7 +168,7 @@ internal fun isSupportedImage(head: ByteArray): Boolean {
 internal fun isPdf(head: ByteArray): Boolean = head.size >= 4 && String(head, 0, 4, Charsets.US_ASCII) == "%PDF"
 
 /** Up to [count] first bytes of [uri]. */
-private fun headOf(files: SharedFiles, uri: String, count: Int = 12): ByteArray = openOrProblem(files, uri).use { stream ->
+internal fun headOf(files: SharedFiles, uri: String, count: Int = 12): ByteArray = openOrProblem(files, uri).use { stream ->
     val out = ByteArray(count)
     var filled = 0
     while (filled < count) {
@@ -181,24 +216,8 @@ class FileImporter(client: OkHttpClient, private val files: SharedFiles) {
                 body.addFormDataPart(field, name, CappedStreamBody(files, uri, cap, type.toMediaType(), size))
             }
             val request = Request.Builder().url(endpoint).header("Accept", "application/json").post(body.build()).build()
-            val call = client.newCall(request)
-            coroutineScope {
-                // Closing the sheet cancels the call at once: a watcher on another IO thread, since
-                // execute() blocks this one until the server answers and never sees the cancel.
-                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        call.cancel()
-                    }
-                }
-                try {
-                    call.execute().use { response ->
-                        fileOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
-                    }
-                } finally {
-                    watcher.cancel()
-                }
+            executeCancellable(client.newCall(request)) { response ->
+                fileOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
             }
         } catch (e: FileProblemException) {
             ShareOutcome.Failed(e.problem)
@@ -210,6 +229,26 @@ class FileImporter(client: OkHttpClient, private val files: SharedFiles) {
     }
 
     private data class Upload(val field: String, val cap: Long, val uris: List<String>)
+}
+
+/**
+ * Runs [call] on this thread and reads its answer with [read]. Closing the sheet cancels the call
+ * at once: a watcher on another IO thread, since execute() blocks this one until the server
+ * answers and never sees the cancel.
+ */
+internal suspend fun <T> executeCancellable(call: Call, read: (Response) -> T): T = coroutineScope {
+    val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            call.cancel()
+        }
+    }
+    try {
+        call.execute().use(read)
+    } finally {
+        watcher.cancel()
+    }
 }
 
 /** What a file import's answer means. The server's error text is English, so only its status is used. */

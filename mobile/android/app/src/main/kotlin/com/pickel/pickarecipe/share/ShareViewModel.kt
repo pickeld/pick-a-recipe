@@ -63,14 +63,18 @@ sealed interface ShareState {
  * saved beside it: a try that finds another account or server drops both and goes
  * back to [ShareState.Confirm], and the user's tap mints a new key. Otherwise a lost
  * answer and an account switch would queue the import again in an account the user
- * never confirmed. Shared files go to endpoints without keys; the binding still holds, so a
- * switch never uploads them to an account the user didn't confirm. A server that asks to wait
+ * never confirmed. A shared video carries the key too; photos and PDFs go to endpoints without
+ * keys, and the binding still holds, so a switch never uploads them to an account the user
+ * didn't confirm. A server that asks to wait
  * (409, 429, 503 with `Retry-After`) is waited for here while the wait is short;
  * a longer one shows [ShareState.Busy], and Retry waits out what is left of it.
  * [now] is a monotonic clock in milliseconds.
  *
  * Shared files are never kept here, only read from the share's intent: a restored sheet that
- * lost its read grant shows [FileProblem.Unreadable] on the next tap instead of retrying.
+ * lost its read grant shows [FileProblem.Unreadable] on the next tap instead of retrying. An
+ * upload cut off by process death is never restarted by itself: the restored sheet asks again,
+ * and the kept key makes a repeat of one the server did queue return that job.
+ * [progress] is the running upload's share of bytes written, null when there is none to show.
  */
 class ShareViewModel(
     private val shared: Shared,
@@ -79,9 +83,13 @@ class ShareViewModel(
     private val importer: suspend (server: String, item: Shared, key: String) -> ShareOutcome,
     private val newKey: () -> String = ::newIdempotencyKey,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    val progress: StateFlow<Float?> = MutableStateFlow(null),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(initial())
     val state: StateFlow<ShareState> = mutableState.asStateFlow()
+
+    /** This share's `Idempotency-Key`, once the first post made one. */
+    val shareKey: String? get() = saved.get<String>(KEY_IDEMPOTENCY)
 
     /** When the server's last `Retry-After` runs out, on [now]'s clock. */
     private var notBefore = Long.MIN_VALUE
@@ -103,6 +111,7 @@ class ShareViewModel(
         when (shared) {
             Shared.None -> return ShareState.NoLink
             Shared.Unsupported -> return ShareState.Failed(FileProblem.Unsupported)
+            is Shared.Video -> if ((shared.size ?: 0) > MAX_VIDEO_BYTES) return ShareState.Failed(FileProblem.VideoTooLarge)
             else -> Unit
         }
         if (saved.get<Boolean>(KEY_STARTED) != true) return ShareState.Confirm(shared)

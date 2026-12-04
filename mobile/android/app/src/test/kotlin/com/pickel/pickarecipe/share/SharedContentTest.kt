@@ -58,8 +58,10 @@ class SharedContentTest {
 
     @Test
     fun `the provider's type wins over the declared one`() {
-        types["content://docs/x"] = "video/mp4"
+        types["content://docs/x"] = "application/zip"
         assertEquals(Shared.Unsupported, parse(type = "image/png", streams = listOf("content://docs/x")))
+        types["content://docs/v"] = "video/mp4"
+        assertEquals(Shared.Video("content://docs/v"), parse(type = "image/png", streams = listOf("content://docs/v")))
         types["content://docs/y"] = "image/png"
         assertEquals(Shared.Photos(listOf("content://docs/y")), parse(type = "application/pdf", streams = listOf("content://docs/y")))
     }
@@ -78,6 +80,37 @@ class SharedContentTest {
         assertEquals(Shared.Unsupported, parse(multiple, "application/pdf", listOf("content://docs/a.pdf", "content://docs/b.pdf")))
         assertEquals(Shared.Unsupported, parse(type = "application/zip", streams = listOf("content://docs/c.zip")))
         assertEquals(Shared.Unsupported, parse(type = null, streams = listOf("content://docs/unknown")))
+    }
+
+    @Test
+    fun `one video keeps the shared caption and subject`() {
+        val uri = "content://com.whatsapp.provider.media/item/1"
+        types[uri] = "video/mp4"
+        assertEquals(
+            Shared.Video(uri, text = "Recipe: https://example.com/r", title = "Pasta"),
+            parseShare(Intent.ACTION_SEND, "video/*", " Recipe: https://example.com/r ", "Pasta", listOf(uri), emptyList(), OWN, own) { types[it] },
+        )
+        assertEquals(Shared.Video(uri), parse(type = "video/mp4", streams = listOf(uri), text = "  "))
+    }
+
+    @Test
+    fun `several videos, or a video among photos, are refused rather than half-imported`() {
+        val videos = listOf("content://media/v/1", "content://media/v/2").onEach { types[it] = "video/mp4" }
+        assertEquals(Shared.Unsupported, parse(Intent.ACTION_SEND_MULTIPLE, "video/*", videos))
+        assertEquals(Shared.Unsupported, parse(Intent.ACTION_SEND_MULTIPLE, "video/*", videos.take(1)))
+        assertEquals(Shared.Unsupported, parse(Intent.ACTION_SEND_MULTIPLE, "*/*", videos.take(1) + images(1)))
+        assertEquals(Shared.Unsupported, parse(type = "video/*", streams = videos))
+    }
+
+    @Test
+    fun `a video from this app's own provider or a file URI is never read`() {
+        listOf("content://$OWN.files/v.mp4", "content://com%2Epickel%2Epickarecipe.files/v.mp4", "file:///sdcard/v.mp4").forEach {
+            types[it] = "video/mp4"
+            assertEquals(it, Shared.Unsupported, parse(type = "video/mp4", streams = listOf(it)))
+        }
+        own = { true }
+        types["content://media/v/9"] = "video/mp4"
+        assertEquals(Shared.Unsupported, parse(type = "video/mp4", streams = listOf("content://media/v/9")))
     }
 
     @Test
