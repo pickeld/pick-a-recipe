@@ -86,15 +86,36 @@ class TtsEngine(private val context: Context) {
         return tts
     }
 
-    /** The offline voice for [lang] within [waitMs]; a freshly bound engine may still list no voices. */
+    /**
+     * The offline voice for [lang] within [waitMs]; a freshly bound engine may still list no voices.
+     * Right after its service was killed, a bind can fail at once while the system restarts it:
+     * that bind is retried within the same wait, so a speak or status never gives up early.
+     */
     suspend fun voice(lang: String, waitMs: Long): Voice? {
         val until = SystemClock.uptimeMillis() + waitMs
-        val engine = engine(waitMs) ?: return null
         while (true) {
-            val voices = runCatching { engine.voices }.getOrNull().orEmpty()
-            if (voices.isNotEmpty()) return offlineVoice(engine, voices, lang)
-            if (tts !== engine || SystemClock.uptimeMillis() + VOICE_POLL_MS > until) return null
-            delay(VOICE_POLL_MS)
+            val left = until - SystemClock.uptimeMillis()
+            if (left <= 0) return null
+            val engine = engine(left)
+            if (engine == null) {
+                if (!VoiceRules.retryBind(SystemClock.uptimeMillis(), until)) return null
+                delay(VoiceRules.BIND_RETRY_MS)
+                continue
+            }
+            while (true) {
+                // Null is the framework's "not bound": the service was killed between utterances, when no
+                // watchdog runs. Nothing reconnects that object, so drop it and bind a new one in this wait.
+                val listed = runCatching { engine.voices }.getOrNull()
+                if (listed == null) {
+                    if (tts === engine) drop()
+                    break
+                }
+                val voices = listed
+                if (voices.isNotEmpty()) return offlineVoice(engine, voices, lang)
+                if (tts !== engine) break // dropped while polling: bind again within the wait
+                if (SystemClock.uptimeMillis() + VOICE_POLL_MS > until) return null
+                delay(VOICE_POLL_MS)
+            }
         }
     }
 

@@ -56,8 +56,10 @@ export function createVoiceMachine(voice: VoicePort, host: () => VoiceHost) {
     void voice.status(lang).then((next) => {
       if (mine !== statusRequest) return
       host().setStatus(next)
-      if (next.speak || next.listen || rechecked) return
+      // A speech engine still binding (a cold start, or one just restarted) answers speak:false: ask once more.
+      if (next.speak || rechecked) return
       rechecked = true
+      clearTimeout(recheck) // only one re-check is ever pending, so cancelStatus always clears it
       recheck = setTimeout(refresh, STATUS_RECHECK_MS)
     })
   }
@@ -76,12 +78,14 @@ export function createVoiceMachine(voice: VoicePort, host: () => VoiceHost) {
     host().setState('idle')
   }
 
-  /** `quiet` for the window after each step: silence there is no error. */
-  const fail = (error: unknown, quiet = false) => {
+  /** `quiet` for the window after each step: silence there is no error. `spoken`: the failure came from a speak. */
+  const fail = (error: unknown, quiet = false, spoken = false) => {
     const code = error instanceof VoiceError ? error.code : 'failed'
     host().setState('idle')
     if (code === 'stopped' || (quiet && (code === 'timeout' || code === 'no_match'))) return
     host().setHint(code)
+    // The speech engine went away: its rebind earns a fresh re-check. A listen's `unavailable` is the recognizer's.
+    if (spoken && code === 'unavailable') rechecked = false
     if (code === 'permission_denied' || code === 'unavailable') refresh()
   }
 
@@ -100,7 +104,7 @@ export function createVoiceMachine(voice: VoicePort, host: () => VoiceHost) {
       host().setState('idle')
       if (thenListen && !interrupted) void listen(AUTO_LISTEN_MS, true)
     } catch (error) {
-      if (mine === turn) fail(error)
+      if (mine === turn) fail(error, false, true)
     }
   }
 

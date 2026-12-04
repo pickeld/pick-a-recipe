@@ -131,6 +131,17 @@ class VoiceRulesTest {
     }
 
     @Test
+    fun aBindThatFailsAtOnceIsRetriedOnlyWhileAPauseStillFitsTheWait() {
+        val until = 1000L + VoiceRules.STATUS_WAIT_MS
+        assertTrue(VoiceRules.retryBind(now = 1200L, until = until)) // QA: failed 0.2 s in, after a TTS force-stop
+        assertTrue(VoiceRules.retryBind(now = until - VoiceRules.BIND_RETRY_MS - 1, until = until))
+        assertFalse(VoiceRules.retryBind(now = until - VoiceRules.BIND_RETRY_MS, until = until))
+        assertFalse(VoiceRules.retryBind(now = until, until = until))
+        // Several retries fit in a status wait, so a service restarting for a second or two is found.
+        assertTrue(VoiceRules.STATUS_WAIT_MS / VoiceRules.BIND_RETRY_MS >= 5)
+    }
+
+    @Test
     fun aBindWithoutItsInitCallbackIsHungAfterTheBound() {
         assertFalse(VoiceRules.bindStuck(startedAt = 1000L, now = 1000L))
         assertFalse(VoiceRules.bindStuck(startedAt = 1000L, now = 1000L + VoiceRules.BIND_STUCK_MS - 1))
