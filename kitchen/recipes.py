@@ -206,14 +206,15 @@ def normalize_ingredients(schema: dict) -> list[dict]:
 
 
 def normalize_steps(schema: dict) -> list[dict]:
-    from recipe_schema import is_step_section
+    from recipe_schema import is_step_section, valid_start_s
 
     steps: list[dict] = []
 
-    def add(text: str, section: str = "") -> None:
+    def add(text: str, section: str = "", start: Any = None) -> None:
         text = " ".join(str(text or "").split())
         if text:
-            steps.append({"position": len(steps), "section": section[:120], "text": text[:4000]})
+            steps.append({"position": len(steps), "section": section[:120], "text": text[:4000],
+                          "start_s": valid_start_s(start)})
 
     instructions = schema.get("recipeInstructions")
     if isinstance(instructions, str):
@@ -227,9 +228,13 @@ def normalize_steps(schema: dict) -> list[dict]:
             if is_step_section(item):
                 section = str(item.get("name") or "")
                 for sub in _as_list(item.get("itemListElement")):
-                    add(sub.get("text") if isinstance(sub, dict) else sub, section)
+                    if isinstance(sub, dict):
+                        add(sub.get("text"), section, sub.get("start_s"))
+                    else:
+                        add(sub, section)
             else:
-                add(item.get("text") or item.get("name") or "", str(item.get("section") or ""))
+                add(item.get("text") or item.get("name") or "", str(item.get("section") or ""),
+                    item.get("start_s"))
     return steps[:200]
 
 
@@ -421,17 +426,20 @@ def _link_ingredients(step_text: str, ingredients: list[dict]) -> list[int]:
 
 def _write_steps(conn: sqlite3.Connection, recipe_id: str, steps: list[dict],
                  ingredients: list[dict]) -> None:
+    from recipe_schema import valid_start_s
+
     conn.execute("DELETE FROM recipe_steps WHERE recipe_id = ?", (recipe_id,))
     for s in steps:
         refs = s.get("ingredient_refs")
         if not isinstance(refs, list):
             refs = _link_ingredients(s["text"], ingredients)
         conn.execute(
-            "INSERT INTO recipe_steps(recipe_id, position, section, text, timers, ingredient_refs)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO recipe_steps(recipe_id, position, section, text, timers, ingredient_refs, start_s)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (recipe_id, s["position"], s.get("section", ""), s["text"],
              json.dumps(detect_timers(s["text"]), ensure_ascii=False),
-             json.dumps([int(r) for r in refs if isinstance(r, int)])),
+             json.dumps([int(r) for r in refs if isinstance(r, int)]),
+             valid_start_s(s.get("start_s"))),
         )
 
 
@@ -692,6 +700,8 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
         if "steps" in patch:
             if not isinstance(patch["steps"], list):
                 raise RecipeInvalid("Steps must be a list")
+            from recipe_schema import carry_step_times
+
             steps = []
             for item in patch["steps"]:
                 text = item.get("text") if isinstance(item, dict) else item
@@ -701,11 +711,16 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
                         "position": len(steps), "text": text[:4000],
                         "section": " ".join(str(item.get("section") or "").split())[:120]
                         if isinstance(item, dict) else "",
+                        "start_s": item.get("start_s") if isinstance(item, dict) else None,
                     })
-            _write_steps(conn, recipe_id, steps, ingredients)
+            # The editor sends text and section only: unchanged steps keep their video time.
+            stored = [dict(r) for r in conn.execute(
+                "SELECT text, start_s FROM recipe_steps WHERE recipe_id = ? ORDER BY position", (recipe_id,),
+            )]
+            _write_steps(conn, recipe_id, carry_step_times(stored, steps), ingredients)
         elif "ingredients" in patch:
             steps = [dict(r) for r in conn.execute(
-                "SELECT position, section, text FROM recipe_steps WHERE recipe_id = ? ORDER BY position",
+                "SELECT position, section, text, start_s FROM recipe_steps WHERE recipe_id = ? ORDER BY position",
                 (recipe_id,),
             )]
             _write_steps(conn, recipe_id, steps, ingredients)
@@ -859,6 +874,8 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
                 "position": r["position"], "section": r["section"], "text": r["text"],
                 "timers": json.loads(r["timers"] or "[]"),
                 "ingredient_refs": json.loads(r["ingredient_refs"] or "[]"),
+                # Second of the source video where the step starts; None when unknown.
+                "start_s": r["start_s"],
             }
             for r in conn.execute(
                 "SELECT * FROM recipe_steps WHERE recipe_id = ? ORDER BY position", (rid,)

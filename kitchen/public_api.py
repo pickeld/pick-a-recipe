@@ -45,6 +45,8 @@ def shared(token: str):
         "name", "description", "servings", "base_servings", "yield_text", "prep_time", "cook_time",
         "total_time", "total_minutes", "source_url", "creator", "language", "tags", "ingredients", "steps", "nutrition",
     )}
+    # The shared page stays as it was: no per-step video times.
+    public["steps"] = [{k: v for k, v in step.items() if k != "start_s"} for step in public["steps"]]
     public["images"] = [
         {"id": img["id"], "url": f"/api/public/share/{token}/images/{img['id']}"} for img in data["images"]
     ]

@@ -377,8 +377,9 @@ class ApplyConfirmedRecipeRawTests(unittest.TestCase):
 class StepSectionSchemaTests(unittest.TestCase):
     def test_step_section_is_required_for_openai_and_gemini(self):
         step = RECIPE_JSON_SCHEMA["$defs"]["HowToStep"]
-        self.assertEqual(step["required"], ["text", "section"])
+        self.assertEqual(step["required"], ["text", "section", "start_s"])
         self.assertEqual(step["properties"]["section"], {"type": "string"})
+        self.assertEqual(step["properties"]["start_s"], {"type": "integer"})
         gemini = to_gemini_json_schema(RecipeExtraction)["$defs"]["HowToStep"]
         self.assertIn("section", gemini["required"])
         self.assertNotIn("default", gemini["properties"]["section"])

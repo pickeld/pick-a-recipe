@@ -13,6 +13,8 @@ from recipe_schema import (
     ValidationError,
     YieldNutritionEstimate,
     apply_yield_nutrition_guardrails,
+    bound_step_times,
+    carry_step_times,
     clean_section,
     clean_steps,
     ensure_is_recipe,
@@ -42,6 +44,31 @@ def unmatched_ingredients(recipe: dict, estimate: dict | None) -> list[dict[str,
         {key: str(items[i].get(key) or "") for key in ("food", "quantity", "unit")}
         for i in indexes
     ]
+
+
+def _clock(seconds: float) -> str:
+    whole = int(seconds)
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
+
+
+def timed_transcript(segments: list[dict] | None) -> str:
+    """The transcript with a ``[mm:ss]`` marker before each segment, one per line.
+
+    The recipe model reads the markers to give each step its ``start_s``.
+    Returns "" when there are no timed segments.
+    """
+    lines = []
+    for seg in segments or []:
+        if not isinstance(seg, dict):
+            continue
+        text = " ".join(str(seg.get("text") or "").split())
+        start = seg.get("start")
+        if not text or isinstance(start, bool) or not isinstance(start, (int, float)) or start < 0:
+            continue
+        lines.append(f"[{_clock(start)}] {text}")
+    return "\n".join(lines)
 
 
 class RecipeEditError(ValueError):
@@ -253,7 +280,11 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     if "recipeInstructions" in patch:
         if not isinstance(patch["recipeInstructions"], list):
             raise RecipeEditError("Instructions must be a list")
-        merged["recipeInstructions"] = patch["recipeInstructions"]
+        # The preview form sends steps without their video times: an
+        # unchanged step keeps its time.
+        merged["recipeInstructions"] = carry_step_times(
+            (existing or {}).get("recipeInstructions"), patch["recipeInstructions"],
+        )
 
     result = postprocess_recipe(merged, merged.get("url") or existing.get("url"))
     name = str(result.get("name") or "").strip()
@@ -281,7 +312,14 @@ class Chef:
         visual_text: str = "",
         model: str | None = None,
         linked_recipe: dict | None = None,
+        segments: list[dict] | None = None,
+        duration_s: float | None = None,
     ):
+        """``segments`` are the transcript's timed segments (local Whisper
+        only; Transcriber.segments) and ``duration_s`` the video's length.
+        With segments the model sees ``[mm:ss]`` markers and each step may
+        get a ``start_s``; without them no step has one.
+        """
         logger.info("[AI Recipe] Initializing Chef...")
         self.session = AiSession(model=model)
         self.source_url = source_url
@@ -289,6 +327,8 @@ class Chef:
         self.transcription = transcription
         self.visual_text = visual_text or ""
         self.linked_recipe = linked_recipe
+        self.timed_transcript = timed_transcript(segments)
+        self.duration_s = duration_s
         logger.info(
             f"[AI Recipe] Chef initialized. Audio {len(transcription)} chars, "
             f"on-screen {len(self.visual_text)} chars"
@@ -324,7 +364,7 @@ class Chef:
         payload = build_recipe_user_payload(
             source_url=source_url or self.source_url,
             description=self.description,
-            audio_transcript=self.transcription,
+            audio_transcript=self.timed_transcript or self.transcription,
             visual_text=self.visual_text,
             linked_recipe=self.linked_recipe,
         )
@@ -337,6 +377,12 @@ class Chef:
         recipe = self._postprocess_recipe(
             recipe_dict_from_extraction(extraction), source_url
         )
+        recipe["recipeInstructions"] = bound_step_times(
+            recipe["recipeInstructions"], self.duration_s, timed=bool(self.timed_transcript),
+        )
+        timed = sum(1 for step in recipe["recipeInstructions"] if "start_s" in step)
+        if self.timed_transcript:
+            logger.info(f"[AI Recipe] {timed} step(s) have a video start time")
         logger.info(
             f"[AI Recipe] Recipe postprocessed. Ingredients: "
             f"{len(recipe.get('recipeIngredient', []))}, "
@@ -380,6 +426,8 @@ class Chef:
         recipe = self._postprocess_recipe(
             recipe_dict_from_extraction(extraction), source_url
         )
+        # A web page has no video to point into.
+        recipe["recipeInstructions"] = bound_step_times(recipe["recipeInstructions"], None, timed=False)
         logger.info(
             f"[AI Recipe] Recipe postprocessed. "
             f"Ingredients: {len(recipe.get('recipeIngredient', []))}, "
