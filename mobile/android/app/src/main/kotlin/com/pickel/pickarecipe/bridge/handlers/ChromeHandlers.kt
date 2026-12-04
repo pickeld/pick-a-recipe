@@ -16,6 +16,7 @@ object ChromeHandlers {
         BridgeHandlers.key("menu", "show") to DialogHandlers.menu,
         BridgeHandlers.key("select", "show") to DialogHandlers.select,
         BridgeHandlers.key("share", "open") to ShareHandler,
+        BridgeHandlers.key("browser", "open") to BrowserHandler, // level 1; YouTube links go to the app
         BridgeHandlers.key("clipboard", "write") to ClipboardHandler,
         BridgeHandlers.key("haptic", "play") to HapticHandler,
         BridgeHandlers.key("theme", "set") to ThemeHandler,
