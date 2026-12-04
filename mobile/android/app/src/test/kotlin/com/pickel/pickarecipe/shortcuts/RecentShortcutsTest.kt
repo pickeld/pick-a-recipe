@@ -3,7 +3,7 @@ package com.pickel.pickarecipe.shortcuts
 import com.pickel.pickarecipe.auth.Session
 import com.pickel.pickarecipe.auth.SessionSnapshot
 import com.pickel.pickarecipe.auth.TokenPair
-import com.pickel.pickarecipe.watchSessionEnds
+import com.pickel.pickarecipe.session.watchSessionEnds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -110,7 +110,7 @@ class RecentShortcutsTest {
         fun state(generation: Long, signedIn: Boolean, at: String = server) =
             SessionSnapshot(at, Session(at, TokenPair("a", "r")).takeIf { signedIn }, generation)
         val states = MutableStateFlow(SessionSnapshot(null, null, 0))
-        backgroundScope.launch { watchSessionEnds(states) { shortcuts.ended() } }
+        backgroundScope.launch { watchSessionEnds(states, ended = { shortcuts.ended() }) }
         runCurrent()
         states.value = state(0, signedIn = false)
         runCurrent()
@@ -125,6 +125,7 @@ class RecentShortcutsTest {
         shortcuts.foregrounded()?.join() // pulls despite the 15 minutes: a new session
         states.value = state(3, signedIn = true, at = "https://other.test") // server switch
         runCurrent()
-        assertEquals(listOf("publish:/library/12", "clear", "clear", "publish:/library/12", "clear"), sink.events)
+        // The stored session loading ends nothing, nor does a sign-in after the sign-out already did.
+        assertEquals(listOf("publish:/library/12", "clear", "publish:/library/12", "clear"), sink.events)
     }
 }
