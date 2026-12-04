@@ -1,6 +1,6 @@
 import { isNativeApp } from './native/app-mode.ts'
 import { NativeBridgeTimeoutError, NoNativeBridgeError, post, send, supportsComponent } from './native/bridge.ts'
-import type { HapticPlayPayload, PushEnablePayload } from './native/bridge-types.ts'
+import type { HapticPlayPayload, PushEnablePayload, VoiceStatusPayload } from './native/bridge-types.ts'
 
 export type ShareInput = { url: string; title?: string; text?: string }
 export type DownloadInput =
@@ -307,6 +307,87 @@ function syncAppPushLanguage(lang: string): boolean {
   return nativePush() && post('push', 'language', { lang: pushLanguage(lang) })
 }
 
+export type VoiceLang = VoiceStatusPayload['lang']
+export type VoiceListenReason = 'ok' | 'no_model' | 'unsupported' | 'permission'
+/** What the app can do for [lang] on this device. All false outside the app or below bridge level 4. */
+export type VoiceStatus = {
+  speak: boolean
+  listen: boolean
+  permission: AppPushPermission
+  listenReason: VoiceListenReason
+  modelDownload: boolean
+}
+export type VoiceErrorCode = 'unavailable' | 'permission_denied' | 'no_match' | 'timeout' | 'busy' | 'stopped' | 'failed'
+export type VoiceHeard = { transcript: string; alternatives: string[] }
+
+/** A refused `voice.*` call; `code` is the app's error code, or `failed`. */
+export class VoiceError extends Error {
+  name = 'VoiceError'
+  readonly code: VoiceErrorCode
+
+  constructor(code: VoiceErrorCode, options?: ErrorOptions) {
+    super(code, options)
+    this.code = code
+  }
+}
+
+export const VOICE_TEXT_MAX = 4000
+export const VOICE_LISTEN_MIN_MS = 1000
+export const VOICE_LISTEN_MAX_MS = 15000
+/** A speak replies once speech ends: 5 s plus 120 ms a character, at most 3 minutes. */
+export const voiceSpeakTimeoutMs = (text: string) => Math.min(3 * 60 * 1000, 5000 + 120 * text.length)
+/** A first listen may show a rationale and the system prompt before the window opens. */
+export const voiceListenTimeoutMs = (maxMs: number) => maxMs + 2 * 60 * 1000
+const VOICE_ERRORS: readonly VoiceErrorCode[] = ['unavailable', 'permission_denied', 'no_match', 'timeout', 'busy', 'stopped', 'failed']
+const LISTEN_REASONS: readonly VoiceListenReason[] = ['ok', 'no_model', 'unsupported', 'permission']
+
+/** No Web Speech API in browsers: it often sends audio to a server. */
+const nativeVoice = () => isNativeApp() && supportsComponent('voice')
+
+async function voiceCall(call: () => Promise<Reply>): Promise<Reply> {
+  if (!nativeVoice()) throw new VoiceError('unavailable')
+  let reply: Reply
+  try {
+    reply = await call()
+  } catch (error) {
+    throw new VoiceError('failed', { cause: error })
+  }
+  if (reply.ok === true) return reply
+  throw new VoiceError(VOICE_ERRORS.find((code) => code === reply.error) ?? 'failed')
+}
+
+async function voiceStatus(lang: VoiceLang): Promise<VoiceStatus> {
+  const none: VoiceStatus = { speak: false, listen: false, permission: 'default', listenReason: 'unsupported', modelDownload: false }
+  let reply: Reply
+  try {
+    reply = await voiceCall(() => send('voice', 'status', { lang }))
+  } catch {
+    return none
+  }
+  const listen = reply.listen === true
+  const reason = LISTEN_REASONS.find((value) => value === reply.listenReason) ?? (listen ? 'ok' : 'unsupported')
+  return {
+    speak: reply.speak === true,
+    listen,
+    permission: PERMISSIONS.find((value) => value === reply.permission) ?? 'default',
+    listenReason: listen ? 'ok' : reason === 'ok' ? 'unsupported' : reason,
+    modelDownload: reply.modelDownload === true,
+  }
+}
+
+async function voiceSpeak(text: string, lang: VoiceLang): Promise<{ interrupted: boolean }> {
+  const said = text.slice(0, VOICE_TEXT_MAX)
+  const reply = await voiceCall(() => send('voice', 'speak', { text: said, lang }, { timeoutMs: voiceSpeakTimeoutMs(said) }))
+  return { interrupted: reply.interrupted === true }
+}
+
+async function voiceListen(lang: VoiceLang, maxMs: number): Promise<VoiceHeard> {
+  const span = Math.round(Math.max(VOICE_LISTEN_MIN_MS, Math.min(VOICE_LISTEN_MAX_MS, maxMs)))
+  const reply = await voiceCall(() => send('voice', 'listen', { lang, maxMs: span }, { timeoutMs: voiceListenTimeoutMs(span) }))
+  const alternatives = Array.isArray(reply.alternatives) ? reply.alternatives.filter((a): a is string => typeof a === 'string') : []
+  return { transcript: typeof reply.transcript === 'string' ? reply.transcript : '', alternatives }
+}
+
 export const platform = {
   clipboard: { write: writeClipboard },
 
@@ -363,5 +444,17 @@ export const platform = {
       changeAppPush(() => send('push', 'enable', { lang: pushLanguage(lang) }, { timeoutMs: PUSH_CHANGE_TIMEOUT_MS })),
     disable: () => changeAppPush(() => send('push', 'disable', {}, { timeoutMs: PUSH_CHANGE_TIMEOUT_MS })),
     syncLanguage: syncAppPushLanguage,
+  },
+
+  /** The app's on-device speech (bridge level 4). Transcripts stay in the page: never logged, never sent. */
+  voice: {
+    isAvailable: nativeVoice,
+    status: voiceStatus,
+    speak: voiceSpeak,
+    listen: voiceListen,
+    /** Fire-and-forget: a pending speak replies interrupted, a pending listen `stopped`. */
+    stop: () => nativeVoice() && post('voice', 'stop', {}),
+    downloadModel: async (lang: VoiceLang) => void (await voiceCall(() => send('voice', 'downloadModel', { lang }))),
+    openSettings: () => nativeVoice() && post('voice', 'openSettings', {}),
   },
 }

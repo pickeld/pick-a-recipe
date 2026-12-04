@@ -1,5 +1,5 @@
 {
-  "api_level": 3,
+  "api_level": 4,
   "components": {
     "alert": {
       "since": 2,
@@ -125,6 +125,17 @@
           "properties": { "message": { "type": "string" }, "kind": { "type": "string", "enum": ["error", "info", "success"] }, "key": { "type": "string" } },
           "required": ["message", "kind", "key"]
         }
+      }
+    },
+    "voice": {
+      "since": 4,
+      "events": {
+        "status": { "type": "object", "properties": { "lang": { "type": "string", "enum": ["en", "he"] } }, "required": ["lang"] },
+        "speak": { "type": "object", "properties": { "text": { "type": "string" }, "lang": { "type": "string", "enum": ["en", "he"] } }, "required": ["text", "lang"] },
+        "listen": { "type": "object", "properties": { "lang": { "type": "string", "enum": ["en", "he"] }, "maxMs": { "type": "number" } }, "required": ["lang", "maxMs"] },
+        "stop": { "type": "object" },
+        "downloadModel": { "type": "object", "properties": { "lang": { "type": "string", "enum": ["en", "he"] } }, "required": ["lang"] },
+        "openSettings": { "type": "object" }
       }
     },
     "wakeLock": {
