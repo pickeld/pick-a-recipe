@@ -678,6 +678,11 @@ const en = {
     modelWarningOverride: '{{provider}} has no model set. Imports use the extraction model override {{model}}, but the provider needs its own default model: set one below and save.',
     modelWarningNone: '{{provider}} has no model set, so every import fails at the AI step. Set a default model below and save.',
   },
+  settingsPage: {
+    subtitle: 'Configure your Pick-a-Recipe application',
+    subtitleUser: 'Extraction settings are managed by an administrator.',
+    loading: 'Loading settings…',
+  },
   deleteAccount: {
     title: 'Delete my account',
     description: 'Permanently delete your account and your data on this server.',

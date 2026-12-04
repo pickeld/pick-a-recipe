@@ -242,7 +242,8 @@ export function CookModePage() {
           <AppLink to={`/library/${recipe.id}`} onClick={exitOnClick}><X /></AppLink>
         </Button>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium"><bdi>{recipe.name}</bdi></p>
+          {/* The screen's h1, so route focus has a target; looks like the line under it. */}
+          <h1 className="truncate text-base font-medium"><bdi>{recipe.name}</bdi></h1>
           <p className="text-xs text-muted-foreground">
             {finished ? t('cook.finished') : t('cook.stepOf', { n: index + 1, total })} · {t('recipe.servingsLabel', { count: recipe.servings ?? 0 })}
           </p>

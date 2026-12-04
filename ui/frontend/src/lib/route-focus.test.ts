@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { announcementText, isNewScreen, needsAnnouncement, shouldTakeFocus } from './route-focus.ts'
+import { announcementText, focusMovedSince, isNewScreen, needsAnnouncement, shouldTakeFocus } from './route-focus.ts'
 
 const element = (tagName: string, extra: { isContentEditable?: boolean; inDialog?: boolean } = {}) => ({
   tagName,
@@ -10,8 +10,20 @@ const element = (tagName: string, extra: { isContentEditable?: boolean; inDialog
 })
 
 describe('isNewScreen', () => {
-  it('leaves the first screen of a load alone', () => {
+  it('leaves the first screen of a load alone in the browser', () => {
     assert.equal(isNewScreen(null, '/login'), false)
+    assert.equal(isNewScreen(null, '/login', false), false)
+  })
+
+  it('takes the first screen of a document in the app, where nothing else announces it', () => {
+    assert.equal(isNewScreen(null, '/settings', true), true)
+  })
+
+  it('treats later screens the same in the app and the browser', () => {
+    for (const inApp of [false, true]) {
+      assert.equal(isNewScreen('/library', '/library/7', inApp), true, String(inApp))
+      assert.equal(isNewScreen('/library', '/library', inApp), false, String(inApp))
+    }
   })
 
   it('is true for another pathname', () => {
@@ -20,6 +32,22 @@ describe('isNewScreen', () => {
 
   it('is false for the same pathname', () => {
     assert.equal(isNewScreen('/library', '/library'), false)
+  })
+})
+
+describe('focusMovedSince', () => {
+  const link = { id: 'link' }
+  const field = { id: 'field' }
+
+  it('is false while focus stays where the screen began, or falls back to the body', () => {
+    assert.equal(focusMovedSince(null, null), false)
+    assert.equal(focusMovedSince(link, link), false)
+    assert.equal(focusMovedSince(link, null), false)
+  })
+
+  it('is true once something else took focus while the screen waited for its h1', () => {
+    assert.equal(focusMovedSince(null, field), true)
+    assert.equal(focusMovedSince(link, field), true)
   })
 })
 
