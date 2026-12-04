@@ -30,14 +30,21 @@ class TimerService : Service() {
 
     /**
      * A Live Update's bar moves only when posted again; not once the user has swiped it away.
-     * If the user turned promotion off meanwhile, the countdowns are planned again first: the
-     * soonest timer's own countdown was hidden for the Live Update and has to come back.
+     * If the user turned promotion off or back on meanwhile, the countdowns are planned again
+     * first: the soonest timer's own countdown is hidden while it is the Live Update, and comes
+     * back without it. While promotion stays off this only looks again ([liveNextCheck]).
      */
     private val liveTick = Runnable {
+        val live = TimerNotices.liveUpdates(this)
         when {
-            KitchenTimers.liveChanged(this) -> KitchenTimers.reconcile(this)
+            KitchenTimers.liveChanged(live) -> KitchenTimers.reconcile(this)
+            !live -> probeAgain()
             TimerNotices.serviceShown(this) -> refresh(KitchenTimers.state(this), KitchenTimers.mode(this))
         }
+    }
+
+    private fun probeAgain() {
+        handler.postDelayed(liveTick, LIVE_PROBE_MS)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -67,14 +74,15 @@ class TimerService : Service() {
         hold(wakeLockMillis(state, now))
         handler.removeCallbacks(liveTick)
         val next = soonest(state) ?: return
-        if (TimerNotices.liveUpdates(this)) {
+        val live = TimerNotices.liveUpdates(this)
+        if (live) {
             // The system removes this notification if the process dies, and the soonest timer has
             // no countdown of its own: the guard brings it back in a new process.
             TimerAlarms.guardLive(this)
-            liveRefreshDelay(next.endsAt - now)?.let { handler.postDelayed(liveTick, it) }
         } else {
             TimerAlarms.cancelLiveGuard(this)
         }
+        liveNextCheck(TimerNotices.liveUpdateSupported(), live, next.endsAt - now)?.let { handler.postDelayed(liveTick, it) }
     }
 
     private fun enterForeground(state: TimerState): Boolean = try {

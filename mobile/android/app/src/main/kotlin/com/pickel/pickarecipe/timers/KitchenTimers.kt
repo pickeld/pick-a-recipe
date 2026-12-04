@@ -78,7 +78,10 @@ object KitchenTimers {
     }
 
     /** Whether the user turned promotion on or off since the countdowns were last planned. */
-    fun liveChanged(context: Context): Boolean = livePlanStale(appliedLive, TimerNotices.liveUpdates(context))
+    fun liveChanged(context: Context): Boolean = liveChanged(TimerNotices.liveUpdates(context))
+
+    /** [liveChanged] for a promotion setting the caller just read. */
+    fun liveChanged(live: Boolean): Boolean = livePlanStale(appliedLive, live)
 
     fun mode(context: Context): AlarmMode {
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||

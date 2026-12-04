@@ -30,11 +30,35 @@ class TimerLiveTest {
     }
 
     @Test
-    fun aMinuteAddedLengthensTheBarOnlyPastTheDuration() {
-        val state = TimerState().start(pasta)
-        val later = state.add("t1", 60_000, now = 0).timers.single()
-        assertEquals(LiveProgress(660, 0), liveProgress(later, now = 0))
-        assertEquals(LiveProgress(600, 60), liveProgress(later, now = 120_000))
+    fun aMinuteAddedLengthensTheBarAndKeepsWhatHasRun() {
+        // QA: a 2 min timer with 98 s left showed 0/158, then 0/120 a little later.
+        val two = KitchenTimer("t3", "Rice", "", endsAt = 120_000, duration = 120.0)
+        val added = TimerState().start(two).add("t3", 60_000, now = 22_000).timers.single()
+        assertEquals(LiveProgress(180, 22), liveProgress(added, now = 22_000))
+        assertEquals(LiveProgress(180, 60), liveProgress(added, now = 60_000))
+        assertEquals(LiveProgress(180, 180), liveProgress(added, now = 180_000))
+    }
+
+    @Test
+    fun everyAdditionCountsEvenWhilePaused() {
+        val state = TimerState().start(pasta).add("t1", 60_000, now = 100_000)
+        val paused = state.toggle("t1", now = 160_000).add("t1", 60_000, now = 170_000)
+        val resumed = paused.toggle("t1", now = 200_000).timers.single()
+        assertEquals(720_000L, resumed.length)
+        assertEquals(LiveProgress(720, 160), liveProgress(resumed, now = 200_000))
+    }
+
+    @Test
+    fun aRestartedTimerIsAsLongAsWhatWasAdded() {
+        val done = TimerState().start(pasta).add("t1", 60_000, now = 0).finishDue(700_000)
+        val again = done.add("t1", 30_000, now = 710_000).timers.single()
+        assertEquals(LiveProgress(30, 0), liveProgress(again, now = 710_000))
+    }
+
+    @Test
+    fun aStoredTimerWithoutALengthUsesItsDuration() {
+        val stored = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(KitchenTimer.serializer(), """{"id":"t1","label":"P","recipe":"","endsAt":1,"duration":90.5}""")
+        assertEquals(90_500L, stored.length)
     }
 
     @Test
@@ -73,6 +97,15 @@ class TimerLiveTest {
         assertTrue(livePlanStale(applied = false, live = true))
         assertTrue(livePlanStale(applied = null, live = false))
         assertFalse(livePlanStale(applied = true, live = true))
+    }
+
+    @Test
+    fun withPromotionOffTheServiceLooksAgainSoon() {
+        assertEquals(liveRefreshDelay(300_000), liveNextCheck(supported = true, live = true, leftMs = 300_000))
+        assertNull(liveNextCheck(supported = true, live = true, leftMs = 30_000))
+        assertEquals(LIVE_PROBE_MS, liveNextCheck(supported = true, live = false, leftMs = 30_000))
+        assertNull(liveNextCheck(supported = false, live = false, leftMs = 300_000))
+        assertTrue(LIVE_PROBE_MS < 65_000)
     }
 
     @Test

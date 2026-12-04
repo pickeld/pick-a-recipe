@@ -22,12 +22,13 @@ fun liveUpdateSdk(sdkInt: Int, sdkIntFull: Int): Boolean =
 data class LiveProgress(val total: Int, val elapsed: Int)
 
 /**
- * `duration` is the timer's first length: "+1 min" moves only `endsAt`, so the bar's length is
- * whichever is longer, the duration or what is left now.
+ * The bar spans the whole run, [KitchenTimer.length], so "+1 min" lengthens it and keeps what has
+ * already run; elapsed is what is left subtracted from it. Never shorter than what is left (a
+ * clock change), nor than a second.
  */
 fun liveProgress(timer: KitchenTimer, now: Long): LiveProgress {
     val left = max(0L, timer.endsAt - now)
-    val total = max(max((timer.duration * 1000).toLong(), left), 1000L)
+    val total = max(max(timer.length, left), 1000L)
     return LiveProgress((total / 1000).toInt(), ((total - left) / 1000).toInt())
 }
 
@@ -68,6 +69,24 @@ fun liveRefreshDelay(leftMs: Long): Long? {
  * [liveRefreshDelay], with room for an inexact alarm, so it fires only once the reposts stop.
  */
 const val LIVE_GUARD_MS = 150_000L
+
+/**
+ * While promotion is off the service posts nothing on a timer, so it looks this often whether
+ * the user turned it back on, and plans the Live Update again. The service runs only with its
+ * wake lock held ([AlarmMode.WINDOW]), so the check wakes nothing; it is one binder call.
+ */
+const val LIVE_PROBE_MS = 15_000L
+
+/**
+ * When [TimerService] looks again: at the next minute change while it is a Live Update
+ * ([liveRefreshDelay]), every [LIVE_PROBE_MS] while promotion is off on a device that has it,
+ * never below API 36.1.
+ */
+fun liveNextCheck(supported: Boolean, live: Boolean, leftMs: Long): Long? = when {
+    live -> liveRefreshDelay(leftMs)
+    supported -> LIVE_PROBE_MS
+    else -> null
+}
 
 /** Whether countdowns planned for [applied] (null: not planned yet) need planning again for [live]. */
 fun livePlanStale(applied: Boolean?, live: Boolean): Boolean = applied != live

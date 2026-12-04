@@ -6,7 +6,8 @@ import kotlin.math.max
 /**
  * P2-7: one kitchen timer as the native store keeps it. The wire fields follow `timersChanged`
  * in contracts/bridge-contract.json: `endsAt` epoch ms, `duration` seconds, `pausedLeft` ms
- * while paused. [openPath] and [server] stay native: where a tap on its notification goes.
+ * while paused. [openPath] and [server] stay native: where a tap on its notification goes, as
+ * does [lengthMs]: the whole run in ms, "+1 min" included, for the Live Update's bar ([length]).
  */
 @Serializable
 data class KitchenTimer(
@@ -19,7 +20,11 @@ data class KitchenTimer(
     val done: Boolean = false,
     val openPath: String = "/",
     val server: String = "",
+    val lengthMs: Long? = null,
 ) {
+    /** The whole run: [duration] until time is added, then that plus every addition. */
+    val length: Long get() = lengthMs ?: (duration * 1000).toLong()
+
     val running: Boolean get() = !done && pausedLeft == null
 
     fun dueAt(now: Long): Boolean = running && endsAt <= now
@@ -46,9 +51,9 @@ data class TimerState(val revision: Long = 0, val timers: List<KitchenTimer> = e
 
     fun add(id: String, millis: Long, now: Long): TimerState = change(id) { t ->
         when {
-            t.done -> t.copy(done = false, endsAt = now + millis, pausedLeft = null)
-            t.pausedLeft != null -> t.copy(pausedLeft = t.pausedLeft + millis)
-            else -> t.copy(endsAt = t.endsAt + millis)
+            t.done -> t.copy(done = false, endsAt = now + millis, pausedLeft = null, lengthMs = millis)
+            t.pausedLeft != null -> t.copy(pausedLeft = t.pausedLeft + millis, lengthMs = t.length + millis)
+            else -> t.copy(endsAt = t.endsAt + millis, lengthMs = t.length + millis)
         }
     }
 
