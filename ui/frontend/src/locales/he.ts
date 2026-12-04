@@ -355,6 +355,19 @@ const he = {
     'gluten-free': 'ללא גלוטן',
     'dairy-free': 'ללא חלב',
   },
+  translate: {
+    menu: 'תרגום ל{{language}}',
+    languages: {
+      en: 'אנגלית',
+      he: 'עברית',
+    },
+    label: 'שפת המתכון',
+    original: 'מקור',
+    done: 'תורגם ל{{language}}',
+    stale: 'המתכון השתנה אחרי התרגום.',
+    redo: 'לתרגם שוב',
+    remove: 'מחיקת התרגום',
+  },
   kosher: {
     values: {
       meat: 'בשרי',

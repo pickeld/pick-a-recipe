@@ -355,6 +355,19 @@ const en = {
     'gluten-free': 'Gluten free',
     'dairy-free': 'Dairy free',
   },
+  translate: {
+    menu: 'Translate to {{language}}',
+    languages: {
+      en: 'English',
+      he: 'Hebrew',
+    },
+    label: 'Recipe language',
+    original: 'Original',
+    done: 'Translated to {{language}}',
+    stale: 'The recipe changed after it was translated.',
+    redo: 'Translate again',
+    remove: 'Delete the translation',
+  },
   kosher: {
     values: {
       meat: 'Meat',

@@ -5,6 +5,7 @@
 import { ApiError, request } from '@/lib/api'
 import type { KosherInfo, KosherUserValue, KosherValue } from '@/lib/kosher'
 import type { StepLike } from '@/lib/step-sections'
+import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
 
 // ===== Types =====
 
@@ -128,6 +129,8 @@ export interface Recipe {
   nutrition: Nutrition | null
   collections: { id: number; name: string }[]
   kosher?: KosherInfo
+  /** Stored translations; only on the single-recipe endpoint. */
+  translations?: TranslationInfo[]
   user: UserMeta
   units: UnitSystem
   created_by: string | null
@@ -409,6 +412,12 @@ export const kitchen = {
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/nutrition`, { method: 'PUT', json: { per_serving: perServing } }),
   resetNutrition: (id: string) =>
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/nutrition`, { method: 'DELETE' }),
+  translate: (id: string, lang: TranslationLanguage) =>
+    request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations`, { method: 'POST', json: { lang } }),
+  getTranslation: (id: string, lang: TranslationLanguage) =>
+    request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}`),
+  deleteTranslation: (id: string, lang: TranslationLanguage) =>
+    request<{ status: string }>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}`, { method: 'DELETE' }),
   /** The user's kosher category, or null to go back to the suggestion. */
   setKosher: (id: string, value: KosherUserValue | null) =>
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/kosher`, { method: 'PUT', json: { value } }),
