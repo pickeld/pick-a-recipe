@@ -49,6 +49,8 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.core.text.BidiFormatter
 import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.fragment.app.Fragment
@@ -273,7 +275,7 @@ private fun MoreList(
             onDismissRequest = languages::cancel,
             title = { Text(stringResource(R.string.more_language)) },
             text = { Text(stringResource(R.string.more_language_reload_body)) },
-            confirmButton = { TextButton(onClick = languages::confirm) { Text(stringResource(R.string.more_language_change)) } },
+            confirmButton = { TextButton(onClick = languages::confirm, ConfirmLast) { Text(stringResource(R.string.more_language_change)) } },
             dismissButton = { TextButton(onClick = languages::cancel) { Text(stringResource(R.string.more_cancel)) } },
         )
     }
@@ -286,7 +288,7 @@ private fun MoreList(
                 TextButton(onClick = {
                     confirmingDiagnostics = false
                     onAction(MoreAction.ShareDiagnostics)
-                }) { Text(stringResource(R.string.diagnostics_share)) }
+                }, ConfirmLast) { Text(stringResource(R.string.diagnostics_share)) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmingDiagnostics = false }) { Text(stringResource(R.string.more_cancel)) }
@@ -302,7 +304,7 @@ private fun MoreList(
                 TextButton(onClick = {
                     confirmingSignOut = false
                     onAction(MoreAction.SignOut)
-                }) { Text(stringResource(R.string.more_sign_out)) }
+                }, ConfirmLast) { Text(stringResource(R.string.more_sign_out)) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmingSignOut = false }) { Text(stringResource(R.string.more_cancel)) }
@@ -310,6 +312,12 @@ private fun MoreList(
         )
     }
 }
+
+/**
+ * PAR-042: a dialog's confirm button is read after its Cancel, which is first in reading order both ways
+ * (left in LTR, right in RTL). TalkBack read the buttons left to right in a right-to-left dialog.
+ */
+private val ConfirmLast = Modifier.semantics { traversalIndex = 1f }
 
 @Composable
 private fun MoreRowItem(row: MoreRow, appearance: Appearance, language: LanguageChoice, onClick: () -> Unit) {

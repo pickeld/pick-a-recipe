@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -86,7 +87,10 @@ class WebPage(
     /** P1-4d: the screen's renderer budget; the host keeps it per screen, so it outlives this page. */
     var budget: RendererBudget = RendererBudget({ SystemClock.elapsedRealtime() }),
 ) {
-    val view = FrameLayout(context).also(WebFeel::container) // P1-4
+    val view = FrameLayout(context).also(WebFeel::container).apply { // P1-4
+        // PAR-042: the frame is never a TalkBack stop of its own; the WebView's tree and the overlays in it stay.
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
     private val profile = host.profile
