@@ -5,7 +5,7 @@
     "content_type": "multipart/form-data",
     "content_length": "send it; a chunked body without one may be read as empty and refused with 400",
     "headers": {
-      "Idempotency-Key": "optional; 8-128 of A-Z a-z 0-9 - _; same replay rules as POST /api/jobs"
+      "Idempotency-Key": "optional; 8-128 of A-Z a-z 0-9 - _; same replay rules as POST /api/jobs. A key already seen is answered before any cap or body check: its job comes back (Idempotent-Replayed: true), or 409 busy while that request still runs, without needing the body again"
     },
     "fields": {
       "video": "required file part; exactly one; part Content-Type video/* or application/octet-stream (or none); the file name is ignored",
@@ -15,7 +15,8 @@
     "accepted_containers": ["mp4", "mov", "3gp", "m4v", "webm", "mkv"]
   },
   "limits": {
-    "max_bytes": 314572800,
+    "max_bytes": 99614720,
+    "max_bytes_note": "the default (95 MiB, under Cloudflare's 100 MB request cap); each server sets its own with UPLOAD_MAX_BYTES, clamped to 1 MiB..2 GiB, and reports it as max_bytes in the 200 and 413 bodies",
     "max_seconds": 1200,
     "active_uploads_per_user": 3,
     "jobs_per_minute_per_user": 30
@@ -25,7 +26,8 @@
     "status": "queued",
     "url": "upload:00000000000000000000000000000000",
     "queue_position": 1,
-    "message": "Job queued for processing"
+    "message": "Job queued for processing",
+    "max_bytes": 99614720
   },
   "replay_header": "Idempotent-Replayed: true",
   "errors": [
@@ -34,7 +36,7 @@
     {"status": 403, "code": "forbidden", "when": "a browser marks the request Sec-Fetch-Site cross-site or same-site (another site's form)"},
     {"status": 408, "code": "timeout", "when": "the body took more than 30 minutes to arrive"},
     {"status": 409, "code": "busy", "when": "a request with this Idempotency-Key is still running; Retry-After"},
-    {"status": 413, "code": "too_large", "when": "the file passes max_bytes (Content-Length or counted while streaming), or a text field passes its limit"},
+    {"status": 413, "code": "too_large", "when": "the file passes max_bytes (Content-Length or counted while streaming), or a text field passes its limit; the body adds max_bytes, this server's limit. A 413 without this JSON body comes from a proxy in front of the server"},
     {"status": 415, "code": "unsupported_type", "when": "the part type is not video, or the first bytes are not MP4/MOV/3GP or WebM/MKV (HEIF/AVIF images included)"},
     {"status": 422, "code": "unreadable", "when": "ffprobe finds no video stream or no duration"},
     {"status": 422, "code": "too_long", "when": "the duration passes max_seconds"},
@@ -43,5 +45,5 @@
     {"status": 503, "code": "busy", "when": "other uploads are still arriving, or the Idempotency-Key store is full; Retry-After"},
     {"status": 503, "code": "storage_full", "when": "the server volume cannot hold another full-size upload; Retry-After"}
   ],
-  "error_body": {"error": "human-readable English message", "code": "one of the codes above"}
+  "error_body": {"error": "human-readable English message", "code": "one of the codes above", "max_bytes": "too_large only: this server's limit in bytes"}
 }
