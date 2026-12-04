@@ -15,6 +15,9 @@ interface FcmTokens {
 
     /** The current registration token; throws [PushFailure] when FCM cannot give one. */
     suspend fun token(): String
+
+    /** Deletes the current token and returns a new one, after the relay found it dead. */
+    suspend fun renew(): String
 }
 
 /** A UnifiedPush distributor, such as ntfy. */
@@ -55,8 +58,18 @@ class PushRegistrar(
     private val relayOrigin: String,
     private val appId: String,
     private val owner: () -> PushOwner,
+    challenges: ChallengeWaiter = ChallengeWaiter(),
 ) {
     private val changes = Mutex()
+
+    private val proofs = TokenProofFlow(relay, fcm, challenges)
+
+    /**
+     * The FCM token this process last registered with the relay. FCM reports a token it just
+     * created (or renewed after a 410) through onNewToken too; registering it again would
+     * spend another challenge of the relay's 6 an hour for the same endpoint.
+     */
+    @Volatile private var relayToken: String? = null
 
     @Volatile private var cached: PushState? = null
 
@@ -155,8 +168,8 @@ class PushRegistrar(
     /** FCM handed out a new token: the relay seals a new endpoint, and the server swaps it in. */
     suspend fun tokenChanged(token: String) = changes.withLock {
         val record = record()?.takeIf { it.transport == PushTransport.Fcm && it.belongs() } ?: return@withLock
-        val endpoint = relay.register(relayOrigin, token, api.vapidKey(record.server), appId)
-        replaceEndpoint(record, endpoint)
+        if (token == relayToken) return@withLock
+        replaceEndpoint(record, relayEndpoint(token, api.vapidKey(record.server)))
     }
 
     /** The distributor moved this device to [endpoint], after the first registration. */
@@ -192,8 +205,12 @@ class PushRegistrar(
 
     private suspend fun endpoint(transport: PushTransport, activity: Activity?, vapidKey: String): String = when (transport) {
         PushTransport.UnifiedPush -> distributors.register(activity, vapidKey)
-        PushTransport.Fcm -> relay.register(relayOrigin, fcm.token(), vapidKey, appId)
+        PushTransport.Fcm -> relayEndpoint(token = null, vapidKey)
     }
+
+    /** [token], or the current one when null, registered with its ownership proof (PAR-059). */
+    private suspend fun relayEndpoint(token: String?, vapidKey: String): String =
+        proofs.register(relayOrigin, token, vapidKey, appId).also { relayToken = it.token }.endpoint
 
     /**
      * The same token or endpoint again: the row is posted again and nothing is deleted, since the

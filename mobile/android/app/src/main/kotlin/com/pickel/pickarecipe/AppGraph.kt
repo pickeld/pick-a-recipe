@@ -21,6 +21,7 @@ import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.push.EncryptedPushStore
+import com.pickel.pickarecipe.push.ChallengeWaiter
 import com.pickel.pickarecipe.push.FirebaseTokens
 import com.pickel.pickarecipe.push.HttpPushApi
 import com.pickel.pickarecipe.push.JobNotices
@@ -137,6 +138,9 @@ class AppGraph(context: Context) {
         online = { !NetworkState.sample(app) },
     )
 
+    /** PAR-059: the relay's token-ownership challenge, from the FCM service to the registration that waits. */
+    val pushChallenges = ChallengeWaiter()
+
     /** P2-9: the one push subscription, for the signed-in session; FCM through the relay, or UnifiedPush. */
     val push: PushRegistrar by lazy {
         val plain = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
@@ -149,6 +153,7 @@ class AppGraph(context: Context) {
             distributors = UnifiedPushDistributors(app, pushKeys),
             relayOrigin = BuildConfig.PUSH_RELAY_ORIGIN,
             appId = BuildConfig.APPLICATION_ID,
+            challenges = pushChallenges,
             owner = {
                 sessionManager.state.value.let { state ->
                     val current = state.session?.takeIf { it.server == state.server }

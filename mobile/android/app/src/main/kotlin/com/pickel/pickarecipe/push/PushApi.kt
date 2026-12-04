@@ -28,8 +28,11 @@ interface PushServerApi {
     suspend fun language(server: String, endpoint: String, lang: String)
 }
 
-/** The push relay's `POST /register` (push-relay/README.md); never sent the Bearer token. */
-fun interface RelayApi {
+/** The push relay's `POST /register/challenge` and `POST /register` (push-relay/README.md); never sent the Bearer token. */
+interface RelayApi {
+    /** Asks the relay to send this FCM [token] a nonce; throws [PushFailure.NETWORK] without an answer. */
+    suspend fun challenge(origin: String, token: String, vapidKey: String, appId: String): ChallengeAnswer
+
     /** The sealed `https://<relay>/push/<id>` endpoint for this FCM [token] and the server's [vapidKey]. */
-    suspend fun register(origin: String, token: String, vapidKey: String, appId: String): String
+    suspend fun register(origin: String, token: String, vapidKey: String, appId: String, proof: String?): String
 }

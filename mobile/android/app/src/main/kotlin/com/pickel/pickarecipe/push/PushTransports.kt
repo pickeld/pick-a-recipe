@@ -54,6 +54,15 @@ class FirebaseTokens(private val context: Context) : FcmTokens {
             }
         } ?: throw PushFailure(PushFailure.NETWORK)
     }
+
+    override suspend fun renew(): String {
+        if (!configured) throw PushFailure(PushFailure.UNAVAILABLE)
+        val deleted = suspendCancellableCoroutine { continuation ->
+            FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener { continuation.resume(it.isSuccessful) }
+        }
+        if (!deleted) throw PushFailure(PushFailure.NETWORK)
+        return token()
+    }
 }
 
 /**
