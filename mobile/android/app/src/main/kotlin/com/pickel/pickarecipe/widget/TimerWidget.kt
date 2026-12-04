@@ -7,6 +7,7 @@ import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,7 +59,8 @@ class TimerWidget : GlanceAppWidget() {
         val first = loadTimers(context)
         provideContent {
             val state by remember { widgets.timerChanges.map { loadTimers(context) } }.collectAsState(first)
-            GlanceTheme(colors = WidgetColors) { TimerContent(state) }
+            val locale by widgets.localeChanges.collectAsState()
+            key(locale) { GlanceTheme(colors = WidgetColors) { TimerContent(state) } }
         }
     }
 }

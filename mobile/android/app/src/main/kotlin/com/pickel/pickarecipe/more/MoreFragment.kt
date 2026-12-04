@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
@@ -36,6 +37,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,10 +105,19 @@ class MoreFragment : Fragment() {
                             activity?.recreate()
                         },
                         onAction = ::perform,
+                        scrollTop = scrollTop,
                     )
                 }
             }
         }
+
+    /** The last [scrollToTop] ask: a new value scrolls the list. */
+    private var scrollTop by mutableStateOf<ScrollTop?>(null)
+
+    /** P3-3: the More tab tapped again at its root; smooth when [animate] (Motion: Reduce Motion off). */
+    fun scrollToTop(animate: Boolean) {
+        scrollTop = ScrollTop((scrollTop?.count ?: 0) + 1, animate)
+    }
 
     /** Read again on each return, so the row goes once the user allows it in the system page. */
     private var fullScreenBlocked by mutableStateOf(false)
@@ -201,6 +212,8 @@ class MoreFragment : Fragment() {
     }
 }
 
+private data class ScrollTop(val count: Int, val animate: Boolean)
+
 @Composable
 private fun MoreList(
     rows: List<MoreRow>,
@@ -210,13 +223,19 @@ private fun MoreList(
     onAppearance: (Appearance) -> Unit,
     onDynamicColour: (Boolean) -> Unit,
     onAction: (MoreAction) -> Unit,
+    scrollTop: ScrollTop?,
 ) {
+    val list = rememberLazyListState()
+    LaunchedEffect(scrollTop) {
+        if (scrollTop == null) return@LaunchedEffect
+        if (scrollTop.animate) list.animateScrollToItem(0) else list.scrollToItem(0)
+    }
     var choosingAppearance by remember { mutableStateOf(false) }
     var choosingLanguage by remember { mutableStateOf(false) }
     var confirmingSignOut by remember { mutableStateOf(false) }
     var confirmingDiagnostics by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
+        LazyColumn(state = list, contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
             items(rows, key = { it.title }) { row ->
                 if (row.action == MoreAction.DynamicColour) {
                     SwitchRowItem(row, dynamicColour, onDynamicColour)

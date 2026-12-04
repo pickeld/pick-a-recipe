@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.MainThread
 import androidx.core.net.toUri
 import androidx.glance.appwidget.GlanceAppWidget
@@ -23,6 +24,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,8 +32,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private const val PLAN_FOREGROUND_MILLIS = 15 * 60 * 1000L
 
 /**
  * The home-screen widgets' redraws. A widget keeps no data of its own (no Glance state): each
@@ -80,6 +80,10 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
     @Volatile
     private var planAttempt: Long? = null
 
+    /** When the last leave's refresh was set to run ([PlanThrottle.backgroundRunAt]). */
+    @Volatile
+    private var planLeaveRun: Long? = null
+
     private fun planChanged() {
         planTicks.update { it + 1 }
         scope.launch { update(PlanWidget()) }
@@ -109,20 +113,29 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
      * most every 15 min). The work runs in order with [sessionEnded], so an end's cancel is never
      * followed by this start's schedule.
      */
-    fun foregrounded() = inOrder { startPlanRefresh() }
+    fun foregrounded() = inOrder { startPlanRefresh(leaving = false) }
+
+    /**
+     * The app's last activity stopped: a planner edit just made reaches the widget now, not at
+     * the next start past the 15 min ([PlanThrottle]: at most once a minute). In order with
+     * [sessionEnded] like [foregrounded].
+     */
+    fun backgrounded() = inOrder { startPlanRefresh(leaving = true) }
 
     /** Schedules the plan's refreshes for the session signed in now, unless it ends while the widgets are looked up. */
-    private suspend fun startPlanRefresh() {
+    private suspend fun startPlanRefresh(leaving: Boolean) {
         val sessions = app.appGraph.sessionManager
         val state = sessions.state.value
         if (state.session == null || state.session.server != state.server) return
-        val last = planAttempt
-        if (last != null && System.currentTimeMillis() - last < PLAN_FOREGROUND_MILLIS) return
-        planAttempt = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime() // in memory only; a clock change must not stall it
+        val runAt = if (leaving) PlanThrottle.backgroundRunAt(planLeaveRun, now) else now
+        if (!leaving && !PlanThrottle.foregroundDue(planAttempt, now)) return
+        if (leaving) planLeaveRun = runAt
+        planAttempt = runAt
         if (!placed(PlanWidget::class.java)) return
         if (sessions.state.value.generation != state.generation) return
         PlanRefresh.schedule(app)
-        PlanRefresh.now(app)
+        PlanRefresh.now(app, delayMillis = runAt - now)
     }
 
     /** Set once the stored session is loaded: a session start before that is the restore, which [refreshAll] covers. */
@@ -145,7 +158,8 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
         if (!loaded) return
         inOrder {
             planAttempt = null
-            startPlanRefresh()
+            planLeaveRun = null
+            startPlanRefresh(leaving = false)
         }
     }
 
@@ -170,12 +184,28 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
      */
     fun sessionEnded() = inOrder {
         planAttempt = null
+        planLeaveRun = null
         planCache.clear()
         PlanRefresh.cancel(app)
         shoppingTicks.update { it + 1 }
         planTicks.update { it + 1 }
         update(ShoppingWidget())
         update(PlanWidget())
+    }
+
+    private val localeTicks = MutableStateFlow(0L)
+
+    /** Bumped when the system language changes: every widget composes again, so all its strings are read again. */
+    val localeChanges: StateFlow<Long> = localeTicks.asStateFlow()
+
+    /** The system language changed ([LocaleReceiver]): every widget is redrawn, signed-out and empty states too. */
+    fun localeChanged(): Job {
+        localeTicks.update { it + 1 }
+        return scope.launch {
+            update(ShoppingWidget())
+            update(TimerWidget())
+            update(PlanWidget())
+        }
     }
 
     private suspend fun placed(widget: Class<out GlanceAppWidget>): Boolean =

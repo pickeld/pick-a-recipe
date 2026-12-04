@@ -12,4 +12,6 @@
     <item name="wake_lock" type="id" />
     <!-- Wave 2: the activity's VoiceBridge, kept on its decor view. -->
     <item name="voice_bridge" type="id" />
+    <!-- P3-1: a tab label's text size before it was fitted to one line, kept on the label. -->
+    <item name="tab_label_base_size" type="id" />
 </resources>

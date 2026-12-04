@@ -74,6 +74,8 @@ import com.pickel.pickarecipe.nav.WebSessionGate
 import com.pickel.pickarecipe.nav.WebSheetFragment
 import com.pickel.pickarecipe.nav.feel.FilesOwner
 import com.pickel.pickarecipe.nav.feel.InsetController
+import com.pickel.pickarecipe.nav.feel.Motion
+import com.pickel.pickarecipe.nav.feel.keepLabelsOnOneLine
 import com.pickel.pickarecipe.nav.feel.RefreshHost
 import com.pickel.pickarecipe.nav.feel.ReselectStep
 import com.pickel.pickarecipe.nav.feel.ScreenChrome
@@ -268,6 +270,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         }
         tabBar.setOnItemSelectedListener { item -> tabOf(item.itemId)?.takeIf { it != selected }?.let { selectTab(it) }; true }
         tabBar.setOnItemReselectedListener { reselected() }
+        tabBar.keepLabelsOnOneLine() // P3-1: one line at every font scale
     }
 
     /** P3-3: the selected tab tapped again pops to its root, or at the root scrolls its page to the top. */
@@ -275,7 +278,12 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         val tab = currentTab() ?: return
         when (reselectStep(tab.depth, visiblePage()?.overlayOpen == true)) {
             ReselectStep.POP_TO_ROOT -> tab.popToRoot()
-            ReselectStep.SCROLL_TOP -> visiblePage()?.evaluate(scrollTopScript(ValueAnimator.areAnimatorsEnabled()))
+            ReselectStep.SCROLL_TOP -> {
+                val page = visiblePage()
+                // A web page scrolls itself; the native More list scrolls its own LazyColumn.
+                if (page != null) page.evaluate(scrollTopScript(ValueAnimator.areAnimatorsEnabled()))
+                else (tab.top as? MoreFragment)?.scrollToTop(animate = !Motion.reduced(this))
+            }
             ReselectStep.NONE -> Unit
         }
     }

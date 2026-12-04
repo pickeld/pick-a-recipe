@@ -29,10 +29,10 @@ import org.junit.runner.RunWith
 class LargeFontDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun context(language: String): Context {
+    private fun context(language: String, scale: Float = 2f): Context {
         val base = instrumentation.targetContext
         val config = Configuration(base.resources.configuration).apply {
-            fontScale = 2f
+            fontScale = scale
             setLocale(Locale.forLanguageTag(language))
             setLayoutDirection(locale)
         }
@@ -64,16 +64,45 @@ class LargeFontDeviceTest {
         return cut
     }
 
+    /**
+     * Every label whole on one line at each font scale up to 2.0 (the QA bug: "Planne/r"), fitted
+     * by the production hook: [keepLabelsOnOneLine] queues the fit after a layout. With
+     * labelMaxLines 1 a line count can't show an overflow, so each label's full text width is
+     * compared with the room its view gives it.
+     */
     @Test
-    fun tabBarLabelsFitAtDoubleFontScale() = listOf("en", "he").forEach { language ->
-        instrumentation.runOnMainSync {
-            val context = context(language)
-            val root = LayoutInflater.from(context).inflate(R.layout.activity_main, null)
-            val bar = root.findViewById<BottomNavigationView>(R.id.tab_bar)
+    fun tabBarLabelsFitOnOneLine() = listOf("en", "he").forEach { language ->
+        listOf(1f, 1.3f, 1.5f, 2f).forEach { scale ->
+            lateinit var root: View
+            lateinit var bar: BottomNavigationView
+            lateinit var context: Context
             val tabs = listOf(R.string.tab_extraction, R.string.tab_library, R.string.tab_planner, R.string.tab_shopping, R.string.nav_more)
-            tabs.forEachIndexed { order, label -> bar.menu.add(0, View.generateViewId(), order, label).setIcon(R.drawable.ic_tab_more) }
-            layOut(root, context)
-            assertEquals("$language tab bar", emptyList<String>(), cutTexts(bar))
+            instrumentation.runOnMainSync {
+                context = context(language, scale)
+                root = LayoutInflater.from(context).inflate(R.layout.activity_main, null)
+                bar = root.findViewById(R.id.tab_bar)
+                tabs.forEachIndexed { order, label -> bar.menu.add(0, View.generateViewId(), order, label).setIcon(R.drawable.ic_tab_more) }
+                bar.keepLabelsOnOneLine()
+                layOut(root, context)
+            }
+            instrumentation.waitForIdleSync() // runs the fit the layout queued
+            instrumentation.runOnMainSync {
+                layOut(root, context)
+                val where = "$language tab bar at $scale"
+                assertEquals(where, emptyList<String>(), cutTexts(bar))
+                val titles = tabs.map(context::getString).toSet()
+                val overflowing = mutableListOf<String>()
+                fun visit(view: View) {
+                    if (view is TextView && view.isVisible && view.text.toString() in titles) {
+                        val room = view.width - view.compoundPaddingLeft - view.compoundPaddingRight
+                        val width = view.paint.measureText(view.text.toString())
+                        if (width > room) overflowing += "'${view.text}' ($width > $room px)"
+                    }
+                    if (view is ViewGroup) (0 until view.childCount).forEach { visit(view.getChildAt(it)) }
+                }
+                visit(bar)
+                assertEquals(where, emptyList<String>(), overflowing)
+            }
         }
     }
 
