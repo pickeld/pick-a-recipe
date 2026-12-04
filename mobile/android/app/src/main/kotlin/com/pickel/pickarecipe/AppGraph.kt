@@ -200,6 +200,7 @@ class AppGraph(context: Context) {
     init {
         // Feature wave 1: no widget shows an ended session's data.
         onSessionEnded(widgets::sessionEnded)
+        onSessionStarted(widgets::sessionStarted)
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
         // P2-9: an ended session's notices go; a session that starts pays the push deletes its account owes.
         storeScope.launch {
@@ -210,6 +211,7 @@ class AppGraph(context: Context) {
             )
         }
         (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(offlineShopping::foregrounded))
+        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(widgets::foregrounded)) // the plan widget's refresh
     }
 }
 
