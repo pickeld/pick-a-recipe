@@ -232,10 +232,17 @@ export function SettingsPage() {
   const nutritionLookupEnabled = get('nutrition_lookup_enabled') !== 'false'
   const hasCookiesFile = Boolean(loaded?.yt_dlp_cookies_file)
 
+  // Every state opens with the same heading block, so React keeps its h1 from loading to loaded: route focus
+  // stays on it, and TalkBack does not read a replaced heading a second time.
+  const header = (subtitle: string) => (
+    <div>
+      <ScreenHeading className="text-xl font-semibold">{t('nav.settings')}</ScreenHeading>
+      <p className="text-sm text-muted-foreground mt-1">{subtitle}</p>
+    </div>
+  )
+
   if (sessionLoading || (isAdmin && configLoading)) {
-    return (
-      <div className="p-6 text-muted-foreground text-sm">Loading settings…</div>
-    )
+    return <div className="mx-auto max-w-2xl px-4 py-6 flex flex-col gap-6">{header(t('settingsPage.loading'))}</div>
   }
 
   // Non-admins get their own account and nothing else: everything below is
@@ -243,12 +250,7 @@ export function SettingsPage() {
   if (!isAdmin) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-6 flex flex-col gap-6">
-        <div>
-          <ScreenHeading className="text-xl font-semibold">{t('nav.settings')}</ScreenHeading>
-          <p className="text-sm text-muted-foreground mt-1">
-            Extraction settings are managed by an administrator.
-          </p>
-        </div>
+        {header(t('settingsPage.subtitleUser'))}
         <NotificationsCard />
         {localAuth && session && <AccountCard username={session.user} />}
         {session && <DeleteAccountCard username={session.user} localAuth={localAuth} />}
@@ -258,11 +260,8 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 pb-24 flex flex-col gap-6">
+      {header(t('settingsPage.subtitle'))}
       {confirmDialog}
-      <div>
-        <ScreenHeading className="text-xl font-semibold">{t('nav.settings')}</ScreenHeading>
-        <p className="text-sm text-muted-foreground mt-1">Configure your Pick-a-Recipe application</p>
-      </div>
 
       <AiProvidersCard
         providers={providers}

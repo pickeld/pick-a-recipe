@@ -258,6 +258,7 @@ export function HomePage() {
             inputMode="url"
             enterKeyHint="go"
             autoCorrect="off"
+            aria-label={t('extract.urlLabel')}
             placeholder={t('extract.placeholder')}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}

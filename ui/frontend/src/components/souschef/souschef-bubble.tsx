@@ -50,7 +50,7 @@ export function SousChefBubble() {
           }}
           className={cn(
             'fixed inset-0 z-50 flex flex-col overflow-hidden bg-background',
-            'sm:inset-auto sm:right-6 sm:bottom-24 sm:h-[min(40rem,calc(100dvh-8rem))] sm:w-[26rem] sm:rounded-2xl sm:border sm:shadow-2xl',
+            'sm:inset-auto sm:end-6 sm:bottom-24 sm:h-[min(40rem,calc(100dvh-8rem))] sm:w-[26rem] sm:rounded-2xl sm:border sm:shadow-2xl',
             open ? 'animate-in fade-in-0 slide-in-from-bottom-4' : 'hidden',
           )}
         >
@@ -66,7 +66,7 @@ export function SousChefBubble() {
         aria-label={open ? t('souschef.close') : t('souschef.open')}
         title={open ? t('souschef.close') : t('souschef.open')}
         className={cn(
-          'fixed right-6 bottom-6 z-50 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus-visible:ring-4 focus-visible:ring-ring/50 focus-visible:outline-none',
+          'fixed end-6 bottom-6 z-50 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus-visible:ring-4 focus-visible:ring-ring/50 focus-visible:outline-none',
           open && 'max-sm:hidden',
         )}
       >

@@ -50,9 +50,10 @@ export function AppShell() {
       <KitchenLive />
       <RecipePreviewHost />
       <TimerTray />
-      <SousChefBubble />
     </>
   )
+  // Fixed in a corner, so its place in the DOM only sets the reading order: after the screen, not before its h1.
+  const bubble = <SousChefBubble />
   const outlet = (
     <Suspense fallback={null}>
       <Outlet />
@@ -66,6 +67,7 @@ export function AppShell() {
       <>
         {hosts}
         <main className="min-w-0 p-4 md:p-6">{outlet}</main>
+        {bubble}
       </>
     )
   }
@@ -82,6 +84,7 @@ export function AppShell() {
         </header>
         <div className="min-w-0 flex-1 overflow-auto p-4 md:p-6">{outlet}</div>
       </SidebarInset>
+      {bubble}
     </SidebarProvider>
   )
 }

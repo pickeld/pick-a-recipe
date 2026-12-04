@@ -75,10 +75,10 @@ test.describe('at bridge 2', () => {
   test('shows the recipe menu in the app, with sections and no web menu', async ({ page, calls }) => {
     await openRecipe(page)
     const trigger = page.getByRole('button', { name: 'More actions' })
-    await expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    // The menu is a native dialog; with aria-haspopup Android WebView makes the button a Spinner and TalkBack drops its name.
+    await expect(trigger).not.toHaveAttribute('aria-haspopup')
+    await expect(trigger).not.toHaveAttribute('aria-expanded')
     await trigger.click()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
     await expect.poll(() => payloads(page, 'menu', 'show')).toEqual([{
       items: [
         { id: '0', label: 'Edit', section: 0 },
@@ -96,7 +96,7 @@ test.describe('at bridge 2', () => {
     }])
     await expect(page.getByRole('menu')).toHaveCount(0)
     await answer(page, 'menu', 'show', () => ({ id: null }))
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('menu')).toHaveCount(0)
     await trigger.click()
     // Edit is a modal route: the app presents it as a sheet, so the page proposes the visit.
     await expectProposal(page, `${DETAIL}/edit`, () => answer(page, 'menu', 'show', itemId('Edit')))
