@@ -181,9 +181,23 @@
     <string name="share_nothing_found_title">No recipe found</string>
     <string name="share_nothing_found_body">Your server couldn\'t find a recipe in it. A scanned PDF imports better as photos.</string>
     <string name="share_unsupported_title">Can\'t import this</string>
-    <string name="share_unsupported_body">Share a link, up to 8 photos (JPEG, PNG, WebP or GIF), or one PDF.</string>
+    <string name="share_unsupported_body">Share a link, up to 8 photos (JPEG, PNG, WebP or GIF), one PDF or one video.</string>
     <string name="share_unreadable_title">Couldn\'t read the shared file</string>
     <string name="share_unreadable_body">The other app no longer lets Pick-a-Recipe read it. Share it again.</string>
     <string name="share_refused_file_title">Couldn\'t import this file</string>
     <string name="share_refused_file_body">Your server didn\'t accept this file.</string>
+    <string name="share_confirm_video_title">Import this video?</string>
+    <string name="share_confirm_video_body">Pick-a-Recipe will upload this video to your server and extract the recipe from it.</string>
+    <string name="share_confirm_video_body_size">Pick-a-Recipe will upload this video (%1$s) to your server and extract the recipe from it.</string>
+    <string name="share_uploading">Uploading the video… Keep this open until it finishes.</string>
+    <string name="share_video_too_large_body">A video must be under 300 MB.</string>
+    <string name="share_video_too_long_title">This video is too long</string>
+    <string name="share_video_too_long_body">A video can be up to 20 minutes long.</string>
+    <string name="share_video_unsupported_body">Share an MP4, MOV, 3GP, WebM or MKV video.</string>
+    <string name="share_video_unreadable_title">Couldn\'t read this video</string>
+    <string name="share_video_unreadable_body">Your server couldn\'t find a playable video in this file.</string>
+    <string name="share_too_many_uploads_title">Too many videos at once</string>
+    <string name="share_too_many_uploads_body">You already have 3 videos importing; wait for one to finish, then share this one again.</string>
+    <string name="share_server_full_title">Your server is out of space</string>
+    <string name="share_server_full_body">It has no room for another video right now. Try again later.</string>
 </resources>

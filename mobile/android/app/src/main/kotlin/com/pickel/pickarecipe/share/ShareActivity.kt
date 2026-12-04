@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.share
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.Formatter
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
@@ -43,7 +45,8 @@ import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
  *
  * Shared photos (up to [MAX_PHOTOS]) or one PDF are uploaded the same way, read through the
  * share's URI grant, which lasts while this activity does; the staged batch then opens in the
- * app at `/import/<token>/options` on the server it was uploaded to.
+ * app at `/import/<token>/options` on the server it was uploaded to. One shared video is
+ * uploaded to `POST /api/jobs/upload` and queues a job, which Open shows as a link's does.
  */
 class ShareActivity : AppCompatActivity() {
     private val viewModel: ShareViewModel by viewModels {
@@ -53,13 +56,19 @@ class ShareActivity : AppCompatActivity() {
                 val servers = ServerStore(applicationContext.serverDataStore)
                 val importer = ShareImporter(graph.authorizedClient())
                 val files = FileImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
+                val videos = VideoImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
                 ShareViewModel(
                     shared = sharedContentOf(intent, this@ShareActivity),
                     saved = createSavedStateHandle(),
                     session = { selectedSession(graph.sessionManager, servers) },
                     importer = { server, item, key ->
-                        if (item is Shared.Link) importer.start(server, item.url, key) else files.upload(server, item)
+                        when (item) {
+                            is Shared.Link -> importer.start(server, item.url, key)
+                            is Shared.Video -> videos.upload(server, item, key)
+                            else -> files.upload(server, item)
+                        }
                     },
+                    progress = videos.progress,
                 )
             }
         }
@@ -70,8 +79,10 @@ class ShareActivity : AppCompatActivity() {
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
+                val progress by viewModel.progress.collectAsStateWithLifecycle()
                 ShareSheet(
                     state,
+                    progress,
                     onConfirm = viewModel::confirm,
                     onRetry = viewModel::retry,
                     onOpenApp = ::openApp,
@@ -106,6 +117,7 @@ class ShareActivity : AppCompatActivity() {
 @Composable
 private fun ShareSheet(
     state: ShareState,
+    progress: Float?,
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
     onOpenApp: () -> Unit,
@@ -115,7 +127,7 @@ private fun ShareSheet(
     when (state) {
         is ShareState.Confirm -> Sheet(
             confirmTitle(state.item),
-            stringResource(if (state.switchedTo == null) confirmBody(state.item) else R.string.share_confirm_switched_body),
+            if (state.switchedTo == null) confirmBody(state.item) else stringResource(R.string.share_confirm_switched_body),
             linkOf(state.item),
             server = state.switchedTo?.let(::serverLabel),
             note = (state.item as? Shared.Photos)?.takeIf { it.count > it.uris.size }?.let {
@@ -128,9 +140,17 @@ private fun ShareSheet(
         }
         is ShareState.Working -> Sheet(
             null,
-            if (state.item is Shared.Link) R.string.share_working else R.string.share_reading,
+            stringResource(
+                when (state.item) {
+                    is Shared.Link -> R.string.share_working
+                    is Shared.Video -> R.string.share_uploading
+                    else -> R.string.share_reading
+                },
+            ),
             linkOf(state.item),
             progress = true,
+            // Only a video's upload reports its bytes; past the last one the server is still checking it.
+            fraction = progress?.takeIf { state.item is Shared.Video && it < 1f },
             onClose = onClose,
         ) {
             Action(R.string.auth_cancel, onClose)
@@ -182,14 +202,18 @@ private fun linkOf(item: Shared): String? = (item as? Shared.Link)?.url
 private fun confirmTitle(item: Shared): String = when (item) {
     is Shared.Photos -> pluralStringResource(R.plurals.share_confirm_photos_title, item.uris.size, item.uris.size)
     is Shared.Pdf -> stringResource(R.string.share_confirm_pdf_title)
+    is Shared.Video -> stringResource(R.string.share_confirm_video_title)
     else -> stringResource(R.string.share_confirm_title)
 }
 
-@StringRes
-private fun confirmBody(item: Shared): Int = when (item) {
-    is Shared.Photos -> R.string.share_confirm_photos_body
-    is Shared.Pdf -> R.string.share_confirm_pdf_body
-    else -> R.string.share_confirm_body
+@Composable
+private fun confirmBody(item: Shared): String = when (item) {
+    is Shared.Photos -> stringResource(R.string.share_confirm_photos_body)
+    is Shared.Pdf -> stringResource(R.string.share_confirm_pdf_body)
+    is Shared.Video -> item.size?.let {
+        stringResource(R.string.share_confirm_video_body_size, Formatter.formatShortFileSize(LocalContext.current, it))
+    } ?: stringResource(R.string.share_confirm_video_body)
+    else -> stringResource(R.string.share_confirm_body)
 }
 
 /** The sheet's title and body for a file that was not imported. */
@@ -199,6 +223,12 @@ internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) 
     FileProblem.Unsupported -> R.string.share_unsupported_title to R.string.share_unsupported_body
     FileProblem.Unreadable -> R.string.share_unreadable_title to R.string.share_unreadable_body
     FileProblem.Refused -> R.string.share_refused_file_title to R.string.share_refused_file_body
+    FileProblem.VideoTooLarge -> R.string.share_too_large_title to R.string.share_video_too_large_body
+    FileProblem.VideoTooLong -> R.string.share_video_too_long_title to R.string.share_video_too_long_body
+    FileProblem.VideoUnsupported -> R.string.share_unsupported_title to R.string.share_video_unsupported_body
+    FileProblem.VideoUnreadable -> R.string.share_video_unreadable_title to R.string.share_video_unreadable_body
+    FileProblem.TooManyUploads -> R.string.share_too_many_uploads_title to R.string.share_too_many_uploads_body
+    FileProblem.ServerFull -> R.string.share_server_full_title to R.string.share_server_full_body
 }
 
 @Composable
@@ -210,8 +240,9 @@ private fun Sheet(
     progress: Boolean = false,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
-) = Sheet(title?.let { stringResource(it) }, stringResource(body), url, server, null, progress, onClose, actions)
+) = Sheet(title?.let { stringResource(it) }, stringResource(body), url, server, null, progress, null, onClose, actions)
 
+/** [fraction], when set, makes the [progress] bar show how far it has come. */
 @Composable
 private fun Sheet(
     title: String?,
@@ -220,6 +251,7 @@ private fun Sheet(
     server: String? = null,
     note: String? = null,
     progress: Boolean = false,
+    fraction: Float? = null,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
@@ -242,7 +274,11 @@ private fun Sheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (progress) LinearProgressIndicator(Modifier.fillMaxWidth())
+                when {
+                    !progress -> Unit
+                    fraction != null -> LinearProgressIndicator({ fraction }, Modifier.fillMaxWidth())
+                    else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
             }
         },
         confirmButton = actions,

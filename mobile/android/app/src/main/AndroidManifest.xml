@@ -96,12 +96,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- Screenshots, photos and PDFs: the sheet checks each file's real type before sending it. -->
+            <!-- Screenshots, photos, PDFs and one video: the sheet checks each file's real type before sending it.
+                 Several videos are not offered: only one is uploaded per share. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="video/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

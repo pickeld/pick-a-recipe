@@ -26,12 +26,18 @@ sealed interface Shared {
 
     data class Pdf(val uri: String) : Shared
 
+    /**
+     * One shared video. [text] is the caption shared with it (`EXTRA_TEXT`), which the server reads
+     * like a video description; [title] is `EXTRA_SUBJECT`. [size] is the provider's, when it says.
+     */
+    data class Video(val uri: String, val text: String? = null, val title: String? = null, val size: Long? = null) : Shared
+
     /** Text without a link the app can import. */
     data object None : Shared
 
     /**
-     * Files the app can't import: another type, a mix of photos and a PDF, more than one PDF,
-     * or a URI the app must not read (not `content:`, or one of its own providers).
+     * Files the app can't import: another type, a mix of photos and a PDF, more than one PDF or
+     * video (only a single video is uploaded, so several are refused rather than half-imported), or a URI the app must not read (not `content:`, or one of its own providers).
      */
     data object Unsupported : Shared
 }
@@ -40,7 +46,8 @@ sealed interface Shared {
  * The share in an intent's parts. Streams come from `EXTRA_STREAM` ([extraStreams]), and from
  * the intent's ClipData ([clipUris]) only when it has none: some apps fill one, some the other.
  * Each stream's type is [typeOf] (the provider's `ContentResolver.getType`), else the intent's
- * declared [type]; the upload checks the bytes as well. A `text/` share imports its link as
+ * declared [type]; the upload checks the bytes as well. A video keeps the share's [text] as its
+ * caption and [subject] as its title. A `text/` share imports its link as
  * before, whatever streams it carries. [ownProvider] says whether a URI that passes the name
  * check still belongs to this app (the real resolver's view of it).
  *
@@ -75,6 +82,12 @@ fun parseShare(
     val first = kind(kept.first())
     return when {
         first == "application/pdf" -> if (streams.size == 1) Shared.Pdf(streams.single()) else Shared.Unsupported
+        first?.startsWith("video/") == true ->
+            if (action == Intent.ACTION_SEND && streams.size == 1) {
+                Shared.Video(streams.single(), text?.toString()?.trim()?.ifEmpty { null }, subject?.toString()?.trim()?.ifEmpty { null })
+            } else {
+                Shared.Unsupported
+            }
         first?.startsWith("image/") == true && kept.drop(1).all { kind(it)?.startsWith("image/") == true } ->
             Shared.Photos(kept, streams.size)
         else -> Shared.Unsupported
@@ -139,7 +152,10 @@ private fun ownedByThisApp(context: Context, uri: String, cache: MutableMap<Stri
     }
 }
 
-/** [parseShare] on a real intent; [context]'s resolver tells each stream's type. No stream is opened. */
+/**
+ * [parseShare] on a real intent; [context]'s resolver tells each stream's type, and a video's
+ * size (one query, so the sheet can show it and refuse one past the cap). No stream is opened.
+ */
 fun sharedContentOf(intent: Intent?, context: Context): Shared {
     intent ?: return Shared.None
     val owners = mutableMapOf<String, Boolean>()
@@ -150,7 +166,7 @@ fun sharedContentOf(intent: Intent?, context: Context): Shared {
         else -> emptyList()
     }
     val clip = intent.clipData?.let { data -> (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri } }.orEmpty()
-    return parseShare(
+    val shared = parseShare(
         intent.action,
         intent.type,
         intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
@@ -166,4 +182,5 @@ fun sharedContentOf(intent: Intent?, context: Context): Shared {
             null
         }
     }
+    return if (shared is Shared.Video) shared.copy(size = ResolverFiles(context.contentResolver).size(shared.uri)) else shared
 }
