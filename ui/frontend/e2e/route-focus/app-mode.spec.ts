@@ -46,10 +46,20 @@ test.describe('in Hebrew', () => {
   })
 })
 
-test('a screen without an h1 announces its title and leaves main unfocused', async ({ page }) => {
+test('a job screen has its h1 from the first frame, before the job loads', async ({ page }) => {
+  await page.route(/\/api\/jobs\/j1$/, () => {})
   await open(page, '/settings')
   await page.evaluate(() => window.__par?.emit('navigate', { path: '/jobs/j1' }))
-  await expect(page.locator(announcer)).toHaveText('Job progress')
+  await expect(page.getByRole('heading', { level: 1, name: 'Job progress' })).toBeFocused()
+  await expect(page.locator(announcer)).toHaveText('')
+})
+
+test('a screen without an h1 announces its title and leaves main unfocused', async ({ page }) => {
+  // A recipe that never loads keeps its skeleton, with no h1.
+  await page.route(/\/api\/kitchen\/recipes\/a$/, () => {})
+  await open(page, '/settings')
+  await page.evaluate(() => window.__par?.emit('navigate', { path: '/library/a' }))
+  await expect(page.locator(announcer)).toHaveText('Library')
   await expect(page.getByRole('main')).not.toBeFocused()
   expect(await page.evaluate(() => document.querySelector('main')?.hasAttribute('tabindex'))).toBe(false)
 })

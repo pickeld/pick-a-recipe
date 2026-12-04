@@ -25,8 +25,10 @@ test.describe('at bridge 2', () => {
   test('recipe controls and sections have names, and the sections are h2 under the h1', async ({ page }) => {
     await page.goto(DETAIL)
     await expect(page.getByRole('heading', { level: 1, name: RECIPE.name })).toBeVisible()
-    const favorite = page.getByRole('button', { name: 'Add to favorites' })
+    // A switch with a stable name: TalkBack says the state change, which a swapped label didn't reliably.
+    const favorite = page.getByRole('switch', { name: 'Favorite', exact: true })
     await expect(favorite).toBeVisible()
+    await expect(favorite).toHaveAttribute('aria-checked', 'false')
     await expect(favorite).not.toHaveAttribute('aria-pressed')
     await expect(page.getByRole('textbox', { name: 'Private notes' })).toBeVisible()
     for (const name of ['Ingredients', 'Steps', 'Nutrition']) await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible()

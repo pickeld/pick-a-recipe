@@ -213,8 +213,6 @@ const he = {
     ...pl('stars', 'כוכב אחד', '2 כוכבים', '{{count}} כוכבים'),
     notePlaceholder: 'הערות אישיות על המתכון…',
     noteLabel: 'הערות אישיות',
-    addFavorite: 'הוספה למועדפים',
-    unfavorite: 'הסרה מהמועדפים',
     addPhoto: 'הוספת תמונה',
     makeCover: 'קביעה כתמונה ראשית',
     showPhoto: 'הצגת תמונה {{n}}',

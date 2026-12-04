@@ -20,6 +20,16 @@ for (const [path, title] of [['/planner', 'Meal planner'], ['/library', 'Library
   })
 }
 
+test('the planner keeps the empty drag status out of the tree until focus is on the board', async ({ page }) => {
+  await open(page, '/planner')
+  // TalkBack spoke a bare "status" on load from dnd-kit's empty assertive region.
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await page.getByRole('button', { name: /^Add a meal: Dinner,/ }).first().focus()
+  await expect(page.getByRole('status')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Today' }).focus()
+  await expect(page.getByRole('status')).toHaveCount(0)
+})
+
 test.describe('in Hebrew', () => {
   test.use({ locale: 'he-IL' })
 
