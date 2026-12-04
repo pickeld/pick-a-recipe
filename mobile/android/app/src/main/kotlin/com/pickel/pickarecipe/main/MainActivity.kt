@@ -246,7 +246,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         if (savedInstanceState == null) splash = SplashCover.attach(this, intent.getLongExtra(EXTRA_SPLASH_DEADLINE, 0L)) // P1-4
         tabBar = findViewById(R.id.tab_bar)
         // P1-4d: offline banner; back online, every page drops the cache-first mode.
-        OfflineBanner.attach(this, this, findViewById(R.id.main_root)) { (pages.values + listOfNotNull(pool.standby)).forEach { it.networkBack() } }
+        OfflineBanner.attach(this, this, findViewById(R.id.main_root)) { online() }
         // P3-2: the handshake again on each return from the background; a refusal goes back through startup's screens.
         updates = ResumeUpdates(
             this, lifecycleScope, server, findViewById(R.id.main_root), findViewById(R.id.tab_host),
@@ -628,6 +628,18 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             bar?.dismiss()
             toastQueue.dismissed()?.let(::present)
         }
+    }
+
+    /**
+     * P1-4d: back online, pages with a network error reload. P3-1: so do the screens a
+     * failed reconnect left waiting, as the toast's Retry would, so "Couldn't reconnect"
+     * goes without a tap; a screen that reloads for its error is not loaded twice.
+     */
+    private fun online() {
+        val reloaded = pages.filterValues { it.networkBack() }.keys
+        pool.standby?.networkBack()
+        reconnectScreens -= reloaded
+        reconnect()
     }
 
     private fun reconnect() {

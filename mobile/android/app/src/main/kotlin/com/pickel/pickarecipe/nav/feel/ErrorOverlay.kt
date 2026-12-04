@@ -37,10 +37,13 @@ class ErrorOverlay(
     /** P3-1: Retry was tapped; the overlay stays up until the reload renders or fails again. */
     var retrying = false
         private set
+    /** P3-1: a Retry that neither renders nor fails within [RETRY_CAP_MS] gives the failure back. */
+    private val retryCap = Runnable { retryFailed() }
 
     fun show(failure: LoadFailure) {
         this.failure = failure
         retrying = false
+        parent.removeCallbacks(retryCap)
         val view = root ?: build().also { root = it }
         val arriving = !view.isVisible
         val context = parent.context
@@ -71,12 +74,30 @@ class ErrorOverlay(
         retrying = true
         head.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
         message?.setText(R.string.error_retrying)
-        head.contentDescription = parent.context.getString(R.string.error_retrying)
+        val context = parent.context
+        head.contentDescription = context.getString(R.string.error_pane_title, context.getString(R.string.error_title), context.getString(R.string.error_retrying))
+        parent.removeCallbacks(retryCap)
+        parent.postDelayed(retryCap, RETRY_CAP_MS)
+    }
+
+    /**
+     * P3-1: the retried load ended without a failure the view could name (an aborted
+     * load, a 4xx page that is not the app's, a stopped foreign redirect) or took too
+     * long: the old failure shows again, announced, with a working Retry.
+     */
+    fun retryFailed() {
+        if (retrying) failure?.let(::show)
+    }
+
+    /** P3-1: a screen shown again with the view up puts input focus on its heading, which TalkBack follows. */
+    fun focus() {
+        if (root?.isShown == true) head?.takeIf { !it.hasFocus() }?.requestFocus()
     }
 
     fun hide() {
         failure = null
         retrying = false
+        parent.removeCallbacks(retryCap)
         val view = root ?: return
         val hadFocus = view.hasFocus()
         restorePage()
@@ -182,5 +203,9 @@ class ErrorOverlay(
         this.detailsToggle = toggle
         parent.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         return scroll
+    }
+
+    private companion object {
+        const val RETRY_CAP_MS = 15_000L
     }
 }
