@@ -223,3 +223,83 @@ class VideoDownloader:
             self._run_with_retries(_download, action="Download")
             logger.debug(f"Download completed: {video_path}")
         return self.video_id, video_path
+
+
+_CREATOR_NAME_MAX = 100
+_CREATOR_URL_MAX = 500
+
+
+def _clean_text(value, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = "".join(ch for ch in value if ch.isprintable())
+    return " ".join(text.split())[:limit]
+
+
+def _clean_http_url(value) -> str:
+    """An absolute http(s) URL with a host, or ''. Never javascript: or data:."""
+    from urllib.parse import urlparse
+
+    text = _clean_text(value, _CREATOR_URL_MAX)
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    return text
+
+
+def creator_from_info(info: dict | None) -> dict | None:
+    """Who made the video, from yt-dlp's info dict.
+
+    Returns {"name", "url", "upload_date"} with "" for what the site did not
+    report, or None when there is no creator name. The name is the @handle
+    when the site has one (YouTube uploader_id, or the last path segment of a
+    TikTok/YouTube profile URL), else the display name.
+    """
+    if not isinstance(info, dict):
+        return None
+    url = _clean_http_url(info.get("uploader_url")) or _clean_http_url(info.get("channel_url"))
+    handle = _clean_text(info.get("uploader_id"), _CREATOR_NAME_MAX)
+    if not handle.startswith("@"):
+        handle = ""
+        if url:
+            last = url.rstrip("/").rsplit("/", 1)[-1]
+            if last.startswith("@") and len(last) > 1:
+                handle = _clean_text(last, _CREATOR_NAME_MAX)
+    name = handle or next(
+        (n for n in (_clean_text(info.get(k), _CREATOR_NAME_MAX)
+                     for k in ("uploader", "channel", "creator")) if n),
+        "",
+    )
+    if not name:
+        return None
+    raw_date = str(info.get("upload_date") or "")
+    upload_date = ""
+    if len(raw_date) == 8 and raw_date.isdigit():
+        upload_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:]}"
+    return {"name": name, "url": url, "upload_date": upload_date}
+
+
+def apply_creator(recipe_data: dict, creator: dict | None) -> dict:
+    """Record the video's creator on a Schema.org recipe, in place.
+
+    The creator goes in ``author`` (a Person) and the upload date in
+    ``video.uploadDate``; ``datePublished`` stays the import date.
+    """
+    if not creator or not isinstance(recipe_data, dict):
+        return recipe_data
+    author = {"@type": "Person", "name": creator["name"]}
+    if creator.get("url"):
+        author["url"] = creator["url"]
+    recipe_data["author"] = author
+    if creator.get("upload_date"):
+        video = recipe_data.get("video")
+        if not isinstance(video, dict):
+            video = {"@type": "VideoObject", "url": recipe_data.get("url") or ""}
+            recipe_data["video"] = video
+        video["uploadDate"] = creator["upload_date"]
+    return recipe_data

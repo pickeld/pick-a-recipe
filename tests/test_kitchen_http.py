@@ -94,6 +94,7 @@ class TestKitchenHttp(unittest.TestCase):
         self.assertNotIn('user', self.res['share_keys'])
         self.assertNotIn('created_by', self.res['share_keys'])
         self.assertNotIn('share_links', self.res['share_keys'])
+        self.assertIn('creator', self.res['share_keys'])
         self.assertIn('no-store', self.res['share_cache'])
         self.assertEqual(self.res['share_revoked'], 404)
 

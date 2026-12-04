@@ -22,7 +22,7 @@ from uploaders import (
     upload_recipe_to_targets,
 )
 from url_safety import UnsafeURLError, assert_public_http_url
-from video_downloader import VideoDownloader
+from video_downloader import VideoDownloader, apply_creator, creator_from_info
 from web_recipe_fetcher import is_video_url, fetch_web_recipe, download_image
 
 
@@ -97,6 +97,7 @@ def run_extraction_pipeline(
         item = downloader._get_info()
         description = item.get("description", "No description available.")
         title = item.get("title", "Untitled")
+        creator = creator_from_info(item)
         reporter.update("info", f"Video: {title}", 15, video_title=title)
 
         if reporter.is_cancelled():
@@ -204,6 +205,7 @@ def run_extraction_pipeline(
         recipe_data = chef.create_recipe()
         if not recipe_data:
             return PipelineResult(error="Failed to create recipe", llm_tokens_estimate=stats.llm_tokens_estimate)
+        apply_creator(recipe_data, creator)
 
         reporter.update("evaluate", "Recipe created successfully", 90)
 

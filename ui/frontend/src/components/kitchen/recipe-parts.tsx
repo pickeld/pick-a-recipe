@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
 
-import { NUTRIENT_KEYS, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
+import { NUTRIENT_KEYS, type Creator, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
 import { ingredientText, stepServings } from '@/lib/kitchen-format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -12,6 +12,24 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/kitchen/bits'
 import { TimerChip } from '@/components/kitchen/timers'
+import { ExternalLink } from '@/components/external-link'
+
+/** "from @creator" for a recipe taken from a video; the name links to the creator's profile when known. */
+export function CreatorCredit({ creator, className }: { creator: Creator | null | undefined; className?: string }) {
+  const { t } = useTranslation()
+  if (!creator?.name) return null
+  const linkable = /^https?:\/\//i.test(creator.url)
+  return (
+    <span className={cn('text-muted-foreground', className)} data-testid="creator-credit">
+      {t('recipe.fromCreator')}{' '}
+      {linkable ? (
+        <ExternalLink href={creator.url} dir="auto" className="text-primary hover:underline">{creator.name}</ExternalLink>
+      ) : (
+        <bdi>{creator.name}</bdi>
+      )}
+    </span>
+  )
+}
 
 export function ServingsStepper({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const { t } = useTranslation()

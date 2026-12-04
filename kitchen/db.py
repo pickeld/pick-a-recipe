@@ -4,6 +4,11 @@ Unlike ui/database.py, which re-applies idempotent ALTERs on every boot, the
 kitchen schema is versioned: each migration runs once, in order, and the
 applied version is recorded in ``kitchen_schema_version``. Add a migration by
 appending to ``MIGRATIONS``; never edit one that has shipped.
+
+Nullable columns on existing tables go in ``ADDED_COLUMNS`` instead: they are
+added by ``ALTER TABLE ... ADD COLUMN`` (no table rewrite) whenever missing, on
+every boot, like ui/database.py's ``_add_column``. That keeps them free of the
+version numbering, so two branches can each add a column without colliding.
 """
 
 from __future__ import annotations
@@ -247,6 +252,34 @@ MIGRATIONS: list[tuple[int, str]] = [
 ]
 
 
+# (table, column, type). Nullable only, never removed or retyped once shipped.
+ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    # Who made the video a recipe came from (yt-dlp uploader/channel), its
+    # profile link, and the video's upload date (YYYY-MM-DD). NULL for web
+    # pages, manual recipes and recipes imported before this existed.
+    ("recipes", "creator_name", "TEXT"),
+    ("recipes", "creator_url", "TEXT"),
+    ("recipes", "upload_date", "TEXT"),
+]
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    present: dict[str, set[str]] = {}
+    for table, column, typedef in ADDED_COLUMNS:
+        if table not in present:
+            present[table] = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column in present[table]:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {typedef}")
+        except sqlite3.OperationalError as exc:
+            # Another process added it between the check and the ALTER.
+            if "duplicate column" not in str(exc).lower():
+                raise
+        present[table].add(column)
+    conn.commit()
+
+
 def current_version(conn: sqlite3.Connection) -> int:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS kitchen_schema_version ("
@@ -282,6 +315,7 @@ def migrate() -> int:
                         conn.rollback()
                     raise
                 version = target
+            _add_missing_columns(conn)
         _initialized_for = DB_FILE
         return version
 
