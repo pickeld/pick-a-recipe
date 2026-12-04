@@ -50,9 +50,12 @@ private class FakeVideos : SharedFiles {
     val bytes = mutableMapOf<String, ByteArray>()
     val endless = mutableMapOf<String, Long>()
     val sizes = mutableMapOf<String, Long>()
+    val names = mutableMapOf<String, String>()
     var opens = 0
 
     override fun size(uri: String) = sizes[uri]
+
+    override fun name(uri: String) = names[uri]
 
     override fun open(uri: String): InputStream {
         opens++
@@ -113,6 +116,28 @@ class VideoImporterTest {
     private fun upload(video: Shared.Video, key: String = "key-12345") = runBlocking { importer.upload(base, video, key) }
 
     @Test
+    fun `the provider's display name goes as the file name, cleaned, and a name that says nothing is left empty`() {
+        files.bytes["c://v"] = MP4
+        files.sizes["c://v"] = MP4.size.toLong()
+        files.names["c://v"] = "Shakshuka\u202E night.mp4"
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
+        val body = takeUpload().body!!.string(Charsets.UTF_8)
+        assertTrue(body.contains("name=\"video\"; filename=\"Shakshuka night.mp4\""))
+    }
+
+    @Test
+    fun `a file name is the last segment without control or format characters, and a meaningless one is dropped`() {
+        assertEquals("VID_20261203_101112.mp4", uploadFileName("VID_20261203_101112.mp4"))
+        assertEquals("a b.mov", uploadFileName("/sdcard/DCIM/a \t\n b.mov"))
+        assertEquals("שקשוקה.mp4", uploadFileName("C:\\x\\שקשוקה.mp4"))
+        assertEquals("x".repeat(MAX_FILE_NAME_CHARS), uploadFileName("x".repeat(300)))
+        listOf(null, "", "   ", "video", "Video.mp4", "video.MOV", "1000012345.mp4", "42", ".mp4", "\u200F\u200B").forEach {
+            assertNull(it, uploadFileName(it))
+        }
+    }
+
+    @Test
     fun `the containers the server sniffs pass, still images and other bytes do not`() {
         listOf(MP4, MOV, GP3, MKV).forEach { assertTrue(isSupportedVideo(it)) }
         assertFalse(isSupportedVideo(HEIC))
@@ -137,7 +162,8 @@ class VideoImporterTest {
         assertEquals(request.bodySize, request.headers["Content-Length"]!!.toLong())
         assertNull(request.headers["Transfer-Encoding"])
         val body = request.body!!.string(Charsets.ISO_8859_1)
-        assertTrue(body.contains("name=\"video\"; filename=\"video\"\r\nContent-Type: application/octet-stream"))
+        // No display name: an empty one, so the server titles the job "Uploaded video", not "video".
+        assertTrue(body.contains("name=\"video\"; filename=\"\"\r\nContent-Type: application/octet-stream"))
         assertTrue(Regex("name=\"text\"\r\n(?:[^\r\n]+\r\n)*\r\nRecipe: https://example.com/r\r\n").containsMatchIn(body))
         assertTrue(Regex("name=\"title\"\r\n(?:[^\r\n]+\r\n)*\r\nShakshuka\r\n").containsMatchIn(body))
         assertTrue(body.contains("ftypisom"))
@@ -232,8 +258,10 @@ class VideoImporterTest {
         assertEquals(ShareOutcome.Failed(FileProblem.Refused), videoOutcomeOf(403, null, err("forbidden")))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoUploadTooSlow), videoOutcomeOf(408, null, err("timeout")))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoUploadTooSlow), videoOutcomeOf(408, null, "<html>Request Timeout</html>"))
-        assertEquals(ShareOutcome.Busy(5_000), videoOutcomeOf(409, "5", err("busy")))
-        assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS), videoOutcomeOf(409, null, err("busy")))
+        // 409: this share's own earlier upload still holds the key.
+        assertEquals(ShareOutcome.Busy(5_000, earlierTry = true), videoOutcomeOf(409, "5", err("busy")))
+        assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS, earlierTry = true), videoOutcomeOf(409, null, err("busy")))
+        assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS, earlierTry = true), videoOutcomeOf(409, null, ""))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), videoOutcomeOf(413, null, err("too_large")))
         assertEquals(
             ShareOutcome.Failed(FileProblem.VideoTooLarge, 52_428_800),
@@ -279,7 +307,7 @@ class VideoImporterTest {
         files.endless["c://nosize"] = 200_000
         reply(409, """{"error":"busy","code":"busy"}""", retryAfter = "1")
         reply(200, QUEUED)
-        assertEquals(ShareOutcome.Busy(1_000), upload(Shared.Video("c://nosize")))
+        assertEquals(ShareOutcome.Busy(1_000, earlierTry = true), upload(Shared.Video("c://nosize")))
         val first = files.opens
         assertEquals(3, first) // head, count, body
         assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
@@ -588,6 +616,10 @@ class VideoImporterTest {
             noticeOf(ShareOutcome.Unreachable, "https://r"),
         )
         assertEquals(UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body), noticeOf(ShareOutcome.Busy(0), "https://r"))
+        assertEquals(
+            UploadNotice.Ended(R.string.share_busy_earlier_title, R.string.share_busy_earlier_body),
+            noticeOf(ShareOutcome.Busy(5_000, earlierTry = true), "https://r"),
+        )
         assertEquals(
             UploadNotice.Failed(FileProblem.ProxyTooLarge),
             noticeOf(ShareOutcome.Failed(FileProblem.ProxyTooLarge), "https://r"),

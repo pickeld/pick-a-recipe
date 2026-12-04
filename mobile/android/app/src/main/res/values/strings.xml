@@ -162,6 +162,8 @@
     <string name="share_unreachable_body">Check your connection and try again.</string>
     <string name="share_busy_title">Your server is busy</string>
     <string name="share_busy_body">It is handling other imports. Try again in a minute.</string>
+    <string name="share_busy_earlier_title">Your server is still on the earlier try</string>
+    <string name="share_busy_earlier_body">The connection dropped during the upload, and your server is still waiting for the rest of that try. Try again in a minute. If this keeps coming back, share the video again.</string>
     <string name="share_refused_title">Couldn\'t import this link</string>
     <string name="share_refused_body">Your server didn\'t accept this link.</string>
     <!-- Shared photos and PDFs. -->

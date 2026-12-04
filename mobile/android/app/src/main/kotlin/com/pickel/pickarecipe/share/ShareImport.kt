@@ -44,8 +44,10 @@ sealed interface ShareOutcome {
     /**
      * PAR-068: the server asked to wait [retryAfterMillis] before trying again: 409 while the
      * first request with this key still runs, 429 past the per-user rate, 503 when it is full.
+     * [earlierTry]: a video's 409, so this share's own earlier upload (one a lost network cut
+     * off) still holds the key. The server already waited 30 s for it before answering.
      */
-    data class Busy(val retryAfterMillis: Long) : ShareOutcome
+    data class Busy(val retryAfterMillis: Long, val earlierTry: Boolean = false) : ShareOutcome
 
     /** The server answered and will not import this link. Trying again won't help. */
     data object Refused : ShareOutcome

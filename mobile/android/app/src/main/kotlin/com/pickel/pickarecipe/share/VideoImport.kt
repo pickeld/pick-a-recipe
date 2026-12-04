@@ -2,6 +2,7 @@ package com.pickel.pickarecipe.share
 
 import com.pickel.pickarecipe.auth.ME_PATH
 import com.pickel.pickarecipe.auth.SessionChangedException
+import com.pickel.pickarecipe.diagnostics.AppLog
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -105,13 +107,23 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * proxy held the body: the same link would fail the same way, so it ends as
  * [FileProblem.VideoUploadOutlivedToken]. A shorter one may have started on an old token, and
  * the 401 has refreshed it, so Retry can work. [clock] is in ms.
+ *
+ * Its own connection pool: the app's shared one may hold an idle connection opened on a network
+ * that is no longer the default, or whose path died silently (a carrier NAT forgets idle flows).
+ * The preflight GET written into such a socket waited out the 10 s read timeout, and OkHttp
+ * never retries a request it has sent, so the share ended as Unreachable with nothing reaching
+ * the server. A fresh connection costs one handshake per upload; [networkChanged] drops the idle
+ * ones when the default network moves.
  */
 class VideoImporter(
     client: OkHttpClient,
     private val files: SharedFiles,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
+    private val pool = ConnectionPool()
+
     private val client = client.newBuilder()
+        .connectionPool(pool)
         .callTimeout(0, TimeUnit.MILLISECONDS)
         // One write waits only for the socket to take a 64 KiB chunk, seconds even on a slow
         // link: 45 s with none taken is a dead link, and the sheet offers Retry.
@@ -120,7 +132,7 @@ class VideoImporter(
         .build()
 
     /** For the check before an upload; derived, so it shares the refresh. */
-    private val check = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+    private val check = client.newBuilder().connectionPool(pool).callTimeout(30, TimeUnit.SECONDS).build()
 
     private val written = MutableStateFlow<Float?>(null)
 
@@ -143,6 +155,9 @@ class VideoImporter(
         dropped = true
         calls.forEach(Call::cancel)
     }
+
+    /** The default network moved: a connection opened on the old one is not reused. In-flight calls go on. Any thread. */
+    fun networkChanged() = pool.evictAll()
 
     private suspend fun <T> execute(call: Call, read: (Response) -> T): T {
         calls += call
@@ -184,7 +199,8 @@ class VideoImporter(
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             utf8Prefix(video.title, MAX_VIDEO_TITLE_BYTES)?.let { body.addFormDataPart("title", it) }
             utf8Prefix(video.text, MAX_VIDEO_TEXT_BYTES)?.let { body.addFormDataPart("text", it) }
-            body.addFormDataPart("video", "video", part)
+            // An empty name, not a made-up one: the server titles the job by the name, else "Uploaded video".
+            body.addFormDataPart("video", uploadFileName(files.name(video.uri)) ?: "", part)
             val request = Request.Builder().url(endpoint)
                 .header("Accept", "application/json")
                 .header("Idempotency-Key", key)
@@ -207,6 +223,8 @@ class VideoImporter(
         } catch (e: SessionChangedException) {
             ShareOutcome.SignedOut
         } catch (e: IOException) {
+            // Without the message: it names the server.
+            AppLog.w(TAG, "video upload unreachable: ${e.javaClass.simpleName}${if (dropped) ", the network was gone" else ""}")
             ShareOutcome.Unreachable
         }
     }
@@ -262,6 +280,8 @@ class VideoImporter(
 
         const val LIMITS_PATH = "/api/jobs/upload"
 
+        const val TAG = "Share"
+
         const val WRITE_TIMEOUT_SECONDS = 45L
 
         /**
@@ -276,6 +296,25 @@ class VideoImporter(
         private val VIDEO_TYPE = "application/octet-stream".toMediaType()
     }
 }
+
+/**
+ * The shared file's name as the server may show it, or null when it says nothing: the last path
+ * segment, without control or format characters (bidi overrides, zero-width), whitespace runs as
+ * one space, at most [MAX_FILE_NAME_CHARS] characters (video_upload.display_file_name keeps
+ * 200). A stem that is only "video" or digits (a provider's row id) names nothing.
+ */
+internal fun uploadFileName(raw: String?): String? {
+    val segment = raw?.substringAfterLast('/')?.substringAfterLast('\\') ?: return null
+    val clean = segment.filterNot {
+        val type = Character.getType(it)
+        type == Character.CONTROL.toInt() || type == Character.FORMAT.toInt()
+    }.split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ")
+    val stem = clean.substringBeforeLast('.').trim()
+    if (stem.isEmpty() || stem.equals("video", ignoreCase = true) || stem.all(Char::isDigit)) return null
+    return clean.take(MAX_FILE_NAME_CHARS)
+}
+
+internal const val MAX_FILE_NAME_CHARS = 200
 
 /** [body], sent at most once: OkHttp never replays a one-shot body after a 401 or on a retry. */
 internal class OneShotBody(private val body: RequestBody) : RequestBody() {
@@ -304,7 +343,7 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
         "too_long" -> ShareOutcome.Failed(FileProblem.VideoTooLong)
         "too_many_uploads" -> ShareOutcome.Failed(FileProblem.TooManyUploads)
         "storage_full" -> ShareOutcome.Failed(FileProblem.ServerFull)
-        "busy" -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS)
+        "busy" -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS, earlierTry = code == 409)
         "rate_limited" -> wait?.let { ShareOutcome.Busy(it) } ?: ShareOutcome.Unreachable
         // The server's 30-minute receive deadline: retrying on the same link would only time out again.
         "timeout" -> ShareOutcome.Failed(FileProblem.VideoUploadTooSlow)
@@ -314,7 +353,7 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
             413 -> ShareOutcome.Failed(FileProblem.ProxyTooLarge)
             415 -> ShareOutcome.Failed(FileProblem.VideoUnsupported)
             422 -> ShareOutcome.Failed(FileProblem.VideoUnreadable)
-            409 -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS)
+            409 -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS, earlierTry = true)
             429, 503 -> wait?.let { ShareOutcome.Busy(it) } ?: ShareOutcome.Unreachable
             408 -> ShareOutcome.Failed(FileProblem.VideoUploadTooSlow)
             else -> if (code >= 500) ShareOutcome.Unreachable else ShareOutcome.Failed(FileProblem.Refused)

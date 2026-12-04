@@ -124,15 +124,14 @@ class ShareActivity : AppCompatActivity() {
     }
 
     /**
-     * The sheet's task is left out of Recents, and with notifications off no notice says how an
-     * upload went, nor shows it running. So leaving with Home mid-upload lists the task until the
-     * sheet is seen again with the outcome: otherwise nothing would lead back to it, and its Retry
-     * (with the share's key) would be lost. Closing the sheet is the user's choice, and its text
-     * says what it costs.
+     * The sheet's task is left out of Recents. Leaving with Home mid-upload lists it until the
+     * sheet is seen again with the outcome, notifications on or off: a notice can't offer Retry
+     * (with the share's key), and with notifications off nothing else says how the upload went.
+     * Closing the sheet is the user's choice, and its text says what it costs.
      */
     override fun onStop() {
         VideoUploads.sheetHidden(shareKey)
-        if (!isFinishing && !isChangingConfigurations && uploading() && !UploadNotices.canShow(this)) showInRecents(true)
+        if (!isFinishing && !isChangingConfigurations && uploading()) showInRecents(true)
         super.onStop()
     }
 
@@ -263,7 +262,12 @@ private fun ShareSheet(
             Action(R.string.auth_cancel, onClose)
             Action(R.string.startup_retry, onRetry)
         }
-        is ShareState.Busy -> Sheet(R.string.share_busy_title, R.string.share_busy_body, linkOf(state.item), onClose = onClose) {
+        is ShareState.Busy -> Sheet(
+            if (state.earlierTry) R.string.share_busy_earlier_title else R.string.share_busy_title,
+            if (state.earlierTry) R.string.share_busy_earlier_body else R.string.share_busy_body,
+            linkOf(state.item),
+            onClose = onClose,
+        ) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.startup_retry, onRetry)
         }

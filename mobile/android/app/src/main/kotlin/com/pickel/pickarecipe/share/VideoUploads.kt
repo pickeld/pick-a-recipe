@@ -60,6 +60,11 @@ internal object VideoUploads {
             // ForegroundServiceStartNotAllowedException (API 31+): the app was not in front after all.
             uploads.update { it - key }
             return ShareOutcome.Failed(FileProblem.VideoUploadStopped)
+        } catch (e: SecurityException) {
+            // The share's read grant can't be passed on to the service (Android checks it on the start):
+            // a grant this sheet holds but may not grant further, as `am start --grant-read-uri-permission` gives.
+            uploads.update { it - key }
+            return ShareOutcome.Failed(FileProblem.Unreadable)
         }
         val end = uploads.map { it[key] }.first { it !is VideoUpload.Running } as? VideoUpload.Ended
         uploads.update { if (it[key] is VideoUpload.Ended) it - key else it }
@@ -107,26 +112,38 @@ internal object VideoUploads {
  * the user back to Confirm. [first] is a wait left over from the sheet's last try (its Retry
  * after Busy), waited out and checked the same way before the first upload. [wait] is [delay]
  * outside tests.
+ *
+ * Every repeat sends the whole file again, so they are bounded in time too: none starts past
+ * [AUTO_WAIT_TOTAL_MILLIS] after the first upload began ([clock], ms). And a 409 for this share's
+ * own key ([ShareOutcome.Busy.earlierTry]) is never repeated: the server answers it only after
+ * waiting 30 s for the earlier upload (one a lost network cut off), which seconds more won't end.
+ * It ends at once in the sheet's own Busy text, whose Retry sends it again with the same key.
  */
 internal suspend fun uploadWithWaits(
     upload: suspend () -> ShareOutcome,
     stillBound: suspend () -> Boolean,
     first: Long = 0,
     wait: suspend (Long) -> Unit = { delay(it) },
+    clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ): ShareOutcome {
     if (first > 0) {
         wait(first)
         if (!stillBound()) return ShareOutcome.Busy(0)
     }
+    val begun = clock()
     var waits = 0
     while (true) {
         val outcome = upload()
-        if (outcome !is ShareOutcome.Busy) return outcome
+        if (outcome !is ShareOutcome.Busy || outcome.earlierTry) return outcome
         if (outcome.retryAfterMillis > ShareViewModel.AUTO_WAIT_MILLIS || waits++ >= ShareViewModel.AUTO_WAITS) return outcome
+        if (clock() - begun + outcome.retryAfterMillis > AUTO_WAIT_TOTAL_MILLIS) return outcome
         wait(outcome.retryAfterMillis)
         if (!stillBound()) return ShareOutcome.Busy(0)
     }
 }
+
+/** No repeat of a busy upload starts later than this after the first began. */
+internal const val AUTO_WAIT_TOTAL_MILLIS = 60_000L
 
 /** What the upload's ongoing notification shows. */
 internal sealed interface UploadBar {

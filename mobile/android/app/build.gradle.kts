@@ -196,6 +196,14 @@ android {
         localeFilters += listOf("en", "iw")
     }
 
+    // The app picks its own language (P1-9), so an App Bundle must ship both: a Play install on
+    // an English device would otherwise lack the Hebrew strings a per-app Hebrew choice needs.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     // URL vectors, the handshake fixture and the callback vectors run on the JVM
     // and on a device, whose regex engine and URI classes differ from the JVM's;
     // other contract fixtures only on the JVM. They are read where the server's

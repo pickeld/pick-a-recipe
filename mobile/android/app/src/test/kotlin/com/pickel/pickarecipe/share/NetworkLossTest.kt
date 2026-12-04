@@ -43,6 +43,18 @@ class NetworkLossTest {
     }
 
     @Test
+    fun `a new default network is a switch, the same one back is not, and the first report is neither`() {
+        val fresh = NetworkLoss(graceMillis = 5_000)
+        assertFalse(fresh.available(wifi))
+        assertFalse(fresh.available(wifi))
+        assertTrue(fresh.available(cell))
+        fresh.lost(cell, now = 0)
+        assertFalse(fresh.available(cell))
+        fresh.lost(cell, now = 1_000)
+        assertTrue(fresh.available(wifi))
+    }
+
+    @Test
     fun `nothing is lost before a network was ever reported`() {
         val fresh = NetworkLoss(graceMillis = 5_000)
         assertFalse(fresh.gone(60_000))

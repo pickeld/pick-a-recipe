@@ -9,11 +9,13 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.text.BidiFormatter
+import android.view.View
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.timers.TimerTap
 
 /** What to post when a video upload ends while no sheet for it is in sight. It carries the outcome itself. */
@@ -38,7 +40,11 @@ internal fun noticeOf(outcome: ShareOutcome, server: String): UploadNotice? = wh
     // A video is a file: its texts never ask to share a link again.
     ShareOutcome.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_file_body)
     ShareOutcome.Unreachable -> UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)
-    is ShareOutcome.Busy -> UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
+    is ShareOutcome.Busy -> if (outcome.earlierTry) {
+        UploadNotice.Ended(R.string.share_busy_earlier_title, R.string.share_busy_earlier_body)
+    } else {
+        UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
+    }
     ShareOutcome.Refused -> UploadNotice.Ended(R.string.share_refused_file_title, R.string.share_refused_file_body)
     is ShareOutcome.Staged -> null
 }
@@ -50,6 +56,7 @@ internal fun uploadNoticeTag(key: String) = "share-upload-$key"
  * Posted on the "Recipe jobs" channel with the id P2-9's job notices use, so a sign-out's
  * [com.pickel.pickarecipe.push.JobNotices.cancelAll] clears them too; the tag tells shares apart.
  * Nothing in it depends on finding this sheet's task again: a failure's tap opens the app.
+ * Its text is in the app's own language ([AppLocales.localized]), not the service context's.
  */
 internal object UploadNotices {
     /** Also the upload's ongoing notification's channel: [VideoUploadService] posts it silently. */
@@ -72,16 +79,17 @@ internal object UploadNotices {
         }
         ensureChannel(context)
         val tag = uploadNoticeTag(key)
+        val text = AppLocales.localized(context)
         val (title, body, tap) = when (notice) {
             is UploadNotice.Started -> Triple(
-                context.getString(R.string.share_upload_notice_started_title),
-                context.getString(R.string.share_started_body),
+                text.getString(R.string.share_upload_notice_started_title),
+                text.getString(R.string.share_started_body),
                 TimerTap.pending(context, notice.server.trimEnd('/'), "/jobs/${Uri.encode(notice.jobId)}", tag),
             )
-            is UploadNotice.Ended -> Triple(context.getString(notice.title), context.getString(notice.body), launch(context))
+            is UploadNotice.Ended -> Triple(text.getString(notice.title), text.getString(notice.body), launch(context))
             is UploadNotice.Failed -> Triple(
-                context.getString(problemText(notice.problem).first),
-                problemBody(context, notice.problem, notice.limit, BidiFormatter.getInstance()),
+                text.getString(problemText(notice.problem).first),
+                problemBody(text, notice.problem, notice.limit, BidiFormatter.getInstance(isRtl(text))),
                 launch(context),
             )
         }
@@ -107,9 +115,12 @@ internal object UploadNotices {
     private fun permitted(context: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    private fun isRtl(context: Context) = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+
     fun ensureChannel(context: Context) {
-        val channel = NotificationChannel(CHANNEL, context.getString(R.string.push_channel_jobs), NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = context.getString(R.string.push_channel_jobs_description)
+        val text = AppLocales.localized(context)
+        val channel = NotificationChannel(CHANNEL, text.getString(R.string.push_channel_jobs), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = text.getString(R.string.push_channel_jobs_description)
         }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }

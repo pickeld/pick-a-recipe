@@ -88,6 +88,9 @@ interface SharedFiles {
 
     /** Throws [FileNotFoundException] or [SecurityException] when [uri] can't be read. */
     fun open(uri: String): InputStream
+
+    /** The provider's display name, or null when it doesn't say. */
+    fun name(uri: String): String? = null
 }
 
 class ResolverFiles(private val resolver: ContentResolver) : SharedFiles {
@@ -102,6 +105,14 @@ class ResolverFiles(private val resolver: ContentResolver) : SharedFiles {
 
     override fun open(uri: String): InputStream =
         resolver.openInputStream(uri.toUri()) ?: throw FileNotFoundException("no stream")
+
+    override fun name(uri: String): String? = try {
+        resolver.query(uri.toUri(), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+        }
+    } catch (e: RuntimeException) {
+        null
+    }
 }
 
 /** Thrown while a part is written. A [ProtocolException], so OkHttp never retries the upload on another route. */

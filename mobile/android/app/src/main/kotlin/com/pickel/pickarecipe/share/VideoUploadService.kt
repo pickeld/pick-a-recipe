@@ -14,6 +14,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.net.toUri
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.appGraph
+import com.pickel.pickarecipe.diagnostics.AppLog
+import com.pickel.pickarecipe.locale.AppLocales
 import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.serverDataStore
 import java.io.IOException
@@ -59,7 +61,9 @@ import kotlinx.coroutines.launch
  * The network: while an upload runs, [NetworkWatch] follows the default network. When it goes
  * and none takes its place within [NetworkLoss.GRACE_MILLIS] (airplane mode), every upload's
  * call is dropped and ends as [ShareOutcome.Unreachable] with Retry and the same key, instead of
- * waiting out the read timeout. A switch to mobile data goes on. Being foreground also keeps the
+ * waiting out the read timeout. A switch to mobile data goes on, and drops the importers' idle
+ * connections ([VideoImporter.networkChanged]) so the next call connects on the new default.
+ * Each Unreachable is logged with the default network's transports. Being foreground also keeps the
  * network: Android blocks a cached app's network a few seconds after Home, not a foreground
  * service's, and the preflight GET and the POST both run here, never in the sheet.
  */
@@ -69,7 +73,11 @@ class VideoUploadService : Service() {
     /** Running uploads, by key, with what their notification shows. Main thread only. */
     private val running = LinkedHashMap<String, UploadBar>()
     private val importers = HashMap<String, VideoImporter>()
-    private val network by lazy { NetworkWatch(this) { importers.values.forEach(VideoImporter::dropConnection) } }
+    private val network by lazy {
+        NetworkWatch(this, onSwitch = { importers.values.forEach(VideoImporter::networkChanged) }) {
+            importers.values.forEach(VideoImporter::dropConnection)
+        }
+    }
     private var foreground: String? = null
     private var timedOut = false
 
@@ -169,6 +177,7 @@ class VideoUploadService : Service() {
     private fun ended(key: String, server: String, outcome: ShareOutcome?) {
         running.remove(key) ?: return
         importers.remove(key)
+        if (outcome == ShareOutcome.Unreachable) AppLog.w(TAG, "video upload ended unreachable; default network: ${network.describe()}")
         VideoUploads.ended(key, outcome)
         if (outcome != null && !VideoUploads.inSight(key)) noticeOf(outcome, server)?.let { UploadNotices.show(this, key, it) }
         val next = running.keys.firstOrNull()
@@ -180,6 +189,7 @@ class VideoUploadService : Service() {
 
     private fun notification(key: String): Notification {
         UploadNotices.ensureChannel(this)
+        val text = AppLocales.localized(this)
         val bar = running[key] ?: UploadBar.Preparing
         val cancel = PendingIntent.getService(
             this,
@@ -189,15 +199,15 @@ class VideoUploadService : Service() {
         )
         return NotificationCompat.Builder(this, UploadNotices.CHANNEL)
             .setSmallIcon(R.drawable.ic_notification_job)
-            .setContentTitle(getString(R.string.share_upload_progress_title))
-            .setContentText((bar as? UploadBar.Checking)?.let { getString(R.string.share_upload_checking) })
+            .setContentTitle(text.getString(R.string.share_upload_progress_title))
+            .setContentText((bar as? UploadBar.Checking)?.let { text.getString(R.string.share_upload_checking) })
             .setProgress(100, (bar as? UploadBar.Sending)?.percent ?: 0, bar !is UploadBar.Sending)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, getString(R.string.auth_cancel), cancel)
+            .addAction(0, text.getString(R.string.auth_cancel), cancel)
             .build()
     }
 
@@ -226,6 +236,7 @@ class VideoUploadService : Service() {
     }
 
     companion object {
+        private const val TAG = "Share"
         private const val ACTION_UPLOAD = "com.pickel.pickarecipe.share.UPLOAD_VIDEO"
         private const val ACTION_CANCEL = "com.pickel.pickarecipe.share.CANCEL_VIDEO"
         private const val EXTRA_KEY = "key"
