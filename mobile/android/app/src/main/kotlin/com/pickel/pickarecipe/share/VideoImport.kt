@@ -355,6 +355,8 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
         "storage_full" -> ShareOutcome.Failed(FileProblem.ServerFull)
         "busy" -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS, earlierTry = code == 409)
         "rate_limited" -> wait?.let { ShareOutcome.Busy(it) } ?: ShareOutcome.Unreachable
+        // No bytes reached the server for 25 s: it freed the key, so Retry with the same key goes through.
+        "stalled" -> ShareOutcome.Unreachable
         // The server's 30-minute receive deadline: retrying on the same link would only time out again.
         "timeout" -> ShareOutcome.Failed(FileProblem.VideoUploadTooSlow)
         "bad_request", "forbidden" -> ShareOutcome.Failed(FileProblem.Refused)

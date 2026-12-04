@@ -280,6 +280,9 @@ class VideoImporterTest {
         assertEquals(ShareOutcome.Busy(5_000, earlierTry = true), videoOutcomeOf(409, "5", err("busy")))
         assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS, earlierTry = true), videoOutcomeOf(409, null, err("busy")))
         assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS, earlierTry = true), videoOutcomeOf(409, null, ""))
+        // The server gave up on a stalled body and freed the key: retryable, never "too slow".
+        assertEquals(ShareOutcome.Unreachable, videoOutcomeOf(503, null, err("stalled")))
+        assertEquals(ShareOutcome.Unreachable, videoOutcomeOf(503, "30", err("stalled")))
         // No max_bytes: a form field was too large, not the video.
         assertEquals(ShareOutcome.Failed(FileProblem.Refused), videoOutcomeOf(413, null, err("too_large")))
         assertEquals(
