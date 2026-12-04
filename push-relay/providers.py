@@ -219,7 +219,7 @@ class FcmSender:
             self._token.invalidate(access)
             raise Transient()
         if status == 429:
-            raise Throttled(_retry_after(resp))
+            raise Throttled(_retry_after(resp), upstream=True)
         if status >= 500:
             raise Transient()
         raise Permanent()

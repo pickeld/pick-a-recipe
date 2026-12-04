@@ -50,6 +50,9 @@ The image runs as a non-root user: one gunicorn worker with 8 threads on port
 | `RATE_REGISTER_48_PER_MINUTE`, `RATE_REGISTER_48_BURST` | 30, 15 | Per IPv6 /48 on `/register`. |
 | `RATE_PUSH_VAPID_PER_HOUR`, `RATE_PUSH_VAPID_BURST` | 1000, 30 | Per verified VAPID key. |
 | `RATE_PUSH_DEVICE_PER_MINUTE`, `RATE_PUSH_DEVICE_BURST` | 30, 10 | Per device. |
+| `RATE_PUSH_VAPID_PER_DAY` | 10000 | Per verified VAPID key in any 24 hours. |
+| `RATE_PUSH_DEVICE_PER_DAY` | 500 | Per device in any 24 hours, across every VAPID key bound to it. |
+| `RATE_PUSH_GLOBAL_PER_DAY` | 200000 | Sends FCM accepted, for the whole relay, in any 24 hours. |
 | `RATE_FCM_PER_MINUTE`, `RATE_FCM_BURST` | 6000, 600 | FCM quota breaker, shared by every send. |
 | `RATE_CHALLENGE_DEVICE_PER_HOUR`, `RATE_CHALLENGE_DEVICE_BURST` | 6, 3 | Per device on `/register/challenge`. |
 | `REQUIRE_TOKEN_PROOF` | `off` | `on` refuses `/register` without a token proof. Keep it off until the app ships the proof flow: see "Token ownership proof". |
@@ -75,11 +78,8 @@ value.
 - **Limits are per process.** Every bucket lives in memory and resets on
   restart. Run exactly one replica with one worker; more would multiply every
   limit.
-- **Quota breaker.** `RATE_FCM_*` is the only bucket shared by all callers. It
-  is spent last, after the size check and right before the FCM request, so a
-  caller can only drain it with pushes that are actually delivered, which the
-  per-VAPID-key and per-device limits already bound. Size it well above normal
-  total traffic; when it trips, senders get `429` with `Retry-After`.
+- **Quotas.** See "Send quotas" below. Size the shared caps well above
+  normal total traffic; when one trips, senders get `429` with `Retry-After`.
 - **Seal keys and origin.** Removing a seal key or changing `RELAY_ORIGIN`
   makes every endpoint sealed under it answer `404 unknown_endpoint`, and Web
   Push senders delete subscriptions on 404. To rotate, put the new key first
@@ -90,6 +90,47 @@ value.
   proofs. Until then registering does not prove the caller owns the provider
   token, and the per-device bucket is shared by every VAPID key bound to the
   device.
+
+## Send quotas
+
+A verified, bound push passes these in order. The first that refuses answers
+`429 {"error": "rate_limited"}` with `Retry-After` in whole seconds, and the
+ones after it spend nothing:
+
+| Check | Default | Key | Spent |
+|---|---|---|---|
+| Provider hold | FCM's `Retry-After` | device | set when FCM answers `429` for a send or challenge to the device |
+| `RATE_PUSH_VAPID_*` | 1000/hour, burst 30 | VAPID key | on every push that reaches it |
+| `RATE_PUSH_VAPID_PER_DAY` | 10000 per 24 h | VAPID key | same |
+| `RATE_PUSH_DEVICE_*` | 30/minute, burst 10 | device | same |
+| `RATE_PUSH_DEVICE_PER_DAY` | 500 per 24 h | device | same |
+| `RATE_PUSH_GLOBAL_PER_DAY` | 200000 per 24 h | whole relay | checked here, spent only after FCM accepts the send |
+| `RATE_FCM_*` breaker | 6000/minute, burst 600 | whole relay | right before the FCM request |
+
+A daily cap is a token bucket whose burst is the whole day: it refills one
+send every 86400/N seconds, so a device at 500 waits about 173 s for its next
+push. The two relay-wide caps cannot be drained with made-up tokens: the
+global cap counts only accepted sends, and the breaker is reached only after
+the per-key and per-device checks. FCM's own limits sit above these: about
+240 messages a minute and 5,000 an hour to one device, and 600,000 a minute
+per project. The provider hold covers the rest: once FCM throttles a device,
+the relay stops sending to it until FCM's `Retry-After` (at most an hour),
+without holding any other device, so one hostile sender can't stop everyone's
+pushes by provoking a `429`. Holds and buckets live in memory and reset on
+restart.
+
+The app server treats a `429` like any failed send: it logs it and drops that
+notification, without deleting the subscription.
+
+## Public metadata
+
+The relay origins in the app server's `PUSH_RELAY_ORIGINS` are published, to
+anyone and without sign-in, as `push_relay_origins` in
+`GET /api/app/handshake`. Treat a relay's hostname as public: don't put
+anything secret or internal in it, and don't count on it staying unknown
+(the relay is already public through DNS and TLS certificate logs). What the
+relay protects is the sealed endpoint IDs, the seal keys and the FCM service
+account, never its name.
 
 ## FCM delivery
 
