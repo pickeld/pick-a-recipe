@@ -19,6 +19,7 @@ class PickARecipeApplication : Application() {
         // P2-9: FCM delivers to a process it starts, so the app exists before any message or new token.
         FirebaseSetup.ready(this)
         graph.startSessionEnds() // before anything loads the stored session
+        graph.widgets.startTimers()
         // Profiles a sign-out left behind, whatever stopped their deletion before. Not before the
         // stored session is loaded: a stale ledger must not doom the account about to be restored.
         MainScope().launch {

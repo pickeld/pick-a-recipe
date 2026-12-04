@@ -7,4 +7,17 @@
     <string name="widget_shopping_to_buy">%1$d לקנייה</string>
     <string name="widget_shopping_empty">אין מה לקנות</string>
     <string name="widget_shopping_not_loaded">יש לפתוח את האפליקציה כדי לטעון את הרשימה</string>
+    <string name="widget_timer_title">טיימרים</string>
+    <string name="widget_timer_description">טיימרי המטבח הפעילים שלך, עם השהיה ועצירה.</string>
+    <string name="widget_timer_empty">אין טיימרים פעילים</string>
+    <string name="widget_timer_untitled">טיימר</string>
+    <string name="widget_timer_done">הסתיים</string>
+    <string name="widget_timer_pause">השהיה</string>
+    <string name="widget_timer_resume">המשך</string>
+    <string name="widget_timer_stop">עצירה</string>
+    <plurals name="widget_timer_more">
+        <item quantity="one">ועוד טיימר אחד</item>
+        <item quantity="two">ועוד %1$d טיימרים</item>
+        <item quantity="other">ועוד %1$d טיימרים</item>
+    </plurals>
 </resources>
