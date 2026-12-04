@@ -619,6 +619,17 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         offerToast(Toast(KEY_RECONNECT, getString(R.string.reconnect_failed), error = true, action = R.string.error_retry, onAction = ::reconnect))
     }
 
+    /** P3-1: a screen loaded again; once none waits for a reconnect, the "Couldn't reconnect" toast goes. */
+    private fun reconnected(page: WebPage) {
+        idOf(page)?.let(reconnectScreens::remove)
+        if (reconnectScreens.none { it in pages } && toastQueue.withdraw(KEY_RECONNECT)) {
+            val bar = toastShown
+            toastShown = null // its onDismissed then neither shows it again nor advances the queue
+            bar?.dismiss()
+            toastQueue.dismissed()?.let(::present)
+        }
+    }
+
     private fun reconnect() {
         if (closing) return
         val ids = reconnectScreens.toList()
@@ -741,6 +752,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
         handoffEnded(page, url, ok)
         idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) } ?: return
+        if (ok) reconnected(page)
         // P2-7: a held cold-start timer tap opens after the first handoff landed, so it loads with the cookie.
         // PAR-070: a load that lands while the state is saved opens it on resume; until then it is still held.
         if (heldOpen != null) resumeQueue.run(KEY_HELD_OPEN) { heldOpen?.take(server, url, ok)?.let { heldOpen = null; openPath(it) } }

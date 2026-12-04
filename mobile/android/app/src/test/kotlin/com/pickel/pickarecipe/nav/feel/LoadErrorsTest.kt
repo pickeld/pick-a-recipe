@@ -37,6 +37,15 @@ class LoadErrorsTest {
     }
 
     @Test
+    fun aServerErrorWhileOfflineIsTheConnection() {
+        // Offline loads come from the cache, so a 5xx there never reached the server.
+        assertEquals(LoadFailure(FailureKind.NETWORK, "HTTP 503", url), LoadErrorPolicy.http(true, 503, url, offline = true))
+        assertEquals(FailureKind.HTTP, LoadErrorPolicy.http(true, 503, url, offline = false)?.kind)
+        assertNull(LoadErrorPolicy.http(true, 404, url, offline = true))
+        assertNull(LoadErrorPolicy.http(false, 503, url, offline = true))
+    }
+
+    @Test
     fun sslErrorsShowTheViewOnlyForTheServersOwnOrigin() {
         assertEquals(LoadFailure(FailureKind.SSL, "SSL 3", url), LoadErrorPolicy.ssl(sameOrigin = true, primaryError = 3, url = url))
         assertNull(LoadErrorPolicy.ssl(sameOrigin = false, primaryError = 3, url = "https://cdn.example/a.png"))

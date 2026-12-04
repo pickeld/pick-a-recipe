@@ -110,6 +110,10 @@ class WebScreenFragment : Fragment() {
         }
         pullRefresh?.page = page // P1-4c
         showTitle(page.title)
+        // P3-1: focus moves straight from the screen below to this page, before the one below
+        // goes GONE at the end of its exit animation and hands focus to the first focusable
+        // view here, Back. TalkBack follows input focus; the web then focuses its h1.
+        if (!isRoot) content.post { if (this.page === page && !isHidden) page.focusContent() }
         // A sheet's child gets its view only after the sheet's onViewCreated has
         // asked for visibility, when this page was not registered yet; ask again
         // now, or the page stays hidden (blank) until the app comes back to the

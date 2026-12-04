@@ -24,9 +24,13 @@ object LoadErrorPolicy {
         return LoadFailure(FailureKind.NETWORK, code, url)
     }
 
-    /** onReceivedHttpError: a 4xx is the SPA's own not-found or sign-in page, a 5xx means the server is down. */
-    fun http(mainFrame: Boolean, status: Int, url: String): LoadFailure? =
-        if (mainFrame && status >= 500) LoadFailure(FailureKind.HTTP, "HTTP $status", url) else null
+    /**
+     * onReceivedHttpError: a 4xx is the SPA's own not-found or sign-in page, a 5xx means the server is down.
+     * [offline]: no request reached the server, so a 5xx is a stale cached answer (offline loads prefer
+     * the cache) and the reason the user hears is the connection, not the server.
+     */
+    fun http(mainFrame: Boolean, status: Int, url: String, offline: Boolean = false): LoadFailure? =
+        if (mainFrame && status >= 500) LoadFailure(if (offline) FailureKind.NETWORK else FailureKind.HTTP, "HTTP $status", url) else null
 
     /**
      * onReceivedSslError, after the load was cancelled. The callback has no

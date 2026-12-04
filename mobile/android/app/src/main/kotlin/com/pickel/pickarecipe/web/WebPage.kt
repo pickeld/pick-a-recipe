@@ -121,6 +121,14 @@ class WebPage(
     private var pendingVisit: String? = null
     private var visitMissed: (() -> Unit)? = null
     private val visitTimeout = Runnable { missVisit() }
+    /**
+     * P3-1: the bridge path a `navigate` must render before the document sees it is shown.
+     * The standby's own first screen ("/") waits to be shown to focus its h1; a push that
+     * showed it before the new route rendered (a lazy chunk still loading) had TalkBack
+     * read the old screen's title. Held at most [REVEAL_CAP_MS].
+     */
+    private var revealAfter: String? = null
+    private val revealCap = Runnable { reveal() }
 
     /** The last main-frame request's URL and method, from the network thread. */
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
@@ -167,7 +175,7 @@ class WebPage(
             errors.show(LoadErrorPolicy.renderer(target))
             return false
         }
-        errors.hide() // P1-4d
+        if (!errors.retrying) errors.hide() // P1-4d; P3-1: after Retry, until it renders or fails
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
         web.loadUrl(target, headers)
         return true
@@ -198,6 +206,11 @@ class WebPage(
         clearVisit()
         if (!emit("navigate", data)) return onMissed()
         if (ServerMount.sameVisit(path, pathUnder(origin, url))) return
+        if (!shown) {
+            revealAfter = path
+            main.removeCallbacks(revealCap)
+            main.postDelayed(revealCap, REVEAL_CAP_MS)
+        }
         pendingVisit = path
         visitMissed = onMissed
         main.postDelayed(visitTimeout, VISIT_CONFIRM_MS)
@@ -221,7 +234,21 @@ class WebPage(
     fun setShown(value: Boolean) {
         if (shown == value) return
         shown = value
+        if (value && revealAfter != null) return // P3-1: shown once the navigate renders
         webView?.let { if (value) it.onResume() else it.onPause() }
+    }
+
+    /** P3-1: a pushed screen's content takes input focus, which TalkBack follows, so Back never holds it. */
+    fun focusContent() {
+        if (errors.failure != null) return
+        webView?.takeIf { !it.hasFocus() }?.requestFocus()
+    }
+
+    private fun reveal() {
+        if (revealAfter == null) return
+        revealAfter = null
+        main.removeCallbacks(revealCap)
+        if (shown) webView?.onResume()
     }
 
     /**
@@ -252,6 +279,7 @@ class WebPage(
 
     fun destroy() {
         dropRestore()
+        main.removeCallbacks(revealCap)
         WakeLock.documentGone(context, view) // P2-6
         VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
         webView?.let(::discard)
@@ -284,6 +312,7 @@ class WebPage(
         queuedData.clear()
         overlay.reset()
         clearVisit()
+        reveal()
     }
 
     private fun clearVisit() {
@@ -313,6 +342,8 @@ class WebPage(
                 }
                 "visitRendered" -> {
                     confirmVisit(envelope)
+                    val held = revealAfter
+                    if (held == null || envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true) reveal()
                     gate.rendered().forEach(::emitQueued)
                     if (restore != null) {
                         main.removeCallbacks(restoreStep)
@@ -407,6 +438,7 @@ class WebPage(
             if (view !== webView) return
             gate.finished().forEach(::emitQueued)
             cookies.flush()
+            if (errors.retrying && mainFrame.ok) errors.hide() // P3-1: a document that never says visitRendered
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 
@@ -439,7 +471,7 @@ class WebPage(
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (view !== webView) return
             if (request.isForMainFrame) mainFrame.failed()
-            fail(LoadErrorPolicy.http(request.isForMainFrame, response.statusCode, request.url.toString()))
+            fail(LoadErrorPolicy.http(request.isForMainFrame, response.statusCode, request.url.toString(), NetworkState.offline))
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -465,6 +497,7 @@ class WebPage(
         const val TAG = "WebPage"
         const val VISIT_CONFIRM_MS = 1_000L
         const val SCROLL_RETRY_MS = 100L
+        const val REVEAL_CAP_MS = 3_000L
     }
 }
 

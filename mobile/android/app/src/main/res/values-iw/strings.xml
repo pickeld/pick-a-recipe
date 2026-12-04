@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Pick-a-Recipe</string>
 
     <string name="server_picker_title">חיבור לשרת שלך</string>
@@ -94,13 +94,15 @@
     <string name="pull_refresh_action">רענון</string>
     <!-- P1-4d: errors and offline. -->
     <string name="error_title">לא הצלחנו לטעון את הדף</string>
-    <!-- PAR-042: what TalkBack reads when the error view appears: the title, then the reason. -->
+    <!-- PAR-042, P3-1: what TalkBack reads for the error view's heading: the title, then the reason. -->
     <string name="error_pane_title">%1$s. %2$s</string>
     <string name="error_message_network">כדאי לבדוק את החיבור ולנסות שוב.</string>
     <string name="error_message_server">הייתה בעיה בשרת. אפשר לנסות שוב בעוד רגע.</string>
     <string name="error_message_ssl">אישור האבטחה של השרת אינו מהימן, ולכן הדף לא נפתח.</string>
     <string name="error_message_renderer">הדף הפסיק לעבוד.</string>
     <string name="error_retry">ניסיון חוזר</string>
+    <!-- P3-1: the error view while Retry reloads the page. -->
+    <string name="error_retrying">מנסים שוב…</string>
     <string name="error_change_server">החלפת שרת</string>
     <string name="error_details">פרטים</string>
     <string name="offline_banner">אין חיבור לרשת</string>
@@ -222,4 +224,8 @@
     <string name="share_upload_stopped_title">ההעלאה הופסקה</string>
     <string name="share_upload_stopped_body">מערכת Android הפסיקה את ההעלאה: היא מגבילה את משך הזמן שבו אפליקציה יכולה להעלות ברקע בכל יום. אפשר לשתף את הסרטון שוב מאוחר יותר.</string>
     <string name="share_video_outlived_token_body">ההעלאה נמשכה יותר מהזמן שהשרת שלך מקבל. אפשר לנסות שוב בחיבור מהיר יותר, למשל ברשת Wi-Fi.</string>
+    <!-- P3-1: what TalkBack calls a native menu or select sheet that has no title of its own. -->
+    <string name="choice_sheet_title">אפשרויות</string>
+    <!-- P3-1: Material's role for a tab bar item; its Hebrew one reads "Tab key". -->
+    <string name="item_view_role_description" tools:override="true" tools:ignore="UnusedResources">כרטיסייה</string>
 </resources>
