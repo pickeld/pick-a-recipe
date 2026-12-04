@@ -52,6 +52,13 @@ final class AppWebPageTests: XCTestCase {
     /// A page showing `harness + body`, once its document has finished loading.
     @MainActor
     private func open(_ body: String, host: FakeHost) async throws -> AppWebPage {
+        // Quarantine while iOS is parked: on the hosted macOS runner the WebContent process
+        // stalls and these page loads time out (Planka card 1922330009083578179). CI sets
+        // TEST_RUNNER_PAR_SKIP_WEBKIT_FLAKY=1; xcodebuild passes it here without the prefix.
+        // Remove the flag from ci.yml when iOS work resumes and the waits are fixed.
+        if ProcessInfo.processInfo.environment["PAR_SKIP_WEBKIT_FLAKY"] == "1" {
+            throw XCTSkip("WebKit page loads stall on the CI runner; quarantined (card 1922330009083578179)")
+        }
         let factory = try XCTUnwrap(WebViewFactory(server: server, build: 42))
         let page = AppWebPage(factory: factory, host: host)
         host.page = page

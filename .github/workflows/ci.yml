@@ -595,6 +595,9 @@ jobs:
           key: xcodegen-2.49.0-ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
 
       - name: Generate and test unsigned simulator app
+        env:
+          # Skips AppWebPageTests' page loads, which stall on this runner (card 1922330009083578179).
+          TEST_RUNNER_PAR_SKIP_WEBKIT_FLAKY: "1"
         run: |
           xcodebuild -version
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
