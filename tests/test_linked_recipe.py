@@ -226,3 +226,11 @@ def test_pipeline_passes_the_page_to_chef_and_keeps_the_video_as_source(tmp_path
     assert seen["source_url"] == video_url
     assert result.recipe_data["url"] == video_url
     assert result.recipe_data["isBasedOn"] == "https://chef.example/recipes/smash"
+    # The library's "Based on" link (tests/test_based_on.py).
+    assert result.recipe_data["linkedRecipe"] == {"url": "https://chef.example/recipes/smash", "name": "Smash burgers"}
+
+    # Without a linked written recipe the recipe carries neither.
+    monkeypatch.setattr(pipeline, "find_linked_recipe", lambda text: None)
+    result = pipeline.run_extraction_pipeline(video_url, reporter, work_dir=str(tmp_path), skip_upload=True)
+    assert result.error is None, result.error
+    assert "isBasedOn" not in result.recipe_data and "linkedRecipe" not in result.recipe_data

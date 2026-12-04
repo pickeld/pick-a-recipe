@@ -106,6 +106,13 @@ export interface Creator {
   upload_date: string
 }
 
+/** The creator's written recipe a video recipe was based on (schema.org isBasedOn). */
+export interface BasedOn {
+  url: string
+  /** The page's recipe name; '' when it gave none. */
+  name: string
+}
+
 export interface Recipe {
   id: string
   slug: string
@@ -123,6 +130,7 @@ export interface Recipe {
   /** The file name an uploaded video was shared under (source_kind 'upload'); display only. */
   source_file_name?: string | null
   creator?: Creator | null
+  based_on?: BasedOn | null
   language: string
   cuisine: string
   category: string
@@ -146,7 +154,7 @@ export interface Recipe {
 
 export type SharedRecipe = Pick<Recipe,
   'name' | 'description' | 'servings' | 'base_servings' | 'yield_text' | 'prep_time' | 'cook_time' |
-  'total_time' | 'total_minutes' | 'source_url' | 'creator' | 'language' | 'tags' | 'ingredients' | 'steps' |
+  'total_time' | 'total_minutes' | 'source_url' | 'creator' | 'based_on' | 'language' | 'tags' | 'ingredients' | 'steps' |
   'nutrition' | 'images' | 'image_url'>
 
 export interface RecipeDraft {

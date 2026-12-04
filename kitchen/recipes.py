@@ -14,6 +14,7 @@ import unicodedata
 import uuid
 from datetime import date
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 from helpers import parse_iso_duration, setup_logger
 from kitchen import images, kosher
@@ -525,6 +526,52 @@ def _upload_file_name(schema: dict) -> str | None:
     return " ".join(name.split())[:200] or None
 
 
+def _plain_text(value: Any, limit: int) -> str:
+    """One line of display text: line breaks become spaces; control and
+    format characters (bidi overrides included) are removed."""
+    text = "".join(" " if ch.isspace() else ch for ch in str(value or "")
+                   if ch.isspace() or unicodedata.category(ch)[0] != "C")
+    return " ".join(text.split())[:limit]
+
+
+def _link_url(value: Any, limit: int = 2000) -> str | None:
+    """``value`` when it is a whole http(s) URL with a host and no
+    credentials, else None. Never shortened: a cut URL would point elsewhere."""
+    if not isinstance(value, str) or not value or len(value) > limit:
+        return None
+    if any(ch.isspace() or unicodedata.category(ch)[0] == "C" for ch in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not host or parts.username or parts.password:
+        return None
+    return value
+
+
+def schema_based_on(schema: dict) -> tuple[str | None, str | None]:
+    """(url, name) of the creator's written recipe a video recipe was based
+    on, from the ``linkedRecipe`` marker pipeline.py adds when it used one.
+    (None, None) without the marker or when its URL is not http(s)."""
+    linked = schema.get("linkedRecipe")
+    if not isinstance(linked, dict):
+        return None, None
+    url = _link_url(linked.get("url"))
+    if not url:
+        return None, None
+    return url, _plain_text(linked.get("name"), 200) or None
+
+
+def based_on_payload(row: sqlite3.Row) -> dict | None:
+    """The ``based_on`` object of the recipe API, or None."""
+    url = row["based_on_url"] if "based_on_url" in row.keys() else None
+    if not url:
+        return None
+    return {"url": url, "name": row["based_on_name"] or ""}
+
+
 def creator_payload(row: sqlite3.Row) -> dict | None:
     """The ``creator`` object of the recipe API, or None."""
     keys = row.keys()
@@ -589,11 +636,13 @@ def save_from_schema(
     language = str(schema.get("inLanguage") or "")[:10] or detect_language(
         name, description, " ".join(s["text"] for s in steps[:5])
     )
-    stored_schema = {k: v for k, v in schema.items() if k not in ("image", "uploadedVideo")}
+    stored_schema = {k: v for k, v in schema.items() if k not in ("image", "uploadedVideo", "linkedRecipe")}
     file_name = _upload_file_name(schema) if source_kind == "upload" else None
     # Only a video carries a creator; web pages keep their current source
     # behavior (the page's own author stays in schema_json, as before).
     creator = schema_creator(schema) if source_kind == "video" else (None, None, None)
+    # Only the video pipeline follows a linked written recipe.
+    based_on = schema_based_on(schema) if source_kind in ("video", "upload") else (None, None)
 
     stored_image = None
     if image_bytes:
@@ -618,12 +667,16 @@ def save_from_schema(
                 " creator_name = COALESCE(?, creator_name),"
                 " creator_url = CASE WHEN ? IS NULL THEN creator_url ELSE ? END,"
                 " upload_date = COALESCE(?, upload_date),"
+                # Likewise one that did not reach the linked written recipe.
+                " based_on_url = COALESCE(?, based_on_url),"
+                " based_on_name = CASE WHEN ? IS NULL THEN based_on_name ELSE ? END,"
                 " updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
                 (name, _unique_slug(conn, name, recipe_id), description, servings, yield_text,
                  prep, cook, total, total_minutes, source_url, language,
                  _first_text(schema.get("recipeCuisine"))[:80], _first_text(schema.get("recipeCategory"))[:80],
                  json.dumps(stored_schema, ensure_ascii=False),
-                 creator[0], creator[0], creator[1], creator[2], recipe_id),
+                 creator[0], creator[0], creator[1], creator[2],
+                 based_on[0], based_on[0], based_on[1], recipe_id),
             )
         else:
             recipe_id = uuid.uuid4().hex
@@ -631,12 +684,13 @@ def save_from_schema(
                 "INSERT INTO recipes(id, slug, name, description, servings, yield_text, prep_time,"
                 " cook_time, total_time, total_minutes, source_url, source_kind, language, cuisine,"
                 " category, history_id, schema_json, created_by, creator_name, creator_url, upload_date,"
-                " source_file_name)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " source_file_name, based_on_url, based_on_name)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (recipe_id, _unique_slug(conn, name), name, description, servings, yield_text,
                  prep, cook, total, total_minutes, source_url, source_kind, language,
                  _first_text(schema.get("recipeCuisine"))[:80], _first_text(schema.get("recipeCategory"))[:80],
-                 history_id, json.dumps(stored_schema, ensure_ascii=False), created_by, *creator, file_name),
+                 history_id, json.dumps(stored_schema, ensure_ascii=False), created_by, *creator, file_name,
+                 *based_on),
             )
         _write_ingredients(conn, recipe_id, ingredients)
         _write_steps(conn, recipe_id, steps, ingredients)
@@ -927,6 +981,8 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         "source_kind": row["source_kind"],
         "source_file_name": row["source_file_name"],
         "creator": creator_payload(row),
+        # The written recipe a video recipe was based on (schema.org isBasedOn).
+        "based_on": based_on_payload(row),
         "language": row["language"],
         "cuisine": row["cuisine"],
         "category": row["category"],

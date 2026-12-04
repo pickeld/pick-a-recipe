@@ -311,6 +311,12 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # The file name a video was shared under, for recipes from an uploaded
     # video (source_kind 'upload'). Display only, at most 200 characters.
     ("recipes", "source_file_name", "TEXT"),
+    # The creator's written recipe a video recipe was based on (the page
+    # linked_recipe.py followed from the description): its http(s) URL and
+    # its recipe name, plain text of at most 200 characters. NULL for every
+    # other recipe and for recipes saved before this existed.
+    ("recipes", "based_on_url", "TEXT"),
+    ("recipes", "based_on_name", "TEXT"),
     # The second of the source video where a step starts (local Whisper
     # timings, see chef.timed_transcript). NULL when unknown: web pages,
     # manual and imported recipes, remote transcription, edited steps.

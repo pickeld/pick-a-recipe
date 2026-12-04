@@ -30,7 +30,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
 import { KosherPanel } from '@/components/kitchen/kosher'
-import { CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
+import { BasedOnCredit, CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 const UNITS_KEY = 'kitchen-units'
 
@@ -534,6 +534,7 @@ export function RecipePage() {
               </span>
             )}
             <CreatorCredit creator={recipe.creator} />
+            <BasedOnCredit basedOn={recipe.based_on} />
           </div>
           {recipe.kosher && <KosherPanel info={recipe.kosher} busy={setKosher.isPending} onChange={(v) => setKosher.mutate(v)} />}
           {recipe.tags.length > 0 && (
