@@ -27,7 +27,7 @@ from units import canonicalize_unit
 logger = setup_logger(__name__)
 
 SORTS = ("newest", "name", "rating", "quickest", "recently_cooked", "least_recent", "random")
-SOURCE_KINDS = ("video", "web", "import", "manual", "ai")
+SOURCE_KINDS = ("video", "web", "import", "manual", "ai", "upload")
 
 
 class RecipeNotFound(LookupError):
@@ -503,6 +503,16 @@ def schema_creator(schema: dict) -> tuple[str | None, str | None, str | None]:
     return name, url, upload_date
 
 
+def _upload_file_name(schema: dict) -> str | None:
+    """The display file name pipeline.py records for an uploaded video."""
+    upload = schema.get("uploadedVideo")
+    name = upload.get("fileName") if isinstance(upload, dict) else None
+    if not isinstance(name, str):
+        return None
+    name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
+    return " ".join(name.split())[:200] or None
+
+
 def creator_payload(row: sqlite3.Row) -> dict | None:
     """The ``creator`` object of the recipe API, or None."""
     keys = row.keys()
@@ -567,7 +577,8 @@ def save_from_schema(
     language = str(schema.get("inLanguage") or "")[:10] or detect_language(
         name, description, " ".join(s["text"] for s in steps[:5])
     )
-    stored_schema = {k: v for k, v in schema.items() if k not in ("image",)}
+    stored_schema = {k: v for k, v in schema.items() if k not in ("image", "uploadedVideo")}
+    file_name = _upload_file_name(schema) if source_kind == "upload" else None
     # Only a video carries a creator; web pages keep their current source
     # behavior (the page's own author stays in schema_json, as before).
     creator = schema_creator(schema) if source_kind == "video" else (None, None, None)
@@ -607,12 +618,13 @@ def save_from_schema(
             conn.execute(
                 "INSERT INTO recipes(id, slug, name, description, servings, yield_text, prep_time,"
                 " cook_time, total_time, total_minutes, source_url, source_kind, language, cuisine,"
-                " category, history_id, schema_json, created_by, creator_name, creator_url, upload_date)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " category, history_id, schema_json, created_by, creator_name, creator_url, upload_date,"
+                " source_file_name)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (recipe_id, _unique_slug(conn, name), name, description, servings, yield_text,
                  prep, cook, total, total_minutes, source_url, source_kind, language,
                  _first_text(schema.get("recipeCuisine"))[:80], _first_text(schema.get("recipeCategory"))[:80],
-                 history_id, json.dumps(stored_schema, ensure_ascii=False), created_by, *creator),
+                 history_id, json.dumps(stored_schema, ensure_ascii=False), created_by, *creator, file_name),
             )
         _write_ingredients(conn, recipe_id, ingredients)
         _write_steps(conn, recipe_id, steps, ingredients)
@@ -892,6 +904,7 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         "total_minutes": row["total_minutes"],
         "source_url": row["source_url"],
         "source_kind": row["source_kind"],
+        "source_file_name": row["source_file_name"],
         "creator": creator_payload(row),
         "language": row["language"],
         "cuisine": row["cuisine"],

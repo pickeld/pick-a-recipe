@@ -157,6 +157,7 @@ const he = {
     prep: 'הכנה',
     totalTime: 'זמן כולל',
     source: 'מקור',
+    fromUploadedVideo: 'מסרטון שהועלה',
     fromCreator: 'מאת',
     deleteTitle: 'למחוק את המתכון?',
     deleteBody: '"{{name}}" יימחק מהספרייה של כולם, כולל מהתכנון ומרשימות הקניות.',

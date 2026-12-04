@@ -15,6 +15,8 @@ _BACKFILL_KEY = "history_backfill_done"
 
 
 def _source_kind(recipe_data: dict) -> str:
+    if isinstance(recipe_data.get("uploadedVideo"), dict):
+        return "upload"
     video = recipe_data.get("video")
     url = str(recipe_data.get("url") or "")
     if isinstance(video, dict) and video.get("url") and any(

@@ -56,6 +56,8 @@ class LocalVideo:
     # From the upload's ffprobe; None when unknown (an upload stored before
     # the check existed), which transcribes as before.
     has_audio: bool | None = None
+    # The sanitized name the file was shared under; display only.
+    file_name: str = ""
 
 
 @dataclass
@@ -267,6 +269,9 @@ def run_extraction_pipeline(
         if not recipe_data:
             return PipelineResult(error="Failed to create recipe", llm_tokens_estimate=stats.llm_tokens_estimate)
         apply_creator(recipe_data, creator)
+        if local_video is not None:
+            # Marks the recipe's source as an uploaded video (kitchen/library.py).
+            recipe_data["uploadedVideo"] = {"fileName": local_video.file_name}
         if linked:
             # The video stays the source and attribution; the page is noted.
             recipe_data["isBasedOn"] = linked["url"]
