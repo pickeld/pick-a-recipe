@@ -86,6 +86,14 @@ class Limiter:
                 self._evict(now)
         return 0 if allowed else max(1, math.ceil((1 - tokens) / self._per_s))
 
+    def wait(self, key: str) -> int:
+        """take() without spending: 0 if a token is there, else whole seconds until one is."""
+        with self._lock:
+            now = self._clock()
+            tokens, stamp = self._buckets.get(key, (self._burst, now))
+            tokens = min(self._burst, tokens + (now - stamp) * self._per_s)
+        return 0 if tokens >= 1 else max(1, math.ceil((1 - tokens) / self._per_s))
+
     def _evict(self, now: float) -> None:
         if now >= self._next_full:
             for key in [k for k, (t, s) in self._buckets.items() if self._full_at(t, s) <= now]:
@@ -101,3 +109,35 @@ class Limiter:
     def __contains__(self, key: str) -> bool:
         with self._lock:
             return key in self._buckets
+
+
+class Holds:
+    """Keys a provider asked us to stop sending to, each until its own time; at most `max_keys`."""
+
+    def __init__(self, max_keys: int = DEFAULT_MAX_KEYS, clock: Callable[[], float] = time.monotonic):
+        self._max_keys, self._clock = max_keys, clock
+        self._lock = threading.Lock()
+        self._until: OrderedDict[str, float] = OrderedDict()
+
+    def hold(self, key: str, seconds: int) -> None:
+        with self._lock:
+            now = self._clock()
+            self._until.pop(key, None)
+            self._until[key] = now + seconds
+            for old in [k for k, until in self._until.items() if until <= now]:
+                del self._until[old]
+            while len(self._until) > self._max_keys:
+                self._until.popitem(last=False)
+
+    def wait(self, key: str) -> int:
+        """0 if `key` is not held, else whole seconds left."""
+        with self._lock:
+            left = self._until.get(key, 0.0) - self._clock()
+            if left <= 0:
+                self._until.pop(key, None)
+                return 0
+        return max(1, math.ceil(left))
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._until)

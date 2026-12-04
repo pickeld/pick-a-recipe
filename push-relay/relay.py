@@ -22,17 +22,23 @@ Settings for RelayConfig.from_env:
     RATE_REGISTER_48_PER_MINUTE, RATE_REGISTER_48_BURST          30, 15 per IPv6 /48 on /register
     RATE_PUSH_DEVICE_PER_MINUTE, RATE_PUSH_DEVICE_BURST          30, 10 per device
     RATE_PUSH_VAPID_PER_HOUR, RATE_PUSH_VAPID_BURST              1000, 30 per VAPID key
+    RATE_PUSH_DEVICE_PER_DAY     500 per device in any 24 hours (no separate burst)
+    RATE_PUSH_VAPID_PER_DAY      10000 per VAPID key in any 24 hours
+    RATE_PUSH_GLOBAL_PER_DAY     200000 delivered sends for the whole relay in any 24 hours
     RATE_CHALLENGE_DEVICE_PER_HOUR, RATE_CHALLENGE_DEVICE_BURST  6, 3 challenges per device
     REQUIRE_TOKEN_PROOF  "on" refuses /register without a proof from /register/challenge
                          (default "off": a proof is checked only when one is sent)
 
 A source is an IPv4 address or an IPv6 /64; IPv4-mapped and NAT64 addresses
-count as the IPv4 address they carry. Every bucket but one belongs to one
-caller; there is no shared budget that some callers could spend for everyone.
-Registration is stateless, so it needs none. /push spends its VAPID-key and
-device buckets only for verified, bound pushes. The exception is the challenge
-bucket: it is per device, so anyone who knows a token can spend it and delay
-that device's next registration, but never its issued endpoints.
+count as the IPv4 address they carry. Most buckets belong to one caller.
+Registration is stateless. /push spends its VAPID-key and device buckets only
+for verified, bound pushes. Three budgets are shared. The challenge bucket is
+per device, so anyone who knows a token can spend it and delay that device's
+next registration, but never its issued endpoints. The global daily cap counts
+only sends the provider accepted, so pushes to made-up tokens cannot drain it;
+the FCM breaker (providers.py) is reached only past every per-caller check.
+When a provider answers 429 for a device, the relay holds that device, and
+only that one, until the provider's Retry-After.
 
 Logs carry outcome codes only: never tokens, endpoint paths, JWTs or bodies.
 """
@@ -52,7 +58,7 @@ from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from limits import Limiter, Rate, source_keys
+from limits import Holds, Limiter, Rate, source_keys
 from proof import PROOF_TTL_S, VALID, Proofs
 from security import (
     InvalidVapid,
@@ -108,11 +114,13 @@ class DeadToken(DeliveryError):
 
 
 class Throttled(DeliveryError):
+    """`upstream`: the provider itself refused, not the relay's own breaker."""
+
     status, code = 429, 'rate_limited'
 
-    def __init__(self, retry_after: int = 60):
+    def __init__(self, retry_after: int = 60, upstream: bool = False):
         super().__init__()
-        self.retry_after = retry_after
+        self.retry_after, self.upstream = retry_after, upstream
 
 
 class Transient(DeliveryError):
@@ -146,6 +154,9 @@ class RelayConfig:
     register48_rate: Rate = Rate(30, 60, 15)
     device_rate: Rate = Rate(30, 60, 10)
     vapid_rate: Rate = Rate(1000, 3600, 30)
+    device_day_rate: Rate = Rate(500, 86400, 500)
+    vapid_day_rate: Rate = Rate(10_000, 86400, 10_000)
+    global_day_rate: Rate = Rate(200_000, 86400, 200_000)
     challenge_rate: Rate = Rate(6, 3600, 3)
     require_token_proof: bool = False
 
@@ -171,6 +182,10 @@ class RelayConfig:
         def rate(name: str, count: int, burst: int, unit: str = 'MINUTE', period_s: int = 60) -> Rate:
             return Rate(number(f'RATE_{name}_PER_{unit}', count), period_s, number(f'RATE_{name}_BURST', burst))
 
+        def daily(name: str, count: int) -> Rate:
+            per_day = number(f'RATE_{name}_PER_DAY', count)
+            return Rate(per_day, 86400, per_day)
+
         proof = (env.get('REQUIRE_TOKEN_PROOF') or 'off').strip().lower()
         if proof not in _SWITCH:
             raise ValueError('REQUIRE_TOKEN_PROOF must be on or off')
@@ -187,6 +202,9 @@ class RelayConfig:
             register48_rate=rate('REGISTER_48', 30, 15),
             device_rate=rate('PUSH_DEVICE', 30, 10),
             vapid_rate=rate('PUSH_VAPID', 1000, 30, 'HOUR', 3600),
+            device_day_rate=daily('PUSH_DEVICE', 500),
+            vapid_day_rate=daily('PUSH_VAPID', 10_000),
+            global_day_rate=daily('PUSH_GLOBAL', 200_000),
             challenge_rate=rate('CHALLENGE_DEVICE', 6, 3, 'HOUR', 3600),
             require_token_proof=_SWITCH[proof],
         )
@@ -299,7 +317,11 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callab
     register_limits = (Limiter(config.register_rate), Limiter(config.register48_rate))
     device_limit = Limiter(config.device_rate)
     vapid_limit = Limiter(config.vapid_rate)
+    device_day_limit = Limiter(config.device_day_rate)
+    vapid_day_limit = Limiter(config.vapid_day_rate)
+    global_day_limit = Limiter(config.global_day_rate, max_keys=1)
     challenge_limit = Limiter(config.challenge_rate)
+    held = Holds(clock=clock)
     proofs = Proofs(clock=clock)
 
     def limited(limiter: Limiter, key: str) -> Optional[Response]:
@@ -359,8 +381,18 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callab
             return _error(503, 'platform_unavailable')
         return parsed
 
-    def delivery_error(platform: str, exc: DeliveryError, dead_code: str = '') -> Response:
+    def on_hold(device: Registration) -> Optional[Response]:
+        wait = held.wait(device.device_fingerprint())
+        if not wait:
+            return None
+        logger.debug('device on provider hold')
+        return _error(429, 'rate_limited', {'Retry-After': str(wait)})
+
+    def delivery_error(device: Registration, exc: DeliveryError, dead_code: str = '') -> Response:
+        platform = device.platform
         logger.warning('%s delivery failed: %s', platform, exc.code)
+        if isinstance(exc, Throttled) and exc.upstream:
+            held.hold(device.device_fingerprint(), int(_retry_after(exc.retry_after)))
         retry = {'Retry-After': _retry_after(exc.retry_after)} if isinstance(exc, Throttled) else None
         return _error(exc.status, dead_code if dead_code and isinstance(exc, DeadToken) else exc.code, retry)
 
@@ -381,13 +413,13 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callab
             return parsed
         device = parsed[0]
         # Per device, not per caller: whoever knows a token can make the relay message it.
-        blocked = limited(challenge_limit, device.device_fingerprint())
+        blocked = on_hold(device) or limited(challenge_limit, device.device_fingerprint())
         if blocked:
             return blocked
         try:
             senders[device.platform].challenge(device, proofs.issue(device), PROOF_TTL_S)
         except DeliveryError as exc:
-            return delivery_error(device.platform, exc, 'token_unregistered')
+            return delivery_error(device, exc, 'token_unregistered')
         except Exception as exc:
             logger.error('%s sender raised %s', device.platform, type(exc).__name__)
             return _error(503, 'provider_unavailable')
@@ -443,21 +475,31 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callab
         if sender is None:
             return _error(503, 'platform_unavailable')
         # Only verified, bound pushes get here. A sender at its key limit spends
-        # nothing from the device's bucket. The provider-quota breaker is in the
-        # sender, right before its request, so every token it spends is a real send.
+        # nothing from the device's buckets. The provider-quota breaker is in the
+        # sender, right before its request, so every token it spends is a real send;
+        # the global daily cap is checked here and spent only once the send succeeds.
+        vapid_fp, device_fp = key_fingerprint(credentials.raw_key).hex(), device.device_fingerprint()
         blocked = (
-            limited(vapid_limit, key_fingerprint(credentials.raw_key).hex())
-            or limited(device_limit, device.device_fingerprint())
+            on_hold(device)
+            or limited(vapid_limit, vapid_fp)
+            or limited(vapid_day_limit, vapid_fp)
+            or limited(device_limit, device_fp)
+            or limited(device_day_limit, device_fp)
         )
         if blocked:
             return blocked
+        wait = global_day_limit.wait('all')
+        if wait:
+            logger.warning('global daily push cap reached')
+            return _error(429, 'rate_limited', {'Retry-After': _retry_after(wait)})
         try:
             sender.send(device, body, options)
         except DeliveryError as exc:
-            return delivery_error(device.platform, exc)
+            return delivery_error(device, exc)
         except Exception as exc:
             logger.error('%s sender raised %s', device.platform, type(exc).__name__)
             return _error(503, 'provider_unavailable')
+        global_day_limit.take('all')
         resp = Response(status=201)
         resp.headers['Location'] = f'/m/{secrets.token_urlsafe(16)}'
         resp.headers['TTL'] = str(options.ttl)

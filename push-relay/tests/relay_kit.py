@@ -101,6 +101,9 @@ class Relay:
             device_rate=ROOMY,
             vapid_rate=ROOMY,
             challenge_rate=ROOMY,
+            device_day_rate=ROOMY,
+            vapid_day_rate=ROOMY,
+            global_day_rate=ROOMY,
         )
         settings.update(overrides)
         self.senders = {p: FakeSender() for p in platforms} if senders is None else senders

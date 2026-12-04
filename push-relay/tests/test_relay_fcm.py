@@ -211,7 +211,7 @@ def test_fcm_throttling_passes_retry_after_on(fcm, header, wait):
     fcm.sends.append(httpx.Response(429, headers=header, json=fcm_error(429, 'QUOTA_EXCEEDED')))
     with pytest.raises(Throttled) as caught:
         fcm.send()
-    assert caught.value.retry_after == wait
+    assert (caught.value.retry_after, caught.value.upstream) == (wait, True)
 
 
 @pytest.mark.parametrize('reply, error', [
@@ -237,6 +237,7 @@ def test_quota_breaker_spends_one_token_per_real_send(tmp_path):
     with pytest.raises(Throttled) as caught:
         fcm.send()
     assert caught.value.retry_after == 60 and len(fcm.requests) == 3
+    assert not caught.value.upstream
 
 
 def test_relay_routes_through_the_fcm_sender(tmp_path, vapid):

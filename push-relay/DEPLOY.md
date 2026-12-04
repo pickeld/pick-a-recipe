@@ -212,7 +212,8 @@ from the `STACK_ENV_LOCAL` repository secret on every deploy, so a change made
 only in Portainer is lost on the next merge:
 
 1. Add `PUSH_RELAY_ORIGINS=https://push.pickel.me` to the `STACK_ENV_LOCAL`
-   secret.
+   secret. The origin becomes public: the handshake lists it to anyone
+   (README, "Public metadata").
 2. Run `Build & Deploy` from the Actions tab (workflow_dispatch, `sha` empty).
 3. Check the handshake the apps read:
 
