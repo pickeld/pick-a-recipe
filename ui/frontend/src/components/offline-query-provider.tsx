@@ -48,6 +48,8 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
   const activeRef = useRef<ActiveScope | null>(null)
   const subscription = useRef<(() => void) | undefined>(undefined)
   const queue = useRef(Promise.resolve())
+  // The scope whose legacy adoption has succeeded, so later confirmations of the same user skip it.
+  const settled = useRef<ActiveScope | null>(null)
 
   const serially = useCallback((step: () => Promise<void>) => {
     const next = queue.current.then(step)
@@ -81,8 +83,11 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     }
     // Housekeeping that fails (storage full, a closed connection) must not keep the user's scope from activating.
     if (current?.user === identity.user) {
-      await adoptLegacy(current).catch(() => undefined)
-      void announceScope(current)
+      // Every /api/me refetch lands here; once this scope's housekeeping has succeeded, skip its writes.
+      if (settled.current !== current) {
+        if (await adoptLegacy(current).then(() => true, () => false)) settled.current = current
+        void announceScope(current)
+      }
       setVerified(true)
       return
     }
@@ -93,7 +98,9 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     }
     rememberLastUser(identity.user)
     const next = await activateScope(idbStore, ORIGIN, identity.user)
-    await adoptLegacy(next).catch(() => undefined)
+    if (await adoptLegacy(next).then(() => true, () => false)) settled.current = next
+    // If both the purge above and this write fail, the service worker keeps the previous scope's image
+    // cache name until the next successful announce. Image responses only, keyed by URL; accepted as rare.
     void announceScope(next)
     activeRef.current = next
     setActive(next)
@@ -101,6 +108,13 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
   }), [drop, serially])
 
   const check = useCallback(async () => apply(await whoIsSignedIn()), [apply])
+  // Coming back on screen: in the app, visibilitychange and appResumed fire together, so one /api/me at a time.
+  const checking = useRef<Promise<void> | null>(null)
+  const recheck = useCallback(() => {
+    checking.current ??= check().finally(() => {
+      checking.current = null
+    })
+  }, [check])
 
   const purgedElsewhere = useCallback(() => {
     void serially(async () => {
@@ -122,14 +136,14 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
   useEffect(() => {
     if (active && verified) return
     const offVisibility = subscribePageVisibility(() => {
-      if (isPageVisible()) void check()
+      if (isPageVisible()) recheck()
     })
-    const offResumed = on('appResumed', () => void check())
+    const offResumed = on('appResumed', recheck)
     return () => {
       offVisibility()
       offResumed()
     }
-  }, [active, verified, check])
+  }, [active, verified, recheck])
 
   useEffect(() => {
     if (!active) return
