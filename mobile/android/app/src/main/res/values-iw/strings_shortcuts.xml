@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_import_short">ייבוא</string>
+    <string name="shortcut_import_long">ייבוא מתכון</string>
+    <string name="shortcut_search_short">חיפוש</string>
+    <string name="shortcut_search_long">חיפוש מתכונים</string>
+    <string name="shortcut_shopping_short">קניות</string>
+    <string name="shortcut_shopping_long">רשימת קניות</string>
+    <string name="shortcut_planner_short">תכנון</string>
+    <string name="shortcut_planner_long">תכנון ארוחות</string>
+    <string name="shortcut_share_short">ייבוא</string>
+    <string name="shortcut_share_long">ייבוא ל־Pick-a-Recipe</string>
+    <string name="shortcut_recipe_disabled">החשבון שהקיצור הזה שייך לו כבר לא מחובר כאן.</string>
+</resources>

@@ -1,0 +1,93 @@
+package com.pickel.pickarecipe.shortcuts
+
+import com.pickel.pickarecipe.nav.PathConfig
+import com.pickel.pickarecipe.nav.Presentation
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShortcutPlanTest {
+    private val owner = ShortcutOwner("https://recipes.test", "acct-1", 4)
+
+    @Test
+    fun opensOnlyTheStaticRoutesAndRecipePages() {
+        listOf("/import", "/shopping", "/planner", "/library", "/library/42", "/library/a-B_9/cook").forEach {
+            assertEquals(it, ShortcutPaths.allowed(it))
+        }
+        listOf(
+            null, "", "/", "/auth/app-session?code=x", "/api/kitchen/cook-log", "/logout", "//evil.test/import",
+            "https://evil.test/import", "/import?next=/auth", "/library/42/edit", "/library/../auth", "/library/%2e%2e",
+            "/library/a b", "/settings", "/shopping/", "/library/${"x".repeat(65)}",
+        ).forEach { assertNull(it, ShortcutPaths.allowed(it)) }
+    }
+
+    @Test
+    fun everyStaticPathIsAScreenTheBundledPathConfigurationShows() {
+        val config = PathConfig.parse(File("src/main/assets/json/path-configuration.json").readText())
+        val shown = setOf(Presentation.PUSH, Presentation.REPLACE_ROOT, Presentation.FULLSCREEN)
+        (ShortcutPaths.STATIC + "/library/42").forEach { assertTrue(it, config.route(it).presentation in shown) }
+        val xml = File("src/main/res/xml/shortcuts.xml").readText()
+        val declared = Regex("""android:value="([^"]+)"""").findAll(xml).map { it.groupValues[1] }.toSet()
+        assertEquals(ShortcutPaths.STATIC, declared)
+        assertTrue(xml.contains(ShortcutActivity.EXTRA_PATH) && xml.contains(SHARE_CATEGORY))
+    }
+
+    @Test
+    fun labelsArePlainTrimmedText() {
+        assertEquals("Shakshuka", shortcutLabel("  <b>Shakshuka</b>\n", 40))
+        assertEquals("Fish chips", shortcutLabel("Fish&amp;chips", 40))
+        assertEquals("Mac & cheese", shortcutLabel("Mac & cheese", 40))
+        assertEquals("a b", shortcutLabel("a&nbsp;b", 40))
+        assertEquals("evil", shortcutLabel("‮evil\u0000", 40))
+        assertEquals("Twelve cha…", shortcutLabel("Twelve characters", 11))
+        assertEquals("שקשוקה עם…", shortcutLabel("שקשוקה עם גבינה", 10))
+        assertEquals("ab😀…", shortcutLabel("ab😀😀😀", 4))
+        assertNull(shortcutLabel(" <i></i> ", 40))
+    }
+
+    @Test
+    fun mapsTheNewestDistinctRecipesToShortcuts() {
+        val body = """{"entries": [
+            {"id": 9, "recipe_id": "12", "name": "<script>x</script>Lentil soup with a very long name that goes on", "cooked_on": "2026-12-03"},
+            {"id": 8, "recipe_id": "12", "name": "Lentil soup", "cooked_on": "2026-12-02"},
+            {"id": 7, "recipe_id": "../auth", "name": "Bad id"},
+            {"id": 6, "recipe_id": 5, "name": "Pancakes"},
+            {"id": 5, "recipe_id": "6", "name": null},
+            {"id": 4, "recipe_id": "7", "name": "Salad"},
+            {"id": 3, "recipe_id": "8", "name": "Too many"}
+        ]}"""
+        val recipes = recentRecipes(body, 3)!!
+        assertEquals(listOf("12", "5", "7"), recipes.map { it.id })
+        val shortcuts = recipeShortcuts(recipes, owner)
+        val tag = ownerTag(owner)
+        assertEquals(listOf("recipe:$tag:12", "recipe:$tag:5", "recipe:$tag:7"), shortcuts.map { it.id })
+        assertEquals(listOf("/library/12", "/library/5", "/library/7"), shortcuts.map { it.path })
+        assertEquals(listOf(1, 2, 3), shortcuts.map { it.rank })
+        val soup = shortcuts.first()
+        assertEquals("x Lentil soup with a very long name tha…", soup.longLabel)
+        assertEquals(LONG_LABEL, soup.longLabel.length)
+        assertEquals("x Lentil soup with…", soup.shortLabel)
+        assertEquals(owner.server, soup.server)
+        assertEquals(emptyList<RecentRecipe>(), recentRecipes("""{"entries": []}""", 3))
+        assertNull(recentRecipes("<html>", 3))
+        assertNull(recentRecipes("""{"error": "nope"}""", 3))
+    }
+
+    @Test
+    fun anotherAccountGetsOtherIds() {
+        assertEquals(ownerTag(owner), ownerTag(owner.copy(generation = 9)))
+        assertNotEquals(ownerTag(owner), ownerTag(owner.copy(accountId = "acct-2")))
+        assertNotEquals(ownerTag(owner), ownerTag(owner.copy(server = "https://other.test")))
+    }
+
+    @Test
+    fun recipeSlotsStayWithinTheLauncherLimit() {
+        assertEquals(3, recipeSlots(15))
+        assertEquals(3, recipeSlots(8))
+        assertEquals(1, recipeSlots(6))
+        assertEquals(0, recipeSlots(4))
+    }
+}

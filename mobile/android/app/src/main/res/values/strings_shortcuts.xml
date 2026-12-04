@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Feature wave 1: launcher shortcuts and the Direct Share target. -->
+<resources>
+    <string name="shortcut_import_short">Import</string>
+    <string name="shortcut_import_long">Import a recipe</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search recipes</string>
+    <string name="shortcut_shopping_short">Shopping</string>
+    <string name="shortcut_shopping_long">Shopping list</string>
+    <string name="shortcut_planner_short">Planner</string>
+    <string name="shortcut_planner_long">Meal planner</string>
+    <string name="shortcut_share_short">Import</string>
+    <string name="shortcut_share_long">Import to Pick-a-Recipe</string>
+    <string name="shortcut_recipe_disabled">The account this shortcut belongs to is no longer signed in here.</string>
+</resources>
