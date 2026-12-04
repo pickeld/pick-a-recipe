@@ -55,6 +55,22 @@ tags: [smoke]
     commands:
       - tapOn:
           id: com.android.permissioncontroller:id/permission_allow_button
+# A device that never hid its system bars before shows Android's one-time
+# "Viewing full screen" notice over the page once cook mode goes full screen
+# (seen on a fresh CI emulator). run-flows.sh marks it confirmed; this catches
+# a device that still shows it.
+- extendedWaitUntil:
+    visible:
+      id: com.android.systemui:id/ok
+    timeout: 3000
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: com.android.systemui:id/ok
+    commands:
+      - tapOn:
+          id: com.android.systemui:id/ok
 # The web TimerTray renders the app's timers too (timersChanged), with Pause
 # and Dismiss as aria-labels (components/kitchen/timers.tsx).
 - extendedWaitUntil:

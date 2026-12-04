@@ -123,14 +123,19 @@ jobs:
           SERVER_URL: http://10.0.2.2:5006
           OUT: maestro-out
         with:
-          api-level: 34
+          # API 36: the API 34 image's WebView is older than the app's minimum
+          # (WebViewVersion.MIN_WEBVIEW_MAJOR and multi-profile support), so the app
+          # stops at its "Update Android System WebView" screen.
+          api-level: 36
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # No -change-locale: it restarts the framework during boot, and the
+          # action's unlock step after boot then fails. run-flows.sh switches the
+          # booted emulator to Hebrew itself.
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-            ${{ matrix.locale == 'he' && '-change-locale he-IL' || '' }}
           # Each script line runs on its own, so the steps live in one file.
           script: bash mobile/maestro/ci/run-flows.sh
 

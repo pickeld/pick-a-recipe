@@ -24,8 +24,10 @@ adb wait-for-device
 adb install -r -g "$APK" || exit 1
 
 # Hebrew runs need the device in Hebrew: the native strings follow the app
-# locale and the web follows the WebView's first language. The workflow boots
-# the emulator with -change-locale; this is the fallback when that did not take.
+# locale and the web follows the WebView's first language. Done here, after
+# boot: the emulator's -change-locale restarts the framework during boot and
+# breaks android-emulator-runner's unlock step. Needs `adb root`, so a
+# google_apis (userdebug) image, not google_apis_playstore.
 device_locale() { adb shell getprop persist.sys.locale | tr -d '\r'; }
 if [[ "$LOCALE" == he && ! "$(device_locale)" =~ ^(he|iw) ]]; then
   echo "Device locale is '$(device_locale)'; switching to he-IL"
@@ -35,9 +37,16 @@ if [[ "$LOCALE" == he && ! "$(device_locale)" =~ ^(he|iw) ]]; then
   sleep 10
   until adb shell pm path android >/dev/null 2>&1; do sleep 2; done
   sleep 15
+  # The restart brings back the keyguard: wake and dismiss it.
+  adb shell input keyevent KEYCODE_WAKEUP || true
+  adb shell wm dismiss-keyguard || true
   [[ "$(device_locale)" =~ ^(he|iw) ]] || { echo "::error::Could not switch the emulator to Hebrew"; exit 1; }
 fi
 echo "Device locale: $(device_locale)"
+
+# Android's one-time "Viewing full screen" notice covers cook mode (07) on a
+# fresh emulator; mark it as seen.
+adb shell settings put secure immersive_mode_confirmations confirmed || true
 
 # 05-back-navigation's edge swipe needs gesture navigation.
 adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural || true
