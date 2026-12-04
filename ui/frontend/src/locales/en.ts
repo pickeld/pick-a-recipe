@@ -788,6 +788,7 @@ const en = {
     priorityFailed: 'Priority update failed',
     deleted: 'Item deleted',
     deleteFailed: 'Delete failed',
+    deleteActive: 'This task is still running. Cancel it first.',
     bulkResult: {
       approve: '{{succeeded}} approved, {{failed}} skipped',
       reject: '{{succeeded}} rejected, {{failed}} skipped',

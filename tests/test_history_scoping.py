@@ -513,6 +513,140 @@ class TestBulkDelete(_Base):
                     self.assertEqual(self.res[f'{transport}|{actor}|empty'], 400)
 
 
+class TestDeleteTakesTheJob(_Base):
+    """Deleting an entry removes its finished job, or Tasks lists the job again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _run_app("""
+            def set_status(hid, status):
+                with database.get_db() as conn:
+                    conn.execute('UPDATE recipe_jobs SET status = ? WHERE id ='
+                                 ' (SELECT job_id FROM recipe_history WHERE id = ?)',
+                                 (status, hid))
+                    conn.commit()
+
+            def job_of(hid):
+                return scalar('SELECT job_id FROM recipe_history WHERE id = ?', hid)
+
+            def has_job(job_id):
+                return scalar('SELECT COUNT(*) FROM recipe_jobs WHERE id = ?', job_id) == 1
+
+            def recent(client, headers):
+                body = client.get('/api/tasks?state=all', headers=headers).get_json()
+                return {t['id'] for t in body['tasks']}
+
+            for transport, make in TRANSPORTS.items():
+                client, headers = make('alice')
+                key = transport
+                with section(key + '|single'):
+                    res = {}
+                    for status in ('failed', 'completed', 'cancelled', 'expired',
+                                   'queued', 'running', 'awaiting_approval', 'uploading'):
+                        hid = entry('alice', 'failed')
+                        set_status(hid, status)
+                        jid = job_of(hid)
+                        r = client.delete(f'/api/history/{hid}', headers=headers)
+                        res[status] = {
+                            'status': r.status_code, 'body': r.get_json(),
+                            'entry': history_url(hid) is not None, 'job': has_job(jid),
+                            'listed': jid in recent(client, headers),
+                        }
+                    hid = entry('bob', 'failed')
+                    jid = job_of(hid)
+                    r = client.delete(f'/api/history/{hid}', headers=headers)
+                    res['bob'] = {'status': r.status_code,
+                                  'entry': history_url(hid) is not None, 'job': has_job(jid)}
+                    # An entry pointing at someone else's job never takes that job.
+                    mine, theirs = entry('alice', 'failed'), job('bob', 'failed')
+                    with database.get_db() as conn:
+                        conn.execute('UPDATE recipe_history SET job_id = ? WHERE id = ?',
+                                     (theirs, mine))
+                        conn.commit()
+                    r = client.delete(f'/api/history/{mine}', headers=headers)
+                    res['foreign_job'] = {'status': r.status_code,
+                                          'entry': history_url(mine) is not None,
+                                          'job': has_job(theirs)}
+                    out[key + '|single'] = res
+                with section(key + '|bulk'):
+                    done, ok, run_ = entry('alice', 'failed'), entry('alice'), entry('alice', 'failed')
+                    set_status(run_, 'running')
+                    bob, legacy = entry('bob', 'failed'), entry(None, 'failed')
+                    jobs = {n: job_of(h) for n, h in
+                            (('done', done), ('ok', ok), ('run', run_), ('bob', bob),
+                             ('legacy', legacy))}
+                    r = client.post('/api/history/bulk-delete', headers=headers, json={
+                        'history_ids': [done, ok, run_, bob, legacy]})
+                    listed = recent(client, headers)
+                    out[key + '|bulk'] = {
+                        'body': r.get_json(),
+                        'entries': {n: history_url(h) is not None for n, h in
+                                    (('done', done), ('ok', ok), ('run', run_),
+                                     ('bob', bob), ('legacy', legacy))},
+                        'jobs': {n: has_job(j) for n, j in jobs.items()},
+                        'listed': sorted(n for n, j in jobs.items() if j in listed),
+                    }
+            client, headers = cookie('admin')
+            with section('admin'):
+                bob, legacy = entry('bob', 'failed'), entry(None, 'failed')
+                jobs = [job_of(bob), job_of(legacy)]
+                r = client.post('/api/history/bulk-delete', headers=headers,
+                                json={'history_ids': [bob, legacy]})
+                out['admin'] = {'body': r.get_json(),
+                                'jobs': [has_job(j) for j in jobs]}
+            emit(**out)
+        """)
+
+    def test_no_section_failed(self):
+        self.assertNoSectionErrors()
+
+    def test_single_delete_takes_a_finished_job(self):
+        for transport in TRANSPORTS:
+            for status in ('failed', 'completed', 'cancelled', 'expired'):
+                with self.subTest(transport=transport, status=status):
+                    rec = self.res[f'{transport}|single'][status]
+                    self.assertEqual(rec['status'], 200)
+                    self.assertEqual(
+                        (rec['entry'], rec['job'], rec['listed']), (False, False, False))
+
+    def test_single_delete_refuses_while_the_job_is_active(self):
+        for transport in TRANSPORTS:
+            for status in ('queued', 'running', 'awaiting_approval', 'uploading'):
+                with self.subTest(transport=transport, status=status):
+                    rec = self.res[f'{transport}|single'][status]
+                    self.assertEqual(rec['status'], 409)
+                    self.assertEqual(rec['body']['code'], 'task_active')
+                    self.assertEqual((rec['entry'], rec['job']), (True, True))
+
+    def test_other_users_rows_are_untouched(self):
+        for transport in TRANSPORTS:
+            with self.subTest(transport=transport):
+                res = self.res[f'{transport}|single']
+                self.assertEqual(res['bob'], {'status': 404, 'entry': True, 'job': True})
+                self.assertEqual(res['foreign_job'],
+                                 {'status': 200, 'entry': False, 'job': True})
+
+    def test_bulk_delete_takes_finished_jobs_and_skips_active_ones(self):
+        for transport in TRANSPORTS:
+            with self.subTest(transport=transport):
+                rec = self.res[f'{transport}|bulk']
+                self.assertEqual(rec['body'], {'status': 'deleted', 'deleted_count': 2,
+                                               'deleted_history': 2, 'deleted_jobs': 0})
+                self.assertEqual(rec['entries'], {'done': False, 'ok': False, 'run': True,
+                                                  'bob': True, 'legacy': True})
+                self.assertEqual(rec['jobs'], {'done': False, 'ok': False, 'run': True,
+                                               'bob': True, 'legacy': True})
+                # Alice's own task list shows only the job still running.
+                self.assertIn('run', rec['listed'])
+                self.assertNotIn('done', rec['listed'])
+                self.assertNotIn('ok', rec['listed'])
+
+    def test_admin_bulk_delete_takes_any_owners_finished_job(self):
+        rec = self.res['admin']
+        self.assertEqual(rec['body']['deleted_history'], 2)
+        self.assertEqual(rec['jobs'], [False, False])
+
+
 class TestRetryInput(_Base):
     @classmethod
     def setUpClass(cls):

@@ -1214,38 +1214,92 @@ def get_history_count(status_filter: Optional[str] = None,
         return cursor.fetchone()[0]
 
 
-def delete_history_entry(history_id: int, *, user_id: Optional[str],
-                         is_admin: bool) -> bool:
-    """Delete a history entry the caller may manage. False if none was deleted."""
+# Job states after which nothing writes to the job row again (job_manager's
+# TERMINAL_STATES). A history entry takes its job with it only from these.
+_FINISHED_JOB_STATES = ('completed', 'failed', 'cancelled', 'expired')
+
+
+class HistoryJobActiveError(Exception):
+    """The entry's job is still queued or running, so the entry is kept."""
+
+
+def _delete_history_rows(history_ids: List[int], *, user_id: Optional[str],
+                         is_admin: bool) -> tuple[int, int]:
+    """Delete the listed entries the caller may manage, with their finished jobs.
+
+    The Tasks page lists jobs next to history, so a failed entry whose job row
+    survived came back as that job after a reload. The job goes in the same
+    transaction, but only when it belongs to the entry's owner (the entry's
+    write scope is the authority) and has finished. An entry whose job is
+    still queued, running, waiting for approval or uploading is kept: the job
+    would write over a deleted row, and it is cancelled from its own row.
+
+    Returns (entries deleted, entries kept because their job is active).
+    """
+    if not history_ids:
+        return 0, 0
+    owner_sql, owner_params = _history_owner_filter(
+        user_id, is_admin, mode='write', column='rh.user_id')
+    marks = ','.join('?' for _ in history_ids)
+    finished = ','.join('?' for _ in _FINISHED_JOB_STATES)
     with get_db() as conn:
         cursor = conn.cursor()
-        owner_sql, owner_params = _history_owner_filter(user_id, is_admin, mode='write')
-        cursor.execute(
-            f'DELETE FROM recipe_history WHERE id = ?{owner_sql}',
-            [history_id] + owner_params,
-        )
-        conn.commit()
-        return cursor.rowcount > 0
+        # Write lock first, so no job changes state between the check and the
+        # deletes.
+        cursor.execute('BEGIN IMMEDIATE')
+        try:
+            rows = cursor.execute(
+                f'SELECT rh.id, rj.id AS job_id, rj.status AS job_status'
+                f' FROM recipe_history rh LEFT JOIN recipe_jobs rj'
+                f' ON rj.id = rh.job_id AND rj.user_id IS rh.user_id'
+                f' WHERE rh.id IN ({marks}){owner_sql}',
+                list(history_ids) + owner_params,
+            ).fetchall()
+            active = {r['id'] for r in rows
+                      if r['job_id'] and r['job_status'] not in _FINISHED_JOB_STATES}
+            doomed = [r['id'] for r in rows if r['id'] not in active]
+            jobs = sorted({r['job_id'] for r in rows
+                           if r['job_id'] and r['id'] not in active})
+            if doomed:
+                cursor.execute(
+                    f"DELETE FROM recipe_history WHERE id IN ({','.join('?' for _ in doomed)})",
+                    doomed,
+                )
+            if jobs:
+                cursor.execute(
+                    f"DELETE FROM recipe_jobs WHERE id IN ({','.join('?' for _ in jobs)})"
+                    f' AND status IN ({finished})',
+                    jobs + list(_FINISHED_JOB_STATES),
+                )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+    return len(doomed), len(active)
+
+
+def delete_history_entry(history_id: int, *, user_id: Optional[str],
+                         is_admin: bool) -> bool:
+    """Delete a history entry the caller may manage, and its finished job.
+
+    False if there was no such entry. Raises HistoryJobActiveError, deleting
+    nothing, while the entry's job is still active.
+    """
+    deleted, active = _delete_history_rows([history_id], user_id=user_id,
+                                           is_admin=is_admin)
+    if active:
+        raise HistoryJobActiveError(history_id)
+    return deleted > 0
 
 
 def delete_history_entries_bulk(history_ids: List[int], *, user_id: Optional[str],
                                 is_admin: bool) -> int:
-    """Delete the listed entries the caller may manage; others are skipped.
+    """Delete the listed entries the caller may manage, with their finished jobs.
 
-    Returns how many rows were actually deleted.
+    Entries the caller may not manage, and entries whose job is still active,
+    are skipped. Returns how many entries were actually deleted.
     """
-    if not history_ids:
-        return 0
-    with get_db() as conn:
-        cursor = conn.cursor()
-        placeholders = ','.join(['?' for _ in history_ids])
-        owner_sql, owner_params = _history_owner_filter(user_id, is_admin, mode='write')
-        cursor.execute(
-            f'DELETE FROM recipe_history WHERE id IN ({placeholders}){owner_sql}',
-            list(history_ids) + owner_params,
-        )
-        conn.commit()
-        return cursor.rowcount
+    return _delete_history_rows(history_ids, user_id=user_id, is_admin=is_admin)[0]
 
 
 def _combined_filters(status_filter: Optional[str], search: Optional[str], *,
