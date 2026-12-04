@@ -20,7 +20,9 @@ import {
   BookIcon,
 } from 'lucide-react'
 import { api } from '@/lib/api'
+import { formatServerAge, formatServerTime } from '@/lib/date-format'
 import { jobTitle } from '@/lib/job-title'
+import { stageMessageText } from '@/lib/stage-message'
 import { appNavigate } from '@/lib/native/navigation'
 import { useSocketEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
@@ -146,7 +148,7 @@ function tsOf(row: TaskRow): number {
   return isNaN(t) ? 0 : t
 }
 
-type Translate = (key: string) => string
+type Translate = (key: string, options?: Record<string, string>) => string
 
 function normalizeJob(t: Job, tr: Translate): TaskRow {
   return {
@@ -158,7 +160,7 @@ function normalizeJob(t: Job, tr: Translate): TaskRow {
     bucket: bucketOf(t.status),
     title: jobTitle(t, tr) || hostOf(t.url) || tr('job.untitled'),
     url: t.url || '',
-    message: t.stage_message || '',
+    message: t.stage_message ? stageMessageText(t.stage_message, tr) : '',
     error: t.error_message || '',
     progress: t.progress || 0,
     thumbnailData: null,
@@ -230,20 +232,6 @@ function mergeRows(jobs: Job[], recipes: CombinedItem[], tr: Translate): TaskRow
   return rows
 }
 
-// ===== Relative time =====
-
-function relativeTime(dateStr: string): string {
-  if (!dateStr) return ''
-  const date = new Date(String(dateStr).replace(' ', 'T'))
-  const diff = Date.now() - date.getTime()
-  if (isNaN(diff)) return ''
-  if (diff < 60000) return 'just now'
-  if (diff < 3600000) return Math.floor(diff / 60000) + 'm ago'
-  if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago'
-  if (diff < 604800000) return Math.floor(diff / 86400000) + 'd ago'
-  return date.toLocaleDateString()
-}
-
 // ===== Status badge =====
 
 function StatusBadge({ status }: { status: string }) {
@@ -313,6 +301,7 @@ interface RecipeModalProps {
 }
 
 function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
+  const { t, i18n } = useTranslation()
   const { data, isLoading } = useQuery<HistoryEntry>({
     queryKey: ['history-item', historyId],
     queryFn: () => api.getHistoryItem(historyId!),
@@ -376,8 +365,8 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
                   </ExternalLink>
                 </p>
               )}
-              <p>Created: {new Date(String(data.created_at).replace(' ', 'T')).toLocaleString()}</p>
-              {data.output_target && <p>Uploaded to: {data.output_target}</p>}
+              <p>{t('tasks.detailCreated', { time: formatServerTime(data.created_at, i18n.language) })}</p>
+              {data.output_target && <p>{t('tasks.detailUploadedTo', { target: data.output_target })}</p>}
             </div>
             {data.recipe_data && <RecipeView recipe={data.recipe_data} />}
           </div>
@@ -547,7 +536,7 @@ function TaskRowItem({
   onDeleteRow,
   onReupload,
 }: TaskRowProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const isTerminal = TERMINAL_STATUSES.has(row.status)
   const isApproval = row.bucket === 'approval'
   const isQueued = row.bucket === 'queued'
@@ -560,7 +549,7 @@ function TaskRowItem({
 
   const displayTitle = resolvedTitle ?? row.title
 
-  const metaBits: string[] = [relativeTime(row.updatedAt || row.createdAt)]
+  const metaBits: string[] = [formatServerAge(row.updatedAt || row.createdAt, i18n.language)]
   if (row.bucket === 'done' && row.outputTarget) metaBits.push('→ ' + row.outputTarget)
   const h = hostOf(row.url)
   if (h && row.bucket === 'done') metaBits.push(h)

@@ -11,23 +11,16 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { api } from '@/lib/api'
+import { formatServerTime } from '@/lib/date-format'
 import { jobTitle } from '@/lib/job-title'
 import { appNavigate } from '@/lib/native/navigation'
 import { hasNativeToast } from '@/lib/platform'
 import { useJobRoom, useSocketEvent, useTransitionEvent } from '@/lib/socket'
 import type { Job, JobProgressPayload, JobCompletePayload, JobFailedPayload, JobTransitionPayload } from '@/types'
 
-function formatTimestamp(raw: string): string {
-  try {
-    return new Date(raw.replace(' ', 'T')).toLocaleString()
-  } catch {
-    return raw
-  }
-}
-
 export function JobPage() {
   const { jobId } = useParams<{ jobId: string }>()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [cancelling, setCancelling] = useState(false)
   const [retrying, setRetrying] = useState(false)
@@ -234,9 +227,9 @@ export function JobPage() {
           {confirmDialog}
 
           <p className="text-xs text-muted-foreground text-center">
-            {t('job.created', { time: formatTimestamp(job.created_at) })}
+            {t('job.created', { time: formatServerTime(job.created_at, i18n.language) })}
             {job.updated_at !== job.created_at && (
-              <> &middot; {t('job.updated', { time: formatTimestamp(job.updated_at) })}</>
+              <> &middot; {t('job.updated', { time: formatServerTime(job.updated_at, i18n.language) })}</>
             )}
           </p>
         </>

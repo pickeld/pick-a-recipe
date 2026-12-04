@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { jobSource, jobTitle } from '@/lib/job-title'
 import { cn } from '@/lib/utils'
+import { stageMessageText } from '@/lib/stage-message'
 import type { Job, JobStatus, PipelineStage } from '@/types'
 import { PIPELINE_STAGES } from '@/types'
 
@@ -125,7 +126,7 @@ export function JobCard({ job, onCancel, onRetry, href }: JobCardProps) {
     if (job.status === 'queued' && job.queue_position) {
       return t('job.queuedAt', { position: job.queue_position })
     }
-    return job.stage_message ?? statusLabel(job.status)
+    return job.stage_message ? stageMessageText(job.stage_message, t) : statusLabel(job.status)
   })()
 
   return (
