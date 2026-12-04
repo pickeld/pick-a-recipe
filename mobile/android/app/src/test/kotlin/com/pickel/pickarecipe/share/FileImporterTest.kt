@@ -189,6 +189,18 @@ class FileImporterTest {
     }
 
     @Test
+    fun `a shared file is never asked to be shared as a link again`() {
+        val files = listOf(Shared.Photos(listOf("c://1")), Shared.Pdf("c://p"), Shared.Video("c://v"))
+        files.forEach {
+            assertEquals(R.string.share_signed_out_file_body, signedOutBody(it))
+            assertEquals(R.string.share_refused_file_title to R.string.share_refused_file_body, refusedText(it))
+        }
+        val link = Shared.Link("https://example.com/r")
+        assertEquals(R.string.share_signed_out_body, signedOutBody(link))
+        assertEquals(R.string.share_refused_title to R.string.share_refused_body, refusedText(link))
+    }
+
+    @Test
     fun `every problem has its own localized title and body`() {
         val texts = FileProblem.entries.map(::problemText)
         assertEquals(FileProblem.entries.size, texts.toSet().size)

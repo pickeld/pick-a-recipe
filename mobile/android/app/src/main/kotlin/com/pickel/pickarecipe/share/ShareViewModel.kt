@@ -83,7 +83,8 @@ sealed interface ShareState {
  * the sheet closed meanwhile. Every other import gets 0, since the wait happened here.
  */
 class ShareViewModel(
-    private val shared: Shared,
+    /** What was shared, as the intent gave it. */
+    val shared: Shared,
     private val saved: SavedStateHandle,
     private val session: suspend () -> Session?,
     private val importer: suspend (server: String, item: Shared, key: String, waitMillis: Long) -> ShareOutcome,

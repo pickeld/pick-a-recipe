@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.share
 import com.pickel.pickarecipe.auth.ME_PATH
 import com.pickel.pickarecipe.auth.SessionChangedException
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
@@ -18,10 +19,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import okio.BufferedSink
 
 /**
@@ -110,9 +113,10 @@ class VideoImporter(
 ) {
     private val client = client.newBuilder()
         .callTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(2, TimeUnit.MINUTES)
-        // The server probes the file and queues the job once the body is in.
-        .readTimeout(5, TimeUnit.MINUTES)
+        // One write waits only for the socket to take a 64 KiB chunk, seconds even on a slow
+        // link: 45 s with none taken is a dead link, and the sheet offers Retry.
+        .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     /** For the check before an upload; derived, so it shares the refresh. */
@@ -120,12 +124,39 @@ class VideoImporter(
 
     private val written = MutableStateFlow<Float?>(null)
 
+    /** The calls in flight, so [dropConnection] can end them; and whether it was called during this upload. */
+    private val calls = CopyOnWriteArraySet<Call>()
+
+    @Volatile private var dropped = false
+
     /** The last counted length, by uri: a retry after busy or rate_limited needn't read the whole file again. */
     private var measured: Pair<String, Long>? = null
     val progress: StateFlow<Float?> = written.asStateFlow()
 
+    /**
+     * The network went away ([VideoUploadService] watches it): ends the call in flight, and any
+     * this upload would still make, so it ends at once as [ShareOutcome.Unreachable], whose
+     * Retry sends it again with the same key. Unlike cancelling the coroutine, the sheet stays.
+     * Any thread.
+     */
+    fun dropConnection() {
+        dropped = true
+        calls.forEach(Call::cancel)
+    }
+
+    private suspend fun <T> execute(call: Call, read: (Response) -> T): T {
+        calls += call
+        try {
+            if (dropped) call.cancel()
+            return executeCancellable(call, read)
+        } finally {
+            calls -= call
+        }
+    }
+
     suspend fun upload(server: String, video: Shared.Video, key: String): ShareOutcome = withContext(Dispatchers.IO) {
         written.value = null
+        dropped = false
         val endpoint = "${server.trimEnd('/')}/api/jobs/upload".toHttpUrlOrNull() ?: return@withContext ShareOutcome.Refused
         var limits = FALLBACK_LIMITS
         try {
@@ -160,7 +191,7 @@ class VideoImporter(
                 .post(OneShotBody(body.build()))
                 .build()
             val sent = clock()
-            val outcome = executeCancellable(client.newCall(request)) { response ->
+            val outcome = execute(client.newCall(request)) { response ->
                 withLimits(videoOutcomeOf(response.code, response.header("Retry-After"), response.body.string()), limits)
             }
             val took = clock() - sent
@@ -195,7 +226,7 @@ class VideoImporter(
         for (path in listOf(LIMITS_PATH, ME_PATH)) {
             val url = "${server.trimEnd('/')}$path".toHttpUrlOrNull() ?: return Checked.Stop(ShareOutcome.Refused)
             val request = Request.Builder().url(url).header("Accept", "application/json").build()
-            val code = executeCancellable(check.newCall(request)) { response ->
+            val code = execute(check.newCall(request)) { response ->
                 if (path == LIMITS_PATH && response.code == 200) limits = uploadLimitsOf(response.body.string())
                 response.code
             }
@@ -230,6 +261,17 @@ class VideoImporter(
         const val TOKEN_OUTLIVED_MILLIS = 15 * 60_000L // ui/mobile_auth.py ACCESS_TTL_SECONDS
 
         const val LIMITS_PATH = "/api/jobs/upload"
+
+        const val WRITE_TIMEOUT_SECONDS = 45L
+
+        /**
+         * From the last byte to the answer. ui/app.py `upload_video` then runs ffprobe, which
+         * video_upload._PROBE_TIMEOUT stops at 30 s, moves the file and queues the job
+         * (milliseconds). A buffering proxy (Cloudflare holds up to 100 MB) passes the body on
+         * only once it has all of it: about a minute for 95 MiB on a 15 Mbit/s tunnel. So 2
+         * minutes, not the 5 that left a lost network showing "uploading" that long.
+         */
+        const val READ_TIMEOUT_SECONDS = 120L
 
         private val VIDEO_TYPE = "application/octet-stream".toMediaType()
     }

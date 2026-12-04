@@ -55,12 +55,21 @@ import kotlinx.coroutines.launch
  *
  * Android 15 caps `dataSync` at 6 hours per 24 and then calls [onTimeout]: every upload stops
  * and ends as [FileProblem.VideoUploadStopped]. A start past the cap fails the same way.
+ *
+ * The network: while an upload runs, [NetworkWatch] follows the default network. When it goes
+ * and none takes its place within [NetworkLoss.GRACE_MILLIS] (airplane mode), every upload's
+ * call is dropped and ends as [ShareOutcome.Unreachable] with Retry and the same key, instead of
+ * waiting out the read timeout. A switch to mobile data goes on. Being foreground also keeps the
+ * network: Android blocks a cached app's network a few seconds after Home, not a foreground
+ * service's, and the preflight GET and the POST both run here, never in the sheet.
  */
 class VideoUploadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Running uploads, by key, with what their notification shows. Main thread only. */
     private val running = LinkedHashMap<String, UploadBar>()
+    private val importers = HashMap<String, VideoImporter>()
+    private val network by lazy { NetworkWatch(this) { importers.values.forEach(VideoImporter::dropConnection) } }
     private var foreground: String? = null
     private var timedOut = false
 
@@ -101,6 +110,8 @@ class VideoUploadService : Service() {
         )
         val graph = applicationContext.appGraph
         val importer = VideoImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
+        importers[key] = importer
+        network.start()
         val job = scope.launch {
             var outcome: ShareOutcome? = null
             try {
@@ -157,6 +168,7 @@ class VideoUploadService : Service() {
 
     private fun ended(key: String, server: String, outcome: ShareOutcome?) {
         running.remove(key) ?: return
+        importers.remove(key)
         VideoUploads.ended(key, outcome)
         if (outcome != null && !VideoUploads.inSight(key)) noticeOf(outcome, server)?.let { UploadNotices.show(this, key, it) }
         val next = running.keys.firstOrNull()
@@ -197,6 +209,7 @@ class VideoUploadService : Service() {
     }
 
     private fun finish() {
+        network.stop()
         foreground = null
         timedOut = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -207,6 +220,7 @@ class VideoUploadService : Service() {
     }
 
     override fun onDestroy() {
+        network.stop()
         scope.cancel()
         super.onDestroy()
     }

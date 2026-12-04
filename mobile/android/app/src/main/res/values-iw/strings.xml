@@ -144,6 +144,7 @@
     <string name="share_no_link_body">יש לשתף קישור לדף מתכון או לסרטון בישול.</string>
     <string name="share_signed_out_title">יש להתחבר כדי לייבא</string>
     <string name="share_signed_out_body">יש לפתוח את Pick-a-Recipe ולהתחבר, ואז לשתף שוב את הקישור.</string>
+    <string name="share_signed_out_file_body">יש לפתוח את Pick-a-Recipe ולהתחבר, ואז לשתף שוב מהאפליקציה האחרת.</string>
     <string name="share_open_to_sign_in">פתיחת האפליקציה להתחברות</string>
     <string name="share_unreachable_title">אין חיבור לשרת</string>
     <string name="share_unreachable_body">יש לבדוק את החיבור ולנסות שוב.</string>
@@ -157,7 +158,11 @@
         <item quantity="two">לייבא %1$d תמונות?</item>
         <item quantity="other">לייבא %1$d תמונות?</item>
     </plurals>
-    <string name="share_confirm_photos_body">Pick-a-Recipe יקרא את המתכון שבתמונות האלה בשרת שלך, ואז אפשר יהיה לעבור עליו.</string>
+    <plurals name="share_confirm_photos_body">
+        <item quantity="one">Pick-a-Recipe יקרא את המתכון שבתמונה הזאת בשרת שלך, ואז אפשר יהיה לעבור עליו.</item>
+        <item quantity="two">Pick-a-Recipe יקרא את המתכון שבתמונות האלה בשרת שלך, ואז אפשר יהיה לעבור עליו.</item>
+        <item quantity="other">Pick-a-Recipe יקרא את המתכון שבתמונות האלה בשרת שלך, ואז אפשר יהיה לעבור עליו.</item>
+    </plurals>
     <plurals name="share_photos_first_only">
         <item quantity="one">שיתפת תמונה %1$d. Pick-a-Recipe קורא עד %2$d בכל פעם, ולכן ייובאו רק %2$d הראשונות.</item>
         <item quantity="two">שיתפת %1$d תמונות. Pick-a-Recipe קורא עד %2$d בכל פעם, ולכן ייובאו רק %2$d הראשונות.</item>
