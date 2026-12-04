@@ -1,8 +1,10 @@
 package com.pickel.pickarecipe.share
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.text.BidiFormatter
 import android.text.format.Formatter
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,13 +24,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -38,6 +45,7 @@ import com.pickel.pickarecipe.server.ServerStore
 import com.pickel.pickarecipe.server.serverDataStore
 import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
+import kotlinx.coroutines.launch
 
 /**
  * P2-5: the `ACTION_SEND` target. A translucent sheet over the sharing app
@@ -77,6 +85,7 @@ class ShareActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        watchUpload()
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
@@ -91,6 +100,37 @@ class ShareActivity : AppCompatActivity() {
                     onClose = ::finish,
                 )
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        UploadNotices.cancel(this)
+    }
+
+    /**
+     * The sheet's task is left out of Recents, so Home during a video upload would leave no way
+     * back to it: while one runs the task is listed, and an upload that ends out of sight posts
+     * its outcome. Collected while stopped too, unlike the sheet's own state.
+     */
+    private fun watchUpload() = lifecycleScope.launch {
+        var before: ShareState? = null
+        viewModel.state.collect { now ->
+            val was = before
+            if (holdsOpen(now) != (was != null && holdsOpen(was))) showInRecents(holdsOpen(now))
+            was?.let { uploadNotice(it, now, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+                ?.let { UploadNotices.show(this@ShareActivity, it) }
+            before = now
+        }
+    }
+
+    private fun showInRecents(show: Boolean) {
+        try {
+            getSystemService(ActivityManager::class.java).appTasks
+                .firstOrNull { it.taskInfo?.taskId == taskId }
+                ?.setExcludeFromRecents(!show)
+        } catch (e: IllegalArgumentException) {
+            // The task is already gone.
         }
     }
 
@@ -213,7 +253,9 @@ private fun confirmBody(item: Shared): String = when (item) {
     is Shared.Photos -> stringResource(R.string.share_confirm_photos_body)
     is Shared.Pdf -> stringResource(R.string.share_confirm_pdf_body)
     is Shared.Video -> item.size?.let {
-        stringResource(R.string.share_confirm_video_body_size, Formatter.formatShortFileSize(LocalContext.current, it))
+        val size = Formatter.formatShortFileSize(LocalContext.current, it)
+        // Kept whole and left to right inside a Hebrew sentence.
+        stringResource(R.string.share_confirm_video_body_size, BidiFormatter.getInstance(isRtl()).unicodeWrap(size))
     } ?: stringResource(R.string.share_confirm_video_body)
     else -> stringResource(R.string.share_confirm_body)
 }
@@ -232,6 +274,7 @@ internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) 
     FileProblem.TooManyUploads -> R.string.share_too_many_uploads_title to R.string.share_too_many_uploads_body
     FileProblem.ServerFull -> R.string.share_server_full_title to R.string.share_server_full_body
     FileProblem.VideoUploadTooSlow -> R.string.share_video_too_slow_title to R.string.share_video_too_slow_body
+    FileProblem.ProxyTooLarge -> R.string.share_too_large_title to R.string.share_proxy_too_large_body
 }
 
 /**
@@ -268,11 +311,11 @@ private fun Sheet(
     AlertDialog(
         onDismissRequest = { if (dismissible) onClose() },
         properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible),
-        title = title?.let { { Text(it) } },
+        title = title?.let { { Text(it, style = LocalTextStyle.current.copy(textDirection = sheetDirection())) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(body)
-                note?.let { Text(it) }
+                Text(body, style = LocalTextStyle.current.copy(textDirection = sheetDirection()))
+                note?.let { Text(it, style = LocalTextStyle.current.copy(textDirection = sheetDirection())) }
                 server?.let {
                     Text(it, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Ltr))
                 }
@@ -295,6 +338,16 @@ private fun Sheet(
         confirmButton = actions,
     )
 }
+
+@Composable
+private fun isRtl() = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+/**
+ * The layout's direction, not the text's first letter: a Hebrew sentence that starts with
+ * "Pick-a-Recipe" would otherwise be laid out left to right and read out of order.
+ */
+@Composable
+private fun sheetDirection() = if (isRtl()) TextDirection.Rtl else TextDirection.Content
 
 @Composable
 private fun Action(@StringRes label: Int, onClick: () -> Unit) {

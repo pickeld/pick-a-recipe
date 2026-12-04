@@ -70,6 +70,9 @@ enum class FileProblem {
 
     /** 408 timeout: the body took longer than the server's 30 minutes to arrive; the same link would time out again. */
     VideoUploadTooSlow,
+
+    /** 413 without the server's code: a proxy in front of it refused a body this large. */
+    ProxyTooLarge,
 }
 
 /** The shared files, as the share grant lets this activity read them. */

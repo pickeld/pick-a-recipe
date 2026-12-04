@@ -18,8 +18,12 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okio.Buffer
@@ -37,6 +41,7 @@ private val MOV = ascii("\u0000\u0000\u0000\u0014ftypqt  ") + ByteArray(8)
 private val GP3 = ascii("\u0000\u0000\u0000\u0014ftyp3gp4") + ByteArray(8)
 private val MKV = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()) + ByteArray(20)
 private val HEIC = ascii("\u0000\u0000\u0000\u0018ftypheic") + ByteArray(8)
+private const val ME = "/recipes/api/mobile/me"
 private const val QUEUED = """{"job_id":"job-7","status":"queued","url":"upload:00000000000000000000000000000000","queue_position":1,"message":"Job queued for processing"}"""
 
 /** Shared videos in memory; an [endless] entry is that many bytes after an MP4 header, never held whole. */
@@ -74,15 +79,36 @@ class VideoImporterTest {
     private val importer = VideoImporter(client, files)
     private val base get() = server.url("/recipes").toString()
 
+    /** The check before each upload answers [me]; every other request takes the next of [replies]. */
+    private val replies = ConcurrentLinkedQueue<MockResponse>()
+    private val paths = CopyOnWriteArrayList<String>()
+    private var me = MockResponse(200, body = "{}")
+    private val meNext = ConcurrentLinkedQueue<MockResponse>()
+    private val uploads get() = paths.count { it != ME }
+
     @Before
-    fun setUp() = server.start()
+    fun setUp() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.url.encodedPath
+                paths += path
+                return if (path == ME) meNext.poll() ?: me else replies.poll() ?: MockResponse(599)
+            }
+        }
+        server.start()
+    }
 
     @After
     fun tearDown() = server.close()
 
-    private fun reply(code: Int, body: String = "", retryAfter: String? = null) = server.enqueue(
+    private fun reply(code: Int, body: String = "", retryAfter: String? = null) = replies.add(
         MockResponse.Builder().code(code).body(body).apply { retryAfter?.let { addHeader("Retry-After", it) } }.build(),
     )
+
+    /** The next request that is not the check before an upload. */
+    private fun takeUpload(): RecordedRequest {
+        while (true) server.takeRequest().takeIf { it.url.encodedPath != ME }?.let { return it }
+    }
 
     private fun upload(video: Shared.Video, key: String = "key-12345") = runBlocking { importer.upload(base, video, key) }
 
@@ -104,7 +130,7 @@ class VideoImporterTest {
         reply(200, QUEUED)
         val video = Shared.Video("c://v", text = "Recipe: https://example.com/r", title = "Shakshuka")
         assertEquals(ShareOutcome.Started("job-7"), upload(video, "key-abcdefgh"))
-        val request = server.takeRequest()
+        val request = takeUpload()
         assertEquals("/recipes/api/jobs/upload", request.url.encodedPath)
         assertEquals("key-abcdefgh", request.headers["Idempotency-Key"])
         assertTrue(request.headers["Content-Type"]!!.startsWith("multipart/form-data"))
@@ -141,7 +167,7 @@ class VideoImporterTest {
         files.endless["c://nosize"] = 200_000
         reply(200, QUEUED)
         assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
-        val request = server.takeRequest()
+        val request = takeUpload()
         assertTrue(request.headers["Content-Length"]!!.toLong() > 200_000)
         assertEquals(request.bodySize, request.headers["Content-Length"]!!.toLong())
     }
@@ -172,7 +198,7 @@ class VideoImporterTest {
         files.bytes["c://v"] = MP4
         reply(200, QUEUED)
         upload(Shared.Video("c://v", text = "ק".repeat(MAX_VIDEO_TEXT_BYTES), title = "x".repeat(2000)))
-        val body = server.takeRequest().body!!.utf8()
+        val body = takeUpload().body!!.utf8()
         assertTrue(body.contains("ק".repeat(MAX_VIDEO_TEXT_BYTES / 2) + "\r\n"))
         assertTrue(body.contains("x".repeat(MAX_VIDEO_TITLE_BYTES) + "\r\n"))
         assertFalse(body.contains("x".repeat(MAX_VIDEO_TITLE_BYTES + 1)))
@@ -198,7 +224,8 @@ class VideoImporterTest {
         assertEquals(ShareOutcome.Busy(30_000), videoOutcomeOf(503, "30", err("busy")))
         assertEquals(ShareOutcome.Failed(FileProblem.ServerFull), videoOutcomeOf(503, "60", err("storage_full")))
         // No code: a proxy's page, or an unknown code.
-        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), videoOutcomeOf(413, null, "<html>Request Entity Too Large</html>"))
+        assertEquals(ShareOutcome.Failed(FileProblem.ProxyTooLarge), videoOutcomeOf(413, null, "<html>Request Entity Too Large</html>"))
+        assertEquals(ShareOutcome.Failed(FileProblem.ProxyTooLarge), videoOutcomeOf(413, null, ""))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoUnsupported), videoOutcomeOf(415, null, err("new_code")))
         assertEquals(ShareOutcome.Unreachable, videoOutcomeOf(502, null, "Bad gateway"))
         assertEquals(ShareOutcome.Unreachable, videoOutcomeOf(429, null, ""))
@@ -212,6 +239,7 @@ class VideoImporterTest {
         assertEquals(R.string.share_too_many_uploads_title to R.string.share_too_many_uploads_body, problemText(FileProblem.TooManyUploads))
         assertEquals(R.string.share_too_large_title to R.string.share_video_too_large_body, problemText(FileProblem.VideoTooLarge))
         assertEquals(R.string.share_video_too_slow_title to R.string.share_video_too_slow_body, problemText(FileProblem.VideoUploadTooSlow))
+        assertEquals(R.string.share_too_large_title to R.string.share_proxy_too_large_body, problemText(FileProblem.ProxyTooLarge))
     }
 
     @Test
@@ -229,7 +257,7 @@ class VideoImporterTest {
         files.sizes["c://zero"] = 0
         reply(200, QUEUED)
         assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://zero")))
-        assertTrue(server.takeRequest().headers["Content-Length"]!!.toLong() > 200_000)
+        assertTrue(takeUpload().headers["Content-Length"]!!.toLong() > 200_000)
     }
 
     @Test
@@ -261,9 +289,9 @@ class VideoImporterTest {
     @Test
     fun `closing the sheet cancels an upload the server has not answered`() {
         files.bytes["c://v"] = MP4
-        server.enqueue(MockResponse.Builder().code(200).body(QUEUED).headersDelay(60, TimeUnit.SECONDS).build())
+        replies.add(MockResponse.Builder().code(200).body(QUEUED).headersDelay(60, TimeUnit.SECONDS).build())
         val job = CoroutineScope(Dispatchers.Default).launch { importer.upload(base, Shared.Video("c://v"), "key-12345") }
-        server.takeRequest()
+        takeUpload()
         val started = System.nanoTime()
         job.cancel()
         runBlocking { withTimeout(5_000) { job.join() } }
@@ -307,18 +335,18 @@ class VideoImporterTest {
             reply(200, QUEUED)
             first.retry()
             assertEquals(ShareState.Started(video, base, "job-7"), first.settle())
-            assertEquals("key-share-1", server.takeRequest().headers["Idempotency-Key"])
-            assertEquals("key-share-1", server.takeRequest().headers["Idempotency-Key"])
+            assertEquals("key-share-1", takeUpload().headers["Idempotency-Key"])
+            assertEquals("key-share-1", takeUpload().headers["Idempotency-Key"])
 
             // Process death mid-upload: nothing restarts by itself, and the tap reuses the key.
             val lost = SavedStateHandle(mapOf(ShareViewModel.KEY_IDEMPOTENCY to "key-share-1", ShareViewModel.KEY_ACCOUNT to shareAccount(session)))
             val restored = ShareViewModel(video, lost, { session }, { s, item, key -> importer.upload(s, item as Shared.Video, key) })
             assertEquals(ShareState.Confirm(video), restored.state.value)
-            assertEquals(2, server.requestCount)
+            assertEquals(2, uploads)
             reply(200, QUEUED)
             restored.confirm()
             assertEquals(ShareState.Started(video, base, "job-7"), restored.settle())
-            assertEquals("key-share-1", server.takeRequest().headers["Idempotency-Key"])
+            assertEquals("key-share-1", takeUpload().headers["Idempotency-Key"])
 
             // Another account in use: back to Confirm, nothing uploaded.
             val other = Session(base, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-other"))
@@ -326,7 +354,7 @@ class VideoImporterTest {
             val switched = ShareViewModel(video, bound, { other }, { s, item, key -> importer.upload(s, item as Shared.Video, key) })
             switched.confirm()
             assertEquals(ShareState.Confirm(video, switchedTo = base), switched.state.value)
-            assertEquals(3, server.requestCount)
+            assertEquals(3, uploads)
         } finally {
             Dispatchers.resetMain()
         }
@@ -338,5 +366,63 @@ class VideoImporterTest {
         assertEquals(ShareState.Failed(FileProblem.VideoTooLarge), vm.state.value)
         val ok = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES), SavedStateHandle(), { null }, { _, _, _ -> error("posted") })
         assertEquals(ShareState.Confirm(Shared.Video("c://v", size = MAX_VIDEO_BYTES)), ok.state.value)
+    }
+
+    @Test
+    fun `a cheap authenticated check goes before the upload, on the same client`() {
+        files.bytes["c://v"] = MP4
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
+        assertEquals(listOf(ME, "/recipes/api/jobs/upload"), paths)
+    }
+
+    @Test
+    fun `a check the server refuses stops before any byte of the video is sent`() {
+        files.bytes["c://v"] = MP4
+        me = MockResponse(401)
+        assertEquals(ShareOutcome.SignedOut, upload(Shared.Video("c://v")))
+        me = MockResponse(503)
+        assertEquals(ShareOutcome.Unreachable, upload(Shared.Video("c://v")))
+        assertEquals(0, uploads)
+    }
+
+    @Test
+    fun `a 401 to the upload is never replayed with the body, and Retry is offered while the session lives`() {
+        files.bytes["c://v"] = MP4
+        var refreshes = 0
+        val refreshing = OkHttpClient.Builder().retryOnConnectionFailure(false)
+            .authenticator { _, response ->
+                refreshes++
+                response.request.takeIf { it.header("Authorization") == null }?.newBuilder()?.header("Authorization", "Bearer new")?.build()
+            }
+            .build()
+        val importer = VideoImporter(refreshing, files)
+        reply(401)
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Unreachable, runBlocking { importer.upload(base, Shared.Video("c://v"), "key-12345") })
+        assertEquals(1, refreshes)
+        assertEquals(1, uploads)
+        // The sign-in ended: the check after the 401 is refused too.
+        meNext.add(MockResponse(200, body = "{}"))
+        me = MockResponse(401)
+        replies.clear()
+        reply(401)
+        assertEquals(ShareOutcome.SignedOut, runBlocking { importer.upload(base, Shared.Video("c://v"), "key-12345") })
+        assertEquals(2, uploads)
+    }
+
+    @Test
+    fun `an upload that ends out of sight posts its outcome once, one in sight does not`() {
+        val video = Shared.Video("c://v")
+        val working = ShareState.Working(video)
+        assertEquals(UploadNotice.Started("https://r", "job-7"), uploadNotice(working, ShareState.Started(video, "https://r", "job-7"), visible = false))
+        assertEquals(UploadNotice.Ended, uploadNotice(working, ShareState.Started(video), visible = false))
+        assertEquals(UploadNotice.Ended, uploadNotice(working, ShareState.Unreachable(video), visible = false))
+        assertEquals(UploadNotice.Ended, uploadNotice(working, ShareState.Failed(FileProblem.ProxyTooLarge), visible = false))
+        assertNull(uploadNotice(working, ShareState.Unreachable(video), visible = true))
+        assertNull(uploadNotice(working, working, visible = false))
+        assertNull(uploadNotice(ShareState.Confirm(video), working, visible = false))
+        val link = Shared.Link("https://example.com/r")
+        assertNull(uploadNotice(ShareState.Working(link), ShareState.Started(link, "https://r", "job-7"), visible = false))
     }
 }

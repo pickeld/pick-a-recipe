@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.share
 
+import com.pickel.pickarecipe.auth.ME_PATH
 import com.pickel.pickarecipe.auth.SessionChangedException
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -19,6 +20,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 
 /** The server's cap on an uploaded video (video_upload.MAX_BYTES, 300 MiB). */
 internal const val MAX_VIDEO_BYTES = 314_572_800L
@@ -69,6 +72,11 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * stalled write or a silent server ends it. [key] is the share's `Idempotency-Key`, so a
  * retry after a lost answer gets the first job back. [progress] is the share of the file
  * written, null before the body starts.
+ *
+ * The bearer is only refreshed on a 401, and OkHttp would then send the whole body again. So a
+ * cheap `GET /api/mobile/me` goes first and refreshes a stale token, and the body is one-shot:
+ * a 401 to the upload itself is never replayed. It ends as [ShareOutcome.Unreachable], whose
+ * Retry sends it again with the same key, or [ShareOutcome.SignedOut] once the sign-in ended.
  */
 class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
     private val client = client.newBuilder()
@@ -77,6 +85,9 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
         // The server probes the file and queues the job once the body is in.
         .readTimeout(5, TimeUnit.MINUTES)
         .build()
+
+    /** For the check before an upload; derived, so it shares the refresh. */
+    private val check = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
 
     private val written = MutableStateFlow<Float?>(null)
 
@@ -99,20 +110,39 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
             utf8Prefix(video.title, MAX_VIDEO_TITLE_BYTES)?.let { body.addFormDataPart("title", it) }
             utf8Prefix(video.text, MAX_VIDEO_TEXT_BYTES)?.let { body.addFormDataPart("text", it) }
             body.addFormDataPart("video", "video", part)
+            preflight(server)?.let { return@withContext it }
             val request = Request.Builder().url(endpoint)
                 .header("Accept", "application/json")
                 .header("Idempotency-Key", key)
-                .post(body.build())
+                .post(OneShotBody(body.build()))
                 .build()
-            executeCancellable(client.newCall(request)) { response ->
+            val outcome = executeCancellable(client.newCall(request)) { response ->
                 videoOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
             }
+            // The authenticator has refreshed or ended the session by now; only a check tells which.
+            if (outcome == ShareOutcome.SignedOut) preflight(server) ?: ShareOutcome.Unreachable else outcome
         } catch (e: FileProblemException) {
             ShareOutcome.Failed(e.problem)
         } catch (e: SessionChangedException) {
             ShareOutcome.SignedOut
         } catch (e: IOException) {
             ShareOutcome.Unreachable
+        }
+    }
+
+    /**
+     * Refreshes a stale bearer on a tiny request before a large one. Null when the upload may go:
+     * only a refused sign-in or a failing server stops it here.
+     */
+    private suspend fun preflight(server: String): ShareOutcome? {
+        val url = "${server.trimEnd('/')}$ME_PATH".toHttpUrlOrNull() ?: return ShareOutcome.Refused
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        return executeCancellable(check.newCall(request)) { response ->
+            when {
+                response.code == 401 -> ShareOutcome.SignedOut
+                response.code >= 500 -> ShareOutcome.Unreachable
+                else -> null
+            }
         }
     }
 
@@ -141,6 +171,17 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
     }
 }
 
+/** [body], sent at most once: OkHttp never replays a one-shot body after a 401 or on a retry. */
+internal class OneShotBody(private val body: RequestBody) : RequestBody() {
+    override fun contentType() = body.contentType()
+
+    override fun contentLength() = body.contentLength()
+
+    override fun isOneShot() = true
+
+    override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+}
+
 /**
  * What `POST /api/jobs/upload` answered, read by its stable `code` first and its status when
  * the body has none (a proxy's page, an older server). The server's message is English, so
@@ -163,7 +204,8 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
         "timeout" -> ShareOutcome.Failed(FileProblem.VideoUploadTooSlow)
         "bad_request", "forbidden" -> ShareOutcome.Failed(FileProblem.Refused)
         else -> when (code) {
-            413 -> ShareOutcome.Failed(FileProblem.VideoTooLarge)
+            // Not the server's own cap: a proxy in front of it (Cloudflare stops at 100 MB) refused the size.
+            413 -> ShareOutcome.Failed(FileProblem.ProxyTooLarge)
             415 -> ShareOutcome.Failed(FileProblem.VideoUnsupported)
             422 -> ShareOutcome.Failed(FileProblem.VideoUnreadable)
             409 -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS)

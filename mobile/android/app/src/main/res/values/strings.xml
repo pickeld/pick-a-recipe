@@ -202,4 +202,8 @@
     <string name="share_too_many_uploads_body">You already have 3 videos importing; wait for one to finish, then share this one again.</string>
     <string name="share_server_full_title">Your server is out of space</string>
     <string name="share_server_full_body">It has no room for another video right now. Try again later.</string>
+    <string name="share_proxy_too_large_body">Your server, or a proxy in front of it, refused a file this large.</string>
+    <string name="share_upload_notice_started_title">Video uploaded</string>
+    <string name="share_upload_notice_failed_title">The video wasn\'t imported</string>
+    <string name="share_upload_notice_failed_body">Tap to see what happened.</string>
 </resources>
