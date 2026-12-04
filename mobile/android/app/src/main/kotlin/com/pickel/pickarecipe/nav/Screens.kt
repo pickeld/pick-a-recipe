@@ -262,7 +262,9 @@ class WebSheetFragment : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         if (screen == null) {
-            val child = WebScreenFragment().apply { arguments = requireArguments().getBundle(ARG_SCREEN) }
+            // Read the sheet's own arguments first: inside apply, requireArguments() would be the new child's (none yet).
+            val screenArgs = requireArguments().getBundle(ARG_SCREEN)
+            val child = WebScreenFragment().apply { arguments = screenArgs }
             childFragmentManager.commitNow { add(R.id.sheet_stack, child) }
         }
         host.visibilityChanged()
