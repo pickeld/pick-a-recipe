@@ -80,15 +80,15 @@ describe('stage messages', () => {
     const t = translator(he)
     assert.equal(stageMessageText('Video: Shakshuka in 5 minutes', t), 'סרטון: Shakshuka in 5 minutes')
     assert.equal(stageMessageText('Page: Pasta: the best', t), 'דף: Pasta: the best')
-    assert.equal(stageMessageText('Recipe uploaded successfully to Library & Mealie!', t), 'המתכון הועלה בהצלחה ל-ספריית המתכונים ו־Mealie!')
-    assert.equal(stageMessageText('Uploading to no target...', t), 'מעלים ל-שום יעד...')
-    assert.equal(stageMessageText('Uploading to recipe manager...', t), 'מעלים ל-מנהל המתכונים...')
-    assert.equal(stageMessageText('Uploaded to Library. Failed: mealie: 500', t), 'הועלה ל-ספריית המתכונים. נכשל: mealie: 500')
+    assert.equal(stageMessageText('Recipe uploaded successfully to Library & Mealie!', t), 'המתכון הועלה בהצלחה! יעד: ספריית המתכונים ו־Mealie')
+    assert.equal(stageMessageText('Uploading to no target...', t), 'מעלים את המתכון... יעד: ללא יעד')
+    assert.equal(stageMessageText('Uploading to recipe manager...', t), 'מעלים את המתכון... יעד: מנהל המתכונים')
+    assert.equal(stageMessageText('Uploaded to Library. Failed: mealie: 500', t), 'הועלה. יעד: ספריית המתכונים. נכשל: mealie: 500')
     assert.equal(stageMessageText('Queued — position 3', t), 'בתור — מקום 3')
-    assert.equal(stageMessageText('Uploading to Mealie...', t), 'מעלים ל-Mealie...')
+    assert.equal(stageMessageText('Uploading to Mealie...', t), 'מעלים את המתכון... יעד: Mealie')
     assert.equal(
       stageMessageText('Uploaded to Mealie. Failed: tandoor: 500. Server error', t),
-      'הועלה ל-Mealie. נכשל: tandoor: 500. Server error',
+      'הועלה. יעד: Mealie. נכשל: tandoor: 500. Server error',
     )
     assert.equal(
       stageMessageText('Warning: Could not extract image: ffmpeg exited 1', t),

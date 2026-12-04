@@ -203,7 +203,7 @@ test('a background tab leaves a waiting preview for when it is back', async ({ p
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
   await setVisibility(page, 'visible')
-  await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Review recipe' })).toBeVisible()
 })
 
 test('signing out wipes the saved data on this device before leaving', async ({ page, context }) => {

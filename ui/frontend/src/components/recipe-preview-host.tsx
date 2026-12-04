@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 
 import { usePageVisible } from '@/hooks/use-page-visible'
 import { api } from '@/lib/api'
 import { isNativeApp } from '@/lib/native/app-mode'
 import { isPageVisible } from '@/lib/platform'
 import { pickUnseenPreview } from '@/lib/preview-queue'
+import { targetName } from '@/lib/target-name'
 import { useSocketEvent } from '@/lib/socket'
 import type { PendingUpload, RecipeData } from '@/types'
 import { RecipeEditForm } from '@/components/recipe-edit-form'
@@ -33,6 +35,7 @@ interface PreviewState {
  * so a recipe that finished while you were on Tasks or a job never appeared.
  */
 export function RecipePreviewHost() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const shown = useRef<Set<string>>(new Set())
@@ -56,10 +59,8 @@ export function RecipePreviewHost() {
       selectedImageIndex: upload.best_image_index ?? 0,
       recipe: structuredClone(upload.recipe),
     })
-    toast.info(
-      `Recipe "${upload.recipe.name || 'Untitled'}" is waiting for your confirmation!`,
-    )
-  }, [])
+    toast.info(t('tasks.previewWaiting', { name: upload.recipe.name || t('job.untitled') }))
+  }, [t])
 
   useEffect(() => {
     if (preview || !visible) return
@@ -107,7 +108,7 @@ export function RecipePreviewHost() {
       setPreview(null)
       void queryClient.invalidateQueries({ queryKey: ['pending-uploads'] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      toast.success('Upload confirmed!')
+      toast.success(t('tasks.uploadConfirmed'))
     },
     onError: (err: Error) => {
       toast.error(err.message)
@@ -120,7 +121,7 @@ export function RecipePreviewHost() {
       setPreview(null)
       void queryClient.invalidateQueries({ queryKey: ['pending-uploads'] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      toast.info('Upload cancelled')
+      toast.info(t('tasks.uploadCancelled'))
     },
     onError: (err: Error) => {
       toast.error(err.message)
@@ -136,14 +137,11 @@ export function RecipePreviewHost() {
       }}
     >
       <DialogContent className="flex max-h-[calc(100svh-1rem)] flex-col gap-4 overflow-y-auto overscroll-contain sm:max-w-2xl">
-        <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle>Recipe Preview</DialogTitle>
+        <DialogHeader className="shrink-0 pe-8">
+          <DialogTitle>{t('tasks.reviewTitle')}</DialogTitle>
           {preview && (
             <DialogDescription>
-              Review before uploading to{' '}
-              <span className="font-medium text-foreground">
-                {preview.pendingUpload.output_target}
-              </span>
+              {t('tasks.reviewBodyTo', { target: targetName(preview.pendingUpload.output_target, t) })}
             </DialogDescription>
           )}
         </DialogHeader>
@@ -179,7 +177,7 @@ export function RecipePreviewHost() {
             }}
             disabled={cancelUpload.isPending}
           >
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button
             onClick={() => {
@@ -187,7 +185,7 @@ export function RecipePreviewHost() {
             }}
             disabled={confirmUpload.isPending}
           >
-            Confirm Upload
+            {t('tasks.confirmUpload')}
           </Button>
         </DialogFooter>
       </DialogContent>

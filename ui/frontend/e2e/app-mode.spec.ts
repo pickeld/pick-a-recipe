@@ -442,7 +442,7 @@ test.describe('one WebView per tab', () => {
     await context.route(/\/api\/pending-uploads$/, (route) => route.fulfill({ json: { pending_uploads: [UPLOAD] } }))
     const other = await context.newPage()
     await webView(page, 'visible')
-    await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Review recipe' })).toBeVisible()
 
     const fetched = other.waitForResponse(/\/api\/pending-uploads$/)
     await webView(other, 'hidden')
@@ -450,7 +450,7 @@ test.describe('one WebView per tab', () => {
     await expect(other.getByRole('dialog')).toHaveCount(0)
     await expect(other.locator('[data-sonner-toast]')).toHaveCount(0)
     await setVisibility(other, 'visible')
-    await expect(other.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+    await expect(other.getByRole('dialog', { name: 'Review recipe' })).toBeVisible()
 
     await page.getByLabel('Name', { exact: true }).fill('Edited Soup')
     await setVisibility(page, 'hidden')
@@ -473,7 +473,7 @@ test.describe('one WebView per tab', () => {
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await setVisibility(page, 'visible')
-    await expect(page.getByRole('dialog', { name: 'Recipe Preview' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Review recipe' })).toBeVisible()
   })
 
   test('a hidden WebView idles its socket after exactly 60 s and the resume rejoins the job room', async ({ page }) => {
