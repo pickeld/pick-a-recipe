@@ -6,7 +6,7 @@ import {
   type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import {
-  CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Copy, Eraser, Link2, Loader2, MoreHorizontal, Plus, Repeat,
+  CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Copy, Eraser, Link2, Loader2, MoreHorizontal, PartyPopper, Plus, Repeat,
   Share2, ShoppingCart, Sparkles, Trash2, TriangleAlert,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -409,6 +409,7 @@ export function PlannerPage() {
         title={t('plan.title')}
         actions={
           <>
+            <Button asChild variant="outline" size="sm"><AppLink to="/events"><PartyPopper className="size-4" />{t('nav.events')}</AppLink></Button>
             <Button variant="outline" size="sm" onClick={() => setPlanOpen(true)}><Sparkles className="size-4" />{t('souschef.planWeek')}</Button>
             <Button variant="outline" size="sm" onClick={() => void toShopping()}><ShoppingCart className="size-4" />{t('plan.toShopping')}</Button>
             <NativeMenu

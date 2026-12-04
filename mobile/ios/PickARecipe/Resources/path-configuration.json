@@ -181,6 +181,32 @@
     },
     {
       "patterns": [
+        "(?i)^/events/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": true,
+        "tab": "planner",
+        "title_key": "nav.events"
+      }
+    },
+    {
+      "patterns": [
+        "(?i)^/events/[^/?]+/*(?:\\?.*)?$"
+      ],
+      "properties": {
+        "context": "default",
+        "par_presentation": "push",
+        "presentation": "default",
+        "pull_to_refresh_enabled": true,
+        "tab": "planner",
+        "title_key": "nav.events"
+      }
+    },
+    {
+      "patterns": [
         "(?i)^/shopping/*(?:\\?.*)?$"
       ],
       "properties": {
@@ -244,6 +270,6 @@
         "native_root": true
       }
     ],
-    "version": "a3e4df5291f84fad9eb3931ff30779a66fb0c05430794b0f7ed6f52ac36fac69"
+    "version": "04b37d23563ede46925ab9883115f003addcc58c40f7386811f5851c05ec10f6"
   }
 }

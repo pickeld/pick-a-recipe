@@ -31,6 +31,8 @@ const PlannerPage = lazy(() => import('@/pages/planner-page').then((m) => ({ def
 const ShoppingPage = lazy(() => import('@/pages/shopping-page').then((m) => ({ default: m.ShoppingPage })))
 const ImportPage = lazy(() => import('@/pages/import-page').then((m) => ({ default: m.ImportPage })))
 const ImportOptionsPage = lazy(() => import('@/pages/import-options-page').then((m) => ({ default: m.ImportOptionsPage })))
+const EventsPage = lazy(() => import('@/pages/events-page').then((m) => ({ default: m.EventsPage })))
+const EventPage = lazy(() => import('@/pages/event-page').then((m) => ({ default: m.EventPage })))
 const CookLogPage = lazy(() => import('@/pages/cook-log-page').then((m) => ({ default: m.CookLogPage })))
 const SharedRecipePage = lazy(() => import('@/pages/shared-recipe-page').then((m) => ({ default: m.SharedRecipePage })))
 
@@ -89,6 +91,8 @@ function AppRoutes() {
             <Route path="/library/:recipeId/edit" element={<RecipeEditPage />} />
             <Route path="/library/:recipeId/plan" element={<AddToPlanPage />} />
             <Route path="/planner" element={<PlannerPage />} />
+            <Route path="/events" element={<EventsPage />} />
+            <Route path="/events/:eventId" element={<EventPage />} />
             <Route path="/shopping" element={<ShoppingPage />} />
             <Route path="/import" element={<ImportPage />} />
             {/* App only (a sheet): the browser reviews an import inline on /import */}
