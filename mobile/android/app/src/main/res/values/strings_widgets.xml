@@ -7,4 +7,16 @@
     <string name="widget_shopping_to_buy">%1$d to buy</string>
     <string name="widget_shopping_empty">Nothing to buy</string>
     <string name="widget_shopping_not_loaded">Open the app to load your list</string>
+    <string name="widget_timer_title">Timers</string>
+    <string name="widget_timer_description">Your running kitchen timers, with pause and stop.</string>
+    <string name="widget_timer_empty">No timers running</string>
+    <string name="widget_timer_untitled">Timer</string>
+    <string name="widget_timer_done">Done</string>
+    <string name="widget_timer_pause">Pause</string>
+    <string name="widget_timer_resume">Resume</string>
+    <string name="widget_timer_stop">Stop</string>
+    <plurals name="widget_timer_more">
+        <item quantity="one">+%1$d more timer</item>
+        <item quantity="other">+%1$d more timers</item>
+    </plurals>
 </resources>

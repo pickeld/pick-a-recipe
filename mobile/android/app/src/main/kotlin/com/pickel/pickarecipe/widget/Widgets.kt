@@ -3,22 +3,27 @@ package com.pickel.pickarecipe.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.MainThread
 import androidx.core.net.toUri
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.updateAll
 import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.main.MainActivity
 import com.pickel.pickarecipe.shopping.ShoppingFile
+import com.pickel.pickarecipe.timers.KitchenTimers
 import com.pickel.pickarecipe.timers.TimerTap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The home-screen widgets' redraws. A widget keeps no data of its own (no Glance state): each
@@ -39,17 +44,54 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
         scope.launch { update(ShoppingWidget()) }
     }
 
-    /** Redraws every widget from what is stored now: at startup, once the stored session is loaded. */
-    fun refreshAll() = shoppingChanged()
+    private val timerTicks = MutableStateFlow(0L)
+    val timerChanges: StateFlow<Long> = timerTicks.asStateFlow()
+    private var timersWatched = false
+
+    /** KitchenTimers' list changed (main thread). */
+    fun timersChanged() {
+        timerTicks.update { it + 1 }
+        scope.launch { update(TimerWidget()) }
+    }
+
+    /** Main thread: redraws the timer widget on every saved timer change, from now on in this process. */
+    @MainThread
+    fun watchTimers() {
+        if (timersWatched) return
+        timersWatched = true
+        KitchenTimers.store(app).listen { timersChanged() }
+    }
+
+    /** Redraws the account's widgets from what is stored now: at startup, once the stored session is loaded. */
+    fun refreshAll() {
+        shoppingChanged()
+    }
 
     /**
-     * A session ended: every widget is redrawn signed out, before any later session work runs.
-     * A session hook listener, so it returns at once and the redraws run in [scope].
+     * At every process start, session or not: with a timer widget placed, it follows the timers
+     * from now on, and is redrawn once for what changed before (an alarm that started this
+     * process finishes its timer before this runs).
+     */
+    fun startTimers() {
+        scope.launch {
+            if (!placed(TimerWidget::class.java)) return@launch
+            withContext(Dispatchers.Main) { watchTimers() }
+            timersChanged()
+        }
+    }
+
+    /**
+     * A session ended: every account widget is redrawn signed out before any later session work
+     * runs. A session hook listener: it returns at once, and the work runs in [scope]. Timers are
+     * the device's, not the account's, as their notifications are.
      */
     fun sessionEnded() = inOrder {
         shoppingTicks.update { it + 1 }
         update(ShoppingWidget())
     }
+
+    private suspend fun placed(widget: Class<out GlanceAppWidget>): Boolean =
+        runCatching { GlanceAppWidgetManager(app).getGlanceIds(widget).isNotEmpty() }.getOrDefault(false)
 
     /** Session work, run one at a time in the order it was asked for: an end's redraws finish before a later start's work begins. */
     private val sessionWork = Channel<suspend () -> Unit>(Channel.UNLIMITED)

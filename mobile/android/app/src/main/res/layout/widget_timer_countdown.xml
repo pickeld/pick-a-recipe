@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The timer widget's countdown: the system ticks a Chronometer itself, so nothing wakes the app each second. -->
+<Chronometer xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_timer_countdown"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:fontFeatureSettings="tnum"
+    android:textColor="@color/widget_countdown"
+    android:textDirection="ltr"
+    android:textSize="18sp"
+    android:textStyle="bold" />

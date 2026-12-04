@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The timer widget's countdown text: Material 3's light onSurface, as the widget's other text
+         (ui/theme/Theme.kt keeps the default). A resource, so the launcher picks day or night itself. -->
+    <color name="widget_countdown">#FF1D1B20</color>
+</resources>
