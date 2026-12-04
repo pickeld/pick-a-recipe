@@ -4,6 +4,7 @@ import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react'
 
 import type { VoiceCook } from '@/hooks/use-voice-cook'
 import { platform } from '@/lib/platform'
+import { hintView, voiceNote } from '@/lib/voice-cook-machine'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -22,20 +23,18 @@ export function VoiceToggle({ voice }: { voice: VoiceCook }) {
 /** Why the mic isn't offered, under the header, with the one action that can fix it. */
 export function VoiceNote({ voice }: { voice: VoiceCook }) {
   const { t } = useTranslation()
-  const status = voice.status
-  if (!voice.enabled || !status || status.listen) return null
-  const reason = status.listenReason
+  const note = voice.enabled ? voiceNote(voice.status) : null
+  if (!note) return null
   return (
     <div role="status" className="flex flex-wrap items-center gap-2 border-b bg-muted/50 px-4 py-2 text-sm text-muted-foreground">
       <MicOff className="size-4 shrink-0" />
       <p className="flex-1">
-        {reason === 'no_model' ? t('voice.noModel', { language: t(`voice.language.${voice.lang}`) })
-          : reason === 'permission' ? t('voice.micOff') : t('voice.unsupported')}
+        {note.message === 'noModel' ? t('voice.noModel', { language: t(`voice.language.${voice.lang}`) }) : t(`voice.${note.message}`)}
       </p>
-      {reason === 'no_model' && status.modelDownload && (
+      {note.action === 'download' && (
         <Button variant="outline" size="sm" onClick={() => void voice.downloadModel()}>{t('voice.download')}</Button>
       )}
-      {reason === 'permission' && (
+      {note.action === 'openSettings' && (
         <Button variant="outline" size="sm" onClick={() => platform.voice.openSettings()}>{t('voice.openSettings')}</Button>
       )}
     </div>
@@ -49,7 +48,7 @@ export function VoicePanel({ voice }: { voice: VoiceCook }) {
   if (!voice.enabled) return null
   const listening = voice.state === 'listening'
   const canListen = !!voice.status?.listen
-  const hint = voice.hint
+  const hint = voice.hint && hintView(voice.hint)
   return (
     <div className="flex flex-col items-center gap-2 border-t px-4 py-3">
       {canListen && (
@@ -72,9 +71,9 @@ export function VoicePanel({ voice }: { voice: VoiceCook }) {
         {voice.heard && <p className="text-muted-foreground" dir={voice.dir ?? 'auto'}>“{voice.heard}”</p>}
         {voice.reply && <p className="font-medium" dir={voice.dir ?? 'auto'}>{voice.reply}</p>}
         {hint && (
-          <p className={hint === 'downloading' ? 'text-muted-foreground' : 'text-destructive'}>
-            {hint === 'timerFailed' ? t('timers.failed') : hint === 'downloading' ? t('voice.downloading') : t(`voice.errors.${hint}`)}
-            {hint === 'permission_denied' && (
+          <p className={hint.error ? 'text-destructive' : 'text-muted-foreground'}>
+            {t(hint.key)}
+            {hint.openSettings && (
               <Button variant="link" size="sm" className="h-auto px-1" onClick={() => platform.voice.openSettings()}>{t('voice.openSettings')}</Button>
             )}
           </p>

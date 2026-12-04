@@ -18,6 +18,7 @@
     "src/lib/platform.test.ts",
     "src/lib/platform-voice.test.ts",
     "src/lib/voice-commands.test.ts",
+    "src/lib/voice-cook-machine.test.ts",
     "src/lib/timer-backend.test.ts",
     "src/lib/socket.test.ts",
     "src/lib/offline-cache.test.ts",
