@@ -66,4 +66,18 @@ class TimerLiveTest {
         assertEquals(listOf(Schedule(eggs, AlarmMode.WINDOW), HideCountdown("t2"), ShowCountdown(pasta)), withoutLiveCountdown(actions, "t2"))
         assertEquals(actions, withoutLiveCountdown(actions, null))
     }
+
+    @Test
+    fun turningPromotionOffPlansTheCountdownsAgain() {
+        assertTrue(livePlanStale(applied = true, live = false))
+        assertTrue(livePlanStale(applied = false, live = true))
+        assertTrue(livePlanStale(applied = null, live = false))
+        assertFalse(livePlanStale(applied = true, live = true))
+    }
+
+    @Test
+    fun theGuardOutlastsEveryRepost() {
+        val longest = (60_000L..120_000L step 1_000).maxOf { liveRefreshDelay(it)!! }
+        assertTrue(LIVE_GUARD_MS > 2 * longest)
+    }
 }

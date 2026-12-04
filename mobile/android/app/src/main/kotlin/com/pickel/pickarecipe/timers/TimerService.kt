@@ -28,9 +28,16 @@ class TimerService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    /** A Live Update's bar moves only when posted again; not once the user has swiped it away. */
+    /**
+     * A Live Update's bar moves only when posted again; not once the user has swiped it away.
+     * If the user turned promotion off meanwhile, the countdowns are planned again first: the
+     * soonest timer's own countdown was hidden for the Live Update and has to come back.
+     */
     private val liveTick = Runnable {
-        if (TimerNotices.serviceShown(this)) refresh(KitchenTimers.state(this), KitchenTimers.mode(this))
+        when {
+            KitchenTimers.liveChanged(this) -> KitchenTimers.reconcile(this)
+            TimerNotices.serviceShown(this) -> refresh(KitchenTimers.state(this), KitchenTimers.mode(this))
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -60,7 +67,14 @@ class TimerService : Service() {
         hold(wakeLockMillis(state, now))
         handler.removeCallbacks(liveTick)
         val next = soonest(state) ?: return
-        if (TimerNotices.liveUpdates(this)) liveRefreshDelay(next.endsAt - now)?.let { handler.postDelayed(liveTick, it) }
+        if (TimerNotices.liveUpdates(this)) {
+            // The system removes this notification if the process dies, and the soonest timer has
+            // no countdown of its own: the guard brings it back in a new process.
+            TimerAlarms.guardLive(this)
+            liveRefreshDelay(next.endsAt - now)?.let { handler.postDelayed(liveTick, it) }
+        } else {
+            TimerAlarms.cancelLiveGuard(this)
+        }
     }
 
     private fun enterForeground(state: TimerState): Boolean = try {
@@ -91,6 +105,7 @@ class TimerService : Service() {
     private fun finish() {
         if (running === this) running = null
         handler.removeCallbacks(liveTick)
+        TimerAlarms.cancelLiveGuard(this)
         release()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -103,6 +118,7 @@ class TimerService : Service() {
     override fun onDestroy() {
         if (running === this) running = null
         handler.removeCallbacks(liveTick)
+        TimerAlarms.cancelLiveGuard(this)
         release()
         super.onDestroy()
     }

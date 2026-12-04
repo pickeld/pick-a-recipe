@@ -64,6 +64,15 @@ fun liveRefreshDelay(leftMs: Long): Long? {
 }
 
 /**
+ * How far ahead [TimerService] moves its Live Update guard on each repost: past the longest
+ * [liveRefreshDelay], with room for an inexact alarm, so it fires only once the reposts stop.
+ */
+const val LIVE_GUARD_MS = 150_000L
+
+/** Whether countdowns planned for [applied] (null: not planned yet) need planning again for [live]. */
+fun livePlanStale(applied: Boolean?, live: Boolean): Boolean = applied != live
+
+/**
  * The timer the Live Update shows has no countdown of its own, so it is not listed twice. The
  * service posts it back if it cannot go foreground.
  */

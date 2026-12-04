@@ -69,12 +69,16 @@ object KitchenTimers {
     /**
      * The app came back: if the exact-alarm grant changed while it was away (the user just
      * granted it in Settings), plan every alarm again. The grant's broadcast does the same;
-     * this covers a missed or late broadcast.
+     * this covers a missed or late broadcast. The Live Update guard alarm calls it too: in a
+     * new process the store's first use already plans everything again.
      */
     fun resumed(context: Context) {
         store(context)
-        if (mode(context) != applied || TimerNotices.liveUpdates(context) != appliedLive) reconcile(context)
+        if (mode(context) != applied || liveChanged(context)) reconcile(context)
     }
+
+    /** Whether the user turned promotion on or off since the countdowns were last planned. */
+    fun liveChanged(context: Context): Boolean = livePlanStale(appliedLive, TimerNotices.liveUpdates(context))
 
     fun mode(context: Context): AlarmMode {
         val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
