@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
-import { BookOpen, Download, Flame, FolderHeart, Heart, History, Import, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { BookOpen, Download, Flame, FolderHeart, Heart, History, Import, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { kitchen, type ListParams, type RecipeSummary } from '@/lib/kitchen'
+import { kitchen, type Collection, type ListParams, type RecipeSummary } from '@/lib/kitchen'
 import { KOSHER_VALUES, type KosherValue } from '@/lib/kosher'
 import { appNavigate } from '@/lib/native/navigation'
 import { platform } from '@/lib/platform'
+import {
+  EMPTY_FILTER, SORTS, SOURCE_KINDS, describeRules, fromSmartFilter, toSmartFilter,
+  type LibraryFilter, type Rule, type SmartFilter, type SourceKind, type TagState,
+} from '@/lib/smart-collections'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ChipsInput, EmptyState, Minutes, PageHeader, Rating, RecipeImage, errorText } from '@/components/kitchen/bits'
@@ -23,10 +28,8 @@ import { KosherBadge } from '@/components/kitchen/kosher'
 import { EMPTY_EDITOR, RecipeEditor, valuesToPatch } from '@/components/kitchen/recipe-editor'
 
 const PAGE = 48
-const SORTS = ['newest', 'name', 'rating', 'quickest', 'recently_cooked', 'least_recent', 'random'] as const
 const TIMES = [15, 30, 45, 60, 90] as const
-
-type TagState = 'include' | 'exclude'
+const RATINGS = [1, 2, 3, 4, 5] as const
 
 function useDebounced<T>(value: T, ms = 250): T {
   const [v, setV] = useState(value)
@@ -78,7 +81,7 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
   )
 }
 
-function CollectionsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+function CollectionsDialog({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (v: boolean) => void; onPick: (c: Collection) => void }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['kitchen', 'collections'], queryFn: kitchen.collections, enabled: open })
@@ -104,7 +107,11 @@ function CollectionsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         <ul className="divide-y">
           {data?.collections.map((c) => (
             <li key={c.id} className="flex items-center justify-between gap-2 py-2">
-              <span dir="auto">{c.name} <span className="text-xs text-muted-foreground">({c.count})</span></span>
+              <button type="button" className="flex min-w-0 items-center gap-1.5 text-start hover:underline" onClick={() => { onPick(c); onOpenChange(false) }}>
+                {c.smart && <Sparkles className="size-4 shrink-0 text-primary" aria-label={t('smart.badge')} />}
+                <span dir="auto" className="truncate">{c.name}</span>
+                <span className="text-xs text-muted-foreground">({c.count})</span>
+              </button>
               <Button variant="ghost" size="icon-sm" aria-label={t('common.delete')} onClick={() => remove.mutate(c.id)}>
                 <Trash2 className="size-4" />
               </Button>
@@ -116,6 +123,101 @@ function CollectionsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
     </Dialog>
   )
 }
+
+function NameDialog({ open, onOpenChange, title, hint, initial, submitLabel, onSubmit }: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  title: string
+  hint?: string
+  initial: string
+  submitLabel: string
+  onSubmit: (name: string) => Promise<unknown>
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
+        {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
+        <NameForm initial={initial} submitLabel={submitLabel} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Mounted with each opening of its dialog, so it starts from `initial` every time. */
+function NameForm({ initial, submitLabel, onSubmit, onDone }: {
+  initial: string
+  submitLabel: string
+  onSubmit: (name: string) => Promise<unknown>
+  onDone: () => void
+}) {
+  const { t } = useTranslation()
+  const [name, setName] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    setBusy(true)
+    try {
+      await onSubmit(name.trim())
+      onDone()
+    } catch (e) {
+      toast.error(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void submit() }}>
+      <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('smart.name')} aria-label={t('smart.name')} maxLength={120} autoFocus />
+      <Button type="submit" disabled={!name.trim() || busy}>{submitLabel}</Button>
+    </form>
+  )
+}
+
+function useRuleText(): (rule: Rule) => string {
+  const { t } = useTranslation()
+  return (rule) => {
+    switch (rule.key) {
+      case 'favorites': return t('smart.rules.favorites')
+      case 'kosher': return t('smart.rules.kosher', { value: t(`kosher.values.${rule.value}`) })
+      case 'source': return t('smart.rules.source', { value: t(`smart.sources.${rule.value}`) })
+      case 'sort': return t('smart.rules.sort', { value: t(`library.sorts.${rule.value}`) })
+      default: return t(`smart.rules.${rule.key}`, { value: rule.value })
+    }
+  }
+}
+
+function SmartCollectionBar({ collection, onEditRules, onRename, onDelete }: {
+  collection: Collection & { filter: SmartFilter }
+  onEditRules: () => void
+  onRename: () => void
+  onDelete: () => void
+}) {
+  const { t } = useTranslation()
+  const ruleText = useRuleText()
+  const rules = describeRules(collection.filter)
+  return (
+    <Card className="mb-4 gap-2 p-4" role="region" aria-label={collection.name}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Sparkles className="size-4 text-primary" />
+        <h2 className="font-semibold" dir="auto">{collection.name}</h2>
+        <Badge variant="secondary">{t('smart.badge')}</Badge>
+        <div className="ms-auto flex flex-wrap gap-1.5">
+          <Button size="xs" variant="outline" onClick={onEditRules}><SlidersHorizontal className="size-3.5" />{t('smart.editRules')}</Button>
+          <Button size="xs" variant="outline" onClick={onRename}><Pencil className="size-3.5" />{t('smart.rename')}</Button>
+          <Button size="xs" variant="outline" onClick={onDelete}><Trash2 className="size-3.5" />{t('common.delete')}</Button>
+        </div>
+      </div>
+      <ul className="flex flex-wrap gap-1.5" aria-label={t('smart.rulesTitle')}>
+        {rules.length ? rules.map((rule, i) => (
+          <li key={i}><Badge variant="outline" dir="auto">{ruleText(rule)}</Badge></li>
+        )) : <li className="text-sm text-muted-foreground">{t('smart.noRules')}</li>}
+      </ul>
+    </Card>
+  )
+}
+
+const isSmart = (c: Collection | null | undefined): c is Collection & { filter: SmartFilter } => !!c?.smart && !!c.filter
+const isSource = (v: string | null): v is SourceKind => !!v && (SOURCE_KINDS as readonly string[]).includes(v)
 
 export function LibraryPage() {
   const { t } = useTranslation()
@@ -136,6 +238,23 @@ export function LibraryPage() {
   const [limit, setLimit] = useState(PAGE)
   const [editorOpen, setEditorOpen] = useState(false)
   const [collectionsOpen, setCollectionsOpen] = useState(false)
+  const [minRating, setMinRating] = useState<number | null>(() => {
+    const v = Number(params.get('min_rating'))
+    return v >= 1 && v <= 5 ? v : null
+  })
+  const [creator, setCreator] = useState<string | null>(params.get('creator') || null)
+  const [source, setSource] = useState<SourceKind | null>(() => {
+    const v = params.get('source')
+    return isSource(v) ? v : null
+  })
+  const [saveOpen, setSaveOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+  // The smart collection whose rules the filter controls are changing, if any.
+  const [editing, setEditing] = useState<Collection | null>(null)
+  // A link to a smart collection without a sort shows it in the collection's own order.
+  const [adoptSort, setAdoptSort] = useState(!params.has('sort'))
+  const qc = useQueryClient()
+  const [confirm, confirmDialog] = useNativeConfirm()
 
   useEffect(() => {
     const next = new URLSearchParams()
@@ -145,9 +264,12 @@ export function LibraryPage() {
     if (maxTime) next.set('max_time', String(maxTime))
     if (collection) next.set('collection', String(collection))
     if (kosher) next.set('kosher', kosher)
+    if (minRating) next.set('min_rating', String(minRating))
+    if (creator) next.set('creator', creator)
+    if (source) next.set('source', source)
     setParams(next, { replace: true })
     setLimit(PAGE)
-  }, [q, sort, favorites, maxTime, collection, kosher, setParams])
+  }, [q, sort, favorites, maxTime, collection, kosher, minRating, creator, source, setParams])
 
   const listParams: ListParams = useMemo(() => ({
     q,
@@ -156,11 +278,14 @@ export function LibraryPage() {
     max_time: maxTime ?? undefined,
     collection: collection ?? undefined,
     kosher: kosher ?? undefined,
+    min_rating: minRating ?? undefined,
+    creator: creator ?? undefined,
+    source: source ?? undefined,
     tags: Object.entries(tagStates).filter(([, s]) => s === 'include').map(([n]) => n),
     exclude_tags: Object.entries(tagStates).filter(([, s]) => s === 'exclude').map(([n]) => n),
     exclude_ingredients: excludeFoods,
     limit,
-  }), [q, sort, favorites, maxTime, collection, kosher, tagStates, excludeFoods, limit])
+  }), [q, sort, favorites, maxTime, collection, kosher, minRating, creator, source, tagStates, excludeFoods, limit])
 
   const { data, isLoading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ['kitchen', 'recipes', listParams],
@@ -169,6 +294,78 @@ export function LibraryPage() {
   })
   const { data: tags } = useQuery({ queryKey: ['kitchen', 'tags'], queryFn: kitchen.tags })
   const { data: collections } = useQuery({ queryKey: ['kitchen', 'collections'], queryFn: kitchen.collections })
+  const { data: creators } = useQuery({ queryKey: ['kitchen', 'creators'], queryFn: kitchen.creators })
+  const current = collections?.collections.find((c) => c.id === collection)
+  const smartCurrent = isSmart(current) ? current : null
+
+  const currentFilter: LibraryFilter = { q: query, sort, favorites, maxTime, tagStates, excludeFoods, kosher, minRating, creator, source }
+  const applyFilter = (f: LibraryFilter) => {
+    setQuery(f.q)
+    setSort(f.sort)
+    setFavorites(f.favorites)
+    setMaxTime(f.maxTime)
+    setTagStates(f.tagStates)
+    setExcludeFoods(f.excludeFoods)
+    setKosher(f.kosher)
+    setMinRating(f.minRating)
+    setCreator(f.creator)
+    setSource(f.source)
+  }
+  // A smart collection opens on exactly its rules, in its own order.
+  const openCollection = (c: Collection | null) => {
+    setEditing(null)
+    setAdoptSort(false)
+    if (isSmart(c)) applyFilter({ ...EMPTY_FILTER, sort: c.filter.sort })
+    setCollection(c?.id ?? null)
+  }
+  if (adoptSort && smartCurrent) {
+    setAdoptSort(false)
+    setSort(smartCurrent.filter.sort)
+  }
+
+  const refreshCollections = () => qc.invalidateQueries({ queryKey: ['kitchen', 'collections'] })
+  const saveSmart = async (name: string) => {
+    const { id } = await kitchen.createCollection(name, '', toSmartFilter(currentFilter))
+    await refreshCollections()
+    toast.success(t('smart.saved'))
+    applyFilter({ ...EMPTY_FILTER, sort: toSmartFilter(currentFilter).sort })
+    setEditing(null)
+    setCollection(id)
+  }
+  const saveRules = async () => {
+    if (!editing) return
+    const filter = toSmartFilter(currentFilter)
+    try {
+      await kitchen.updateCollection(editing.id, { filter })
+    } catch (e) {
+      toast.error(errorText(e))
+      return
+    }
+    await refreshCollections()
+    toast.success(t('smart.rulesSaved'))
+    applyFilter({ ...EMPTY_FILTER, sort: filter.sort })
+    setCollection(editing.id)
+    setEditing(null)
+  }
+  const editRules = (c: Collection & { filter: SmartFilter }) => {
+    applyFilter(fromSmartFilter(c.filter))
+    setCollection(null)
+    setEditing(c)
+    setShowFilters(true)
+  }
+  const deleteSmart = async (c: Collection) => {
+    const ok = await confirm({
+      title: t('smart.deleteTitle', { name: c.name }),
+      message: t('smart.deleteMessage'),
+      confirmLabel: t('common.delete'),
+      destructive: true,
+      action: () => kitchen.deleteCollection(c.id),
+    })
+    if (!ok) return
+    setCollection(null)
+    await refreshCollections()
+    toast.success(t('smart.deleted'))
+  }
 
   const cycleTag = (name: string) =>
     setTagStates((s) => {
@@ -179,7 +376,7 @@ export function LibraryPage() {
       return next
     })
 
-  const filtersActive = favorites || maxTime || collection || kosher || excludeFoods.length || Object.keys(tagStates).length
+  const filtersActive = favorites || maxTime || collection || kosher || minRating || creator || source || excludeFoods.length || Object.keys(tagStates).length
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -231,12 +428,12 @@ export function LibraryPage() {
             {collections && collections.collections.length > 0 && (
               <NativeSelect
                 value={collection ? String(collection) : 'all'}
-                onValueChange={(v) => setCollection(v === 'all' ? null : Number(v))}
+                onValueChange={(v) => openCollection(collections.collections.find((c) => String(c.id) === v) ?? null)}
                 size="sm"
                 className="ms-auto w-48"
                 options={[
                   { value: 'all', label: t('library.allCollections') },
-                  ...collections.collections.map((c) => ({ value: String(c.id), label: c.name })),
+                  ...collections.collections.map((c) => ({ value: String(c.id), label: c.smart ? `✦ ${c.name}` : c.name })),
                 ]}
               />
             )}
@@ -254,6 +451,41 @@ export function LibraryPage() {
                 ...KOSHER_VALUES.map((v) => ({ value: v, label: t(`kosher.values.${v}`) })),
               ]}
             />
+            <NativeSelect
+              value={minRating ? String(minRating) : 'all'}
+              onValueChange={(v) => setMinRating(v === 'all' ? null : Number(v))}
+              size="sm"
+              className="w-40"
+              aria-label={t('smart.minRating')}
+              options={[
+                { value: 'all', label: t('smart.anyRating') },
+                ...RATINGS.map((n) => ({ value: String(n), label: t('smart.rules.minRating', { value: n }) })),
+              ]}
+            />
+            <NativeSelect
+              value={source ?? 'all'}
+              onValueChange={(v) => setSource(isSource(v) ? v : null)}
+              size="sm"
+              className="w-44"
+              aria-label={t('smart.source')}
+              options={[
+                { value: 'all', label: t('smart.allSources') },
+                ...SOURCE_KINDS.map((v) => ({ value: v, label: t(`smart.sources.${v}`) })),
+              ]}
+            />
+            {creators && creators.creators.length > 0 && (
+              <NativeSelect
+                value={creator ?? 'all'}
+                onValueChange={(v) => setCreator(v === 'all' ? null : v)}
+                size="sm"
+                className="w-48"
+                aria-label={t('smart.creator')}
+                options={[
+                  { value: 'all', label: t('smart.allCreators') },
+                  ...creators.creators.map((c) => ({ value: c.name, label: c.name })),
+                ]}
+              />
+            )}
           </div>
           {tags && tags.tags.length > 0 && (
             <div>
@@ -279,7 +511,29 @@ export function LibraryPage() {
             <span className="text-xs text-muted-foreground">{t('library.excludeIngredients')}</span>
             <ChipsInput value={excludeFoods} onChange={setExcludeFoods} placeholder={t('library.excludeHint')} />
           </div>
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            {editing ? (
+              <>
+                <span className="text-sm text-muted-foreground" dir="auto">{t('smart.editing', { name: editing.name })}</span>
+                <Button size="sm" className="ms-auto" onClick={() => void saveRules()}><Sparkles className="size-4" />{t('smart.saveRules')}</Button>
+                <Button size="sm" variant="outline" onClick={() => openCollection(editing)}>{t('common.cancel')}</Button>
+              </>
+            ) : (
+              <Button size="sm" variant="outline" className="ms-auto" onClick={() => setSaveOpen(true)} disabled={!!collection}>
+                <Sparkles className="size-4" />{t('smart.save')}
+              </Button>
+            )}
+          </div>
         </Card>
+      )}
+
+      {smartCurrent && (
+        <SmartCollectionBar
+          collection={smartCurrent}
+          onEditRules={() => editRules(smartCurrent)}
+          onRename={() => setRenameOpen(true)}
+          onDelete={() => void deleteSmart(smartCurrent)}
+        />
       )}
 
       {/* A failed refetch keeps the saved list on screen, as when the server is unreachable */}
@@ -322,7 +576,30 @@ export function LibraryPage() {
           appNavigate(`/library/${recipe.id}`)
         }}
       />
-      <CollectionsDialog open={collectionsOpen} onOpenChange={setCollectionsOpen} />
+      <CollectionsDialog open={collectionsOpen} onOpenChange={setCollectionsOpen} onPick={openCollection} />
+      <NameDialog
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        title={t('smart.saveTitle')}
+        hint={t('smart.saveHint')}
+        initial=""
+        submitLabel={t('common.save')}
+        onSubmit={saveSmart}
+      />
+      <NameDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        title={t('smart.renameTitle')}
+        initial={current?.name ?? ''}
+        submitLabel={t('common.save')}
+        onSubmit={async (name) => {
+          if (!current) return
+          await kitchen.updateCollection(current.id, { name })
+          await refreshCollections()
+          toast.success(t('smart.renamed'))
+        }}
+      />
+      {confirmDialog}
     </div>
   )
 }

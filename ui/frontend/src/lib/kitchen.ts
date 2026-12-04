@@ -5,6 +5,7 @@
 import { ApiError, request } from '@/lib/api'
 import type { KosherInfo, KosherUserValue, KosherValue } from '@/lib/kosher'
 import type { StepLike } from '@/lib/step-sections'
+import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
 
 // ===== Types =====
@@ -183,8 +184,11 @@ export interface Collection {
   id: number
   name: string
   description: string
+  /** For a smart collection, how many recipes its rules match for this user. */
   count: number
   image_url: string | null
+  smart: boolean
+  filter: SmartFilter | null
 }
 
 export interface CookEntry {
@@ -358,6 +362,9 @@ export interface ListParams {
   favorites?: boolean
   collection?: number
   kosher?: KosherValue
+  min_rating?: number
+  creator?: string
+  source?: SourceKind
   sort?: string
   limit?: number
   offset?: number
@@ -433,6 +440,7 @@ export const kitchen = {
   deleteCookEntry: (id: number) => request<{ status: string }>(`${K}/cook-log/${id}`, { method: 'DELETE' }),
   stats: (year?: number) => request<CookStats>(`${K}/stats${qs({ year })}`),
   tags: () => request<{ tags: { name: string; count: number }[] }>(`${K}/tags`),
+  creators: () => request<{ creators: { name: string; count: number }[] }>(`${K}/creators`),
 
   uploadImage: (id: string, file: File, cover = false) => {
     const form = new FormData()
@@ -446,9 +454,9 @@ export const kitchen = {
     request<{ status: string }>(`${K}/recipes/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}/cover`, { method: 'POST' }),
 
   collections: () => request<{ collections: Collection[] }>(`${K}/collections`),
-  createCollection: (name: string, description = '') =>
-    request<{ id: number }>(`${K}/collections`, { method: 'POST', json: { name, description } }),
-  updateCollection: (id: number, patch: { name?: string; description?: string }) =>
+  createCollection: (name: string, description = '', filter?: SmartFilter) =>
+    request<{ id: number }>(`${K}/collections`, { method: 'POST', json: { name, description, ...(filter ? { filter } : {}) } }),
+  updateCollection: (id: number, patch: { name?: string; description?: string; filter?: SmartFilter }) =>
     request<{ status: string }>(`${K}/collections/${id}`, { method: 'PATCH', json: patch }),
   deleteCollection: (id: number) => request<{ status: string }>(`${K}/collections/${id}`, { method: 'DELETE' }),
   setMembership: (collectionId: number, recipeId: string, member: boolean) =>
