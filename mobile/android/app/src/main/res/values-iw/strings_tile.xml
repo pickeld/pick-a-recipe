@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Quick Settings tile: kitchen timer -->
+    <string name="tile_timer_label">טיימר מטבח</string>
+    <string name="tile_timer_none">אין טיימרים</string>
+    <string name="tile_timer_done">הסתיים</string>
+    <plurals name="tile_timer_left">
+        <item quantity="one">נותרה דקה אחת</item>
+        <item quantity="two">נותרו %1$d דקות</item>
+        <item quantity="other">נותרו %1$d דקות</item>
+    </plurals>
+    <plurals name="tile_timer_paused">
+        <item quantity="one">מושהה, נותרה דקה אחת</item>
+        <item quantity="two">מושהה, נותרו %1$d דקות</item>
+        <item quantity="other">מושהה, נותרו %1$d דקות</item>
+    </plurals>
+</resources>

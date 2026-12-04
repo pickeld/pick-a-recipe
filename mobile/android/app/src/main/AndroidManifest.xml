@@ -168,6 +168,33 @@
                 android:value="Kitchen timer: rings a cooking countdown the user started, on time, while the user has not granted exact alarms. Runs only while such a timer counts down and stops when it ends." />
         </service>
 
+        <!-- Feature wave 1: the kitchen timer as a Quick Settings tile. Not an active tile, so the
+             system binds it whenever Quick Settings opens and the minutes left stay current. -->
+        <service
+            android:name=".timers.TimerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_timer"
+            android:label="@string/tile_timer_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- The tile's long-press: opens the shown timer's cook page. Exported for System UI;
+             it opens only this app's own pages. -->
+        <activity
+            android:name=".timers.TimerTileOpenActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PickARecipe.Redirect">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
         <!-- P1-9: AppCompat keeps the in-app language choice below API 33 and hands it to
              the system's per-app language on the first start on 33+. -->
         <service

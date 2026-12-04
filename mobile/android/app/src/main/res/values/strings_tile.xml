@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Quick Settings tile: kitchen timer -->
+    <string name="tile_timer_label">Kitchen timer</string>
+    <string name="tile_timer_none">No timers</string>
+    <string name="tile_timer_done">Done</string>
+    <plurals name="tile_timer_left">
+        <item quantity="one">%1$d minute left</item>
+        <item quantity="other">%1$d minutes left</item>
+    </plurals>
+    <plurals name="tile_timer_paused">
+        <item quantity="one">Paused, %1$d minute left</item>
+        <item quantity="other">Paused, %1$d minutes left</item>
+    </plurals>
+</resources>
