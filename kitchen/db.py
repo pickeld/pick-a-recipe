@@ -285,6 +285,9 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # timings, see chef.timed_transcript). NULL when unknown: web pages,
     # manual and imported recipes, remote transcription, edited steps.
     ("recipe_steps", "start_s", "INTEGER"),
+    # A smart collection's saved library filter (kitchen/smart.py), as JSON.
+    # NULL for a manual collection, whose recipes are in collection_recipes.
+    ("collections", "filter", "TEXT"),
 ]
 
 
