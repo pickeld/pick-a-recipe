@@ -22,12 +22,17 @@ Settings for RelayConfig.from_env:
     RATE_REGISTER_48_PER_MINUTE, RATE_REGISTER_48_BURST          30, 15 per IPv6 /48 on /register
     RATE_PUSH_DEVICE_PER_MINUTE, RATE_PUSH_DEVICE_BURST          30, 10 per device
     RATE_PUSH_VAPID_PER_HOUR, RATE_PUSH_VAPID_BURST              1000, 30 per VAPID key
+    RATE_CHALLENGE_DEVICE_PER_HOUR, RATE_CHALLENGE_DEVICE_BURST  6, 3 challenges per device
+    REQUIRE_TOKEN_PROOF  "on" refuses /register without a proof from /register/challenge
+                         (default "off": a proof is checked only when one is sent)
 
 A source is an IPv4 address or an IPv6 /64; IPv4-mapped and NAT64 addresses
-count as the IPv4 address they carry. Every bucket belongs to one caller;
-there is no shared budget that some callers could spend for everyone.
+count as the IPv4 address they carry. Every bucket but one belongs to one
+caller; there is no shared budget that some callers could spend for everyone.
 Registration is stateless, so it needs none. /push spends its VAPID-key and
-device buckets only for verified, bound pushes.
+device buckets only for verified, bound pushes. The exception is the challenge
+bucket: it is per device, so anyone who knows a token can spend it and delay
+that device's next registration, but never its issued endpoints.
 
 Logs carry outcome codes only: never tokens, endpoint paths, JWTs or bodies.
 """
@@ -38,15 +43,17 @@ import logging
 import math
 import re
 import secrets
+import time
 import traceback
 from dataclasses import dataclass
-from typing import Mapping, Optional, Protocol
+from typing import Callable, Mapping, Optional, Protocol
 
 from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from limits import Limiter, Rate, source_keys
+from proof import PROOF_TTL_S, VALID, Proofs
 from security import (
     InvalidVapid,
     KeyRing,
@@ -78,6 +85,8 @@ _TOKENS = {
 _APNS_ENVS = frozenset({'production', 'sandbox'})
 _HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*')
 _HTTP_ERROR_CODES = {413: 'payload_too_large'}
+_SWITCH = {'on': True, 'true': True, '1': True, 'off': False, 'false': False, '0': False, '': False}
+_PROOF = re.compile(r'[A-Za-z0-9_-]{1,128}')
 
 
 @dataclass(frozen=True)
@@ -121,6 +130,8 @@ class TooLarge(DeliveryError):
 class Sender(Protocol):
     def send(self, device: Registration, ciphertext: bytes, options: PushOptions) -> None: ...
 
+    def challenge(self, device: Registration, nonce: str, ttl: int) -> None: ...
+
 
 @dataclass(frozen=True)
 class RelayConfig:
@@ -135,6 +146,8 @@ class RelayConfig:
     register48_rate: Rate = Rate(30, 60, 15)
     device_rate: Rate = Rate(30, 60, 10)
     vapid_rate: Rate = Rate(1000, 3600, 30)
+    challenge_rate: Rate = Rate(6, 3600, 3)
+    require_token_proof: bool = False
 
     def __post_init__(self):
         host = self.origin[len('https://'):] if self.origin.startswith('https://') else ''
@@ -158,6 +171,9 @@ class RelayConfig:
         def rate(name: str, count: int, burst: int, unit: str = 'MINUTE', period_s: int = 60) -> Rate:
             return Rate(number(f'RATE_{name}_PER_{unit}', count), period_s, number(f'RATE_{name}_BURST', burst))
 
+        proof = (env.get('REQUIRE_TOKEN_PROOF') or 'off').strip().lower()
+        if proof not in _SWITCH:
+            raise ValueError('REQUIRE_TOKEN_PROOF must be on or off')
         apps = (env.get('ALLOWED_APP_IDS') or '').split(',')
         return cls(
             origin=(env.get('RELAY_ORIGIN') or '').strip(),
@@ -171,6 +187,8 @@ class RelayConfig:
             register48_rate=rate('REGISTER_48', 30, 15),
             device_rate=rate('PUSH_DEVICE', 30, 10),
             vapid_rate=rate('PUSH_VAPID', 1000, 30, 'HOUR', 3600),
+            challenge_rate=rate('CHALLENGE_DEVICE', 6, 3, 'HOUR', 3600),
+            require_token_proof=_SWITCH[proof],
         )
 
 
@@ -267,7 +285,7 @@ def _retry_after(value) -> str:
     return str(min(max(seconds, 1), MAX_RETRY_AFTER_S))
 
 
-def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
+def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callable[[], float] = time.time) -> Flask:
     senders = dict(senders)
     if not set(senders) <= set(_TOKENS):
         raise ValueError('senders may only be keyed by fcm or apns')
@@ -281,6 +299,8 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
     register_limits = (Limiter(config.register_rate), Limiter(config.register48_rate))
     device_limit = Limiter(config.device_rate)
     vapid_limit = Limiter(config.vapid_rate)
+    challenge_limit = Limiter(config.challenge_rate)
+    proofs = Proofs(clock=clock)
 
     def limited(limiter: Limiter, key: str) -> Optional[Response]:
         wait = limiter.take(key)
@@ -297,12 +317,15 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
             return blocked
         return limited(limiters[1], prefix)
 
-    def parse_registration(raw: bytes) -> Optional[Registration]:
+    def parse_registration(raw: bytes, proof_allowed: bool) -> Optional[tuple[Registration, Optional[str]]]:
         try:
             body = json.loads(raw)
         except (ValueError, RecursionError):
             return None
         if not isinstance(body, dict) or not all(isinstance(v, str) for v in body.values()):
+            return None
+        proof = body.pop('proof', None) if proof_allowed else None
+        if proof is not None and not _PROOF.fullmatch(proof):
             return None
         platform = body.get('platform')
         fields = {'platform', 'token', 'vapid_key', 'app_id'} | ({'env'} if platform == 'apns' else set())
@@ -318,7 +341,28 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
         except ValueError:
             return None
         token = token.lower() if platform == 'apns' else token
-        return Registration(platform, token, app_id, env, key_fingerprint(raw_key))
+        return Registration(platform, token, app_id, env, key_fingerprint(raw_key)), proof
+
+    def read_registration(proof_allowed: bool):
+        """(registration, proof) from the body, or an error response."""
+        blocked = limited_source(register_limits)
+        if blocked:
+            return blocked
+        raw = _read_capped(MAX_REGISTER_BYTES)
+        if raw is None:
+            return _error(413, 'payload_too_large')
+        parsed = parse_registration(raw, proof_allowed)
+        if parsed is None:
+            logger.debug('registration rejected')
+            return _error(400, 'invalid_registration')
+        if parsed[0].platform not in senders:
+            return _error(503, 'platform_unavailable')
+        return parsed
+
+    def delivery_error(platform: str, exc: DeliveryError, dead_code: str = '') -> Response:
+        logger.warning('%s delivery failed: %s', platform, exc.code)
+        retry = {'Retry-After': _retry_after(exc.retry_after)} if isinstance(exc, Throttled) else None
+        return _error(exc.status, dead_code if dead_code and isinstance(exc, DeadToken) else exc.code, retry)
 
     @app.before_request
     def source_rate_limit():
@@ -330,20 +374,39 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
     def healthz():
         return jsonify(status='ok')
 
-    @app.post('/register')
-    def register():
-        blocked = limited_source(register_limits)
+    @app.post('/register/challenge')
+    def challenge():
+        parsed = read_registration(proof_allowed=False)
+        if isinstance(parsed, Response):
+            return parsed
+        device = parsed[0]
+        # Per device, not per caller: whoever knows a token can make the relay message it.
+        blocked = limited(challenge_limit, device.device_fingerprint())
         if blocked:
             return blocked
-        raw = _read_capped(MAX_REGISTER_BYTES)
-        if raw is None:
-            return _error(413, 'payload_too_large')
-        device = parse_registration(raw)
-        if device is None:
-            logger.debug('registration rejected')
-            return _error(400, 'invalid_registration')
-        if device.platform not in senders:
-            return _error(503, 'platform_unavailable')
+        try:
+            senders[device.platform].challenge(device, proofs.issue(device), PROOF_TTL_S)
+        except DeliveryError as exc:
+            return delivery_error(device.platform, exc, 'token_unregistered')
+        except Exception as exc:
+            logger.error('%s sender raised %s', device.platform, type(exc).__name__)
+            return _error(503, 'provider_unavailable')
+        logger.info('sent a %s registration challenge', device.platform)
+        return jsonify(expires_in=PROOF_TTL_S), 202
+
+    @app.post('/register')
+    def register():
+        parsed = read_registration(proof_allowed=True)
+        if isinstance(parsed, Response):
+            return parsed
+        device, proof = parsed
+        if proof is not None:
+            outcome = proofs.check(proof, device)
+            if outcome != VALID:
+                logger.debug('registration rejected: %s', outcome)
+                return _error(403, outcome)
+        elif config.require_token_proof:
+            return _error(403, 'proof_required')
         logger.info('registered a %s device', device.platform)
         endpoint_id = config.seal_keys.seal(device, config.origin)
         return jsonify(endpoint=f'{config.origin}/push/{endpoint_id}'), 201
@@ -391,9 +454,7 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender]) -> Flask:
         try:
             sender.send(device, body, options)
         except DeliveryError as exc:
-            logger.warning('%s delivery failed: %s', device.platform, exc.code)
-            retry = {'Retry-After': _retry_after(exc.retry_after)} if isinstance(exc, Throttled) else None
-            return _error(exc.status, exc.code, retry)
+            return delivery_error(device.platform, exc)
         except Exception as exc:
             logger.error('%s sender raised %s', device.platform, type(exc).__name__)
             return _error(503, 'provider_unavailable')

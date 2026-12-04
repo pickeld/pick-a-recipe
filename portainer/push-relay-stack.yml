@@ -28,6 +28,8 @@ services:
       # see "Proxy count" in push-relay/DEPLOY.md.
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-2}
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-192.168.127.251}
+      # Off until the app sends token proofs: "Token ownership proof" in push-relay/README.md.
+      REQUIRE_TOKEN_PROOF: ${REQUIRE_TOKEN_PROOF:-off}
       # Both empty leaves FCM off.
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
       FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}

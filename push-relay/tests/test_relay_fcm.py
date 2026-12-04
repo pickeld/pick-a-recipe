@@ -348,3 +348,18 @@ def test_logs_never_carry_tokens_ids_bodies_or_upstream_text(tmp_path, vapid, ca
     for secret in (FCM_TOKEN, ACCESS, assertion, path.rsplit('/', 1)[1], b64url_encode(body), 'upstream', 'refused'):
         assert secret not in caplog.text
     assert 'fcm send failed: status 400, INVALID_ARGUMENT' in caplog.text
+
+
+def test_challenge_is_a_high_priority_data_message_with_only_the_nonce(fcm):
+    fcm.sender.challenge(DEVICE, 'nonce-1', 300)
+    assert json.loads(fcm.requests[-1].content) == {
+        'message': {'token': FCM_TOKEN, 'data': {'c': 'nonce-1'}, 'android': {'ttl': '300s', 'priority': 'HIGH'}}}
+
+
+def test_challenge_maps_fcm_answers_and_spends_the_quota_breaker(tmp_path):
+    fcm = Fcm(tmp_path, RATE_FCM_BURST='1')
+    fcm.sends.append(httpx.Response(404, json=fcm_error(404, 'UNREGISTERED', rpc_status='NOT_FOUND')))
+    with pytest.raises(DeadToken):
+        fcm.sender.challenge(DEVICE, 'nonce-1', 300)
+    with pytest.raises(Throttled):
+        fcm.sender.challenge(DEVICE, 'nonce-2', 300)

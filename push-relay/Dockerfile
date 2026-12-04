@@ -14,7 +14,7 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
 
-COPY relay.py security.py limits.py providers.py wsgi.py gunicorn_logging.py ./
+COPY relay.py security.py limits.py proof.py providers.py wsgi.py gunicorn_logging.py ./
 
 USER relay
 EXPOSE 8080

@@ -51,6 +51,8 @@ The image runs as a non-root user: one gunicorn worker with 8 threads on port
 | `RATE_PUSH_VAPID_PER_HOUR`, `RATE_PUSH_VAPID_BURST` | 1000, 30 | Per verified VAPID key. |
 | `RATE_PUSH_DEVICE_PER_MINUTE`, `RATE_PUSH_DEVICE_BURST` | 30, 10 | Per device. |
 | `RATE_FCM_PER_MINUTE`, `RATE_FCM_BURST` | 6000, 600 | FCM quota breaker, shared by every send. |
+| `RATE_CHALLENGE_DEVICE_PER_HOUR`, `RATE_CHALLENGE_DEVICE_BURST` | 6, 3 | Per device on `/register/challenge`. |
+| `REQUIRE_TOKEN_PROOF` | `off` | `on` refuses `/register` without a token proof. Keep it off until the app ships the proof flow: see "Token ownership proof". |
 
 Keep secrets in OpenBao (through `op`) and put only `op://` references in compose files or
 `relay.env` templates, never values. A missing, partial or invalid setting
@@ -84,10 +86,10 @@ value.
   and keep every old key in the list.
 - **Clock.** VAPID tokens carry `exp`, and Google token assertions carry
   `iat`/`exp`. Keep the host clock synced with NTP.
-- **Before public launch.** A registration abuse policy is required: a VAPID
-  binding limits who can send to an issued endpoint, but registering does not
-  prove the caller owns the provider token, and the per-device bucket is shared
-  by every VAPID key bound to the device.
+- **Before public launch.** Turn `REQUIRE_TOKEN_PROOF` on once the app sends
+  proofs. Until then registering does not prove the caller owns the provider
+  token, and the per-device bucket is shared by every VAPID key bound to the
+  device.
 
 ## FCM delivery
 
@@ -108,3 +110,77 @@ other 4xx answers, including `SENDER_ID_MISMATCH` and auth failures, are
 `502`; `429` passes `Retry-After` on; 5xx, timeouts and network errors are
 `503`. The relay does not retry or follow redirects. Logs carry the status and
 FCM error code only.
+
+## Token ownership proof
+
+Without a proof, anyone who learns a device's FCM token can register their own
+VAPID key for it and push to that device: messages the app can't open and
+drops, but they still wake the device, cost FCM quota, and spend the device's
+push bucket, which the real server shares. `/register/challenge` closes that.
+The relay sends a one-time nonce to the token in a silent FCM data message.
+Only the app instance that owns the token receives it, so posting it back with
+the registration proves control of the token.
+
+The nonce is stateless: an expiry, 16 random bytes and an HMAC, keyed per
+process, over them and the registration (platform, token, app ID, `env` and
+VAPID key). It opens only that registration, for 300 s, once. A restart of the
+relay invalidates every outstanding nonce. A proof is not sealed into the
+endpoint: a proven registration gets the same endpoint as an unproven one, so
+issued subscriptions keep working when the flag turns on.
+
+What it does not cover: someone who already holds a token can still make the
+relay send that device up to `RATE_CHALLENGE_DEVICE_*` silent challenges, and
+by spending that bucket delay the device's next registration (never its
+issued endpoints). A party that controls the app instance itself, such as a
+rooted device, can of course register whatever it likes for its own token.
+
+`REQUIRE_TOKEN_PROOF=off` (the default) keeps the old behaviour: `/register`
+without a proof succeeds, and a proof that is sent is still checked. Turn it on
+only when every app build still allowed by the handshake's `min_app_build`
+sends proofs; older builds then get `403 proof_required` and lose relay push
+until they update.
+
+### Client contract
+
+Both requests go to the relay origin the app pairs with, without the server's
+Bearer token, as `Content-Type: application/json`, body at most 1 KiB.
+
+1. Get the FCM token and the server's VAPID key as today. Arm a waiter for the
+   challenge before sending anything (one at a time; registrations already run
+   one by one).
+2. `POST /register/challenge` with exactly the `/register` body:
+   `{"platform": "fcm", "token": "<fcm token>", "vapid_key": "<base64url P-256>", "app_id": "<application id>"}`.
+
+   | Answer | Meaning and what the app does |
+   |---|---|
+   | `202 {"expires_in": 300}` | A challenge is on its way. Wait for it. The nonce is never in this answer. |
+   | `404 {"error": "not_found"}` | A relay older than this contract. Register without a proof. |
+   | `410 {"error": "token_unregistered"}` | FCM says the token is dead. Delete it (`FirebaseMessaging.deleteToken()`), get a new one, and start over once. |
+   | `429 {"error": "rate_limited"}` + `Retry-After` | Per device (6 per hour, burst 3) or per source. Retry after that many seconds, not before. |
+   | `400 invalid_registration`, `413 payload_too_large` | A bug in the body. Don't retry. |
+   | `502 provider_rejected`, `503 provider_unavailable`, `503 platform_unavailable` | Retry later with the app's usual backoff. |
+
+3. The device receives an FCM data message whose `data` is `{"c": "<nonce>"}`,
+   with no `p` key, at high priority and a 300 s TTL. In
+   `FirebaseMessagingService.onMessageReceived`, a message with `c` goes to the
+   waiter and never shows a notification. With no waiter armed, drop it. The
+   nonce is opaque: unpadded base64url, `[A-Za-z0-9_-]`, today 50 characters,
+   never more than 128. Never log it. Wait at most 60 s; on timeout, fail the
+   registration as a network failure and retry later (Doze can hold the
+   message).
+4. `POST /register` with the same four fields plus `"proof": "<nonce>"`, all
+   strings, byte for byte the same values as the challenge.
+
+   | Answer | Meaning and what the app does |
+   |---|---|
+   | `201 {"endpoint": "https://<relay>/push/<id>"}` | As today. |
+   | `403 {"error": "invalid_proof"}` | The nonce is wrong, for another registration, already used, or from before a relay restart. Request a new challenge once. |
+   | `403 {"error": "proof_expired"}` | Older than 300 s. Request a new challenge once. |
+   | `403 {"error": "proof_required"}` | The relay requires a proof and none was sent. |
+   | `400 invalid_registration` | The `proof` is not 1 to 128 base64url characters, or the body is wrong. |
+
+   Every other answer is as before: `429` with `Retry-After`, `503
+   platform_unavailable`.
+
+The flow runs for every relay registration: turning push on, and a new FCM
+token (`onNewToken`).
