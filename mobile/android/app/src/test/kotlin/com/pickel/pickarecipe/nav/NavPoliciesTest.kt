@@ -56,4 +56,26 @@ class NavPoliciesTest {
         retention.loaded("cook", root = false)
         assertEquals(listOf("job", "cook"), retention.trim(visible = emptySet(), all = true))
     }
+
+    private data class Child(val name: String, val hidden: Boolean = false, val removing: Boolean = false)
+
+    private fun covered(vararg children: Child) = coveredByPush(children.toList(), Child::hidden, Child::removing).map { it.name }
+
+    @Test
+    fun aPushHidesTheScreenOnTop() {
+        assertEquals(listOf("root"), covered(Child("root")))
+        assertEquals(listOf("job"), covered(Child("root", hidden = true), Child("job")))
+    }
+
+    @Test
+    fun aPushHidesEveryScreenStillShowingSoTheTabShowsOneAgain() {
+        // QA bug D: an earlier push that read the top too early left the root and its screen both showing.
+        assertEquals(listOf("root", "job"), covered(Child("root"), Child("job"), Child("cook", hidden = true)))
+    }
+
+    @Test
+    fun aScreenOnItsWayOutIsLeftToItsExit() {
+        assertEquals(listOf("root"), covered(Child("root"), Child("job", removing = true)))
+        assertEquals(emptyList<String>(), covered())
+    }
 }

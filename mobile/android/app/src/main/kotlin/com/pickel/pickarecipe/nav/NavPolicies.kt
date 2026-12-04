@@ -70,3 +70,11 @@ class Retention<K>(private val cap: Int = 8) {
         return candidates.take(excess).map { it.key }.onEach { entries.getValue(it).loaded = false }
     }
 }
+
+/**
+ * QA bug D: the screens of a tab's stack a push hides, in add order: every
+ * one that still shows, so a stack that already shows two shows one again.
+ * A screen on its way out (a pop's exit) is left to its animation.
+ */
+fun <T> coveredByPush(children: List<T>, hidden: (T) -> Boolean, removing: (T) -> Boolean): List<T> =
+    children.filter { !hidden(it) && !removing(it) }

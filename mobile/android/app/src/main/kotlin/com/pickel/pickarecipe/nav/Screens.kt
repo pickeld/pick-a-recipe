@@ -196,15 +196,27 @@ class TabFragment : Fragment() {
         super.onDestroyView()
     }
 
+    /**
+     * QA bug D: a commit runs later, so an earlier push or a pop still queued
+     * (replaceRoot's popToRoot) runs first; then every screen still showing
+     * goes under the new one ([coveredByPush]), not only the one read as the
+     * top. Reading the top first left two screens showing in one tab.
+     */
     fun push(screen: Fragment) {
-        val below = top
-        childFragmentManager.commit {
+        val fm = childFragmentManager
+        try {
+            fm.executePendingTransactions()
+        } catch (e: IllegalStateException) {
+            // Inside a running transaction: what is queued runs after it, and the hide below still covers the stack.
+        }
+        val below = coveredByPush(fm.fragments, Fragment::isHidden, Fragment::isRemoving)
+        fm.commit {
             setReorderingAllowed(true)
             // P3-1: with animations off, the screen shows in place; the pop keeps what the push recorded.
             Motion.screenAnimations(Motion.reduced(requireContext()))?.let { (enter, exit, popEnter, popExit) ->
                 setCustomAnimations(enter, exit, popEnter, popExit)
             }
-            below?.let { hide(it) }
+            below.forEach { hide(it) }
             add(R.id.tab_stack, screen)
             addToBackStack(null)
         }

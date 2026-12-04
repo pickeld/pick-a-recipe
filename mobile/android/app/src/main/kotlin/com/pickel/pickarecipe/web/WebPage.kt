@@ -106,7 +106,9 @@ class WebPage(
     private val gate = DocumentGate()
     private val queuedData = HashMap<String, JsonObject>() // P1-9: payloads of the gate's queued events
     private val mainFrame = MainFrameLoad()
-    private var generation = 0L // P1-4e: one per document, so a file picker result never reaches a later one
+    // P1-4e: one generation per document, so a file picker result never reaches a later one;
+    // QA bug E: the native dialogs a document opened close with it, and its late replies are dropped.
+    private val document = DocumentScope()
     private var shown = false
     private var restore: ScrollRestore? = null
     private val restoreStep = Runnable { restoreScroll() }
@@ -200,6 +202,12 @@ class WebPage(
         webView?.evaluateJavascript(BridgeCodec.receiveScript(BridgeCodec.reply(request, data, url)), null)
     }
 
+    /** QA bug E: the reply to [request], for a handler that may answer later; dropped once this document is gone. */
+    fun replier(request: Envelope): (JsonObject) -> Unit = document.guard { reply(request, it) }
+
+    /** QA bug E: [close] runs when this document goes, a renderer crash included; call the result once it closed by itself. */
+    fun onDocumentGone(close: () -> Unit): () -> Unit = document.onGone(close)
+
     // P1-4 insets: shell-side page styling such as the inset CSS variables.
     fun evaluate(script: String) { webView?.evaluateJavascript(script, null) }
 
@@ -263,7 +271,7 @@ class WebPage(
     }
 
     private fun resetDocument() {
-        generation++
+        document.reset()
         WakeLock.documentGone(context, view) // P2-6: a new document holds no lease
         VoiceBridge.documentGone(context, view) // wave 2: no speech or listen outlives it
         gate.reset()
@@ -357,7 +365,7 @@ class WebPage(
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(this, false)
         webViewClient = Client()
-        PageFiles.attach(this, context) { generation } // P1-4e: file chooser and downloads
+        PageFiles.attach(this, context) { document.generation } // P1-4e: file chooser and downloads
         // The user took over: a saved offset no longer applies.
         setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) dropRestore()

@@ -14,6 +14,9 @@ interface BridgeContext {
 
     /** Sends an app event to the asking page once its document can take one (P1-9). */
     fun emit(event: String, data: JsonObject) {}
+
+    /** QA bug E: [close] runs if the asking document goes first; the result forgets it. */
+    fun onDocumentGone(close: () -> Unit): () -> Unit = {}
 }
 
 fun BridgeContext(
@@ -21,11 +24,13 @@ fun BridgeContext(
     view: View,
     visible: Boolean,
     onEmit: (String, JsonObject) -> Unit = { _, _ -> },
+    onGone: (() -> Unit) -> (() -> Unit) = { {} },
 ): BridgeContext = object : BridgeContext {
     override val activity = activity
     override val view = view
     override val visible = visible
     override fun emit(event: String, data: JsonObject) = onEmit(event, data)
+    override fun onDocumentGone(close: () -> Unit) = onGone(close)
 }
 
 /**

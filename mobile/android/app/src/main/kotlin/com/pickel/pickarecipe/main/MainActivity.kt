@@ -49,6 +49,7 @@ import com.pickel.pickarecipe.bridge.handlers.NotificationPermission
 import com.pickel.pickarecipe.bridge.handlers.ThemeHost
 import com.pickel.pickarecipe.bridge.webViewUserAgent
 import com.pickel.pickarecipe.cook.CookChrome
+import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.timers.KitchenTimers
 import com.pickel.pickarecipe.timers.TimerState
 import com.pickel.pickarecipe.timers.TimerTap
@@ -442,6 +443,32 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         statusBars.apply(screenChrome()) // P3-3
         insets?.export(force = true) // P1-4 insets
         updateBack()
+        // QA bug D: checked once the change's animations are over.
+        tabBar.removeCallbacks(stackCheck)
+        tabBar.postDelayed(stackCheck, STACK_CHECK_MS)
+    }
+
+    private val stackCheck = Runnable { logStackedPages() }
+
+    /**
+     * QA bug D, diagnostics only: more than one page on screen outside a sheet,
+     * or the standby in a window, goes to the app log with each tab's and
+     * screen's hidden flag, view visibility and alpha. Paths without queries.
+     */
+    private fun logStackedPages() {
+        if (!foreground || closing) return
+        val inSheet = sheet()?.screen?.let { pages[it.screenId] }
+        val shown = pages.values.count { it !== inSheet && it.view.isShown }
+        val standby = pool.standby?.view?.isAttachedToWindow == true
+        if (shown <= 1 && !standby) return
+        val state = supportFragmentManager.fragments.filterIsInstance<TabFragment>().joinToString("; ") { tab ->
+            val stack = tab.childFragmentManager.fragments.joinToString { f ->
+                val name = (f as? WebScreenFragment)?.let { pages[it.screenId]?.path?.substringBefore('?') } ?: f.javaClass.simpleName
+                "$name hidden=${f.isHidden} removing=${f.isRemoving} v=${f.view?.visibility} a=${f.view?.alpha}"
+            }
+            "${tab.tabId} hidden=${tab.isHidden} v=${tab.view?.visibility} [$stack]"
+        }
+        AppLog.w("Stack", "$shown pages shown, standby in a window=$standby: $state")
     }
 
     override fun rootFor(tab: String): Fragment {
@@ -712,7 +739,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         if (closing) return
         if (envelope.component != BridgeCodec.APP) return component(page, envelope)
         // P1-9: a root event with a registry handler (`localeChanged`) is answered there.
-        if (handlers.dispatch(envelope, bridgeContext(page)) { page.reply(envelope, it) }) return
+        if (handlers.dispatch(envelope, bridgeContext(page), page.replier(envelope))) return
         // A send() waits for exactly this, so it goes out before anything the event sets off.
         page.reply(envelope, rootReply(envelope.event))
         when (envelope.event) {
@@ -732,10 +759,10 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     }
 
     private fun bridgeContext(page: WebPage) =
-        BridgeContext(this, page.view, page === visiblePage()) { event, data -> page.emitWhenReady(event, data) }
+        BridgeContext(this, page.view, page === visiblePage(), { event, data -> page.emitWhenReady(event, data) }, page::onDocumentGone)
 
     private fun component(page: WebPage, envelope: Envelope) {
-        if (handlers.dispatch(envelope, bridgeContext(page)) { page.reply(envelope, it) }) return // P2-2
+        if (handlers.dispatch(envelope, bridgeContext(page), page.replier(envelope))) return // P2-2; QA bug E: bound to this document
         val handled = when ("${envelope.component}.${envelope.event}") {
             "page.title" -> true.also {
                 page.title = envelope.string("title")
@@ -952,6 +979,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         private const val BUNDLED_PATH_CONFIG = "json/path-configuration.json"
         private const val KEY_SIGNED_OUT = "native:signedOut"
         private const val KEY_RECONNECT = "native:reconnect"
+        private const val STACK_CHECK_MS = 1_000L
         private const val KEY_FOREIGN = "native:foreignDocument"
 
         /** ADR 0001: four tab roots and four deeper screens, plus the standby. */

@@ -85,4 +85,11 @@ class PickerSlotTest {
         assertFalse(slot.finish("launch-1", listOf("content://a/1")))
         assertTrue(slot.isOpen)
     }
+
+    @Test
+    fun aPickThatOutlivedItsProcessReachesNoPage() {
+        // QA bug F: the new process's slot never launched the old id, and no request is open.
+        assertFalse(PickerSlot<String, String>().finish("launch-of-the-dead-process", listOf("content://a/1")))
+        assertFalse(slot.isOpen)
+    }
 }
