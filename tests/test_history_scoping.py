@@ -845,11 +845,55 @@ class TestScopedHelpers(unittest.TestCase):
                 visible = ids(user_id='carol', is_admin=False)
                 return {'old': mine in visible, 'legacy': legacy in visible}
             run('reuse', reused_username_sees_none_of_the_old_history)
+
+            def superseded_entries_take_their_finished_jobs():
+                database.create_local_user('root', 'x', is_admin=True)
+
+                def failed(owner, url, finish=True):
+                    job_id = database.create_job(url, user_id=owner)
+                    if finish:
+                        database.fail_job(job_id, 'boom')
+                    hid = database.create_history_entry(
+                        job_id, url, None, None, None, None, None, 'failed',
+                        error_message='boom', user_id=owner)
+                    return job_id, hid
+
+                def jobs_left(*job_ids):
+                    with database.get_db() as conn:
+                        return [conn.execute('SELECT COUNT(*) FROM recipe_jobs WHERE id = ?',
+                                             (j,)).fetchone()[0] == 1 for j in job_ids]
+
+                res = {}
+                # A new failure for the URL replaces the old one, job and all.
+                old, _ = failed('alice', 'https://e.com/s1')
+                new, _ = failed('alice', 'https://e.com/s1', finish=False)
+                res['refail'] = jobs_left(old, new)
+                # A success removes the failure; a still-active old job stays.
+                done, _ = failed('alice', 'https://e.com/s2')
+                busy, _ = failed('alice', 'https://e.com/s2', finish=False)
+                ok, _ = make('alice', 'https://e.com/s2')
+                res['success'] = jobs_left(done, busy, ok)
+                # An admin's retry takes the retried entry's job, whoever owns it.
+                for owner in ('bob', None):
+                    theirs, hid = failed(owner, f'https://e.com/s3-{owner}')
+                    retry = database.create_job(f'https://e.com/s3-{owner}',
+                                                retry_from_history_id=hid, user_id='root')
+                    database.create_history_entry(
+                        retry, f'https://e.com/s3-{owner}', None, None, None, None, None,
+                        'success', user_id='root')
+                    res[f'retry|{owner}'] = jobs_left(theirs, retry)
+                return res
+            run('superseded', superseded_entries_take_their_finished_jobs)
             emit(**out)
         """)))
 
     def test_no_case_failed(self):
         self.assertEqual(self.res['errors'], {}, '\n'.join(self.res['errors'].values()))
+
+    def test_superseded_entries_take_only_their_finished_jobs(self):
+        self.assertEqual(self.res['superseded'], {
+            'refail': [False, True], 'success': [False, True, True],
+            'retry|bob': [False, True], 'retry|None': [False, True]})
 
     def test_history_stays_with_its_owner_after_a_job_purge(self):
         self.assertEqual(self.res['purge'], {'alice': True, 'alice_manages': True, 'bob': False})

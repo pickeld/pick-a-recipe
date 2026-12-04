@@ -1076,6 +1076,29 @@ def _history_owner_filter(user_id: Optional[str], is_admin: bool, *,
     return f' AND {column} = ?', [user_id]
 
 
+def _drop_superseded_history(cursor, rows, *, keep_job: str) -> None:
+    """Delete superseded history rows and their finished jobs.
+
+    The same rule as _delete_history_rows: a row's job goes with it only when
+    it has the row's owner and has finished, or the Tasks page would list the
+    orphaned job as its own failed task. The job being written is kept, and so
+    is any job another history row still points at.
+    """
+    ids = sorted({r['id'] for r in rows})
+    if not ids:
+        return
+    cursor.execute(
+        f"DELETE FROM recipe_history WHERE id IN ({','.join('?' for _ in ids)})", ids)
+    finished = ','.join('?' for _ in _FINISHED_JOB_STATES)
+    cursor.executemany(
+        'DELETE FROM recipe_jobs WHERE id = ? AND id != ? AND user_id IS ?'
+        f' AND status IN ({finished})'
+        ' AND NOT EXISTS (SELECT 1 FROM recipe_history WHERE job_id = recipe_jobs.id)',
+        [(r['job_id'], keep_job, r['user_id']) + _FINISHED_JOB_STATES
+         for r in {r['id']: r for r in rows}.values() if r['job_id']],
+    )
+
+
 def create_history_entry(job_id: str, url: str, video_title: Optional[str],
                          recipe_name: Optional[str], recipe_data: Optional[Dict],
                          thumbnail_path: Optional[str], thumbnail_data: Optional[str],
@@ -1096,7 +1119,8 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
     - a success also removes the failed entry the job was retried from, when
       that entry is the job owner's or the owner is an admin. That is how an
       admin's retry clears someone else's failure or a legacy (ownerless) one.
-    Other ownerless rows are never removed here.
+    Other ownerless rows are never removed here. A removed entry takes its
+    finished job with it (_drop_superseded_history).
     """
     with get_db() as conn:
         cursor = conn.cursor()
@@ -1115,20 +1139,22 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
             return None
         new_id = cursor.lastrowid
 
+        superseded = []
         if status in ('success', 'failed') and user_id is not None:
-            cursor.execute(
-                "DELETE FROM recipe_history "
+            superseded += cursor.execute(
+                "SELECT id, job_id, user_id FROM recipe_history "
                 "WHERE url = ? AND user_id = ? AND status = 'failed' AND id != ?",
                 (url, user_id, new_id),
-            )
+            ).fetchall()
         if status == 'success':
-            cursor.execute('''
-                DELETE FROM recipe_history
+            superseded += cursor.execute('''
+                SELECT id, job_id, user_id FROM recipe_history
                 WHERE status = 'failed'
                   AND id = (SELECT retry_from_history_id FROM recipe_jobs WHERE id = ?)
                   AND (user_id IS ? OR EXISTS (
                       SELECT 1 FROM users WHERE username = ? AND is_admin = 1))
-            ''', (job_id, user_id, user_id))
+            ''', (job_id, user_id, user_id)).fetchall()
+        _drop_superseded_history(cursor, superseded, keep_job=job_id)
         conn.commit()
         return new_id
 
