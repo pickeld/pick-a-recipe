@@ -18,7 +18,7 @@ class VideoUploadsTest {
     private fun waits(vararg outcomes: ShareOutcome, bound: Boolean = true, first: Long = 0): Pair<ShareOutcome, List<Long>> {
         val queue = ArrayDeque(outcomes.toList())
         val waited = mutableListOf<Long>()
-        val end = runBlocking { uploadWithWaits({ queue.removeFirst() }, { bound }, first) { waited += it } }
+        val end = runBlocking { uploadWithWaits({ queue.removeFirst() }, { bound }, first, wait = { waited += it }) }
         return end to waited
     }
 
@@ -42,6 +42,26 @@ class VideoUploadsTest {
         val (end, waited) = waits(*busy)
         assertEquals(ShareOutcome.Busy(1_000), end)
         assertEquals(ShareViewModel.AUTO_WAITS, waited.size)
+    }
+
+    @Test
+    fun `a 409 for this share's own earlier upload is never sent again by itself`() {
+        val held = ShareOutcome.Busy(5_000, earlierTry = true)
+        assertEquals(held to emptyList<Long>(), waits(held, ShareOutcome.Started("job-7")))
+    }
+
+    @Test
+    fun `no repeat starts once the busy waits would pass the total cap`() {
+        var clock = 0L
+        val queue = ArrayDeque(List<ShareOutcome>(ShareViewModel.AUTO_WAITS + 1) { ShareOutcome.Busy(5_000) })
+        val waited = mutableListOf<Long>()
+        // Each upload sends the whole file again: 30 s here.
+        val end = runBlocking {
+            uploadWithWaits({ clock += 30_000; queue.removeFirst() }, { true }, wait = { waited += it; clock += it }, clock = { clock })
+        }
+        assertEquals(ShareOutcome.Busy(5_000), end)
+        // 30 s, wait 5, 65 s: a third try would begin past the 60 s cap.
+        assertEquals(listOf(5_000L), waited)
     }
 
     @Test
@@ -79,6 +99,21 @@ class VideoUploadsTest {
             vm.confirm()
             assertEquals(ShareState.Busy(video), vm.state.value)
             assertEquals(1, posts)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a 409 for the share's earlier upload shows its own Busy, with Retry`() {
+        val session = Session("https://r", TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account"))
+        val video = Shared.Video("c://v")
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        try {
+            val vm = ShareViewModel(video, SavedStateHandle(), { session }, { _, _, _, _ -> ShareOutcome.Busy(5_000, earlierTry = true) }, newKey = { "k" })
+            vm.confirm()
+            assertEquals(ShareState.Busy(video, earlierTry = true), vm.state.value)
         } finally {
             Dispatchers.resetMain()
         }

@@ -1,8 +1,11 @@
 package com.pickel.pickarecipe.locale
 
 import android.content.Context
+import android.content.res.Configuration
+import android.os.LocaleList
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.LocaleManagerCompat
 import androidx.core.os.ConfigurationCompat
 import androidx.core.os.LocaleListCompat
 import com.pickel.pickarecipe.R
@@ -72,4 +75,24 @@ object AppLocales {
         AppCompatDelegate.getApplicationLocales().takeUnless { it.isEmpty }?.toLanguageTags()
             ?: LocaleListCompat.getAdjustedDefault().toLanguageTags(),
     )
+
+    /**
+     * [context] in the app's own language, for text built outside an activity (a service's
+     * notification, a receiver's). Only an AppCompat activity is sure to get it: below API 33
+     * AppCompat applies it to its activities alone, so a service's resources carry it only by
+     * the side effect of one being alive. AppCompatDelegate's getter needs a live activity too;
+     * LocaleManagerCompat reads the system's record (33+) or AppCompat's stored file. [context]
+     * itself when the app follows the system or the record can't be read.
+     */
+    fun localized(context: Context): Context {
+        val tags = try {
+            LocaleManagerCompat.getApplicationLocales(context).takeUnless { it.isEmpty }?.toLanguageTags()
+        } catch (e: RuntimeException) {
+            null
+        } ?: return context
+        val config = Configuration(context.resources.configuration)
+        if (ConfigurationCompat.getLocales(config).toLanguageTags() == tags) return context
+        config.setLocales(LocaleList.forLanguageTags(tags))
+        return context.createConfigurationContext(config)
+    }
 }

@@ -37,8 +37,11 @@ sealed interface ShareState {
 
     data class Unreachable(val item: Shared) : ShareState
 
-    /** PAR-068: the server asked for a longer wait than the sheet sits through; Retry honours the rest of it. */
-    data class Busy(val item: Shared) : ShareState
+    /**
+     * PAR-068: the server asked for a longer wait than the sheet sits through; Retry honours the rest of it.
+     * [earlierTry]: a video's earlier upload of this share still holds its key ([ShareOutcome.Busy.earlierTry]).
+     */
+    data class Busy(val item: Shared, val earlierTry: Boolean = false) : ShareState
 
     data object Refused : ShareState
 
@@ -184,7 +187,7 @@ class ShareViewModel(
                 is ShareOutcome.Busy -> {
                     val wait = outcome.retryAfterMillis
                     notBefore = now() + wait
-                    if (item is Shared.Video || wait > AUTO_WAIT_MILLIS || waits++ >= AUTO_WAITS) return ShareState.Busy(item)
+                    if (item is Shared.Video || wait > AUTO_WAIT_MILLIS || waits++ >= AUTO_WAITS) return ShareState.Busy(item, outcome.earlierTry)
                 }
                 ShareOutcome.SignedOut -> return ShareState.SignedOut
                 ShareOutcome.Unreachable -> return ShareState.Unreachable(item)
