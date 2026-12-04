@@ -497,8 +497,10 @@ def _family_session_account() -> dict | None:
 
 
 def _session_identity() -> dict | None:
-    """{'username', 'is_admin'} for a cookie session, or None if it is not valid.
+    """{'username', 'is_admin', 'user_id'} for a cookie session, or None if it is not valid.
 
+    The same keys as a Bearer identity, so a caller never has to know which
+    one signed the request in (Idempotency-Key owners need 'user_id').
     A session handed off from the app also carries 'family_id', and lives only
     as long as that sign-in family does, in either auth mode.
     """
@@ -511,17 +513,20 @@ def _session_identity() -> dict | None:
         return {
             'username': account['username'],
             'is_admin': account['is_admin'],
+            'user_id': account['user_id'],
             'family_id': session['fam'],
         }
     if not LOCAL_AUTH:
         # The row only has to exist: admin rights keep coming from group
         # membership resolved at sign-in, since the row is a cache of the last
         # login and not the authority on them.
-        if _session_account() is None:
+        account = _session_account()
+        if account is None:
             return None
         return {
             'username': session['user'],
             'is_admin': bool(session.get('is_admin')),
+            'user_id': account['id'],
         }
     account = _session_account()
     if account is None:
@@ -529,6 +534,7 @@ def _session_identity() -> dict | None:
     return {
         'username': account['username'],
         'is_admin': bool(account['is_admin']),
+        'user_id': account['id'],
     }
 
 
