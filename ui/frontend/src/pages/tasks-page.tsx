@@ -88,6 +88,8 @@ interface TaskRow {
 }
 
 const TERMINAL_STATUSES = new Set(['success', 'completed', 'failed', 'cancelled', 'expired'])
+/** Buckets of rows that stopped before finishing: they show no progress bar. */
+const STOPPED_BUCKETS = new Set<RowBucket>(['failed', 'cancelled'])
 
 const BUCKET_ORDER: Record<RowBucket, number> = {
   approval: 0,
@@ -554,10 +556,16 @@ function TaskRowItem({
 
   const displayTitle = resolvedTitle ?? row.title
 
-  const metaBits: string[] = [formatServerAge(row.updatedAt || row.createdAt, i18n.language)]
-  if (row.bucket === 'done' && row.outputTarget) metaBits.push(t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) }))
-  const h = hostOf(row.url)
-  if (h && row.bucket === 'done') metaBits.push(h)
+  // The target gets a line of its own and wraps in full (at most three short names): on a phone the row's text column
+  // is narrow, and in one truncated line with the age and host it was cut to "→ …". The host goes on the age line and
+  // is the part that truncates.
+  const target = row.bucket === 'done' && row.outputTarget
+    ? t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) })
+    : ''
+  const age = formatServerAge(row.updatedAt || row.createdAt, i18n.language)
+  const host = row.bucket === 'done' ? hostOf(row.url) : ''
+  // A cancelled, failed or expired job keeps the progress it reached; a bar stuck at 90% would read as still running.
+  const showProgress = isActive || (row.kind === 'job' && row.progress > 0 && !STOPPED_BUCKETS.has(row.bucket))
   const handleRowClick = useCallback((e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('input, button, [role="menuitem"], [role="menu"]')) return
     if (isSuccess) onViewRecipe(row.historyId!)
@@ -614,7 +622,7 @@ function TaskRowItem({
           />
         )}
 
-        {(isActive || (row.kind === 'job' && row.progress > 0)) && (
+        {showProgress && (
           <div className="flex items-center gap-2">
             <Progress value={row.progress} className="h-1.5 flex-1" aria-label={t('nav.jobProgress')} />
             <span className="font-mono text-xs tabular-nums text-muted-foreground shrink-0">
@@ -623,9 +631,18 @@ function TaskRowItem({
           </div>
         )}
 
-        {metaBits.filter(Boolean).length > 0 && (
-          <p className="text-xs text-muted-foreground font-mono truncate">
-            {metaBits.filter(Boolean).join(' · ')}
+        {target && (
+          <p className="text-xs text-muted-foreground break-words" data-testid="task-row-target">
+            {target}
+          </p>
+        )}
+
+        {(age || host) && (
+          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground font-mono whitespace-nowrap">
+            {age && <span>{age}</span>}
+            {/* When it does not fit beside the age it wraps to its own line. Its own LTR span, so in Hebrew too the
+                start of the hostname shows and the end is what truncates. */}
+            {host && <span dir="ltr" className="min-w-0 max-w-full truncate" data-testid="task-row-host">{host}</span>}
           </p>
         )}
 
@@ -639,6 +656,8 @@ function TaskRowItem({
         )}
       </div>
 
+      {/* On a phone Retry and View are icon-only (the label stays for screen readers), so the text column keeps the
+          width the target and title need; the row itself and its menu also open the recipe. */}
       <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
         {isApproval && row.pendingUploadId && (
           <Button
@@ -662,7 +681,7 @@ function TaskRowItem({
             }}
           >
             <RotateCcwIcon />
-            {t('job.retry')}
+            <span className="max-sm:sr-only">{t('job.retry')}</span>
           </Button>
         )}
         {isSuccess && (
@@ -672,7 +691,7 @@ function TaskRowItem({
             onClick={() => onViewRecipe(row.historyId!)}
           >
             <EyeIcon />
-            {t('tasks.view')}
+            <span className="max-sm:sr-only">{t('tasks.view')}</span>
           </Button>
         )}
 

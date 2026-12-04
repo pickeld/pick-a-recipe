@@ -769,7 +769,7 @@ const he = {
     reviewBodyTo: 'ערכו את המתכון ואשרו כדי להעלות אותו. יעד: {{target}}',
     confirmUpload: 'אישור והעלאה',
     deleteTitle: 'למחוק את הפריט?',
-    ...pl('bulkDeleteTitle', 'למחוק פריט אחד?', 'למחוק 2 פריטים?', 'למחוק {{count}} פריטים?'),
+    ...pl('bulkDeleteTitle', 'למחוק פריט אחד?', 'למחוק את שני הפריטים?', 'למחוק {{count}} פריטים?'),
     cannotUndo: 'אי אפשר לבטל את הפעולה הזאת.',
     ...pl('deleteSelected', 'מחיקה', 'מחיקת שני הפריטים', 'מחיקת {{count}} פריטים'),
     rowTarget: '← {{target}}',

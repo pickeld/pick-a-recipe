@@ -32,10 +32,18 @@ export function formatServerAge(raw: string | null | undefined, language: string
   const diff = now - date.getTime()
   if (isNaN(diff)) return ''
   const locale = uiLocale(language)
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' })
-  if (diff < MINUTE) return rtf.format(0, 'second')
-  if (diff < HOUR) return rtf.format(-Math.floor(diff / MINUTE), 'minute')
-  if (diff < DAY) return rtf.format(-Math.floor(diff / HOUR), 'hour')
-  if (diff < 7 * DAY) return rtf.format(-Math.floor(diff / DAY), 'day')
+  const hebrew = locale === 'he-IL'
+  // Hebrew's short forms abbreviate even the singular ("דק׳"), and CLDR writes a dual or singular word with its
+  // number in parentheses after it ("לפני דק׳ (1)", "לפני שעתיים (2)"). The long forms spell the word out, so the
+  // number is redundant and is dropped: "לפני דקה", "לפני שעתיים", "לפני 5 דקות".
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: hebrew ? 'long' : 'short' })
+  const ago = (value: number, unit: Intl.RelativeTimeFormatUnit) => {
+    const text = rtf.format(value, unit)
+    return hebrew ? text.replace(/\s*\(\d+\)/, '') : text
+  }
+  if (diff < MINUTE) return ago(0, 'second')
+  if (diff < HOUR) return ago(-Math.floor(diff / MINUTE), 'minute')
+  if (diff < DAY) return ago(-Math.floor(diff / HOUR), 'hour')
+  if (diff < 7 * DAY) return ago(-Math.floor(diff / DAY), 'day')
   return date.toLocaleDateString(locale)
 }
