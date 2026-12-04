@@ -23,7 +23,7 @@ final class PathConfigTests: XCTestCase {
         XCTAssertEqual(golden.tabs.map(\.root), ["/", "/library", "/planner", "/shopping", nil])
         XCTAssertEqual(golden.root(of: "library"), "/library")
         XCTAssertNil(golden.root(of: "more"))
-        XCTAssertEqual(golden.bridge, 2)
+        XCTAssertEqual(golden.bridge, 3)
         XCTAssertNotNil(golden.version)
     }
 
