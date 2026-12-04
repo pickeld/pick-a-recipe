@@ -15,6 +15,7 @@ from typing import Callable, Optional, Protocol
 
 from config import config
 from image_extractor import extract_dish_image_candidates
+from linked_recipe import find_linked_recipe
 from transcriber import Transcriber
 from uploaders import (
     format_targets,
@@ -193,6 +194,16 @@ def run_extraction_pipeline(
         if reporter.is_cancelled():
             return PipelineResult(error="cancelled")
 
+        # The creator's written recipe, when the description links one: its
+        # ingredient amounts win over the transcript's (linked_recipe.py).
+        reporter.update("evaluate", "Looking for the creator's written recipe...", 82)
+        linked = find_linked_recipe(description)
+        if linked:
+            stats.add_text(" ".join(linked["recipeIngredient"] + linked["recipeInstructions"]))
+
+        if reporter.is_cancelled():
+            return PipelineResult(error="cancelled")
+
         reporter.update("evaluate", "Creating recipe with AI...", 85)
         from chef import Chef
 
@@ -201,11 +212,15 @@ def run_extraction_pipeline(
             description=description,
             transcription=transcription,
             visual_text=visual_text,
+            linked_recipe=linked,
         )
         recipe_data = chef.create_recipe()
         if not recipe_data:
             return PipelineResult(error="Failed to create recipe", llm_tokens_estimate=stats.llm_tokens_estimate)
         apply_creator(recipe_data, creator)
+        if linked:
+            # The video stays the source and attribution; the page is noted.
+            recipe_data["isBasedOn"] = linked["url"]
 
         reporter.update("evaluate", "Recipe created successfully", 90)
 

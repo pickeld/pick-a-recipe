@@ -164,6 +164,22 @@ def _trim_candidate(candidate: str) -> str:
     return candidate
 
 
+def iter_text_urls(text: str | None, limit: int = _MAX_SHARED_TEXT_LEN):
+    """Each http(s) link in the first ``limit`` characters of ``text`` that
+    passes the checks needing no DNS, as (link, start offset), in order.
+
+    The DNS check still runs, in safe_get, before any fetch."""
+    if not isinstance(text, str) or not text:
+        return
+    for match in _URL_IN_TEXT.finditer(text[:limit]):
+        candidate = _trim_candidate(match.group(0))
+        try:
+            _check_shape(candidate)
+        except UnsafeURLError:
+            continue
+        yield candidate, match.start()
+
+
 def extract_shared_url(*texts: str | None) -> str | None:
     """The first acceptable http(s) link in shared text, or None.
 
@@ -174,14 +190,7 @@ def extract_shared_url(*texts: str | None) -> str | None:
     the download still runs the full check, with DNS, before any fetch.
     """
     for text in texts:
-        if not isinstance(text, str) or not text:
-            continue
-        for match in _URL_IN_TEXT.finditer(text[:_MAX_SHARED_TEXT_LEN]):
-            candidate = _trim_candidate(match.group(0))
-            try:
-                _check_shape(candidate)
-            except UnsafeURLError:
-                continue
+        for candidate, _ in iter_text_urls(text):
             return candidate
     return None
 
