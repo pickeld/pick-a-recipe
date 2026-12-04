@@ -15,8 +15,13 @@ import com.google.android.material.color.DynamicColorsOptions
  * brand's either way (themes.xml sets android:windowBackground, which the overlay leaves
  * alone), so the first paint still matches the web page and the system bar icons, which
  * follow light or dark only, keep their contrast. The web page's own theme is the web's.
+ *
+ * [available] is Material's DynamicColors.isDynamicColorAvailable(): on API 31 and 32 it holds
+ * only for the makers on Material's allowlist, and without it the XML views never get the
+ * overlay. Compose follows the same answer, so the two halves never show different schemes.
  */
-fun usesDynamicColour(sdkInt: Int, enabled: Boolean): Boolean = enabled && sdkInt >= Build.VERSION_CODES.S
+fun usesDynamicColour(sdkInt: Int, enabled: Boolean, available: Boolean): Boolean =
+    enabled && available && sdkInt >= Build.VERSION_CODES.S
 
 /** The Appearance option. Shares the "appearance" preferences with AppearanceStore's mode. */
 class DynamicColourStore(private val prefs: SharedPreferences) {
@@ -29,7 +34,7 @@ class DynamicColourStore(private val prefs: SharedPreferences) {
         set(value) = prefs.edit { putBoolean(KEY, value) }
 
     /** Whether this device and the stored option give dynamic colours now. */
-    val active: Boolean get() = usesDynamicColour(Build.VERSION.SDK_INT, enabled)
+    val active: Boolean get() = usesDynamicColour(Build.VERSION.SDK_INT, enabled, DynamicColors.isDynamicColorAvailable())
 
     companion object {
         const val DEFAULT = true

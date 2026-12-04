@@ -64,6 +64,12 @@ class MoreRowsTest {
     }
 
     @Test
+    fun hidesDynamicColourWhereMaterialCannotApplyIt() {
+        val actions = moreRows("https://r.example", 31, dynamicColourAvailable = false).map { it.action }
+        assertEquals(false, MoreAction.DynamicColour in actions)
+    }
+
+    @Test
     fun mapsAppearanceToEachNightModeApi() {
         assertEquals(
             listOf(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, AppCompatDelegate.MODE_NIGHT_NO, AppCompatDelegate.MODE_NIGHT_YES),

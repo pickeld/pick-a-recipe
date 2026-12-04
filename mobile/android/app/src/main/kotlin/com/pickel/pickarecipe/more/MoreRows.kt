@@ -70,6 +70,8 @@ fun moreRows(
     language: String = "en",
     fullScreenBlocked: Boolean = false,
     liveBlocked: Boolean = false,
+    /** DynamicColors.isDynamicColorAvailable(): off on API 31-32 makers outside Material's allowlist. */
+    dynamicColourAvailable: Boolean = true,
 ): List<MoreRow> = listOfNotNull(
     MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks, MoreAction.OpenPath("/tasks")),
     MoreRow(R.string.more_import, R.drawable.ic_more_import, MoreAction.OpenPath("/import")),
@@ -78,7 +80,7 @@ fun moreRows(
     MoreRow(R.string.more_server_account, R.drawable.ic_more_server, MoreAction.ChangeServer, server = server),
     MoreRow(R.string.more_appearance, R.drawable.ic_more_appearance, MoreAction.ChooseAppearance),
     MoreRow(R.string.more_dynamic_colour, R.drawable.ic_more_dynamic_colour, MoreAction.DynamicColour, hint = R.string.more_dynamic_colour_hint)
-        .takeIf { sdkInt >= Build.VERSION_CODES.S },
+        .takeIf { sdkInt >= Build.VERSION_CODES.S && dynamicColourAvailable },
     MoreRow(
         R.string.more_language,
         R.drawable.ic_more_language,

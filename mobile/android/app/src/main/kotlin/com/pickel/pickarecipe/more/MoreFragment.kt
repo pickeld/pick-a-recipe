@@ -51,6 +51,7 @@ import androidx.core.text.BidiFormatter
 import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.color.DynamicColors
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.diagnostics.DiagnosticsReport
 import com.pickel.pickarecipe.diagnostics.DiagnosticsShare
@@ -87,7 +88,7 @@ class MoreFragment : Fragment() {
                     val blocked = fullScreenBlocked
                     val live = liveBlocked
                     MoreList(
-                        rows = remember(blocked, live) { moreRows(server, Build.VERSION.SDK_INT, language, blocked, live) },
+                        rows = remember(blocked, live) { moreRows(server, Build.VERSION.SDK_INT, language, blocked, live, DynamicColors.isDynamicColorAvailable()) },
                         appearance = appearance,
                         dynamicColour = remember { dynamicColour.enabled },
                         // P1-9: read once; a change recreates the activity and this fragment with it.

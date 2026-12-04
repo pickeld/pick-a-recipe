@@ -7,8 +7,14 @@ import org.junit.Test
 class DynamicColourTest {
     @Test
     fun usesWallpaperColoursOnlyFromApi31WithTheOptionOn() {
-        assertEquals(listOf(false, false, true, true), listOf(29, 30, 31, 36).map { usesDynamicColour(it, enabled = true) })
-        assertEquals(listOf(false, false, false, false), listOf(29, 30, 31, 36).map { usesDynamicColour(it, enabled = false) })
+        assertEquals(listOf(false, false, true, true), listOf(29, 30, 31, 36).map { usesDynamicColour(it, enabled = true, available = true) })
+        assertEquals(listOf(false, false, false, false), listOf(29, 30, 31, 36).map { usesDynamicColour(it, enabled = false, available = true) })
+    }
+
+    @Test
+    fun followsMaterialsAvailabilitySoTheXmlViewsAndComposeAgree() {
+        // An API 31-32 maker outside Material's allowlist: the XML overlay is skipped, so Compose skips it too.
+        assertEquals(listOf(false, false), listOf(31, 32).map { usesDynamicColour(it, enabled = true, available = false) })
     }
 
     @Test
