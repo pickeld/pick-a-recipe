@@ -55,7 +55,8 @@ object DialogHandlers {
 
     /**
      * Shows [show]'s dialog over a page on screen. A page off screen, or an
-     * activity that can't show a dialog now, gets [dismissed] at once.
+     * activity that can't show a dialog now, gets [dismissed] at once. The
+     * dialog closes with the asking document, and then nothing replies.
      */
     private fun present(
         context: BridgeContext,
@@ -69,10 +70,18 @@ object DialogHandlers {
         }
         val main = Handler(Looper.getMainLooper())
         var dialog: Dialog? = null
+        var gone = false
         val expire = Runnable { dialog?.dismiss() }
+        // QA bug E: a renderer crash or a new document closes the dialog; its choice reaches no page.
+        val forget = context.onDocumentGone {
+            gone = true
+            main.removeCallbacks(expire)
+            dialog?.dismiss()
+        }
         dialog = show(activity) { data ->
             main.removeCallbacks(expire)
-            reply.send(data)
+            forget()
+            if (!gone) reply.send(data)
         }
         main.postDelayed(expire, USER_CHOICE_TIMEOUT_MS)
     }

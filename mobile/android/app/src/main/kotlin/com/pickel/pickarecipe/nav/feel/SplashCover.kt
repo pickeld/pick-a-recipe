@@ -20,6 +20,9 @@ import com.pickel.pickarecipe.R
 class SplashCover private constructor(private val cover: View, private val hidden: List<Pair<View, Int>>) {
     private var gone = false
 
+    /** QA bug D, diagnostics: released, yet still in the window (its fade never ended). */
+    val lingering: Boolean get() = gone && cover.isAttachedToWindow
+
     fun release() {
         if (gone) return
         gone = true
