@@ -35,7 +35,20 @@ function serverMessages(): string[] {
   const fromJobs = ['ui/job_manager.py', 'ui/database.py'].flatMap((path) =>
     [...source(path).matchAll(/stage_message\s*=\s*(['"])((?:(?!\1).)*)\1/g)].map(([, , message]) => message),
   )
-  return [...new Set([...fromPipeline, ...fromJobs])]
+  // update_progress(job_id, '<stage>', <message>, <percent>...) in the job manager and the upload worker.
+  const fromProgress = ['ui/job_manager.py', 'ui/app.py'].flatMap((path) => {
+    const code = source(path)
+    const progress = [...code.matchAll(/update_progress\(\s*[\w[\]'".]+\s*,\s*(['"])\w+\1\s*,\s*([\s\S]*?),\s*\d+\s*[,)]/g)]
+    // The other calls pass a stage variable through: app.py's pipeline Reporter, or the def itself.
+    const passThrough = code.match(/update_progress\(\s*(self\s*,|job_id\s*,\s*stage\s*,)/g) ?? []
+    assert.equal(progress.length + passThrough.length, code.split('update_progress(').length - 1, `${path}: an update_progress call was not parsed`)
+    return progress.flatMap(([, , message]) => literals(message))
+  })
+  // A message held in a variable first (start_job's queue position).
+  const fromVariables = [...source('ui/job_manager.py').matchAll(/^\s*msg\s*=\s*(.+)$/gm)].flatMap(([, value]) => literals(value))
+  // create_job's INSERT sets the first message in its VALUES.
+  const fromInsert = [...source('ui/database.py').matchAll(/VALUES \(\?, \?, 'queued', 0, 'queued', '([^']+)'/g)].map(([, message]) => message)
+  return [...new Set([...fromPipeline, ...fromJobs, ...fromProgress, ...fromVariables, ...fromInsert])]
 }
 
 describe('stage messages', () => {
@@ -46,6 +59,9 @@ describe('stage messages', () => {
     assert.ok(messages.includes('Creating recipe with AI...'))
     assert.ok(messages.includes('Recovered; waiting to retry'))
     assert.ok(messages.includes('No image found'))
+    for (const message of ['Waiting in queue...', 'Queued — starting soon...', 'Queued — position Sample value']) {
+      assert.ok(messages.includes(message), `missing ${message}`)
+    }
   })
 
   for (const message of messages) {
@@ -53,8 +69,8 @@ describe('stage messages', () => {
       const found = stageMessageKey(message)
       assert.ok(found, 'no mapping: add it to lib/stage-message.ts and both locales')
       // English reproduces the server's text, so the mapping and the locale agree.
-      assert.equal(translator(en)(found.key, found.params), message)
-      const hebrew = translator(he)(found.key, found.params)
+      assert.equal(stageMessageText(message, translator(en)), message)
+      const hebrew = stageMessageText(message, translator(he))
       assert.notEqual(hebrew, message)
       assert.match(hebrew, /[\u0590-\u05FF]/)
     })
@@ -64,7 +80,11 @@ describe('stage messages', () => {
     const t = translator(he)
     assert.equal(stageMessageText('Video: Shakshuka in 5 minutes', t), 'סרטון: Shakshuka in 5 minutes')
     assert.equal(stageMessageText('Page: Pasta: the best', t), 'דף: Pasta: the best')
-    assert.equal(stageMessageText('Recipe uploaded successfully to Library & Mealie!', t), 'המתכון הועלה בהצלחה ל-Library & Mealie!')
+    assert.equal(stageMessageText('Recipe uploaded successfully to Library & Mealie!', t), 'המתכון הועלה בהצלחה ל-ספריית המתכונים ו־Mealie!')
+    assert.equal(stageMessageText('Uploading to no target...', t), 'מעלים ל-שום יעד...')
+    assert.equal(stageMessageText('Uploading to recipe manager...', t), 'מעלים ל-מנהל המתכונים...')
+    assert.equal(stageMessageText('Uploaded to Library. Failed: mealie: 500', t), 'הועלה ל-ספריית המתכונים. נכשל: mealie: 500')
+    assert.equal(stageMessageText('Queued — position 3', t), 'בתור — מקום 3')
     assert.equal(stageMessageText('Uploading to Mealie...', t), 'מעלים ל-Mealie...')
     assert.equal(
       stageMessageText('Uploaded to Mealie. Failed: tandoor: 500. Server error', t),

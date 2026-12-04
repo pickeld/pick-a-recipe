@@ -828,6 +828,10 @@ const en = {
       awaitingConfirmation: 'Waiting for your confirmation...',
       uploadingApproved: 'Uploading approved recipe...',
       recovered: 'Recovered; waiting to retry',
+      waitingInQueue: 'Waiting in queue...',
+      queuedSoon: 'Queued — starting soon...',
+      queued: 'Queued — position {{position}}',
+      targetNames: { library: 'Library', noTarget: 'no target', recipeManager: 'recipe manager', joiner: ' & ' },
     },
   },
 }

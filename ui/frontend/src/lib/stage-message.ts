@@ -38,10 +38,13 @@ const EXACT: Record<string, string> = {
   'Waiting for your confirmation...': 'awaitingConfirmation',
   'Uploading approved recipe...': 'uploadingApproved',
   'Recovered; waiting to retry': 'recovered',
+  'Waiting in queue...': 'waitingInQueue',
+  'Queued — starting soon...': 'queuedSoon',
 }
 
 // Messages with a value in them. Named groups become the translation's {{params}}.
 const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^Queued — position (?<position>[\s\S]+)$/, 'queued'],
   [/^Video: (?<title>[\s\S]+)$/, 'video'],
   [/^Page: (?<title>[\s\S]+)$/, 'page'],
   [/^Warning: Could not extract visual text: (?<error>[\s\S]*)$/, 'visualFailed'],
@@ -61,8 +64,30 @@ export function stageMessageKey(message: string): { key: string; params: Record<
   return null
 }
 
+// Upload target names the server puts in a message (uploaders.TARGET_LABELS joined by ' & ', 'no target' when
+// there is none, ui/app.py's 'recipe manager' fallback). Product names such as Mealie stay as they are.
+const TARGET_NAMES: Record<string, string> = {
+  library: 'library',
+  'no target': 'noTarget',
+  'recipe manager': 'recipeManager',
+}
+const TARGET_PARAMS = ['targets', 'target']
+
+function targetText(targets: string, t: Translate): string {
+  return targets
+    .split(' & ')
+    .map((part) => {
+      const name = part.trim().toLowerCase()
+      return Object.hasOwn(TARGET_NAMES, name) ? t(`job.stageMessage.targetNames.${TARGET_NAMES[name]}`) : part
+    })
+    .join(t('job.stageMessage.targetNames.joiner'))
+}
+
 /** A server stage message in the UI language; an unknown one as the server sent it. */
 export function stageMessageText(message: string, t: Translate): string {
   const found = stageMessageKey(message)
-  return found ? t(found.key, found.params) : message
+  if (!found) return message
+  const params = { ...found.params }
+  for (const name of TARGET_PARAMS) if (params[name] !== undefined) params[name] = targetText(params[name], t)
+  return t(found.key, params)
 }

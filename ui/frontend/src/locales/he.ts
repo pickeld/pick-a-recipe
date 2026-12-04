@@ -828,6 +828,10 @@ const he = {
       awaitingConfirmation: 'ממתינים לאישור שלכם...',
       uploadingApproved: 'מעלים את המתכון שאושר...',
       recovered: 'שוחזרה; ממתינה לניסיון חוזר',
+      waitingInQueue: 'ממתינה בתור...',
+      queuedSoon: 'בתור — מתחילים בקרוב...',
+      queued: 'בתור — מקום {{position}}',
+      targetNames: { library: 'ספריית המתכונים', noTarget: 'שום יעד', recipeManager: 'מנהל המתכונים', joiner: ' ו־' },
     },
   },
 }
