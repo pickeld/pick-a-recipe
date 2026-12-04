@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 
 from config import config
+from helpers import setup_logger
 from image_extractor import extract_dish_image_candidates
 from linked_recipe import find_linked_recipe
 from transcriber import Transcriber
@@ -25,6 +26,8 @@ from uploaders import (
 from url_safety import UnsafeURLError, assert_public_http_url
 from video_downloader import VideoDownloader, apply_creator, creator_from_info
 from web_recipe_fetcher import is_video_url, fetch_web_recipe, download_image
+
+logger = setup_logger(__name__)
 
 
 class ProgressReporter(Protocol):
@@ -50,6 +53,9 @@ class LocalVideo:
     vid_id: str
     title: str
     description: str
+    # From the upload's ffprobe; None when unknown (an upload stored before
+    # the check existed), which transcribes as before.
+    has_audio: bool | None = None
 
 
 @dataclass
@@ -147,6 +153,11 @@ def run_extraction_pipeline(
         if config.TRANSCRIPTION_MODE == "off":
             reporter.update("transcribe", "Speech to text is off", 50)
             transcription = ""
+        elif local_video is not None and local_video.has_audio is False:
+            # A silent clip with text overlays: nothing to transcribe, so the
+            # recipe comes from the on-screen text, like a link with no speech.
+            reporter.update("transcribe", "No audio; reading the on-screen text", 50)
+            transcription = ""
         else:
             reporter.update("transcribe", "Transcribing audio...", 35)
             # The transcript stays in the spoken language. Do not key it on
@@ -160,10 +171,24 @@ def run_extraction_pipeline(
                 with open(audio_cache, "r", encoding="utf-8") as f:
                     transcription = f.read()
             else:
-                transcription = transcriber.transcribe()
-                with open(audio_cache, "w", encoding="utf-8") as f:
-                    f.write(transcription)
-            reporter.update("transcribe", "Audio transcribed", 50)
+                try:
+                    transcription = transcriber.transcribe()
+                except Exception as exc:
+                    # A link keeps failing loudly. An uploaded file can carry
+                    # an audio track ffmpeg or Whisper cannot read; its video
+                    # is still worth reading, so go on without speech.
+                    if local_video is None:
+                        raise
+                    logger.warning("[Pipeline] Could not transcribe the uploaded video: %s", exc)
+                    transcription = None
+                if transcription is not None:
+                    with open(audio_cache, "w", encoding="utf-8") as f:
+                        f.write(transcription)
+            if transcription is None:
+                transcription = ""
+                reporter.update("transcribe", "Could not read the audio; reading the on-screen text", 50)
+            else:
+                reporter.update("transcribe", "Audio transcribed", 50)
         stats.add_text(transcription)
 
         if reporter.is_cancelled():

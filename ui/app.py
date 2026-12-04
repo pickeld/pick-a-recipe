@@ -1946,8 +1946,8 @@ def create_upload_job():
     try:
         received = video_upload.receive(request.stream, request.content_type, request.content_length)
         try:
-            video_upload.probe(received.path, received.demuxer)
-            url = video_upload.store(received, user_id)
+            probed = video_upload.probe(received.path, received.demuxer)
+            url = video_upload.store(received, user_id, probed)
         except BaseException:
             if os.path.exists(received.path):
                 os.unlink(received.path)

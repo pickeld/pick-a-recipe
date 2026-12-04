@@ -115,6 +115,12 @@ class UploadUnavailable(Exception):
 
 
 @dataclass
+class Probed:
+    duration: float
+    has_audio: bool
+
+
+@dataclass
 class Received:
     path: str
     demuxer: str
@@ -260,8 +266,13 @@ def sniff(path: str) -> str:
     raise UploadRejected(415, 'unsupported_type', 'Only MP4, MOV, 3GP, WebM and MKV videos can be imported')
 
 
-def probe(path: str, demuxer: str) -> float:
-    """The video's duration in seconds; UploadRejected when it is unreadable or too long."""
+def probe(path: str, demuxer: str) -> Probed:
+    """Duration in seconds and whether there is an audio stream.
+
+    UploadRejected when the file is unreadable or too long. A video with no
+    audio (a silent clip with text overlays) is fine: the worker skips
+    speech to text and reads what is on screen.
+    """
     cmd = ['ffprobe', '-v', 'error', *_ffmpeg_input(demuxer, path),
            '-show_entries', 'format=duration:stream=codec_type', '-of', 'json']
     try:
@@ -278,17 +289,19 @@ def probe(path: str, demuxer: str) -> float:
         raise UploadRejected(422, 'unreadable', 'The file could not be read as a video')
     if duration > MAX_SECONDS:
         raise UploadRejected(422, 'too_long', f'The video is longer than {MAX_SECONDS // 60} minutes')
-    return duration
+    return Probed(duration=duration, has_audio='audio' in streams)
 
 
 # ===== Storing for the worker =====
 
-def store(received: Received, user_id: str | None) -> str:
+def store(received: Received, user_id: str | None, probed: Probed | None = None) -> str:
     """Move a checked upload into place; returns the job URL ('upload:<token>')."""
     token = secrets.token_hex(16)
     base = os.path.join(uploads_dir(), token)
     meta = {'user_id': user_id or '', 'demuxer': received.demuxer,
             'title': received.title, 'text': received.text}
+    if probed is not None:
+        meta['has_audio'] = probed.has_audio
     fd = os.open(base + '.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as fh:
         json.dump(meta, fh)
@@ -353,8 +366,10 @@ def run_job(job: dict, reporter, **pipeline_kwargs):
             return PipelineResult(error='The uploaded video is no longer on the server; share it again')
         except ValueError as exc:
             return PipelineResult(error=f'Error: {exc}')
+        has_audio = meta.get('has_audio')
         local = LocalVideo(path=out, vid_id=vid_id, title=meta.get('title') or 'Uploaded video',
-                           description=meta.get('text') or '')
+                           description=meta.get('text') or '',
+                           has_audio=has_audio if isinstance(has_audio, bool) else None)
         return run_extraction_pipeline('', reporter, work_dir=work_dir, local_video=local, **pipeline_kwargs)
     finally:
         discard(url)
