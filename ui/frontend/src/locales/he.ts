@@ -129,6 +129,7 @@ const he = {
     ingredients: 'מצרכים',
     steps: 'אופן ההכנה',
     noSteps: 'אין עדיין שלבים',
+    watchStep: 'לצפייה בשלב הזה בסרטון ({{time}})',
     servings: 'מנות',
     ...pl('servingsLabel', 'מנה אחת', '2 מנות', '{{count}} מנות'),
     ...pl('scaledFrom', 'הותאם ממנה אחת.', 'הותאם מ-2 מנות.', 'הותאם מ-{{count}} מנות.'),

@@ -76,6 +76,8 @@ export interface Step {
   text: string
   timers: StepTimer[]
   ingredient_refs: number[]
+  /** Second of the source video where the step starts; null or absent when unknown. */
+  start_s?: number | null
 }
 
 export interface Nutrition {

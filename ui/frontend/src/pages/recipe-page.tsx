@@ -594,7 +594,7 @@ export function RecipePage() {
           <Card>
             <CardHeader><CardTitle>{t('recipe.steps')}</CardTitle></CardHeader>
             <CardContent>
-              {recipe.steps.length ? <StepList steps={shown.steps} recipeName={shown.name} dir={contentDir} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
+              {recipe.steps.length ? <StepList steps={shown.steps} recipeName={shown.name} dir={contentDir} sourceUrl={recipe.source_url} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
             </CardContent>
           </Card>
           <Card>
