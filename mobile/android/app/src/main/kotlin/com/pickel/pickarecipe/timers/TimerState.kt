@@ -57,6 +57,25 @@ data class TimerState(val revision: Long = 0, val timers: List<KitchenTimer> = e
         }
     }
 
+    /**
+     * Gives [KitchenTimer.lengthMs] to a timer saved before it existed whose time left is already
+     * longer than its [KitchenTimer.duration]: "+1 min" then moved only `endsAt`, so the duration
+     * is shorter than the run and the bar would sit at 0 elapsed. What has run since the add is
+     * unknown, so the run is taken as the time left now: the bar starts empty once and then fills,
+     * with no second reset when the time left drops under the duration. Not a change (the field is
+     * native and off the wire), so the revision stays.
+     */
+    fun withLegacyLengths(now: Long): TimerState {
+        if (timers.none { legacyLength(it, now) != null }) return this
+        return copy(timers = timers.map { t -> legacyLength(t, now)?.let { t.copy(lengthMs = it) } ?: t })
+    }
+
+    private fun legacyLength(t: KitchenTimer, now: Long): Long? {
+        if (t.lengthMs != null || t.done) return null
+        val left = t.pausedLeft ?: (t.endsAt - now)
+        return left.takeIf { it > t.length }
+    }
+
     fun remove(id: String): TimerState = if (timers.none { it.id == id }) this else next(timers.filter { it.id != id })
 
     /** Every running timer whose end has passed is done. */
