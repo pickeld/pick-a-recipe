@@ -66,7 +66,10 @@ def list_recipes():
         favorites_only=request.args.get("favorites") in ("1", "true"),
         collection_id=arg_int("collection", lo=1, hi=2**31),
         kosher_value=request.args.get("kosher") or None,
-        sort=request.args.get("sort") or "newest",
+        min_rating=arg_int("min_rating", lo=1, hi=5),
+        creator=(request.args.get("creator") or "")[:200] or None,
+        source_kind=request.args.get("source") if request.args.get("source") in recipes.SOURCE_KINDS else None,
+        sort=request.args.get("sort") or None,
         limit=arg_int("limit", 60, lo=1, hi=200) or 60,
         offset=arg_int("offset", 0, lo=0, hi=10**6) or 0,
     ))
@@ -186,6 +189,11 @@ def tags():
     return jsonify({"tags": recipes.list_tags()})
 
 
+@bp.get("/creators")
+def creators():
+    return jsonify({"creators": recipes.list_creators()})
+
+
 # ===== Images =====
 
 @bp.get("/images/<image_id>")
@@ -241,7 +249,7 @@ def set_cover(recipe_id: str, image_id: str):
 
 @bp.get("/collections")
 def list_collections():
-    items = recipes.list_collections()
+    items = recipes.list_collections(current_user())
     for c in items:
         c["image_url"] = recipes.image_url(c.pop("image_id"))
     return jsonify({"collections": items})
@@ -250,7 +258,9 @@ def list_collections():
 @bp.post("/collections")
 def create_collection():
     data = body()
-    cid = recipes.create_collection(data.get("name") or "", data.get("description") or "", current_user())
+    cid = recipes.create_collection(
+        data.get("name") or "", data.get("description") or "", current_user(), filter=data.get("filter"),
+    )
     notify("collections")
     return jsonify({"id": cid}), 201
 
@@ -258,7 +268,8 @@ def create_collection():
 @bp.patch("/collections/<int:collection_id>")
 def update_collection(collection_id: int):
     data = body()
-    recipes.update_collection(collection_id, name=data.get("name"), description=data.get("description"))
+    extra = {"filter": data["filter"]} if "filter" in data else {}
+    recipes.update_collection(collection_id, name=data.get("name"), description=data.get("description"), **extra)
     notify("collections")
     return jsonify({"status": "ok"})
 

@@ -15,7 +15,7 @@ from flask import Blueprint, Flask, jsonify, request
 
 from helpers import setup_logger
 from kitchen import db
-from kitchen.recipes import RecipeInvalid, RecipeNotFound
+from kitchen.recipes import RecipeConflict, RecipeInvalid, RecipeNotFound
 
 logger = setup_logger(__name__)
 
@@ -131,6 +131,10 @@ def _register_errors(bp: Blueprint) -> None:
     @bp.errorhandler(RecipeInvalid)
     def _invalid(exc):
         return jsonify({"error": str(exc)}), 400
+
+    @bp.errorhandler(RecipeConflict)
+    def _conflict(exc):
+        return jsonify({"error": str(exc)}), 409
 
 
 def init_app(app: Flask, *, socketio: Any, current_user: Callable[[], str | None],

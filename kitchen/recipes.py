@@ -38,6 +38,10 @@ class RecipeInvalid(ValueError):
     pass
 
 
+class RecipeConflict(ValueError):
+    """The request is valid but the target's state refuses it (HTTP 409)."""
+
+
 # ===== Normalising incoming recipes =====
 
 _SERVINGS = re.compile(r"(\d+(?:[.,]\d+)?)")
@@ -947,9 +951,27 @@ def _fts_query(text: str) -> str:
     return " ".join(f'"{t}"*' for t in terms[:10])
 
 
-def list_recipes(
+_ORDER = {
+    "newest": "r.created_at DESC",
+    "name": "r.name COLLATE NOCASE ASC",
+    "rating": "COALESCE(m.rating, 0) DESC, r.name COLLATE NOCASE",
+    "quickest": "r.total_minutes IS NULL, r.total_minutes ASC",
+    "recently_cooked": "cl.last_cooked IS NULL, cl.last_cooked DESC",
+    "least_recent": "cl.last_cooked IS NOT NULL, cl.last_cooked ASC",
+    "random": "RANDOM()",
+}
+
+# Joined into every library query: the reader's favourite and rating (m) and
+# cook history (cl). Its two parameters are the username, twice.
+_META_JOIN = (
+    " LEFT JOIN user_recipe_meta m ON m.recipe_id = r.id AND m.username = ?"
+    " LEFT JOIN (SELECT recipe_id, MAX(cooked_on) AS last_cooked, COUNT(*) AS cook_count"
+    " FROM cook_log WHERE username = ? GROUP BY recipe_id) cl ON cl.recipe_id = r.id"
+)
+
+
+def _filter_clauses(
     *,
-    username: str | None = None,
     q: str = "",
     tags: list[str] | None = None,
     exclude_tags: list[str] | None = None,
@@ -957,15 +979,14 @@ def list_recipes(
     include_ingredients: list[str] | None = None,
     max_minutes: int | None = None,
     favorites_only: bool = False,
-    collection_id: int | None = None,
     kosher_value: str | None = None,
-    sort: str = "newest",
-    limit: int = 60,
-    offset: int = 0,
-) -> dict:
+    min_rating: int | None = None,
+    creator: str | None = None,
+    source_kind: str | None = None,
+) -> tuple[list[str], list[Any]]:
+    """WHERE conditions over ``recipes r`` joined with ``_META_JOIN``."""
     where: list[str] = []
     params: list[Any] = []
-    joins = ""
     fts = _fts_query(q)
     if fts:
         where.append("r.id IN (SELECT recipe_id FROM recipes_fts WHERE recipes_fts MATCH ?)")
@@ -994,31 +1015,80 @@ def list_recipes(
     if kosher_value in kosher.VALUES:
         where.append("COALESCE(r.kosher_override, r.kosher_auto, 'unknown') = ?")
         params.append(kosher_value)
-    if collection_id:
-        joins += " JOIN collection_recipes cr ON cr.recipe_id = r.id AND cr.collection_id = ?"
-        params.insert(0, int(collection_id))
-    meta_join = (
-        " LEFT JOIN user_recipe_meta m ON m.recipe_id = r.id AND m.username = ?"
-        " LEFT JOIN (SELECT recipe_id, MAX(cooked_on) AS last_cooked, COUNT(*) AS cook_count"
-        " FROM cook_log WHERE username = ? GROUP BY recipe_id) cl ON cl.recipe_id = r.id"
-    )
-    meta_params = [username or "", username or ""]
     if favorites_only:
         where.append("m.favorite = 1")
-    order = {
-        "newest": "r.created_at DESC",
-        "name": "r.name COLLATE NOCASE ASC",
-        "rating": "COALESCE(m.rating, 0) DESC, r.name COLLATE NOCASE",
-        "quickest": "r.total_minutes IS NULL, r.total_minutes ASC",
-        "recently_cooked": "cl.last_cooked IS NULL, cl.last_cooked DESC",
-        "least_recent": "cl.last_cooked IS NOT NULL, cl.last_cooked ASC",
-        "random": "RANDOM()",
-    }.get(sort, "r.created_at DESC")
+    if min_rating:
+        where.append("m.rating >= ?")
+        params.append(int(min_rating))
+    if creator:
+        where.append("r.creator_name = ? COLLATE NOCASE")
+        params.append(creator)
+    if source_kind:
+        where.append("r.source_kind = ?")
+        params.append(source_kind)
+    return where, params
+
+
+def _library_query(
+    conn: sqlite3.Connection, *, username: str | None, filters: dict,
+    collection_id: int | None, sort: str | None, extra_where: tuple[str, ...] = (),
+) -> tuple[str, list[Any], str]:
+    """(FROM ... WHERE sql, its parameters, ORDER BY sql) for a library read.
+
+    A manual collection narrows to its members; a smart one adds its stored
+    filter to ``filters`` (both apply) and lends its sort when none is given.
+    """
+    where, params = _filter_clauses(**filters)
+    joins = ""
+    join_params: list[Any] = []
+    if collection_id:
+        stored = _collection_filter(conn, int(collection_id))
+        if stored is None:
+            joins = " JOIN collection_recipes cr ON cr.recipe_id = r.id AND cr.collection_id = ?"
+            join_params.append(int(collection_id))
+        else:
+            from kitchen import smart
+            more_where, more_params = _filter_clauses(**smart.list_kwargs(stored))
+            where += more_where
+            params += more_params
+            sort = sort or stored["sort"]
+    where += list(extra_where)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
-    base_sql = f"FROM recipes r{meta_join}{joins}{where_sql}"
-    all_params = meta_params + params
+    base_sql = f"FROM recipes r{_META_JOIN}{joins}{where_sql}"
+    all_params = [username or "", username or ""] + join_params + params
+    return base_sql, all_params, _ORDER.get(sort or "newest", _ORDER["newest"])
+
+
+def list_recipes(
+    *,
+    username: str | None = None,
+    q: str = "",
+    tags: list[str] | None = None,
+    exclude_tags: list[str] | None = None,
+    exclude_ingredients: list[str] | None = None,
+    include_ingredients: list[str] | None = None,
+    max_minutes: int | None = None,
+    favorites_only: bool = False,
+    collection_id: int | None = None,
+    kosher_value: str | None = None,
+    min_rating: int | None = None,
+    creator: str | None = None,
+    source_kind: str | None = None,
+    sort: str | None = None,
+    limit: int = 60,
+    offset: int = 0,
+) -> dict:
+    filters = {
+        "q": q, "tags": tags, "exclude_tags": exclude_tags,
+        "exclude_ingredients": exclude_ingredients, "include_ingredients": include_ingredients,
+        "max_minutes": max_minutes, "favorites_only": favorites_only, "kosher_value": kosher_value,
+        "min_rating": min_rating, "creator": creator, "source_kind": source_kind,
+    }
     with connect() as conn:
         kosher.ensure_classified(conn)
+        base_sql, all_params, order = _library_query(
+            conn, username=username, filters=filters, collection_id=collection_id, sort=sort,
+        )
         total = conn.execute(f"SELECT COUNT(*) {base_sql}", all_params).fetchone()[0]
         rows = conn.execute(
             "SELECT r.id, r.slug, r.name, r.description, r.servings, r.total_minutes, r.created_at,"
@@ -1086,6 +1156,19 @@ def list_tags() -> list[dict]:
             for r in conn.execute(
                 "SELECT t.name, COUNT(rt.recipe_id) AS n FROM tags t JOIN recipe_tags rt"
                 " ON rt.tag_id = t.id GROUP BY t.id ORDER BY n DESC, t.name COLLATE NOCASE"
+            )
+        ]
+
+
+def list_creators() -> list[dict]:
+    """Video creators in the library, for the creator filter."""
+    with connect() as conn:
+        return [
+            {"name": r["name"], "count": r["n"]}
+            for r in conn.execute(
+                "SELECT MIN(creator_name) AS name, COUNT(*) AS n FROM recipes"
+                " WHERE creator_name IS NOT NULL AND creator_name != ''"
+                " GROUP BY creator_name COLLATE NOCASE ORDER BY n DESC, name COLLATE NOCASE LIMIT 200"
             )
         ]
 
@@ -1203,42 +1286,104 @@ def cook_stats(username: str, year: int | None = None) -> dict:
 
 
 # ===== Collections =====
+#
+# Collections are shared by the household, like the library: everyone signed
+# in lists, renames and deletes them; created_by is only a record. A row with
+# a filter is a smart collection (kitchen/smart.py): no members, its recipes
+# are the library query for that filter, evaluated for the reader.
 
-def list_collections() -> list[dict]:
+def _collection_filter(conn: sqlite3.Connection, collection_id: int) -> dict | None:
+    from kitchen import smart
+    row = conn.execute("SELECT filter FROM collections WHERE id = ?", (collection_id,)).fetchone()
+    return smart.loads(row["filter"]) if row else None
+
+
+def list_collections(username: str | None = None) -> list[dict]:
+    from kitchen import smart
     with connect() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT c.id, c.name, c.description, COUNT(cr.recipe_id) AS count,"
+        rows = [dict(r) for r in conn.execute(
+            "SELECT c.id, c.name, c.description, c.filter, COUNT(cr.recipe_id) AS count,"
             " (SELECT i.id FROM collection_recipes x JOIN recipe_images i ON i.recipe_id = x.recipe_id"
             "  WHERE x.collection_id = c.id ORDER BY x.position, i.position LIMIT 1) AS image_id"
             " FROM collections c LEFT JOIN collection_recipes cr ON cr.collection_id = c.id"
             " GROUP BY c.id ORDER BY c.name COLLATE NOCASE"
         )]
+        if any(r["filter"] is not None for r in rows):
+            kosher.ensure_classified(conn)
+        for r in rows:
+            stored = smart.loads(r.pop("filter"))
+            r["smart"] = stored is not None
+            r["filter"] = stored
+            if stored is None:
+                continue
+            base_sql, params, order = _library_query(
+                conn, username=username, filters={}, collection_id=r["id"], sort=None,
+            )
+            r["count"] = conn.execute(f"SELECT COUNT(*) {base_sql}", params).fetchone()[0]
+            base_sql, params, order = _library_query(
+                conn, username=username, filters={}, collection_id=r["id"], sort=None,
+                extra_where=("EXISTS (SELECT 1 FROM recipe_images i WHERE i.recipe_id = r.id)",),
+            )
+            first = conn.execute(
+                "SELECT (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1)"
+                f" {base_sql} ORDER BY {order} LIMIT 1", params,
+            ).fetchone()
+            r["image_id"] = first[0] if first else None
+        return rows
 
 
-def create_collection(name: str, description: str = "", created_by: str | None = None) -> int:
+def _collection_name(name: str | None) -> str:
     name = " ".join(str(name or "").split())[:120]
     if not name:
         raise RecipeInvalid("Collection needs a name")
+    return name
+
+
+def create_collection(name: str, description: str = "", created_by: str | None = None,
+                      filter: Any = None) -> int:
+    """A manual collection, or a smart one when ``filter`` is given (validated)."""
+    from kitchen import smart
+    name = _collection_name(name)
+    stored = None if filter is None else smart.dumps(smart.validate_filter(filter))
     with connect() as conn:
         cur = conn.execute(
-            "INSERT INTO collections(name, description, created_by) VALUES (?, ?, ?)",
-            (name, str(description or "")[:1000], created_by),
+            "INSERT INTO collections(name, description, created_by, filter) VALUES (?, ?, ?, ?)",
+            (name, str(description or "")[:1000], created_by, stored),
         )
         conn.commit()
         return int(cur.lastrowid)
 
 
-def update_collection(collection_id: int, *, name: str | None = None, description: str | None = None) -> None:
+_UNSET: Any = object()
+
+
+def update_collection(collection_id: int, *, name: str | None = None, description: str | None = None,
+                      filter: Any = _UNSET) -> None:
+    """Rename or describe any collection; replace a smart collection's filter.
+
+    A collection stays the kind it was made as: a manual one can't take a
+    filter (its members would be left behind) and a smart one can't drop it.
+    """
+    from kitchen import smart
     with connect() as conn:
-        if not conn.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone():
+        row = conn.execute("SELECT filter FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if not row:
             raise RecipeNotFound(str(collection_id))
+        stored = None
+        if filter is not _UNSET:
+            if filter is None:
+                raise RecipeInvalid("filter can't be removed from a smart collection")
+            if row["filter"] is None:
+                raise RecipeConflict("A manual collection can't take a filter")
+            stored = smart.dumps(smart.validate_filter(filter))
         if name is not None:
-            name = " ".join(name.split())[:120]
-            if not name:
-                raise RecipeInvalid("Collection needs a name")
+            name = _collection_name(name)
+        if name is not None:
             conn.execute("UPDATE collections SET name = ? WHERE id = ?", (name, collection_id))
         if description is not None:
-            conn.execute("UPDATE collections SET description = ? WHERE id = ?", (description[:1000], collection_id))
+            conn.execute("UPDATE collections SET description = ? WHERE id = ?", (str(description)[:1000], collection_id))
+        if stored is not None:
+            conn.execute("UPDATE collections SET filter = ? WHERE id = ?", (stored, collection_id))
         conn.commit()
 
 
@@ -1252,8 +1397,11 @@ def delete_collection(collection_id: int) -> None:
 
 def set_collection_membership(collection_id: int, recipe_id: str, member: bool) -> None:
     with connect() as conn:
-        if not conn.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone():
+        row = conn.execute("SELECT filter FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if not row:
             raise RecipeNotFound(str(collection_id))
+        if row["filter"] is not None:
+            raise RecipeConflict("A smart collection's recipes come from its rules; edit the rules instead")
         if not conn.execute("SELECT 1 FROM recipes WHERE id = ?", (recipe_id,)).fetchone():
             raise RecipeNotFound(recipe_id)
         if member:
