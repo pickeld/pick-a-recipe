@@ -68,6 +68,6 @@ class HandshakeTest {
         // APP_UA_PATTERN in ui/frontend/src/lib/native/app-mode.ts and ui/app.py.
         val pattern = Regex("""\bPickARecipeApp/(\d+(?:\.\d+)*) \((ios|android); bridge (\d+)\)""")
         val match = pattern.find(appUserAgent(26120302))!!
-        assertEquals(listOf("26120302", "android", "3"), match.groupValues.drop(1))
+        assertEquals(listOf("26120302", "android", "4"), match.groupValues.drop(1))
     }
 }

@@ -51,7 +51,7 @@ class BridgeCodecTest {
         assertEquals("show", reply["event"]!!.jsonPrimitive.content)
         val metadata = reply["data"]!!.jsonObject["metadata"]!!.jsonObject
         assertEquals("https://r.example/x", metadata["url"]!!.jsonPrimitive.content)
-        assertEquals("3", metadata["v"]!!.jsonPrimitive.content)
+        assertEquals("4", metadata["v"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -83,10 +83,10 @@ class BridgeCodecTest {
     fun userAgentAppendsTheAppToken() {
         val stock = "Mozilla/5.0 (Linux; Android 15; wv) Chrome/133.0 Mobile Safari/537.36"
         val ua = webViewUserAgent(stock, 42)
-        assertEquals("$stock PickARecipeApp/42 (android; bridge 3)", ua)
+        assertEquals("$stock PickARecipeApp/42 (android; bridge 4)", ua)
         // The web side's APP_UA_PATTERN (ui/frontend/src/lib/native/app-mode.ts).
         val match = Regex("""\bPickARecipeApp/(\d+(?:\.\d+)*) \((ios|android); bridge (\d+)\)""").find(ua)
         assertNotNull(match)
-        assertEquals(listOf("42", "android", "3"), match!!.groupValues.drop(1))
+        assertEquals(listOf("42", "android", "4"), match!!.groupValues.drop(1))
     }
 }
