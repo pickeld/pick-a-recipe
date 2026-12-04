@@ -63,6 +63,28 @@ _SCRIPT = """
     bob = bearer('bob')
     out['bob_same_key'] = post(bob, 'share-0001-abcdef')['body'].get('job_id') != first['body'].get('job_id')
 
+    # A cookie session (the web app, and the app's WebView) owns keys too, by
+    # account: it used to answer 500 (KeyError 'user_id') on any key.
+    import jwt
+    def cookie_post(sess_values, key):
+        c = app.test_client()
+        with c.session_transaction() as sess:
+            sess.update(sess_values)
+        r = c.post('/api/jobs', headers={'Idempotency-Key': key}, json={'url': 'https://example.com/c'})
+        return {'status': r.status_code, 'job_id': (r.get_json() or {}).get('job_id'),
+                'replayed': r.headers.get('Idempotent-Replayed')}
+    bob_row = database.get_user('bob')
+    local_cookie = {'user': 'bob', 'uid': bob_row['id']}
+    out['cookie_first'] = cookie_post(local_cookie, 'cookie-0001-abcdef')
+    out['cookie_again'] = cookie_post(local_cookie, 'cookie-0001-abcdef')
+    # The same account through Bearer sees the same key.
+    r = client.post('/api/jobs', headers={**bob, 'Idempotency-Key': 'cookie-0001-abcdef'},
+                    json={'url': 'https://example.com/c'})
+    out['cookie_then_bearer'] = (r.status_code, r.get_json().get('job_id'), r.headers.get('Idempotent-Replayed'))
+    pair = mobile_auth.start_family('bob', user_id=bob_row['id'])
+    fam = jwt.decode(pair['access_token'], options={'verify_signature': False})['fam']
+    out['handoff_cookie'] = cookie_post({'user': 'bob', 'fam': fam}, 'cookie-0002-abcdef')
+
     job_intake.reset()
     before = len(starts)
     statuses = [post(admin)['status'] for _ in range(job_intake._RATE_LIMIT + 2)]
@@ -126,6 +148,21 @@ class JobIntakeHttpTests(unittest.TestCase):
 
     def test_keys_are_per_user(self):
         self.assertTrue(self.res['bob_same_key'])
+
+    def test_a_cookie_session_can_send_a_key(self):
+        first, again = self.res['cookie_first'], self.res['cookie_again']
+        self.assertEqual(first['status'], 200)
+        self.assertTrue(first['job_id'])
+        self.assertEqual((again['status'], again['job_id'], again['replayed']),
+                         (200, first['job_id'], 'true'))
+
+    def test_a_key_belongs_to_the_account_whichever_way_it_signed_in(self):
+        self.assertEqual(tuple(self.res['cookie_then_bearer']),
+                         (200, self.res['cookie_first']['job_id'], 'true'))
+
+    def test_a_handed_off_app_session_can_send_a_key(self):
+        self.assertEqual(self.res['handoff_cookie']['status'], 200)
+        self.assertTrue(self.res['handoff_cookie']['job_id'])
 
     def test_the_rate_limit_answers_429_past_the_limit(self):
         limit = job_intake._RATE_LIMIT
