@@ -10,6 +10,7 @@ import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -312,6 +313,38 @@ class VideoImporterTest {
     }
 
     @Test
+    fun `a lost network ends an upload the server has not answered as unreachable, at once`() {
+        files.bytes["c://v"] = MP4
+        replies.add(MockResponse.Builder().code(200).body(QUEUED).headersDelay(60, TimeUnit.SECONDS).build())
+        val result = CoroutineScope(Dispatchers.Default).async { importer.upload(base, Shared.Video("c://v"), "key-12345") }
+        takeUpload()
+        val started = System.nanoTime()
+        importer.dropConnection()
+        assertEquals(ShareOutcome.Unreachable, runBlocking { withTimeout(5_000) { result.await() } })
+        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(5))
+    }
+
+    @Test
+    fun `a lost network ends the check before the upload, and the next upload starts afresh`() {
+        files.bytes["c://v"] = MP4
+        meNext.add(MockResponse.Builder().code(200).body("{}").headersDelay(60, TimeUnit.SECONDS).build())
+        val result = CoroutineScope(Dispatchers.Default).async { importer.upload(base, Shared.Video("c://v"), "key-12345") }
+        server.takeRequest()
+        importer.dropConnection()
+        assertEquals(ShareOutcome.Unreachable, runBlocking { withTimeout(5_000) { result.await() } })
+        assertEquals(0, uploads)
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
+    }
+
+    @Test
+    fun `a stalled write fails within a minute, and the answer may take the server's check and a proxy's forwarding`() {
+        assertTrue(VideoImporter.WRITE_TIMEOUT_SECONDS in 30..60)
+        // ffprobe's 30 s cap (video_upload._PROBE_TIMEOUT) and about a minute for a buffering proxy.
+        assertTrue(VideoImporter.READ_TIMEOUT_SECONDS >= 30 + 60)
+    }
+
+    @Test
     fun `closing the sheet stops counting a file of unknown size`() {
         files.endless["c://slow"] = Long.MAX_VALUE
         val job = CoroutineScope(Dispatchers.Default).launch { importer.upload(base, Shared.Video("c://slow"), "key-12345") }
@@ -568,8 +601,12 @@ class VideoImporterTest {
             noticeOf(ShareOutcome.Failed(FileProblem.VideoTooLarge, 5000), "https://r"),
         )
         assertEquals(
-            UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body),
+            UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_file_body),
             noticeOf(ShareOutcome.SignedOut, "https://r"),
+        )
+        assertEquals(
+            UploadNotice.Ended(R.string.share_refused_file_title, R.string.share_refused_file_body),
+            noticeOf(ShareOutcome.Refused, "https://r"),
         )
         assertNull(noticeOf(ShareOutcome.Staged("t"), "https://r"))
     }

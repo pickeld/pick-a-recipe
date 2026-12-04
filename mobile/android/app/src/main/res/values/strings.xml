@@ -156,6 +156,7 @@
     <string name="share_no_link_body">Share a link to a recipe page or a cooking video.</string>
     <string name="share_signed_out_title">Sign in to import</string>
     <string name="share_signed_out_body">Open Pick-a-Recipe to sign in, then share the link again.</string>
+    <string name="share_signed_out_file_body">Open Pick-a-Recipe to sign in, then share again from the other app.</string>
     <string name="share_open_to_sign_in">Open app to sign in</string>
     <string name="share_unreachable_title">Couldn\'t reach your server</string>
     <string name="share_unreachable_body">Check your connection and try again.</string>
@@ -168,7 +169,10 @@
         <item quantity="one">Import this photo?</item>
         <item quantity="other">Import %1$d photos?</item>
     </plurals>
-    <string name="share_confirm_photos_body">Pick-a-Recipe will read the recipe in these photos on your server, then let you review it.</string>
+    <plurals name="share_confirm_photos_body">
+        <item quantity="one">Pick-a-Recipe will read the recipe in this photo on your server, then let you review it.</item>
+        <item quantity="other">Pick-a-Recipe will read the recipe in these photos on your server, then let you review it.</item>
+    </plurals>
     <plurals name="share_photos_first_only">
         <item quantity="one">You shared %1$d photo. Pick-a-Recipe reads up to %2$d at a time, so only the first %2$d will be imported.</item>
         <item quantity="other">You shared %1$d photos. Pick-a-Recipe reads up to %2$d at a time, so only the first %2$d will be imported.</item>

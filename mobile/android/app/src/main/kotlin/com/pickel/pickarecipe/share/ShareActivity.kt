@@ -103,6 +103,7 @@ class ShareActivity : AppCompatActivity() {
                 val progress by remember { VideoUploads.progressOf(shareKey) }.collectAsStateWithLifecycle(null)
                 ShareSheet(
                     state,
+                    viewModel.shared,
                     progress,
                     onConfirm = viewModel::confirm,
                     onRetry = viewModel::retry,
@@ -189,6 +190,7 @@ class ShareActivity : AppCompatActivity() {
 @Composable
 private fun ShareSheet(
     state: ShareState,
+    shared: Shared,
     progress: Float?,
     onConfirm: () -> Unit,
     onRetry: () -> Unit,
@@ -253,7 +255,7 @@ private fun ShareSheet(
         ShareState.NoLink -> Sheet(R.string.share_no_link_title, R.string.share_no_link_body, onClose = onClose) {
             Action(R.string.share_done, onClose)
         }
-        ShareState.SignedOut -> Sheet(R.string.share_signed_out_title, R.string.share_signed_out_body, onClose = onClose) {
+        ShareState.SignedOut -> Sheet(R.string.share_signed_out_title, signedOutBody(shared), onClose = onClose) {
             Action(R.string.auth_cancel, onClose)
             Action(R.string.share_open_to_sign_in, onOpenApp)
         }
@@ -265,7 +267,7 @@ private fun ShareSheet(
             Action(R.string.auth_cancel, onClose)
             Action(R.string.startup_retry, onRetry)
         }
-        ShareState.Refused -> Sheet(R.string.share_refused_title, R.string.share_refused_body, onClose = onClose) {
+        ShareState.Refused -> Sheet(refusedText(shared).first, refusedText(shared).second, onClose = onClose) {
             Action(R.string.share_done, onClose)
         }
         ShareState.StorageFailed -> Sheet(R.string.auth_storage_title, R.string.auth_storage_body, onClose = onClose) {
@@ -277,6 +279,19 @@ private fun ShareSheet(
 
 private fun linkOf(item: Shared): String? = (item as? Shared.Link)?.url
 
+/** Photos, a PDF or a video: what was shared is a file, and the texts say so, not "link". */
+private fun isFile(item: Shared) = item is Shared.Photos || item is Shared.Pdf || item is Shared.Video
+
+/** Signed out: share the link again, or, for files, share again from the other app. */
+internal fun signedOutBody(item: Shared): Int = if (isFile(item)) R.string.share_signed_out_file_body else R.string.share_signed_out_body
+
+/** The server refused the import: the title and body for a link, or for files. */
+internal fun refusedText(item: Shared): Pair<Int, Int> = if (isFile(item)) {
+    R.string.share_refused_file_title to R.string.share_refused_file_body
+} else {
+    R.string.share_refused_title to R.string.share_refused_body
+}
+
 @Composable
 private fun confirmTitle(item: Shared): String = when (item) {
     is Shared.Photos -> pluralStringResource(R.plurals.share_confirm_photos_title, item.uris.size, item.uris.size)
@@ -287,7 +302,7 @@ private fun confirmTitle(item: Shared): String = when (item) {
 
 @Composable
 private fun confirmBody(item: Shared): String = when (item) {
-    is Shared.Photos -> stringResource(R.string.share_confirm_photos_body)
+    is Shared.Photos -> pluralStringResource(R.plurals.share_confirm_photos_body, item.uris.size)
     is Shared.Pdf -> stringResource(R.string.share_confirm_pdf_body)
     is Shared.Video -> item.size?.let {
         val size = Formatter.formatShortFileSize(LocalContext.current, it)

@@ -35,10 +35,11 @@ internal sealed interface UploadNotice {
 internal fun noticeOf(outcome: ShareOutcome, server: String): UploadNotice? = when (outcome) {
     is ShareOutcome.Started -> UploadNotice.Started(server, outcome.jobId)
     is ShareOutcome.Failed -> UploadNotice.Failed(outcome.problem, outcome.limit)
-    ShareOutcome.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body)
+    // A video is a file: its texts never ask to share a link again.
+    ShareOutcome.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_file_body)
     ShareOutcome.Unreachable -> UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)
     is ShareOutcome.Busy -> UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
-    ShareOutcome.Refused -> UploadNotice.Ended(R.string.share_refused_title, R.string.share_refused_body)
+    ShareOutcome.Refused -> UploadNotice.Ended(R.string.share_refused_file_title, R.string.share_refused_file_body)
     is ShareOutcome.Staged -> null
 }
 
