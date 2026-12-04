@@ -15,7 +15,8 @@ import com.pickel.pickarecipe.R
 /**
  * The native error view over one screen's page, so a failed load never shows
  * Chrome's error page. It sits on top of the page's container and covers the
- * WebView until Retry, a new load or the document rendering again hides it.
+ * WebView until a new load starts or the document renders again; after
+ * Retry it stays up until the reload renders or fails.
  */
 class ErrorOverlay(
     private val parent: FrameLayout,
@@ -26,33 +27,83 @@ class ErrorOverlay(
         private set
     private var root: View? = null
     private var message: TextView? = null
+    /** P3-1: the title and the reason, one TalkBack node that reads the heading first. */
+    private var head: View? = null
     private var details: TextView? = null
     private var detailsToggle: View? = null
     /** P3-1: the page's siblings hidden from TalkBack while the overlay covers them, with their modes before. */
     private var hidden: List<Pair<View, Int>> = emptyList()
 
+    /** P3-1: Retry was tapped; the overlay stays up until the reload renders or fails again. */
+    var retrying = false
+        private set
+    /** P3-1: a Retry that neither renders nor fails within [RETRY_CAP_MS] gives the failure back. */
+    private val retryCap = Runnable { retryFailed() }
+
     fun show(failure: LoadFailure) {
         this.failure = failure
+        retrying = false
+        parent.removeCallbacks(retryCap)
         val view = root ?: build().also { root = it }
-        // PAR-042: while the overlay is already showing, a new reason is announced by the live
-        // region; when it appears, the pane title reads the heading first, so no live region then.
-        message?.accessibilityLiveRegion = if (view.isVisible) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
-        message?.setText(messageFor(failure.kind))
-        details?.text = parent.context.getString(R.string.error_details_text, failure.code, failure.url)
-        showDetails(false)
-        // PAR-042: TalkBack reads the pane title when the overlay appears: the heading, then the reason.
+        val arriving = !view.isVisible
         val context = parent.context
-        val paneTitle = context.getString(R.string.error_pane_title, context.getString(R.string.error_title), context.getString(messageFor(failure.kind)))
-        ViewCompat.setAccessibilityPaneTitle(view, paneTitle)
+        message?.setText(messageFor(failure.kind))
+        details?.text = context.getString(R.string.error_details_text, failure.code, failure.url)
+        showDetails(false)
+        // PAR-042, P3-1: the head reads the heading, then the reason. Already showing (a new
+        // reason, or Retry failed again), its live region announces the change; arriving, it
+        // takes input focus instead, which TalkBack follows, so the offline banner or Back
+        // never gets there first once the page under it is hidden.
+        head?.let {
+            it.accessibilityLiveRegion = if (arriving) View.ACCESSIBILITY_LIVE_REGION_NONE else View.ACCESSIBILITY_LIVE_REGION_POLITE
+            it.contentDescription = context.getString(R.string.error_pane_title, context.getString(R.string.error_title), context.getString(messageFor(failure.kind)))
+        }
         view.isVisible = true
         view.bringToFront()
         hidePage(view)
+        if (arriving && view.isShown) head?.requestFocus()
+    }
+
+    /**
+     * P3-1: Retry keeps the overlay up, with a "Trying again" reason, so a reload
+     * that fails at once (offline) changes the head and is announced again
+     * instead of a hide and show TalkBack merges into nothing.
+     */
+    fun retry() {
+        val head = head ?: return
+        retrying = true
+        head.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+        message?.setText(R.string.error_retrying)
+        val context = parent.context
+        head.contentDescription = context.getString(R.string.error_pane_title, context.getString(R.string.error_title), context.getString(R.string.error_retrying))
+        parent.removeCallbacks(retryCap)
+        parent.postDelayed(retryCap, RETRY_CAP_MS)
+    }
+
+    /**
+     * P3-1: the retried load ended without a failure the view could name (an aborted
+     * load, a 4xx page that is not the app's, a stopped foreign redirect) or took too
+     * long: the old failure shows again, announced, with a working Retry.
+     */
+    fun retryFailed() {
+        if (retrying) failure?.let(::show)
+    }
+
+    /** P3-1: a screen shown again with the view up puts input focus on its heading, which TalkBack follows. */
+    fun focus() {
+        if (root?.isShown == true) head?.takeIf { !it.hasFocus() }?.requestFocus()
     }
 
     fun hide() {
         failure = null
-        root?.isVisible = false
+        retrying = false
+        parent.removeCallbacks(retryCap)
+        val view = root ?: return
+        val hadFocus = view.hasFocus()
         restorePage()
+        // P3-1: focus goes back to the page, not to the first focusable view (Back) when the head disappears.
+        if (hadFocus) (0 until parent.childCount).map(parent::getChildAt).firstOrNull { it !== view && it.isVisible }?.requestFocus()
+        view.isVisible = false
     }
 
     /**
@@ -91,13 +142,20 @@ class ErrorOverlay(
             setText(R.string.error_title)
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
             gravity = Gravity.CENTER
-            ViewCompat.setAccessibilityHeading(this, true)
         }
         val message = TextView(context).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             gravity = Gravity.CENTER
-            // PAR-042: no live region on arrival, which read the reason before the heading; the pane title (show) reads both in order.
             setPadding(0, pad / 3, 0, pad / 2)
+        }
+        // P3-1: one heading node with the description show() sets, in that order in RTL too.
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusable = true
+            isFocusableInTouchMode = true
+            ViewCompat.setAccessibilityHeading(this, true)
+            addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(message, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val details = TextView(context).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
@@ -118,12 +176,11 @@ class ErrorOverlay(
             isClickable = true
             isFocusable = true
             // P3-1: not one TalkBack node with a dead "double-tap to activate"; the
-            // title (a heading), the reason and the buttons are read one by one.
+            // head (heading and reason) and the buttons are read one by one.
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            addView(title)
-            addView(message)
+            addView(head)
             addView(button(R.string.error_retry, com.google.android.material.R.attr.materialButtonStyle) {
-                failure?.let { hide(); onRetry(it) }
+                failure?.takeIf { !retrying }?.let { retry(); onRetry(it) }
             })
             addView(button(R.string.error_change_server, com.google.android.material.R.attr.materialButtonOutlinedStyle) {
                 onChangeServer()
@@ -137,13 +194,18 @@ class ErrorOverlay(
             isFillViewport = true
             setBackgroundResource(R.color.background)
             addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            // PAR-042: attached hidden, so show() makes it visible after the pane title is set and TalkBack hears "pane appeared".
+            // Attached hidden: show() makes it visible once its head says why.
             isVisible = false
         }
         this.message = message
+        this.head = head
         this.details = details
         this.detailsToggle = toggle
         parent.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         return scroll
+    }
+
+    private companion object {
+        const val RETRY_CAP_MS = 15_000L
     }
 }

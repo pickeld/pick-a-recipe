@@ -165,4 +165,10 @@ class ToastQueue<T>(private val keyOf: (T) -> String) {
 
     /** The one on screen was dismissed; returns the next to show. */
     fun dismissed(): T? = waiting.removeFirstOrNull().also { current = it }
+
+    /** P3-1: [key] no longer applies. Drops it from the queue; true when it is the one on screen, which the caller dismisses. */
+    fun withdraw(key: String): Boolean {
+        waiting.removeAll { keyOf(it) == key }
+        return current?.let(keyOf) == key
+    }
 }

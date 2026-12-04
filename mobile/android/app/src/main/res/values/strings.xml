@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- The brand name is the same in every language. -->
     <string name="app_name">Pick-a-Recipe</string>
 
@@ -103,13 +103,15 @@
     <string name="pull_refresh_action">Refresh</string>
     <!-- P1-4d: errors and offline. -->
     <string name="error_title">Couldn\'t load this page</string>
-    <!-- PAR-042: what TalkBack reads when the error view appears: the title, then the reason. -->
+    <!-- PAR-042, P3-1: what TalkBack reads for the error view's heading: the title, then the reason. -->
     <string name="error_pane_title">%1$s. %2$s</string>
     <string name="error_message_network">Check your connection and try again.</string>
     <string name="error_message_server">The server had a problem. Try again in a moment.</string>
     <string name="error_message_ssl">The server\'s security certificate isn\'t trusted, so the page was not opened.</string>
     <string name="error_message_renderer">This page stopped working.</string>
     <string name="error_retry">Retry</string>
+    <!-- P3-1: the error view while Retry reloads the page. -->
+    <string name="error_retrying">Trying again…</string>
     <string name="error_change_server">Change server</string>
     <string name="error_details">Details</string>
     <string name="error_details_text" translatable="false">%1$s\n%2$s</string>
@@ -229,4 +231,8 @@
     <string name="share_upload_stopped_title">The upload was stopped</string>
     <string name="share_upload_stopped_body">Android stopped the upload: it limits how long an app may upload in the background each day. Share the video again later.</string>
     <string name="share_video_outlived_token_body">The upload took longer than your server accepts. Try again on a faster connection, such as Wi-Fi.</string>
+    <!-- P3-1: what TalkBack calls a native menu or select sheet that has no title of its own. -->
+    <string name="choice_sheet_title">Options</string>
+    <!-- P3-1: Material's role for a tab bar item; its Hebrew one reads "Tab key". -->
+    <string name="item_view_role_description" tools:override="true" tools:ignore="UnusedResources">Tab</string>
 </resources>

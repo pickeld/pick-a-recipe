@@ -246,7 +246,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         if (savedInstanceState == null) splash = SplashCover.attach(this, intent.getLongExtra(EXTRA_SPLASH_DEADLINE, 0L)) // P1-4
         tabBar = findViewById(R.id.tab_bar)
         // P1-4d: offline banner; back online, every page drops the cache-first mode.
-        OfflineBanner.attach(this, this, findViewById(R.id.main_root)) { (pages.values + listOfNotNull(pool.standby)).forEach { it.networkBack() } }
+        OfflineBanner.attach(this, this, findViewById(R.id.main_root)) { online() }
         // P3-2: the handshake again on each return from the background; a refusal goes back through startup's screens.
         updates = ResumeUpdates(
             this, lifecycleScope, server, findViewById(R.id.main_root), findViewById(R.id.tab_host),
@@ -619,6 +619,29 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         offerToast(Toast(KEY_RECONNECT, getString(R.string.reconnect_failed), error = true, action = R.string.error_retry, onAction = ::reconnect))
     }
 
+    /** P3-1: a screen loaded again; once none waits for a reconnect, the "Couldn't reconnect" toast goes. */
+    private fun reconnected(page: WebPage) {
+        idOf(page)?.let(reconnectScreens::remove)
+        if (reconnectScreens.none { it in pages } && toastQueue.withdraw(KEY_RECONNECT)) {
+            val bar = toastShown
+            toastShown = null // its onDismissed then neither shows it again nor advances the queue
+            bar?.dismiss()
+            toastQueue.dismissed()?.let(::present)
+        }
+    }
+
+    /**
+     * P1-4d: back online, pages with a network error reload. P3-1: so do the screens a
+     * failed reconnect left waiting, as the toast's Retry would, so "Couldn't reconnect"
+     * goes without a tap; a screen that reloads for its error is not loaded twice.
+     */
+    private fun online() {
+        val reloaded = pages.filterValues { it.networkBack() }.keys
+        pool.standby?.networkBack()
+        reconnectScreens -= reloaded
+        reconnect()
+    }
+
     private fun reconnect() {
         if (closing) return
         val ids = reconnectScreens.toList()
@@ -741,6 +764,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     override fun onPageFinished(page: WebPage, url: String, ok: Boolean) {
         handoffEnded(page, url, ok)
         idOf(page)?.let { id -> recovery.finished(id, url, ok).forEach(::reload) } ?: return
+        if (ok) reconnected(page)
         // P2-7: a held cold-start timer tap opens after the first handoff landed, so it loads with the cookie.
         // PAR-070: a load that lands while the state is saved opens it on resume; until then it is still held.
         if (heldOpen != null) resumeQueue.run(KEY_HELD_OPEN) { heldOpen?.take(server, url, ok)?.let { heldOpen = null; openPath(it) } }

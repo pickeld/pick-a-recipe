@@ -41,6 +41,9 @@ internal object ChoiceSheet {
             })
         }
         dialog.setContentView(NestedScrollView(activity).apply { addView(list) })
+        // P3-1: TalkBack names the new window by its title; without one it read every row as one
+        // run, last row first in RTL. Then it lands on the first row, as in LTR.
+        dialog.setTitle(spec.title ?: activity.getString(R.string.choice_sheet_title))
         dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         dialog.behavior.skipCollapsed = true
         dialog.setOnDismissListener { onDone(chosen) }

@@ -121,6 +121,16 @@ class WebPage(
     private var pendingVisit: String? = null
     private var visitMissed: (() -> Unit)? = null
     private val visitTimeout = Runnable { missVisit() }
+    /**
+     * P3-1: the bridge path a `navigate` must render before the document sees it is shown.
+     * The standby's own first screen ("/") waits to be shown to focus its h1; a push that
+     * showed it before the new route rendered (a lazy chunk still loading) had TalkBack
+     * read the old screen's title. Held at most [REVEAL_CAP_MS].
+     */
+    private var revealAfter: String? = null
+    /** P3-1: the held visit started, so the next render reveals, even of a route it redirected to. */
+    private var revealOnRender = false
+    private val revealCap = Runnable { reveal() }
 
     /** The last main-frame request's URL and method, from the network thread. */
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
@@ -167,7 +177,7 @@ class WebPage(
             errors.show(LoadErrorPolicy.renderer(target))
             return false
         }
-        errors.hide() // P1-4d
+        if (!errors.retrying) errors.hide() // P1-4d; P3-1: after Retry, until it renders or fails
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
         web.loadUrl(target, headers)
         return true
@@ -198,6 +208,12 @@ class WebPage(
         clearVisit()
         if (!emit("navigate", data)) return onMissed()
         if (ServerMount.sameVisit(path, pathUnder(origin, url))) return
+        if (!shown) {
+            revealAfter = path
+            revealOnRender = false
+            main.removeCallbacks(revealCap)
+            main.postDelayed(revealCap, REVEAL_CAP_MS)
+        }
         pendingVisit = path
         visitMissed = onMissed
         main.postDelayed(visitTimeout, VISIT_CONFIRM_MS)
@@ -221,7 +237,22 @@ class WebPage(
     fun setShown(value: Boolean) {
         if (shown == value) return
         shown = value
+        if (value && revealAfter != null) return // P3-1: shown once the navigate renders
         webView?.let { if (value) it.onResume() else it.onPause() }
+    }
+
+    /** P3-1: a pushed screen's content takes input focus, which TalkBack follows, so Back never holds it. */
+    fun focusContent(web: Boolean = true) {
+        if (errors.failure != null) return errors.focus()
+        if (web) webView?.takeIf { !it.hasFocus() }?.requestFocus()
+    }
+
+    private fun reveal() {
+        if (revealAfter == null) return
+        revealAfter = null
+        revealOnRender = false
+        main.removeCallbacks(revealCap)
+        if (shown) webView?.onResume()
     }
 
     /**
@@ -243,15 +274,18 @@ class WebPage(
         }
     }
 
-    /** P1-4d: back online, the cache stops winning and a network failure retries itself. */
-    fun networkBack() {
+    /** P1-4d: back online, the cache stops winning and a network failure retries itself; true when it reloads. */
+    fun networkBack(): Boolean {
         webView?.settings?.cacheMode = LoadErrorPolicy.startCacheMode(offline = false)
         // Through the host, as Retry does: a handoff's one-time URL is never loaded again.
-        networkRetry(host.server, errors.failure, restartUrl)?.let { host.reload(this, it, lastScroll) }
+        val target = networkRetry(host.server, errors.failure, restartUrl) ?: return false
+        host.reload(this, target, lastScroll)
+        return true
     }
 
     fun destroy() {
         dropRestore()
+        main.removeCallbacks(revealCap)
         WakeLock.documentGone(context, view) // P2-6
         VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
         webView?.let(::discard)
@@ -284,6 +318,7 @@ class WebPage(
         queuedData.clear()
         overlay.reset()
         clearVisit()
+        reveal()
     }
 
     private fun clearVisit() {
@@ -310,9 +345,12 @@ class WebPage(
                     // Another visit in a document that already rendered: the saved offset was for the first.
                     if (gate.ready) dropRestore()
                     confirmVisit(envelope)
+                    revealAfter?.let { held -> if (envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true) revealOnRender = true }
                 }
                 "visitRendered" -> {
                     confirmVisit(envelope)
+                    val held = revealAfter
+                    if (held == null || revealOnRender || envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true) reveal()
                     gate.rendered().forEach(::emitQueued)
                     if (restore != null) {
                         main.removeCallbacks(restoreStep)
@@ -407,6 +445,8 @@ class WebPage(
             if (view !== webView) return
             gate.finished().forEach(::emitQueued)
             cookies.flush()
+            // P3-1: a document that never says visitRendered hides the view; a retry that failed unnamed shows it again.
+            if (errors.retrying) if (mainFrame.ok) errors.hide() else errors.retryFailed()
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 
@@ -439,7 +479,7 @@ class WebPage(
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (view !== webView) return
             if (request.isForMainFrame) mainFrame.failed()
-            fail(LoadErrorPolicy.http(request.isForMainFrame, response.statusCode, request.url.toString()))
+            fail(LoadErrorPolicy.http(request.isForMainFrame, response.statusCode, request.url.toString(), NetworkState.offline))
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -465,6 +505,7 @@ class WebPage(
         const val TAG = "WebPage"
         const val VISIT_CONFIRM_MS = 1_000L
         const val SCROLL_RETRY_MS = 100L
+        const val REVEAL_CAP_MS = 3_000L
     }
 }
 

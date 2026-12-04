@@ -62,6 +62,8 @@ class WebScreenFragment : Fragment() {
     /** The page on screen here, while the view exists. */
     var page: WebPage? = null
         private set
+    /** P3-1: this view already showed its page once; a later show is a pop back to it. */
+    private var shownOnce = false
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val context = inflater.context
@@ -110,6 +112,14 @@ class WebScreenFragment : Fragment() {
         }
         pullRefresh?.page = page // P1-4c
         showTitle(page.title)
+        // P3-1: focus moves straight from the screen below to this page, before the one below
+        // goes GONE at the end of its exit animation and hands focus to the first focusable
+        // view here, Back. TalkBack follows input focus; the web then focuses its h1.
+        // Shown again on a pop, only an error view takes focus: the WebView could bring back a
+        // focused field, and with it the keyboard.
+        val arriving = !shownOnce
+        shownOnce = true
+        if (!isRoot) content.post { if (this.page === page && !isHidden) page.focusContent(web = arriving) }
         // A sheet's child gets its view only after the sheet's onViewCreated has
         // asked for visibility, when this page was not registered yet; ask again
         // now, or the page stays hidden (blank) until the app comes back to the
@@ -131,6 +141,7 @@ class WebScreenFragment : Fragment() {
         toolbar = null
         content = null
         page = null
+        shownOnce = false
         super.onDestroyView()
     }
 

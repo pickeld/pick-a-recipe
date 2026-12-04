@@ -142,6 +142,19 @@ class ShellPoliciesTest {
     }
 
     @Test
+    fun aWithdrawnToastLeavesTheQueue() {
+        val queue = ToastQueue<String> { it.substringBefore(':') }
+        assertEquals("error:job failed", queue.offer("error:job failed"))
+        assertNull(queue.offer("reconnect:couldn't reconnect"))
+        assertFalse(queue.withdraw("reconnect"))
+        assertNull(queue.dismissed())
+        assertEquals("reconnect:again", queue.offer("reconnect:again"))
+        assertTrue(queue.withdraw("reconnect"))
+        assertNull(queue.dismissed())
+        assertFalse(queue.withdraw("reconnect"))
+    }
+
+    @Test
     fun everyRootMessageGetsOneReply() {
         for (event in ROOT_EVENTS) assertEquals(JsonObject(emptyMap()), rootReply(event))
         assertEquals(JsonPrimitive("unsupported"), rootReply("language")["error"])
