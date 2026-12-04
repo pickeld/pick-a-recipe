@@ -68,7 +68,8 @@ def fetch_web_recipe(url: str, *, timeout: float = 20, max_bytes: int | None = N
         image_url    str|None – best candidate image URL
     """
     session = create_http_session()
-    logger.info(f"[WebRecipeFetcher] Fetching {url}")
+    # Without query or fragment: a shared link may carry a token there.
+    logger.info("[WebRecipeFetcher] Fetching %s", url.split("#", 1)[0].split("?", 1)[0])
 
     resp = safe_get(session, url, headers=_BROWSER_HEADERS, timeout=timeout,
                     stream=max_bytes is not None)

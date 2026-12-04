@@ -97,6 +97,25 @@ def test_a_failed_fetch_tries_no_other_link_and_returns_none():
     assert calls == ["https://a.example/recipes/x"]
 
 
+def test_a_malformed_link_never_fails_the_import(monkeypatch):
+    def broken(_description):
+        raise ValueError("Invalid IPv6 URL")
+    monkeypatch.setattr(linked_recipe, "candidate_links", broken)
+    assert find_linked_recipe("Recipe http://[ https://a.example/recipes/x",
+                              fetch=lambda url, **kw: pytest.fail("no fetch")) is None
+
+
+def test_deeply_nested_instructions_are_bounded():
+    node = "deep step"
+    for _ in range(5000):
+        node = {"itemListElement": [node]}
+    page = {"structured": {"recipeIngredient": ["1 egg"],
+                           "recipeInstructions": [{"text": "Crack the egg"}, node]}}
+    summary = find_linked_recipe("Recipe https://a.example/recipes/x", fetch=lambda url, **kw: page)
+    assert summary["recipeIngredient"] == ["1 egg"]
+    assert summary["recipeInstructions"] == ["Crack the egg"]
+
+
 def test_a_page_without_a_recipe_is_not_used():
     assert find_linked_recipe("Recipe https://a.example/recipes/x",
                               fetch=lambda url, **kw: {"structured": None, "page_text": "x"}) is None

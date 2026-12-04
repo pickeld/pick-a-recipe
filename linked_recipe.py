@@ -40,6 +40,7 @@ FETCH_TIMEOUT = 10
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 _MAX_INGREDIENTS = 80
 _MAX_STEPS = 40
+_MAX_DEPTH = 8
 _MAX_LINE = 300
 _MAX_STEP = 600
 
@@ -128,18 +129,19 @@ def _text(value, limit: int) -> str:
 def _steps(value) -> list[str]:
     out: list[str] = []
 
-    def walk(node) -> None:
-        if len(out) >= _MAX_STEPS:
+    def walk(node, depth: int = 0) -> None:
+        # A page controls this shape: bound the depth as well as the count.
+        if len(out) >= _MAX_STEPS or depth > _MAX_DEPTH:
             return
         if isinstance(node, str):
             if node.strip():
                 out.append(_text(node, _MAX_STEP))
         elif isinstance(node, list):
             for item in node:
-                walk(item)
+                walk(item, depth + 1)
         elif isinstance(node, dict):
             if node.get("itemListElement"):
-                walk(node["itemListElement"])
+                walk(node["itemListElement"], depth + 1)
             elif node.get("text") or node.get("name"):
                 out.append(_text(node.get("text") or node.get("name"), _MAX_STEP))
 
@@ -165,7 +167,19 @@ def summarize(structured: dict, url: str) -> dict | None:
 
 
 def find_linked_recipe(description: str | None, *, fetch=fetch_web_recipe) -> dict | None:
-    """Fetch the best-ranked linked page once; its recipe summary, or None."""
+    """Fetch the best-ranked linked page once; its recipe summary, or None.
+
+    Optional enrichment: nothing here may fail the video import, so a
+    malformed link or page yields None.
+    """
+    try:
+        return _find_linked_recipe(description, fetch)
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        logger.info("[LinkedRecipe] not used: %s", type(exc).__name__)
+        return None
+
+
+def _find_linked_recipe(description: str | None, fetch) -> dict | None:
     candidates = candidate_links(description)
     if not candidates:
         return None

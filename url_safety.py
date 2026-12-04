@@ -272,7 +272,7 @@ def safe_get(session, url: str, **kwargs):
             if not location:
                 raise UnsafeURLError("Redirect with no Location header")
             current = urljoin(current, location)
-            logger.info("[URLSafety] Following redirect to %s", current)
+            logger.info("[URLSafety] Following redirect to %s", current.split("#", 1)[0].split("?", 1)[0])
             continue
         return response
     raise UnsafeURLError("Too many redirects")
