@@ -1,5 +1,7 @@
 package com.pickel.pickarecipe.nav.feel
 
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.View
@@ -34,8 +36,11 @@ const val TAB_LABEL_MIN_DP = 12f
  * as before, and page text scales in full.
  */
 fun NavigationBarView.keepLabelsOnOneLine() {
-    addOnLayoutChangeListener { bar, _, _, _, _, _, _, _, _ -> bar.post { fitTabLabels(this) } }
+    // The main looper, not View.post: that waits for a window, and the device test lays the bar out without one.
+    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> mainHandler.post { fitTabLabels(this) } }
 }
+
+private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
 /** One fitting pass over [bar]'s laid-out labels; [keepLabelsOnOneLine] runs it after each layout. */
 fun fitTabLabels(bar: NavigationBarView) {

@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.MainThread
 import androidx.core.net.toUri
 import androidx.glance.appwidget.GlanceAppWidget
@@ -126,7 +127,7 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
         val sessions = app.appGraph.sessionManager
         val state = sessions.state.value
         if (state.session == null || state.session.server != state.server) return
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime() // in memory only; a clock change must not stall it
         val runAt = if (leaving) PlanThrottle.backgroundRunAt(planLeaveRun, now) else now
         if (!leaving && !PlanThrottle.foregroundDue(planAttempt, now)) return
         if (leaving) planLeaveRun = runAt
