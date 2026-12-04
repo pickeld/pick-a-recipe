@@ -194,6 +194,5 @@
     <string name="share_server_full_body">אין בו כרגע מקום לסרטון נוסף. אפשר לנסות שוב מאוחר יותר.</string>
     <string name="share_proxy_too_large_body">השרת שלך, או שרת ביניים שלפניו, סירב לקבל קובץ גדול כל כך.</string>
     <string name="share_upload_notice_started_title">הסרטון הועלה</string>
-    <string name="share_upload_notice_failed_title">הסרטון לא יובא</string>
-    <string name="share_upload_notice_failed_body">יש להקיש כדי לראות מה קרה.</string>
+    <string name="share_video_outlived_token_body">ההעלאה נמשכה יותר מהזמן שהשרת שלך מקבל. אפשר לנסות שוב בחיבור מהיר יותר, למשל ברשת Wi-Fi.</string>
 </resources>

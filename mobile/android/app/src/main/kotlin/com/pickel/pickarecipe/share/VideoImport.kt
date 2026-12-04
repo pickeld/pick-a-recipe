@@ -77,8 +77,15 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * cheap `GET /api/mobile/me` goes first and refreshes a stale token, and the body is one-shot:
  * a 401 to the upload itself is never replayed. It ends as [ShareOutcome.Unreachable], whose
  * Retry sends it again with the same key, or [ShareOutcome.SignedOut] once the sign-in ended.
+ * A 401 after an upload longer than [TOKEN_OUTLIVED_MILLIS] while the session lives means the
+ * access token (15 minutes) expired while a buffering proxy held the body: the same link would
+ * fail the same way, so it ends as [FileProblem.VideoUploadOutlivedToken]. [clock] is in ms.
  */
-class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
+class VideoImporter(
+    client: OkHttpClient,
+    private val files: SharedFiles,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
     private val client = client.newBuilder()
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(2, TimeUnit.MINUTES)
@@ -116,11 +123,18 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
                 .header("Idempotency-Key", key)
                 .post(OneShotBody(body.build()))
                 .build()
+            val sent = clock()
             val outcome = executeCancellable(client.newCall(request)) { response ->
                 videoOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
             }
+            val took = clock() - sent
             // The authenticator has refreshed or ended the session by now; only a check tells which.
-            if (outcome == ShareOutcome.SignedOut) preflight(server) ?: ShareOutcome.Unreachable else outcome
+            if (outcome != ShareOutcome.SignedOut) return@withContext outcome
+            preflight(server) ?: if (took > TOKEN_OUTLIVED_MILLIS) {
+                ShareOutcome.Failed(FileProblem.VideoUploadOutlivedToken)
+            } else {
+                ShareOutcome.Unreachable
+            }
         } catch (e: FileProblemException) {
             ShareOutcome.Failed(e.problem)
         } catch (e: SessionChangedException) {
@@ -166,8 +180,11 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
         return total.takeIf { it <= MAX_VIDEO_BYTES }
     }
 
-    private companion object {
-        val VIDEO_TYPE = "application/octet-stream".toMediaType()
+    internal companion object {
+        /** Past this, a 401 means the 15-minute access token (ACCESS_TTL_SECONDS) ran out mid-upload. */
+        const val TOKEN_OUTLIVED_MILLIS = 13 * 60_000L
+
+        private val VIDEO_TYPE = "application/octet-stream".toMediaType()
     }
 }
 

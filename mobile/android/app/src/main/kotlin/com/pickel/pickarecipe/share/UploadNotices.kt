@@ -1,81 +1,120 @@
 package com.pickel.pickarecipe.share
 
 import android.Manifest
-import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.timers.TimerTap
 
-/** What to post when a video upload ends while its sheet is out of sight. */
+/** What to post when a video upload ends while its sheet is out of sight. It carries the outcome itself. */
 internal sealed interface UploadNotice {
     /** A tap opens job [jobId] on [server], as the sheet's Open does. */
     data class Started(val server: String, val jobId: String) : UploadNotice
 
-    /** Anything else: a tap brings the sheet back to say what happened. */
-    data object Ended : UploadNotice
+    /** Anything else: the sheet's own [title] and [body]; a tap opens the app. */
+    data class Ended(@StringRes val title: Int, @StringRes val body: Int) : UploadNotice
+}
+
+/** What happens when a video upload ends out of sight. */
+internal sealed interface UploadEnd {
+    /** Post [notice]; the task leaves Recents again. */
+    data class Notify(val notice: UploadNotice) : UploadEnd
+
+    /** No notice can say it (none may be shown, or the sheet must ask again): Recents keeps the task until the sheet is seen. */
+    data object KeepListed : UploadEnd
 }
 
 /** Null unless the upload in [before] ([holdsOpen]) ended in [now] while the sheet was not [visible]. */
-internal fun uploadNotice(before: ShareState, now: ShareState, visible: Boolean): UploadNotice? {
+internal fun uploadEnd(before: ShareState, now: ShareState, visible: Boolean, canNotify: Boolean): UploadEnd? {
     if (visible || !holdsOpen(before) || holdsOpen(now)) return null
-    val started = now as? ShareState.Started
-    return if (started?.server != null && started.jobId != null) UploadNotice.Started(started.server, started.jobId) else UploadNotice.Ended
+    val notice = uploadNotice(now)
+    return if (notice != null && canNotify) UploadEnd.Notify(notice) else UploadEnd.KeepListed
 }
 
+/** The notice for [now], with the strings the sheet shows for it; null when only the sheet can go on (it asks again). */
+internal fun uploadNotice(now: ShareState): UploadNotice? = when (now) {
+    is ShareState.Started -> if (now.server != null && now.jobId != null) {
+        UploadNotice.Started(now.server, now.jobId)
+    } else {
+        UploadNotice.Ended(R.string.share_started_title, R.string.share_started_body)
+    }
+    is ShareState.Failed -> problemText(now.problem).let { (title, body) -> UploadNotice.Ended(title, body) }
+    ShareState.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body)
+    is ShareState.Unreachable -> UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)
+    is ShareState.Busy -> UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
+    ShareState.Refused -> UploadNotice.Ended(R.string.share_refused_title, R.string.share_refused_body)
+    ShareState.StorageFailed -> UploadNotice.Ended(R.string.auth_storage_title, R.string.auth_storage_body)
+    is ShareState.Confirm, is ShareState.Working, is ShareState.Staged, ShareState.NoLink -> null
+}
+
+/** One notification per share, by its idempotency [key], so two shares at once each keep theirs. */
+internal fun uploadNoticeTag(key: String) = "share-upload-$key"
+
 /**
- * One notification per share task, on the "Recipe jobs" channel P2-9's job notices use, so a
- * sign-out's [com.pickel.pickarecipe.push.JobNotices.cancelAll] clears it too. Skipped without
- * the notification permission.
+ * Posted on the "Recipe jobs" channel with the id P2-9's job notices use, so a sign-out's
+ * [com.pickel.pickarecipe.push.JobNotices.cancelAll] clears them too; the tag tells shares apart.
+ * Nothing in it depends on finding this sheet's task again: a failure's tap opens the app.
  */
 internal object UploadNotices {
     private const val CHANNEL = "jobs"
     private const val ID = 1
 
-    private fun tag(activity: Activity) = "share-upload-${activity.taskId}"
+    /** Whether a notice would be seen: notifications on, the permission on API 33+, and the channel not silenced. */
+    fun canShow(context: Context): Boolean {
+        val manager = NotificationManagerCompat.from(context)
+        if (!manager.areNotificationsEnabled() || !permitted(context)) return false
+        channel(context)
+        return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
-    fun show(activity: Activity, notice: UploadNotice) {
+    fun show(context: Context, key: String, notice: UploadNotice) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             return
         }
-        channel(activity)
-        val tag = tag(activity)
-        val (title, tap) = when (notice) {
-            is UploadNotice.Started -> R.string.share_upload_notice_started_title to
-                TimerTap.pending(activity, notice.server.trimEnd('/'), "/jobs/${Uri.encode(notice.jobId)}", tag)
-            // The share's own intent, without its grants: it brings this task back rather than starting a new sheet.
-            UploadNotice.Ended -> R.string.share_upload_notice_failed_title to PendingIntent.getActivity(
-                activity,
-                activity.taskId,
-                Intent(activity.intent).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        channel(context)
+        val tag = uploadNoticeTag(key)
+        val (title, body, tap) = when (notice) {
+            is UploadNotice.Started -> Triple(
+                context.getString(R.string.share_upload_notice_started_title),
+                context.getString(R.string.share_started_body),
+                TimerTap.pending(context, notice.server.trimEnd('/'), "/jobs/${Uri.encode(notice.jobId)}", tag),
+            )
+            is UploadNotice.Ended -> Triple(
+                context.getString(notice.title),
+                context.getString(notice.body),
+                context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+                    PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                },
             )
         }
-        val body = if (notice is UploadNotice.Started) R.string.share_started_body else R.string.share_upload_notice_failed_body
-        val notification = NotificationCompat.Builder(activity, CHANNEL)
+        val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification_job)
-            .setContentTitle(activity.getString(title))
-            .setContentText(activity.getString(body))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
             .setContentIntent(tap)
             .build()
-        NotificationManagerCompat.from(activity).notify(tag, ID, notification)
+        NotificationManagerCompat.from(context).notify(tag, ID, notification)
     }
 
     /** The sheet is in sight again: it says the rest itself. */
-    fun cancel(activity: Activity) = NotificationManagerCompat.from(activity).cancel(tag(activity), ID)
+    fun cancel(context: Context, key: String) = NotificationManagerCompat.from(context).cancel(uploadNoticeTag(key), ID)
+
+    private fun permitted(context: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun channel(context: Context) {
         val channel = NotificationChannel(CHANNEL, context.getString(R.string.push_channel_jobs), NotificationManager.IMPORTANCE_DEFAULT).apply {

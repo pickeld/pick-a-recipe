@@ -85,7 +85,7 @@
 
         <!-- P2-5: share a link from another app to import it. Its own task, so the
              sheet opens over the sharing app and leaves no trace in recents, except
-             while a video uploads (ShareActivity lists the task then). -->
+             while a video uploads or its outcome has no notice to show (ShareActivity lists the task then). -->
         <activity
             android:name=".share.ShareActivity"
             android:excludeFromRecents="true"

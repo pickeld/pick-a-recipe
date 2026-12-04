@@ -71,6 +71,9 @@ enum class FileProblem {
     /** 408 timeout: the body took longer than the server's 30 minutes to arrive; the same link would time out again. */
     VideoUploadTooSlow,
 
+    /** A 401 after an upload that outlived the access token (a proxy held the body): a faster link is needed. */
+    VideoUploadOutlivedToken,
+
     /** 413 without the server's code: a proxy in front of it refused a body this large. */
     ProxyTooLarge,
 }

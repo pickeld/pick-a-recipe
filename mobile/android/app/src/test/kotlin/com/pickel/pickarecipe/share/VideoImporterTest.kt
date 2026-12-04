@@ -412,17 +412,78 @@ class VideoImporterTest {
     }
 
     @Test
-    fun `an upload that ends out of sight posts its outcome once, one in sight does not`() {
+    fun `a 401 with a live session after an upload that outlived the token is final, a shorter one is Retry`() {
+        files.bytes["c://v"] = MP4
+        var clock = 0L
+        val refreshing = OkHttpClient.Builder().retryOnConnectionFailure(false)
+            .authenticator { _, _ ->
+                clock += took
+                null
+            }
+            .build()
+        val importer = VideoImporter(refreshing, files) { clock }
+        took = VideoImporter.TOKEN_OUTLIVED_MILLIS + 60_000
+        reply(401)
+        assertEquals(
+            ShareOutcome.Failed(FileProblem.VideoUploadOutlivedToken),
+            runBlocking { importer.upload(base, Shared.Video("c://v"), "key-12345") },
+        )
+        took = VideoImporter.TOKEN_OUTLIVED_MILLIS - 60_000
+        reply(401)
+        assertEquals(ShareOutcome.Unreachable, runBlocking { importer.upload(base, Shared.Video("c://v"), "key-12345") })
+        // An ended session stays SignedOut however long the upload took.
+        took = VideoImporter.TOKEN_OUTLIVED_MILLIS + 60_000
+        meNext.add(MockResponse(200, body = "{}"))
+        me = MockResponse(401)
+        reply(401)
+        assertEquals(ShareOutcome.SignedOut, runBlocking { importer.upload(base, Shared.Video("c://v"), "key-12345") })
+        assertEquals(
+            R.string.share_video_too_slow_title to R.string.share_video_outlived_token_body,
+            problemText(FileProblem.VideoUploadOutlivedToken),
+        )
+    }
+
+    private var took = 0L
+
+    @Test
+    fun `an upload that ends out of sight posts its outcome with the sheet's own text, one in sight does not`() {
         val video = Shared.Video("c://v")
         val working = ShareState.Working(video)
-        assertEquals(UploadNotice.Started("https://r", "job-7"), uploadNotice(working, ShareState.Started(video, "https://r", "job-7"), visible = false))
-        assertEquals(UploadNotice.Ended, uploadNotice(working, ShareState.Started(video), visible = false))
-        assertEquals(UploadNotice.Ended, uploadNotice(working, ShareState.Unreachable(video), visible = false))
-        assertEquals(UploadNotice.Ended, uploadNotice(working, ShareState.Failed(FileProblem.ProxyTooLarge), visible = false))
-        assertNull(uploadNotice(working, ShareState.Unreachable(video), visible = true))
-        assertNull(uploadNotice(working, working, visible = false))
-        assertNull(uploadNotice(ShareState.Confirm(video), working, visible = false))
+        fun end(now: ShareState, visible: Boolean = false, canNotify: Boolean = true) = uploadEnd(working, now, visible, canNotify)
+        assertEquals(UploadEnd.Notify(UploadNotice.Started("https://r", "job-7")), end(ShareState.Started(video, "https://r", "job-7")))
+        assertEquals(
+            UploadEnd.Notify(UploadNotice.Ended(R.string.share_started_title, R.string.share_started_body)),
+            end(ShareState.Started(video)),
+        )
+        assertEquals(
+            UploadEnd.Notify(UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)),
+            end(ShareState.Unreachable(video)),
+        )
+        assertEquals(
+            UploadEnd.Notify(UploadNotice.Ended(R.string.share_too_large_title, R.string.share_proxy_too_large_body)),
+            end(ShareState.Failed(FileProblem.ProxyTooLarge)),
+        )
+        assertNull(end(ShareState.Unreachable(video), visible = true))
+        assertNull(uploadEnd(working, working, visible = false, canNotify = true))
+        assertNull(uploadEnd(ShareState.Confirm(video), working, visible = false, canNotify = true))
         val link = Shared.Link("https://example.com/r")
-        assertNull(uploadNotice(ShareState.Working(link), ShareState.Started(link, "https://r", "job-7"), visible = false))
+        assertNull(uploadEnd(ShareState.Working(link), ShareState.Started(link, "https://r", "job-7"), visible = false, canNotify = true))
+    }
+
+    @Test
+    fun `an outcome no notice can show keeps the task in Recents`() {
+        val video = Shared.Video("c://v")
+        val working = ShareState.Working(video)
+        assertEquals(UploadEnd.KeepListed, uploadEnd(working, ShareState.Failed(FileProblem.VideoUnreadable), visible = false, canNotify = false))
+        assertEquals(UploadEnd.KeepListed, uploadEnd(working, ShareState.Started(video, "https://r", "job-7"), visible = false, canNotify = false))
+        // Another account is in use now: only the sheet can ask again.
+        assertEquals(UploadEnd.KeepListed, uploadEnd(working, ShareState.Confirm(video, "https://other"), visible = false, canNotify = true))
+        assertNull(uploadEnd(working, ShareState.Failed(FileProblem.VideoUnreadable), visible = true, canNotify = false))
+    }
+
+    @Test
+    fun `each share has its own notice`() {
+        assertEquals(uploadNoticeTag("key-1"), uploadNoticeTag("key-1"))
+        assertFalse(uploadNoticeTag("key-1") == uploadNoticeTag("key-2"))
     }
 }

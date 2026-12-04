@@ -88,6 +88,9 @@ class ShareViewModel(
     private val mutableState = MutableStateFlow(initial())
     val state: StateFlow<ShareState> = mutableState.asStateFlow()
 
+    /** This share's `Idempotency-Key`, once the first post made one. */
+    val shareKey: String? get() = saved.get<String>(KEY_IDEMPOTENCY)
+
     /** When the server's last `Retry-After` runs out, on [now]'s clock. */
     private var notBefore = Long.MIN_VALUE
 

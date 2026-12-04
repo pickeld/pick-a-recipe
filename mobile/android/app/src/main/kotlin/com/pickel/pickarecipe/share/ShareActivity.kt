@@ -103,31 +103,51 @@ class ShareActivity : AppCompatActivity() {
         }
     }
 
+    /** The upload ended out of sight with no notice to say so: the task stays in Recents until the sheet is seen. */
+    private var hideWhenSeen = false
+
     override fun onStart() {
         super.onStart()
-        UploadNotices.cancel(this)
+        viewModel.shareKey?.let { UploadNotices.cancel(this, it) }
+        if (hideWhenSeen) {
+            hideWhenSeen = false
+            showInRecents(false)
+        }
     }
 
     /**
      * The sheet's task is left out of Recents, so Home during a video upload would leave no way
      * back to it: while one runs the task is listed, and an upload that ends out of sight posts
-     * its outcome. Collected while stopped too, unlike the sheet's own state.
+     * a notice that carries the outcome itself ([uploadEnd]). When no notice can be seen, the
+     * task stays listed until the sheet is. Collected while stopped too, unlike the sheet's own
+     * state. The process may still be killed while cached during a long upload; running it in
+     * a foreground service is a planned follow-up.
      */
     private fun watchUpload() = lifecycleScope.launch {
         var before: ShareState? = null
         viewModel.state.collect { now ->
             val was = before
-            if (holdsOpen(now) != (was != null && holdsOpen(was))) showInRecents(holdsOpen(now))
-            was?.let { uploadNotice(it, now, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
-                ?.let { UploadNotices.show(this@ShareActivity, it) }
             before = now
+            if (was == null || holdsOpen(was) == holdsOpen(now)) return@collect
+            if (holdsOpen(now)) return@collect showInRecents(true)
+            val visible = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            val key = viewModel.shareKey
+            when (val end = uploadEnd(was, now, visible, key != null && UploadNotices.canShow(this@ShareActivity))) {
+                is UploadEnd.Notify -> {
+                    UploadNotices.show(this@ShareActivity, key ?: return@collect, end.notice)
+                    showInRecents(false)
+                }
+                UploadEnd.KeepListed -> hideWhenSeen = true
+                null -> showInRecents(false)
+            }
         }
     }
 
+    /** Only in a task this sheet roots: inside the sharing app's task (no NEW_TASK) it is not ours to change. */
     private fun showInRecents(show: Boolean) {
         try {
             getSystemService(ActivityManager::class.java).appTasks
-                .firstOrNull { it.taskInfo?.taskId == taskId }
+                .firstOrNull { it.taskInfo?.taskId == taskId && it.taskInfo?.baseActivity?.className == ShareActivity::class.java.name }
                 ?.setExcludeFromRecents(!show)
         } catch (e: IllegalArgumentException) {
             // The task is already gone.
@@ -275,6 +295,7 @@ internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) 
     FileProblem.ServerFull -> R.string.share_server_full_title to R.string.share_server_full_body
     FileProblem.VideoUploadTooSlow -> R.string.share_video_too_slow_title to R.string.share_video_too_slow_body
     FileProblem.ProxyTooLarge -> R.string.share_too_large_title to R.string.share_proxy_too_large_body
+    FileProblem.VideoUploadOutlivedToken -> R.string.share_video_too_slow_title to R.string.share_video_outlived_token_body
 }
 
 /**
