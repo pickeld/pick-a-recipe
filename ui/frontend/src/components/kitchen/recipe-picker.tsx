@@ -12,13 +12,14 @@ import { Minutes, RecipeImage } from '@/components/kitchen/bits'
 
 /** Choose a library recipe, or type a free-text meal ("Eat out", "Pizza night"). */
 export function RecipePicker({
-  open, onOpenChange, title, onPick, allowText = true,
+  open, onOpenChange, title, onPick, allowText = true, showServings = true,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   title: string
   onPick: (choice: { recipe: RecipeSummary } | { title: string }, servings: number | null) => void
   allowText?: boolean
+  showServings?: boolean
 }) {
   const { t } = useTranslation()
   const [q, setQ] = useState('')
@@ -64,18 +65,20 @@ export function RecipePicker({
           ))}
           {data && !data.items.length && <li className="px-1 py-2 text-sm text-muted-foreground">{t('library.noMatches')}</li>}
         </ul>
-        <div className="grid grid-cols-[1fr_auto] items-end gap-2 border-t pt-3">
+        {(allowText || showServings) && <div className="grid grid-cols-[1fr_auto] items-end gap-2 border-t pt-3">
           {allowText ? (
             <div className="grid gap-1">
               <Label htmlFor="pick-text">{t('plan.freeText')}</Label>
               <Input id="pick-text" value={text} onChange={(e) => setText(e.target.value)} placeholder={t('plan.freeTextHint')} />
             </div>
           ) : <span />}
-          <div className="grid w-24 gap-1">
-            <Label htmlFor="pick-serv">{t('plan.servings')}</Label>
-            <Input id="pick-serv" inputMode="decimal" value={servings} onChange={(e) => setServings(e.target.value)} />
-          </div>
-        </div>
+          {showServings && (
+            <div className="grid w-24 gap-1">
+              <Label htmlFor="pick-serv">{t('plan.servings')}</Label>
+              <Input id="pick-serv" inputMode="decimal" value={servings} onChange={(e) => setServings(e.target.value)} />
+            </div>
+          )}
+        </div>}
         {allowText && (
           <DialogFooter>
             <Button disabled={!text.trim()} onClick={() => onPick({ title: text.trim() }, serv)}>{t('plan.addText')}</Button>

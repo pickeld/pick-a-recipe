@@ -76,6 +76,11 @@ rules:
      title_key: plan.addTitle, pull_to_refresh: false, since: 1}
   - {pattern: "/planner", presentation: replace_root, tab: planner,
      title_key: nav.planner, pull_to_refresh: true, since: 1}
+  # Event menus open from the planner, so they stay on its tab.
+  - {pattern: "/events", presentation: push, tab: planner,
+     title_key: nav.events, pull_to_refresh: true, since: 1}
+  - {pattern: "/events/:eventId", presentation: push, tab: planner,
+     title_key: nav.events, pull_to_refresh: true, since: 1}
   - {pattern: "/shopping", presentation: replace_root, tab: shopping,
      title_key: nav.shopping, pull_to_refresh: true, since: 1}
   - {pattern: "/import", presentation: push, tab: more,

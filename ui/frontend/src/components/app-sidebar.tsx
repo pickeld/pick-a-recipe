@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { NavLink } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  BookOpen, CalendarDays, ChefHat, Download, History, Home, Languages, ListChecks, LogOut, Moon, Settings,
+  BookOpen, CalendarDays, ChefHat, Download, History, Home, Languages, ListChecks, LogOut, Moon, PartyPopper, Settings,
   ShoppingCart, Sun,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -30,6 +30,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 const KITCHEN_ITEMS = [
   { key: 'library', to: '/library', icon: BookOpen },
   { key: 'planner', to: '/planner', icon: CalendarDays },
+  { key: 'events', to: '/events', icon: PartyPopper },
   { key: 'shopping', to: '/shopping', icon: ShoppingCart },
   { key: 'import', to: '/import', icon: Download },
   { key: 'cookLog', to: '/cook-log', icon: History },

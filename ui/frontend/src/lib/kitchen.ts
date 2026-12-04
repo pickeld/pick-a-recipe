@@ -320,6 +320,82 @@ export interface WeekPlanResult {
   assignments: { date: string; slot: Slot; recipe_id: string; name: string; image_url: string | null; why: string }[]
 }
 
+export type Course = 'starter' | 'fish' | 'soup' | 'main' | 'side' | 'salad' | 'dessert' | 'drinks' | 'other'
+export type Localized = { en: string; he: string }
+
+export interface EventPreset {
+  key: string
+  name: Localized
+  courses: Course[]
+  note: Localized | null
+  /** The kosher category the meal is traditionally kept in (Shavuot: dairy). */
+  expect: 'dairy' | null
+}
+
+export interface EventPresets {
+  presets: EventPreset[]
+  courses: Course[]
+  limits: { guests: [number, number]; dishes: number }
+}
+
+export interface EventSummary {
+  id: number
+  name: string
+  date: string
+  guests: number
+  preset: string | null
+  courses: Course[]
+  note: string
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  dish_count?: number
+}
+
+export interface EventDish {
+  id: number
+  recipe_id: string
+  course: Course | null
+  position: number
+  name: string
+  image_url: string | null
+  base_servings: number | null
+  servings: number | null
+  /** False when the recipe has no serving count, so it is shown as written. */
+  scaled: boolean
+  kosher: KosherInfo
+  ingredients: { food: string; display_quantity: string; display_unit: string; notes: string; optional: boolean; section: string }[]
+}
+
+export interface KosherCheck {
+  conflict: boolean
+  suggested: boolean
+  expect: 'dairy' | null
+  against_expect: number[]
+  meat: number[]
+  dairy: number[]
+  parve: number[]
+  mixed: number[]
+  unknown: number[]
+}
+
+export interface EventDetail extends EventSummary {
+  preview_guests: number | null
+  preset_info: { key: string; name: Localized; note: Localized | null; expect: 'dairy' | null } | null
+  dishes: EventDish[]
+  kosher_check: KosherCheck
+}
+
+export interface EventDraft {
+  name?: string
+  date: string
+  guests: number
+  preset?: string | null
+  lang?: 'en' | 'he'
+  courses?: Course[]
+  note?: string
+}
+
 export interface ImportPreview {
   index: number
   name: string
@@ -470,6 +546,23 @@ export const kitchen = {
   unshare: (id: string) => request<{ revoked: number }>(`${K}/recipes/${encodeURIComponent(id)}/share`, { method: 'DELETE' }),
   shared: (token: string, servings?: number | null) =>
     request<SharedRecipe>(`/api/public/share/${encodeURIComponent(token)}${qs({ servings: servings ?? undefined })}`, { handle401: true }),
+
+  // Event menus
+  eventPresets: () => request<EventPresets>(`${K}/events/presets`),
+  events: () => request<{ events: EventSummary[] }>(`${K}/events`),
+  event: (id: number) => request<EventDetail>(`${K}/events/${id}`),
+  createEvent: (draft: EventDraft) => request<EventDetail>(`${K}/events`, { method: 'POST', json: draft }),
+  updateEvent: (id: number, patch: Partial<{ name: string; date: string; guests: number; courses: Course[]; note: string }>) =>
+    request<EventDetail>(`${K}/events/${id}`, { method: 'PATCH', json: patch }),
+  deleteEvent: (id: number) => request<{ status: string }>(`${K}/events/${id}`, { method: 'DELETE' }),
+  addEventDish: (id: number, recipeId: string, course: Course | null) =>
+    request<{ id: number }>(`${K}/events/${id}/dishes`, { method: 'POST', json: { recipe_id: recipeId, course } }),
+  updateEventDish: (id: number, dishId: number, patch: { course?: Course | null; position?: number }) =>
+    request<{ status: string }>(`${K}/events/${id}/dishes/${dishId}`, { method: 'PATCH', json: patch }),
+  removeEventDish: (id: number, dishId: number) =>
+    request<{ status: string }>(`${K}/events/${id}/dishes/${dishId}`, { method: 'DELETE' }),
+  eventToShopping: (id: number, listId?: number) =>
+    request<{ added: number; recipes: number } & ShoppingPayload>(`${K}/events/${id}/shopping`, { method: 'POST', json: { list_id: listId } }),
 
   // Planner
   plan: (start: string, end: string) => request<PlanResponse>(`${K}/plan${qs({ start, end })}`),

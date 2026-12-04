@@ -10,6 +10,8 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/library/:recipeId/edit': 'editor.editTitle',
   '/library/:recipeId/plan': 'plan.addTitle',
   '/planner': 'nav.planner',
+  '/events': 'nav.events',
+  '/events/:eventId': 'nav.events',
   '/shopping': 'nav.shopping',
   '/import': 'nav.import',
   '/import/:token/options': 'import.optionsTitle',
