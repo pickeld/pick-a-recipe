@@ -308,6 +308,8 @@ export function CookModePage() {
       </div>
 
       <VoicePanel voice={voice} />
+      {/* In the flow above the step nav: a fixed tray covered "Previous" on a phone. */}
+      <TimerTray inline />
       <footer className="flex items-center justify-between gap-3 border-t px-4 py-3">
         <Button variant="outline" size="lg" onClick={() => go(-1)} disabled={index === 0}>
           <Prev className="size-5" />{t('cook.previous')}
@@ -343,7 +345,6 @@ export function CookModePage() {
           </div>
         </SheetContent>
       </Sheet>
-      <TimerTray />
     </div>
   )
 }
