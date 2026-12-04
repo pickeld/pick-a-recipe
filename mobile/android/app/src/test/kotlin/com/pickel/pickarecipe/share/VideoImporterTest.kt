@@ -172,6 +172,25 @@ class VideoImporterTest {
     }
 
     @Test
+    fun `the check runs again after a fresh count, so a token that expired while counting is refreshed`() {
+        files.endless["c://nosize"] = 200_000
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
+        assertEquals(listOf("GET /recipes/api/jobs/upload", "GET /recipes/api/jobs/upload", "POST /recipes/api/jobs/upload"), paths)
+        // A cached count needs no second check.
+        paths.clear()
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
+        assertEquals(listOf("GET /recipes/api/jobs/upload", "POST /recipes/api/jobs/upload"), paths)
+        // The sign-in ended while counting: nothing is sent.
+        files.endless["c://other"] = 200_000
+        meNext.add(MockResponse(200, body = "{}"))
+        me = MockResponse(401)
+        assertEquals(ShareOutcome.SignedOut, upload(Shared.Video("c://other")))
+        assertEquals(1, uploads) // since the clear: the cached one
+    }
+
+    @Test
     fun `an unknown size past the cap is refused after counting, without sending`() {
         files.endless["c://huge"] = MAX_VIDEO_BYTES + 1
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, MAX_VIDEO_BYTES), upload(Shared.Video("c://huge")))
@@ -372,6 +391,7 @@ class VideoImporterTest {
     @Test
     fun `a cheap authenticated check goes before the upload, on the same client`() {
         files.bytes["c://v"] = MP4
+        files.sizes["c://v"] = MP4.size.toLong()
         reply(200, QUEUED)
         assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
         assertEquals(listOf("GET /recipes/api/jobs/upload", "POST /recipes/api/jobs/upload"), paths)
@@ -430,6 +450,7 @@ class VideoImporterTest {
     @Test
     fun `a server without the limits check gets the old check on mobile me and the default cap`() {
         files.bytes["c://v"] = MP4
+        files.sizes["c://v"] = MP4.size.toLong()
         for (old in listOf(404, 405)) {
             paths.clear()
             meNext.add(MockResponse(old))

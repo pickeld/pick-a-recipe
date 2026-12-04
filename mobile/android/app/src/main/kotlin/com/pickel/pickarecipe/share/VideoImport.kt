@@ -94,6 +94,8 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * `GET /api/mobile/me` instead and [MAX_VIDEO_BYTES]. The body is one-shot:
  * a 401 to the upload itself is never replayed. It ends as [ShareOutcome.Unreachable], whose
  * Retry sends it again with the same key, or [ShareOutcome.SignedOut] once the sign-in ended.
+ * A file of unknown size is counted after the check, and the check runs again after a fresh
+ * count, so the token it lets through is checked just before the body goes out.
  * The preflight refreshes only a token already stale, so one still valid may have anywhere up to
  * its 15 minutes left. A 401 after an upload longer than [TOKEN_OUTLIVED_MILLIS], the token's
  * whole lifetime, while the session lives means even a fresh token expired while a buffering
@@ -132,10 +134,19 @@ class VideoImporter(
                 is Checked.Stop -> return@withContext checked.outcome
                 is Checked.Go -> checked.limits
             }
-            val tooLarge = ShareOutcome.Failed(FileProblem.VideoTooLarge, limits.maxBytes)
             val known = files.size(video.uri)?.takeIf { it > 0 }
-            if (known != null && known > limits.maxBytes) return@withContext tooLarge
-            val size = known ?: measuredOf(video.uri, limits.maxBytes) ?: return@withContext tooLarge
+            val size = known ?: measured?.takeIf { it.first == video.uri }?.second ?: run {
+                val counted = measure(video.uri, limits.maxBytes)
+                    ?: return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge, limits.maxBytes)
+                measured = video.uri to counted
+                // Counting a cloud-backed file can outlast the token the check let through: check again.
+                limits = when (val checked = preflight(server)) {
+                    is Checked.Stop -> return@withContext checked.outcome
+                    is Checked.Go -> checked.limits
+                }
+                counted
+            }
+            if (size > limits.maxBytes) return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge, limits.maxBytes)
             val part = CappedStreamBody(files, video.uri, limits.maxBytes, VIDEO_TYPE, size, { done ->
                 written.value = if (size > 0) done.toFloat() / size else 1f
             }, FileProblem.VideoTooLarge)
@@ -197,11 +208,6 @@ class VideoImporter(
             }
         }
         return Checked.Go(FALLBACK_LIMITS)
-    }
-
-    private suspend fun measuredOf(uri: String, cap: Long): Long? {
-        measured?.takeIf { it.first == uri }?.let { return it.second.takeIf { size -> size <= cap } }
-        return measure(uri, cap)?.also { measured = uri to it }
     }
 
     /** The stream's length, read once in chunks; null past [cap]. Cancelling the upload stops it. */
