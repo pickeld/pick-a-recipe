@@ -55,7 +55,11 @@ WebView's first language starts with `he` or `iw`
 - `maestro start-device --platform android --device-locale he_IL` creates an
   emulator in that locale
   ([docs.maestro.dev, test in different locales](https://docs.maestro.dev/maestro-flows/flow-control-and-logic/test-in-different-locales));
-- or boot an emulator with `-change-locale he-IL`, as the workflow does.
+- or, on a `google_apis` (userdebug) emulator, let `ci/run-flows.sh` switch
+  it with `LOCALE=he`, as the workflow does (`adb root`, `persist.sys.locale`,
+  then a framework restart). Booting with `-change-locale he-IL` works too,
+  but not under `android-emulator-runner`, whose unlock step fails after the
+  framework restart it causes.
 
 A per-app language (Settings > Apps > Pick-a-Recipe (dev) > Language) is not
 enough: `clearState` may reset it, and the flows clear state at every start.
@@ -84,8 +88,9 @@ enough: `clearState` may reset it, and the flows clear state at every start.
 
    These are throwaway test credentials; never seed a real server with them.
 
-3. **Emulator and app.** Start an emulator (API 34 or 35; the workflow uses
-   34, `google_apis`, `x86_64`, `pixel_6`), then
+3. **Emulator and app.** Start an emulator (API 36, as the workflow uses:
+   `google_apis`, `x86_64`, `pixel_6`; the API 34 image's WebView is too old
+   for the app), then
    `cd mobile/android && ./gradlew installDebug`. The debug build is
    `com.pickel.pickarecipe.debug` (`applicationIdSuffix` in
    `app/build.gradle.kts`). The emulator reaches the host's `localhost` at
@@ -137,9 +142,9 @@ headers for `APP_ID`).
 `.github/workflows/maestro.yml` runs only on `workflow_dispatch` (Actions >
 Maestro (Android) > Run workflow, on any branch). Per locale (`en`, `he`) it
 builds the debug APK, builds the web app, starts the server with a temporary
-data dir, seeds it with `ci/seed.py`, boots an API 34 emulator with
-`reactivecircus/android-emulator-runner` (the Hebrew one with
-`-change-locale he-IL`), and runs `ci/run-flows.sh`. The artifact
+data dir, seeds it with `ci/seed.py`, boots an API 36 emulator with
+`reactivecircus/android-emulator-runner`, and runs `ci/run-flows.sh`, which
+also switches the Hebrew run's emulator to Hebrew. The artifact
 `maestro-<locale>` holds the JUnit report, Maestro's screenshots and logs, and
 the server log.
 
@@ -198,6 +203,9 @@ alarms, notifications) show a moment after the chip tap, in either order
 for that before tapping again.
 
 Also unconfirmed: whether `appId: ${APP_ID || "..."}` falls back when
-`APP_ID` is not passed (the workflow and `run-flows.sh` always pass it), and
-whether `-change-locale` takes on the CI image (`run-flows.sh` falls back to
-setting `persist.sys.locale` as root).
+`APP_ID` is not passed (the workflow and `run-flows.sh` always pass it).
+
+Found by the first CI run (2026-12-04): the API 34 image's WebView is below
+the app's minimum, and `-change-locale` breaks `android-emulator-runner`'s
+unlock step. The workflow now uses API 36 and lets `run-flows.sh` switch the
+locale.
