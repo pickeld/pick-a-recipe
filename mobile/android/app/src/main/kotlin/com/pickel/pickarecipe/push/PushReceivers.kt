@@ -41,19 +41,17 @@ internal suspend fun deliver(context: Context, transport: PushTransport, body: B
 
 /**
  * FCM through the relay: `data.p` is the unread aes128gcm body, base64url. Runs on Firebase's
- * own worker thread, which may block for a few seconds.
+ * one intent thread, which may block for a few seconds to open a notice, but never for a
+ * registration: a challenge (PAR-059) arrives on this same thread ([FcmEvents]).
  */
 class PushFirebaseService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
+        if (appGraph.fcmEvents.challenge(message.data)) return
         val body = message.data["p"]?.let { runCatching { fromBase64Url(it) }.getOrNull() } ?: return
         runBlocking { deliver(this@PushFirebaseService, PushTransport.Fcm, body) }
     }
 
-    override fun onNewToken(token: String) {
-        runBlocking {
-            runCatching { appGraph.pushSession()?.let { appGraph.push.tokenChanged(token) } }.onFailure { AppLog.w(TAG, "could not move the subscription to the new FCM token", it) }
-        }
-    }
+    override fun onNewToken(token: String) = appGraph.fcmEvents.newToken(token)
 }
 
 /**

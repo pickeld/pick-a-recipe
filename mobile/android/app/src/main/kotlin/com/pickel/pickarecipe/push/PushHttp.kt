@@ -69,18 +69,30 @@ class HttpPushApi(
         exchange(authorized(), post("$server/api/push/language", body)) { Unit }
     }
 
-    override suspend fun register(origin: String, token: String, vapidKey: String, appId: String): String {
-        val body = buildJsonObject {
-            put("platform", "fcm")
-            put("token", token)
-            put("vapid_key", vapidKey)
-            put("app_id", appId)
+    override suspend fun challenge(origin: String, token: String, vapidKey: String, appId: String): ChallengeAnswer {
+        // The answer's body never carries the nonce, so only its status and Retry-After count.
+        val result = call(plain, post("$origin/register/challenge", registration(token, vapidKey, appId, proof = null))) { response ->
+            Remote.Ok(ChallengeAnswer.of(response.code, response.header("Retry-After")))
         }
+        return (result as? Remote.Ok)?.value ?: throw PushFailure(PushFailure.NETWORK)
+    }
+
+    override suspend fun register(origin: String, token: String, vapidKey: String, appId: String, proof: String?): String {
+        val body = registration(token, vapidKey, appId, proof)
         return exchange(plain, post("$origin/register", body), ok = 201) { reply ->
             // Only an endpoint on the relay asked: the server would refuse any other anyway.
             (reply["endpoint"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
                 ?.takeIf { it.startsWith("$origin/push/") && it.toHttpUrlOrNull() != null }
         }
+    }
+
+    /** The same four strings for the challenge and the registration, which must match byte for byte. */
+    private fun registration(token: String, vapidKey: String, appId: String, proof: String?) = buildJsonObject {
+        put("platform", "fcm")
+        put("token", token)
+        put("vapid_key", vapidKey)
+        put("app_id", appId)
+        proof?.let { put("proof", it) }
     }
 
     private fun get(url: String) = request(url).get().build()

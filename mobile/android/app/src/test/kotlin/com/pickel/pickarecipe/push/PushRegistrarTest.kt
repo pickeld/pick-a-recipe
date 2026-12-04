@@ -46,7 +46,10 @@ class PushRegistrarTest {
 
         override suspend fun language(server: String, endpoint: String, lang: String) = step("language $endpoint $lang")
 
-        override suspend fun register(origin: String, token: String, vapidKey: String, appId: String): String {
+        /** An old relay: these tests cover the registrar; TokenProofTest covers the proof. */
+        override suspend fun challenge(origin: String, token: String, vapidKey: String, appId: String) = ChallengeAnswer.NotSupported
+
+        override suspend fun register(origin: String, token: String, vapidKey: String, appId: String, proof: String?): String {
             step("register $token $vapidKey $appId")
             return "$origin/push/sealed-$token"
         }
@@ -72,6 +75,8 @@ class PushRegistrarTest {
         var next = "token1"
 
         override suspend fun token() = next
+
+        override suspend fun renew() = "renewed".also { next = it }
     }
 
     private val store = MemoryStore()
@@ -257,12 +262,25 @@ class PushRegistrarTest {
     }
 
     @Test
-    fun theSameTokenAgainNeverDeletesTheLiveRow() = runTest {
-        // The relay seals the same endpoint for the same token: deleting the "old" one would end the subscription.
+    fun theTokenThisProcessJustRegisteredIsNotRegisteredAgain() = runTest {
+        // FCM reports a token it just created through onNewToken too: another challenge would be wasted.
         val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
         val push = registrar(api)
         push.enable("en", null)
         api.calls.clear()
+        push.tokenChanged("token1")
+        assertEquals(emptyList<String>(), api.calls)
+        assertTrue(push.enabled())
+    }
+
+    @Test
+    fun theSameTokenAgainNeverDeletesTheLiveRow() = runTest {
+        // The relay seals the same endpoint for the same token: deleting the "old" one would end the subscription.
+        val api = FakeApi(ServerPush(unifiedPush = false, relayOrigins = listOf(relayOrigin)))
+        registrar(api).enable("en", null)
+        api.calls.clear()
+        // A later process, which does not know the token was registered already.
+        val push = registrar(api)
         push.tokenChanged("token1")
         val endpoint = "$relayOrigin/push/sealed-token1"
         assertEquals(listOf("vapid", "register token1 BVAPID com.pickel.pickarecipe", "subscribe $endpoint en"), api.calls)
