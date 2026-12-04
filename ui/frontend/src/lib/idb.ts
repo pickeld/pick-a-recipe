@@ -6,28 +6,54 @@ const STORE = 'kv'
 let dbPromise: Promise<IDBDatabase> | null = null
 
 function open(): Promise<IDBDatabase> {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1)
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE)
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => reject(req.error)
-    })
-    dbPromise.catch(() => {
-      dbPromise = null
-    })
+  if (dbPromise) return dbPromise
+  const opened: Promise<IDBDatabase> = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1)
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE)
+    req.onsuccess = () => {
+      const db = req.result
+      // The browser can close the connection later (storage cleared, the app suspended); the next call reopens.
+      db.onclose = forget
+      db.onversionchange = () => {
+        forget()
+        db.close()
+      }
+      resolve(db)
+    }
+    req.onerror = () => reject(req.error)
+  })
+  const forget = () => {
+    if (dbPromise === opened) dbPromise = null
   }
-  return dbPromise
+  opened.catch(forget)
+  dbPromise = opened
+  return opened
+}
+
+/**
+ * Starts a transaction and hands it to `run` in the same task. A cached connection the browser closed
+ * under us (InvalidStateError) is dropped and the transaction starts once more on a fresh one.
+ */
+async function withTransaction<T>(mode: IDBTransactionMode, run: (tx: IDBTransaction) => Promise<T>): Promise<T> {
+  const db = await open()
+  let tx: IDBTransaction
+  try {
+    tx = db.transaction(STORE, mode)
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error
+    if ((await dbPromise?.catch(() => null)) === db) dbPromise = null
+    tx = (await open()).transaction(STORE, mode)
+  }
+  return run(tx)
 }
 
 export async function idbGet<T>(key: string): Promise<T | undefined> {
   try {
-    const db = await open()
-    return await new Promise<T | undefined>((resolve, reject) => {
-      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key)
+    return await withTransaction('readonly', (tx) => new Promise<T | undefined>((resolve, reject) => {
+      const req = tx.objectStore(STORE).get(key)
       req.onsuccess = () => resolve(req.result as T | undefined)
       req.onerror = () => reject(req.error)
-    })
+    }))
   } catch {
     return undefined
   }
@@ -35,14 +61,12 @@ export async function idbGet<T>(key: string): Promise<T | undefined> {
 
 /** Rejects when nothing was written: storage unavailable, or the quota is full. */
 async function write(change: (store: IDBObjectStore) => void): Promise<void> {
-  const db = await open()
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite')
+  await withTransaction('readwrite', (tx) => new Promise<void>((resolve, reject) => {
     // Every failure ends in abort, including a quota error that fails no single request.
     tx.onabort = () => reject(tx.error ?? new DOMException('The write was aborted', 'AbortError'))
     tx.oncomplete = () => resolve()
     change(tx.objectStore(STORE))
-  })
+  }))
 }
 
 export function idbSet(key: string, value: unknown): Promise<void> {
