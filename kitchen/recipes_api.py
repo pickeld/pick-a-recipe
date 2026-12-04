@@ -6,7 +6,7 @@ import json
 
 from flask import Response, jsonify, request, send_file
 
-from kitchen import images, recipes, tokens, translate
+from kitchen import cooklang, images, recipes, tokens, translate
 from kitchen.convert import SYSTEMS
 from kitchen.db import connect
 from kitchen.web import (
@@ -311,6 +311,15 @@ def export_recipe(recipe_id: str):
     slug = recipes.slugify(schema.get("name", "recipe"))
     safe = "".join(c for c in slug if c.isascii() and (c.isalnum() or c == "-")) or "recipe"
     return _download(schema, f"{safe}.json")
+
+
+@bp.get("/recipes/<recipe_id>/export.cook")
+def export_recipe_cooklang(recipe_id: str):
+    """The recipe as a Cooklang file; same access as the JSON export."""
+    data = recipes.get_recipe(recipe_id)
+    response = Response(cooklang.recipe_to_cooklang(data), content_type="text/plain; charset=utf-8")
+    response.headers["Content-Disposition"] = f'attachment; filename="{cooklang.filename(data)}"'
+    return response
 
 
 @bp.get("/export")

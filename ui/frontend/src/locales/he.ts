@@ -202,6 +202,7 @@ const he = {
     makeCover: 'קביעה כתמונה ראשית',
     showPhoto: 'הצגת תמונה {{n}}',
     exportJson: 'ייצוא JSON',
+    exportCooklang: 'ייצוא כקובץ Cooklang (.cook)',
     print: 'הדפסה',
     prep: 'הכנה',
     totalTime: 'זמן כולל',

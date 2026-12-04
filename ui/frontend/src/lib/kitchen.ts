@@ -7,6 +7,7 @@ import type { KosherInfo, KosherUserValue, KosherValue } from '@/lib/kosher'
 import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
+import { recipeExportUrl, type RecipeExportFormat } from '@/lib/recipe-exports'
 
 // ===== Types =====
 
@@ -548,7 +549,7 @@ export const kitchen = {
       method: member ? 'PUT' : 'DELETE',
     }),
 
-  exportUrl: (id: string) => `${K}/recipes/${encodeURIComponent(id)}/export`,
+  exportUrl: (id: string, format: RecipeExportFormat = 'json') => recipeExportUrl(id, format),
   libraryExportUrl: () => `${K}/export`,
   share: (id: string) => request<{ url: string; token: string }>(`${K}/recipes/${encodeURIComponent(id)}/share`, { method: 'POST' }),
   unshare: (id: string) => request<{ revoked: number }>(`${K}/recipes/${encodeURIComponent(id)}/share`, { method: 'DELETE' }),

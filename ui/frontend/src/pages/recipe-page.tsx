@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next'
 // oxlint-disable-next-line no-restricted-imports -- browser-only: Edit opens its dialog over the page with state, after proposeVisit declines
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLinkIcon, Flame, FolderPlus, Heart, ImagePlus,
+  ArrowLeft, CalendarPlus, CheckCircle2, ChefHat, Clock, Copy, Download, ExternalLinkIcon, FileText, Flame, FolderPlus, Heart, ImagePlus,
   Languages, Link2, Link2Off, ListPlus, Loader2, MoreHorizontal, Pencil, Printer, Sparkles, Star, Tags, Timer, Trash2, Users, Wand2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
+import { RECIPE_EXPORTS, type RecipeExportFormat } from '@/lib/recipe-exports'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import type { KosherUserValue } from '@/lib/kosher'
 import { TRANSLATION_LANGUAGES, applyTranslation, type TranslationLanguage } from '@/lib/translation'
@@ -306,7 +307,8 @@ export function RecipePage() {
   }
 
   const editPath = `/library/${recipe.id}/edit`
-  const exportJson = () => platform.download({ url: kitchen.exportUrl(recipe.id) }).catch(() => toast.error(t('platform.downloadFailed')))
+  const exportAs = (format: RecipeExportFormat) =>
+    platform.download({ url: kitchen.exportUrl(recipe.id, format) }).catch(() => toast.error(t('platform.downloadFailed')))
   const confirmDelete = async () => {
     const confirmed = await confirm({
       title: t('recipe.deleteTitle'),
@@ -376,7 +378,9 @@ export function RecipePage() {
                 icon: <Link2Off />,
                 onSelect: async () => { await kitchen.unshare(recipe.id); invalidate(); toast.success(t('share.revoked')) },
               },
-              { label: t('recipe.exportJson'), icon: <Download />, onSelect: () => void exportJson() },
+              ...RECIPE_EXPORTS.map(({ format, labelKey }) => ({
+                label: t(labelKey), icon: format === 'json' ? <Download /> : <FileText />, onSelect: () => void exportAs(format),
+              })),
               !isNativeApp() && { label: t('recipe.print'), icon: <Printer />, onSelect: () => window.print() },
               'separator',
               { label: t('review.menu'), icon: <Wand2 />, onSelect: () => setReviewOpen(true) },

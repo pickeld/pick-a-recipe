@@ -202,6 +202,7 @@ const en = {
     makeCover: 'Make cover photo',
     showPhoto: 'Show photo {{n}}',
     exportJson: 'Export JSON',
+    exportCooklang: 'Export as Cooklang (.cook)',
     print: 'Print',
     prep: 'Prep',
     totalTime: 'Total time',
