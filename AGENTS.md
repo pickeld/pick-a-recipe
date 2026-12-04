@@ -88,8 +88,9 @@ that level, and keeps its own UI otherwise. An app's
 newer level (for Android, the P2-2 handlers).
 
 `SHIPPED_API_LEVEL` in `scripts/mobile_impact.py` tracks the highest level
-spoken by a released native build: 2 since the Android cutover (P1-11). A TestFlight or Play internal-testing build
-counts as a release.
+spoken by a released native build: 3 since the Android push handlers (#280),
+in every Release APK and Play build since 2026-12-03 23:06 UTC. A TestFlight or
+Play internal-testing build counts as a release.
 
 Releases go out on most merges to main, so count support in time, not
 releases. The server keeps serving an older level until the first app build
@@ -150,19 +151,73 @@ Bridge wire rules, the same for both shells:
   call's own `timeoutMs`. `alert.confirm`, `menu.show` and `select.show`
   reply with the user's choice and wait 10 minutes; after that the page
   treats the dialog as dismissed and drops a late reply. `push.enable` and
-  `push.disable` wait 2 minutes. Multi-reply components come later.
+  `push.disable` wait 2 minutes. `voice.speak` waits min(3 min, 5 s + 120 ms
+  per character of `text`); `voice.listen` waits `maxMs` + 2 minutes.
+  Multi-reply components come later.
 - Native replies within 5 s and acknowledges before any picker or permission
   prompt. `alert.confirm`, `menu.show` and `select.show` are the exception:
   show the dialog at once over the WebView that asked, and reply when it
   closes, dismissal included. So are `push.enable` and `push.disable`
   (level 3): reply once the permission prompt, the push service and the
   server are done, with `{ok: true}` or `{ok: false, error: <code>}`.
+  And so are `voice.speak` and `voice.listen` (level 4): reply once speech
+  ends or recognition is done. `voice.listen` shows its rationale and the
+  microphone permission prompt before it replies.
 - `push.status` replies `{ok, supported, enabled, permission}`, permission
   one of `granted`, `denied`, `default`. Error codes the web translates:
   `permission_denied`, `push_unavailable` (no transport this server accepts),
   `network`, `failed`, and the `/api/push/subscribe` codes. `push.language`
   is fire-and-forget: the app calls `POST /api/push/language` for its own
   endpoint.
+- `voice` (level 4) is thin: native speaks, listens and stops; the web owns
+  the commands, the state machine and the UI, and native never interprets
+  recipe content. `lang` is `en` or `he`.
+  - `voice.status` replies `{ok, speak, listen, permission, listenReason,
+    modelDownload}`. `speak`: an
+    on-device TTS voice (no network needed) exists for `lang`. `listen`:
+    on-device recognition exists for `lang` (Android: API 31+,
+    `SpeechRecognizer.isOnDeviceRecognitionAvailable`, and
+    `createOnDeviceSpeechRecognizer` accepts the language); where that can't
+    be checked cheaply, `listen` is true and the first listen replies
+    `unavailable`. `permission` is `granted`, `denied` (the user chose "don't
+    ask again", or denied twice) or `default`. `listenReason` says why
+    `listen` is false: `no_model` (on-device recognition exists but the
+    language's model isn't installed; Android API 33+
+    `checkRecognitionSupport`), `unsupported` (no on-device recognition, API
+    below 31 or no engine), `permission` (denied for good), or `ok`.
+    `modelDownload` is true when `voice.downloadModel` can start a download
+    for `lang` (Android API 33+ `triggerModelDownload`).
+  - `voice.downloadModel` takes `{lang}` and replies `{ok: true}` once the
+    system download UI or request has started, within 5 s.
+    `voice.openSettings` is fire-and-forget and opens the app's system
+    settings page, for a microphone permission denied for good.
+  - `voice.speak` takes `{text, lang}`, `text` at most 4000 characters, and
+    replies `{ok: true, interrupted}` once speech ends.
+  - `voice.listen` takes `{lang, maxMs}`, `maxMs` from 1000 to 15000, and
+    replies `{ok: true, transcript, alternatives: [string]}`.
+  - `voice.stop` is fire-and-forget: it stops speech and listening, and a
+    pending speak replies `{ok: true, interrupted: true}`, a pending listen
+    `{ok: false, error: "stopped"}`.
+  - One speech and one listen at a time, never both at once. A new speak
+    cuts the previous one, which replies `{ok: true, interrupted: true}`. A
+    listen stops speech first, and a speak ends a running listen, which
+    replies `{ok: false, error: "stopped"}`. A listen while another runs
+    replies `busy`. On Android 31-32, which can't check a language's model,
+    the first listen may show the permission prompt before it replies
+    `unavailable`; API 33+ reports `no_model` in `voice.status` instead.
+  - Native stops both when the app goes to the background (the WebView's
+    activity `onStop`), on `appResumed`, and on navigation away from the page.
+  - Error codes (`{ok: false, error: <code>}`): `unavailable` (no on-device
+    engine for the language), `permission_denied`, `no_match`, `timeout`
+    (nothing heard in `maxMs`), `busy`, `stopped`, `failed`.
+  - Privacy: audio never leaves the device and never reaches the page or the
+    server. Recognition is on-device only, with no fallback to a network
+    recognizer; TTS uses only voices that need no network connection. The
+    page gets transcript text only, and never logs it or sends it to the
+    server (no API calls, no analytics). The microphone permission is asked
+    on the first listen, after a native rationale (en and he); without it
+    read-aloud keeps working. Browsers get no voice mode: the Web Speech API
+    often sends audio to a server.
 - Each tab is its own WebView. An off-screen tab reports
   `document.visibilityState === 'hidden'` and fires `visibilitychange` when it
   changes. On foreground, emit `appResumed` to every loaded WebView.

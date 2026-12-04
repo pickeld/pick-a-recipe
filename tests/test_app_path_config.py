@@ -389,6 +389,8 @@ _LEVELS_SCRIPT = _PREAMBLE + f"""
         return path
     bridge = json.load(open(app_contract.BRIDGE_JSON))
     bridge['api_level'] = 3
+    for section in ('components', 'events'):
+        bridge[section] = {{k: v for k, v in bridge[section].items() if v.get('since', 1) <= 3}}
     app_contract.BRIDGE_JSON = put('bridge.json', json.dumps(bridge))
     app_contract.APP_COMPAT_JSON = put('compat.json', json.dumps(
         {{'bridge_api_min': 2, 'min_app_build': {{'ios': 0, 'android': 0}}}}))

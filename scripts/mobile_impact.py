@@ -39,7 +39,9 @@ from pathlib import Path
 
 ANDROID_DIR = "mobile/android"
 NATIVE_DIRS = ("mobile/ios", ANDROID_DIR)
-SHIPPED_API_LEVEL = 2
+# Level 3 shipped with #280: every Release APK and Release Play build since
+# 2026-12-03 23:06 UTC speaks it.
+SHIPPED_API_LEVEL = 3
 APPROVED_LABELS = ("mobile-impact:none", "mobile-impact:server-only")
 
 APP_PY = "ui/app.py"
