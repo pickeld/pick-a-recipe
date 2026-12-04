@@ -11,11 +11,15 @@ tags: [smoke]
 - hideKeyboard
 - tapOn: ${output.s.connect}
 - assertVisible: ${output.s.addressInvalid}
+# A filled Compose field shows its value, not its label: find it by the value
+# and empty it so pick-server.yaml finds it by label again (confirmed on an
+# Android 16 emulator).
+- tapOn: not a server
+- eraseText
 - runFlow: common/pick-server.yaml
 # Only an address that passed is saved: a relaunch skips the picker.
 - launchApp
 - extendedWaitUntil:
-    visible:
-      id: signin_username # VERIFY after P1-3: sign-in testTag (P1-2 5/6)
+    visible: ${output.s.signInTitle}
     timeout: 20000
 - assertNotVisible: ${output.s.pickerTitle}

@@ -7,17 +7,56 @@ tags: [smoke]
 - runFlow: common/signed-in.yaml
 - runFlow: common/open-recipe.yaml
 - tapOn: ${output.s.cookMode}
-# /library/:recipeId/cook is par_presentation fullscreen.
+# /library/:recipeId/cook is `presentation: fullscreen`: InsetController hides
+# the tab bar (showTabBar) and the toolbar is gone (nav/Screens.kt).
 - extendedWaitUntil:
     visible: ${output.s.cookExit} # aria-label on the exit button
     timeout: 20000
 - assertNotVisible:
-    id: tab_library # VERIFY after P1-3: fullscreen hides the tab bar
+    id: tab_library
 # The seeded first step says "3 minutes"; TimerChip shows the short label.
 - tapOn: ${output.s.timerChip}
-# VERIFY after P1-3: with the native timers component, the web TimerTray still
-# shows the running timer (Pause / Dismiss); if the app shows a native timer
-# instead, switch these to its testTags.
+# The native timers component (TimerHandlers.start) explains exact alarms once
+# per install when they are not granted, and asks for notifications when they
+# are not granted (clearState revokes the install's grant). Each shows a moment
+# after the tap and the second only after the first is answered, in either
+# order, so each is waited for (optional) before its `when`: a `when` alone
+# checks once, and a missed dialog covers the timer tray.
+- extendedWaitUntil:
+    visible:
+      id: com.android.permissioncontroller:id/permission_allow_button
+    timeout: 3000
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: com.android.permissioncontroller:id/permission_allow_button
+    commands:
+      - tapOn:
+          id: com.android.permissioncontroller:id/permission_allow_button
+- extendedWaitUntil:
+    visible: ${output.s.exactAlarmTitle}
+    timeout: 5000
+    optional: true
+- runFlow:
+    when:
+      visible: ${output.s.exactAlarmTitle}
+    commands:
+      - tapOn: ${output.s.exactAlarmLater}
+- extendedWaitUntil:
+    visible:
+      id: com.android.permissioncontroller:id/permission_allow_button
+    timeout: 3000
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: com.android.permissioncontroller:id/permission_allow_button
+    commands:
+      - tapOn:
+          id: com.android.permissioncontroller:id/permission_allow_button
+# The web TimerTray renders the app's timers too (timersChanged), with Pause
+# and Dismiss as aria-labels (components/kitchen/timers.tsx).
 - extendedWaitUntil:
     visible: ${output.s.timerPause}
     timeout: 10000

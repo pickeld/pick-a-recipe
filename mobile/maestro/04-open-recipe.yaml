@@ -1,5 +1,5 @@
 # The seeded recipe opens from the Library, shows its ingredients, and the
-# recipe page's own Back returns to the Library root.
+# native toolbar's up button returns to the Library root.
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 04 open recipe
 tags: [smoke]
@@ -9,9 +9,9 @@ tags: [smoke]
 - assertVisible: ${output.cfg.recipe}
 - assertVisible: ".*onion.*" # seeded ingredient "1 onion"
 - assertVisible: ${output.s.addToPlan}
-# VERIFY after P1-3: the native top bar's up button testTag nav_up.
-- tapOn:
-    id: nav_up
+# WebScreenFragment's MaterialToolbar on a pushed screen: navigation icon with
+# content description nav_back (nav/Screens.kt).
+- tapOn: ${output.s.navBack}
 - extendedWaitUntil:
     visible: ${output.cfg.recipe}
     timeout: 10000

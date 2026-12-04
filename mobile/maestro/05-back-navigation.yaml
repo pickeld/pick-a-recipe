@@ -1,6 +1,6 @@
-# System back and the predictive back gesture (P1-3 card): back closes an open
-# sheet first, then pops the tab stack; at a tab root it goes to Extract; at
-# Extract it leaves the app.
+# System back and the predictive back gesture: back closes an open sheet
+# first, then pops the tab stack; at a tab root it goes to Extract (homeBack in
+# MainActivity.setUpBack); at Extract it leaves the app.
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 05 back navigation
 tags: [smoke]
@@ -17,12 +17,13 @@ tags: [smoke]
 - back
 - extendedWaitUntil:
     visible:
-      id: tab_extract # VERIFY after P1-3: tab testTag and selected state
+      id: tab_extract
       selected: true
     timeout: 10000
 
-# 2. With a sheet: the web dialog reports overlayState {open: true}, and
-# back is sent to the page to close it instead of popping the stack.
+# 2. With a sheet: /library/:recipeId/plan is `presentation: modal`
+# (contracts/parity.yaml), a native WebSheetFragment; back closes it instead
+# of popping the stack.
 - runFlow: common/open-recipe.yaml
 - tapOn: ${output.s.addToPlan}
 - extendedWaitUntil:
@@ -35,10 +36,10 @@ tags: [smoke]
 - assertVisible: ${output.s.ingredients} # still on the recipe
 
 # 3. The same with the predictive back gesture: an edge swipe on a device with
-# gesture navigation. Android takes the back gesture from either edge, so
-# the left edge works in RTL too.
-# VERIFY after P1-3: a 1% start still lands in the gesture zone on the test
-# emulator, and the swipe is not taken as a WebView horizontal scroll.
+# gesture navigation (the CI run switches the emulator to it). Android takes
+# the back gesture from either edge, so the left edge works in RTL too.
+# A 1% start lands in the gesture zone and is not taken as a WebView scroll
+# (confirmed on an Android 16 emulator, English and Hebrew).
 - tapOn: ${output.s.addToPlan}
 - extendedWaitUntil:
     visible: ${output.s.planDate}
@@ -72,21 +73,19 @@ tags: [smoke]
     selected: true
 - tapOn:
     id: tab_more
-- assertVisible:
-    id: more_tasks # VERIFY after P1-3: More row testTag
+- assertVisible: ${output.s.moreTasks}
 - back
 - assertVisible:
     id: tab_extract
     selected: true
 
-# 5. At the Extract root, back leaves the app (back-to-home).
+# 5. At the Extract root homeBack is off, so back finishes MainActivity.
 - back
 - extendedWaitUntil:
     notVisible:
       id: tab_extract
     timeout: 10000
-# The activity finished or moved to the back; a warm start returns to Extract
-# signed in.
+# A warm start goes through LaunchActivity, which restores the session.
 - launchApp:
     stopApp: false
 - extendedWaitUntil:

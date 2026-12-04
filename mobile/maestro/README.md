@@ -38,8 +38,7 @@ native view with ids: `tab_extract`, `tab_library`, `tab_planner`,
 ids in `MainActivity`; the selected tab reports `selected: true`.
 
 Text selectors are regular expressions matched against the whole text, so
-`strings.js` escapes `.`, `?` and `()`. The Extract page (`home-page.tsx`) is
-not translated yet, so its placeholder is English in both.
+`strings.js` escapes `.`, `?` and `()`.
 
 ## English and Hebrew
 
@@ -111,6 +110,14 @@ enough: `clearState` may reset it, and the flows clear state at every start.
    `run-flows.sh` also switches the emulator to gesture navigation, which
    `05` needs. Output lands in `maestro-out/<locale>/`.
 
+   With more than one device attached, `run-flows.sh`'s bare `adb` and
+   `maestro` calls need a target: export `ANDROID_SERIAL=<serial>` and put a
+   `maestro` wrapper first on `PATH` that runs `maestro --device <serial> "$@"`.
+   Keep the screen on for the run (a full set takes about 9 minutes; the
+   flows fail on the lock screen), and leave no other UiAutomation client
+   (such as another automation tool's session) connected, or the Maestro
+   driver dies at startup.
+
 ### Variables
 
 Pass with `-e NAME=value`. Defaults are in `common/strings.js` (and the flow
@@ -170,17 +177,25 @@ The check taps Cancel, so no import starts on the server.
 
 ## Open checks
 
-What the code cannot settle; each is a `VERIFY` comment in the flow. Confirm
-on the first emulator run with `maestro hierarchy`, then fix the flow and drop
-the comment.
+Settled on a local Android 16 emulator (WebView 158), English and Hebrew:
 
-1. The WebView reports the Extract input's placeholder as hint text (`03`).
-2. The WebView exposes the shopping checkbox with its `aria-label` and checked
-   state (`06`).
+1. The WebView does **not** report the Extract input's placeholder as hint
+   text, so `03` and `common/sign-in.yaml` find the Extract page by its
+   button (`extract.submit`).
+2. The shopping checkbox is found by its `aria-label`, but its node reports
+   `checkable=false checked=false` even when ticked, so `06` reads the state
+   from the "In the cart (1)" heading instead of a `checked:` selector.
 3. The predictive back edge swipe (start at 1% of the width) is taken as a
    back gesture, not as a WebView scroll (`05`).
 4. A filled native field is found by its value (`01` taps `not a server` to
    empty the address field), since Compose shows the label only while empty.
+
+Timing the flows wait for: the tab bar reports `tab_extract` selected before
+`MainActivity`'s open transition ends, and a tab tap during it is dropped
+(`common/sign-in.yaml` waits for the Extract page); the timer prompts (exact
+alarms, notifications) show a moment after the chip tap, in either order
+(`07`); and a checked shopping item moves to the cart section, so `06` waits
+for that before tapping again.
 
 Also unconfirmed: whether `appId: ${APP_ID || "..."}` falls back when
 `APP_ID` is not passed (the workflow and `run-flows.sh` always pass it), and

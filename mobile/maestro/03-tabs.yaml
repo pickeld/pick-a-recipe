@@ -1,12 +1,15 @@
 # Each of the five tabs opens its root, More is native, and each tab keeps
-# its own stack (lazy per-tab stacks, P1-3).
+# its own stack (lazy per-tab stacks, MainActivity.selectTab).
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 03 tabs
 tags: [smoke]
 ---
 - runFlow: common/signed-in.yaml
-# VERIFY after P1-3: tab testTags tab_extract, tab_library, tab_planner,
-# tab_shopping, tab_more. Each root is checked by its own content.
+# The WebView does not report the URL input's placeholder as hint text, so the
+# Extract root is checked by its button (common/sign-in.yaml waits for it).
+- assertVisible: ${output.s.extractSubmit}
+# Tab ids: res/values/ids.xml, used as menu item ids in MainActivity TAB_ITEMS.
+# Each root is checked by its own content.
 - tapOn:
     id: tab_library
 - extendedWaitUntil:
@@ -24,26 +27,22 @@ tags: [smoke]
     timeout: 20000
 - tapOn:
     id: tab_more
-# VERIFY after P1-3: native More rows, by testTag (more_tasks ...) and label.
+# The native More rows (more/MoreRows.kt moreRows) have no testTags: by label.
 - extendedWaitUntil:
-    visible:
-      id: more_tasks
+    visible: ${output.s.moreTasks}
     timeout: 10000
-- assertVisible: ${output.s.moreTasks}
 - assertVisible: ${output.s.moreImport}
 - assertVisible: ${output.s.moreCookLog}
 - assertVisible: ${output.s.moreSettings}
-- assertVisible:
-    id: more_server_account
-- assertVisible:
-    id: more_appearance
-- assertVisible:
-    id: more_language
-- assertVisible:
-    id: more_sign_out
+- assertVisible: ${output.s.moreServerAccount}
+- assertVisible: ${output.s.moreAppearance}
+- assertVisible: ${output.s.moreLanguage}
+- assertVisible: ${output.s.signOut}
 - tapOn:
     id: tab_extract
-- assertVisible: ${output.s.extractPlaceholder}
+- assertVisible:
+    id: tab_extract
+    selected: true
 # Per-tab stacks: a recipe pushed on Library is still there after a trip to
 # Shopping.
 - runFlow: common/open-recipe.yaml
