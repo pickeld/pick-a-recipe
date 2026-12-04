@@ -360,6 +360,8 @@ export interface SessionUser {
   /** Popped server-side from the /share flow; consumed once by Home */
   shared_url?: string | null
   auto_start?: boolean
+  /** Targets a recipe can be sent to now: 'library', plus 'mealie' / 'tandoor' once their URL and token are set. */
+  upload_targets?: string[]
 }
 
 /** An account as /api/users exposes it. Never carries the password hash. */

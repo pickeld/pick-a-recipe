@@ -780,6 +780,7 @@ const en = {
     empty: 'Nothing here right now.',
     reuploaded: 'Recipe re-uploaded to {{target}}!',
     reuploadFailed: 'Re-upload failed',
+    reuploadNotConfigured: '{{target}} is not set up. Add its URL and API token in Settings.',
     approved: 'Approved — uploading…',
     approveFailed: 'Approve failed',
     rejected: 'Rejected',

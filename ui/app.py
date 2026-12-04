@@ -67,6 +67,7 @@ from job_manager import (
 from uploaders import (
     TARGET_LABELS, upload_recipe_to_targets, upload_to_target,
     get_enabled_targets, format_targets,
+    TargetNotConfigured, is_target_configured, get_configured_targets,
 )
 
 app = Flask(__name__)
@@ -2406,6 +2407,11 @@ def _resolve_history_image(item):
         return None, False
 
 
+def _target_not_configured(err: 'TargetNotConfigured'):
+    """400 with a stable code, so clients can show their own localized text."""
+    return jsonify({'error': str(err), 'code': err.code, 'target': err.target}), 400
+
+
 @app.route('/api/history/<int:history_id>/reupload', methods=['POST'])
 @api_login_required
 def reupload_recipe(history_id):
@@ -2427,9 +2433,19 @@ def reupload_recipe(history_id):
     recipe_data = item['recipe_data']
 
     # Get target from request or use the first enabled one
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
+    config.reload()
     enabled = get_enabled_targets()
     target = data.get('target', enabled[0] if enabled else '')
+
+    if target not in TARGET_LABELS:
+        hint = ('no destination is enabled — turn on the Library, Mealie '
+                'and/or Tandoor in Settings') if not target else f'Unknown target: {target}'
+        return jsonify({'error': hint}), 400
+    # Refused before any image or HTTP work: an exporter with an empty base
+    # URL fails inside requests with a 500 and an unreadable message.
+    if not is_target_configured(target):
+        return _target_not_configured(TargetNotConfigured(target))
 
     # The original image lives under /tmp, which is not persisted across
     # container restarts. Fall back to the base64 copy kept in history so the
@@ -2437,11 +2453,6 @@ def reupload_recipe(history_id):
     image_path, image_is_temp = _resolve_history_image(item)
 
     try:
-        config.reload()
-        if target not in TARGET_LABELS:
-            hint = ('no destination is enabled — turn on the Library, Mealie '
-                    'and/or Tandoor in Settings') if not target else f'Unknown target: {target}'
-            return jsonify({'error': hint}), 400
         image_uploaded = upload_to_target(target, recipe_data, image_path)
 
         message = f'Recipe re-uploaded to {target}'
@@ -2456,6 +2467,8 @@ def reupload_recipe(history_id):
             'target': target,
             'image_uploaded': image_uploaded,
         })
+    except TargetNotConfigured as e:
+        return _target_not_configured(e)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
     finally:
@@ -2485,7 +2498,16 @@ def api_me():
         'auth_disabled': False,
         'shared_url': session.pop('shared_url', None),
         'auto_start': bool(session.pop('auto_start_extraction', False)),
+        # Targets a re-upload can go to: the library plus Mealie / Tandoor
+        # once their URL and token are set. No hosts or keys leave the server.
+        'upload_targets': _configured_targets_fresh(),
     })
+
+
+def _configured_targets_fresh() -> list[str]:
+    from config import config
+    config.reload()
+    return get_configured_targets()
 
 
 @app.route('/api/auth/status', methods=['GET'])
