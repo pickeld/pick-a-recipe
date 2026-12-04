@@ -2,7 +2,7 @@
 <!-- Wave 2: hands-free cook mode's microphone rationale, shown before the system prompt. -->
 <resources>
     <string name="voice_mic_title">לדבר עם מצב הבישול?</string>
-    <string name="voice_mic_message">Pick-a-Recipe מקשיבה רק כשכפתור המיקרופון דולק. הדיבור מזוהה בטלפון הזה, ושום שמע לא יוצא ממנו.</string>
+    <string name="voice_mic_message">Pick-a-Recipe מקשיב רק כשכפתור המיקרופון דולק. הדיבור מזוהה בטלפון הזה, ושום שמע לא יוצא ממנו.</string>
     <string name="voice_mic_continue">המשך</string>
     <string name="voice_mic_not_now">לא עכשיו</string>
 </resources>

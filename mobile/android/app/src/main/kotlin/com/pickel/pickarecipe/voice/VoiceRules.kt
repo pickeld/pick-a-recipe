@@ -62,6 +62,20 @@ object VoiceRules {
     fun recognizerTag(lang: String, installed: List<String>): String =
         installed.firstOrNull { sameLanguage(it, lang) } ?: defaultTag(lang)
 
+    /** How long `voice.status` waits for the TTS engine to bind: well under the page's 5 s. */
+    const val STATUS_WAIT_MS = 3000L
+
+    /** How much sooner than the page a speak gives up, so the page gets native's `failed`. */
+    const val SPEAK_MARGIN_MS = 1000L
+
+    /** A speak's native deadline: the page's `voiceSpeakTimeoutMs` (5 s + 120 ms a character, at most 3 min) less [SPEAK_MARGIN_MS]. */
+    fun speakDeadlineMs(chars: Int): Long = minOf(180_000L, 5000L + 120L * chars) - SPEAK_MARGIN_MS
+
+    private val RECIPE_PAGE = Regex("^/library/[^/]+(/cook)?/?$")
+
+    /** A recipe page or its cook mode: cook mode is a tap away, so the TTS engine binds ahead of `voice.status`. */
+    fun warmsSpeech(path: String): Boolean = RECIPE_PAGE.matches(path)
+
     /** A TTS voice as [pickVoice] sees it. */
     data class VoiceOption(val name: String, val tag: String, val offline: Boolean, val installed: Boolean, val quality: Int)
 

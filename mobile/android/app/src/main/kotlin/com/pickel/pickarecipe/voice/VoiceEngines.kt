@@ -14,6 +14,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.annotation.RequiresApi
 import com.pickel.pickarecipe.voice.VoiceRules.FAILED
 import com.pickel.pickarecipe.voice.VoiceRules.TIMEOUT
@@ -23,6 +24,7 @@ import com.pickel.pickarecipe.voice.VoiceRules.spoken
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,26 +32,59 @@ import kotlinx.serialization.json.JsonObject
 
 private val main = Handler(Looper.getMainLooper())
 
-/** TextToSpeech, created on first use, speaking only with voices that need no network. */
-class TtsSpeech(private val context: Context, private val scope: CoroutineScope) : Speech {
+/**
+ * The activity's one TextToSpeech, shared by its pages' [TtsSpeech]. It binds when a recipe page
+ * shows ([warm]) so cook mode's first `voice.status` finds it ready, stays bound while the activity
+ * lives, and is rebuilt after it fails to bind or dies mid-utterance.
+ */
+class TtsEngine(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ready: CompletableDeferred<Boolean>? = null
-    private var generation = 0
-    private var next = 0
-    private val pending = HashMap<String, (JsonObject) -> Unit>()
+    private val utterances = Utterances(SystemClock::uptimeMillis)
+    private val tick = Runnable { check() }
 
-    private suspend fun engine(): TextToSpeech? {
-        val wait = ready ?: CompletableDeferred<Boolean>().also { deferred ->
-            ready = deferred
-            tts = TextToSpeech(context.applicationContext) { deferred.complete(it == TextToSpeech.SUCCESS) }.apply {
-                setOnUtteranceProgressListener(Progress())
-            }
-        }
-        return tts.takeIf { withTimeoutOrNull(INIT_MS) { wait.await() } == true }
+    /** Starts the bind, if none runs, without waiting for it. */
+    fun warm() {
+        bind()
     }
 
-    private fun offlineVoice(engine: TextToSpeech, lang: String) = runCatching {
-        val voices = engine.voices.orEmpty()
+    private fun bind(): CompletableDeferred<Boolean> = ready ?: CompletableDeferred<Boolean>().also { deferred ->
+        ready = deferred
+        // The listener may run inside the constructor (no engine at all), so a failed bind is
+        // dropped from a post: waiters see false, and the next call binds again.
+        tts = TextToSpeech(context.applicationContext) { status ->
+            val ok = status == TextToSpeech.SUCCESS
+            deferred.complete(ok)
+            if (!ok) main.post { if (ready === deferred) drop() }
+        }.apply {
+            setOnUtteranceProgressListener(Progress())
+        }
+    }
+
+    /** The bound engine, waiting at most [waitMs]; a failed bind is dropped so the next call binds again. */
+    private suspend fun engine(waitMs: Long): TextToSpeech? {
+        val wait = bind()
+        val ok = withTimeoutOrNull(waitMs) { wait.await() } ?: return null
+        if (!ok) {
+            if (ready === wait) drop()
+            return null
+        }
+        return tts
+    }
+
+    /** The offline voice for [lang] within [waitMs]; a freshly bound engine may still list no voices. */
+    suspend fun voice(lang: String, waitMs: Long): Voice? {
+        val until = SystemClock.uptimeMillis() + waitMs
+        val engine = engine(waitMs) ?: return null
+        while (true) {
+            val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+            if (voices.isNotEmpty()) return offlineVoice(engine, voices, lang)
+            if (tts !== engine || SystemClock.uptimeMillis() + VOICE_POLL_MS > until) return null
+            delay(VOICE_POLL_MS)
+        }
+    }
+
+    private fun offlineVoice(engine: TextToSpeech, voices: Set<Voice>, lang: String) = runCatching {
         val options = voices.map {
             VoiceRules.VoiceOption(
                 it.name, it.locale.toLanguageTag(), !it.isNetworkConnectionRequired,
@@ -60,46 +95,98 @@ class TtsSpeech(private val context: Context, private val scope: CoroutineScope)
         voices.firstOrNull { it.name == name }
     }.getOrNull()
 
-    override suspend fun canSpeak(lang: String) = engine()?.let { offlineVoice(it, lang) } != null
-
-    override fun speak(text: String, lang: String, done: (JsonObject) -> Unit) {
-        val mine = generation
-        scope.launch {
-            val engine = engine()
-            if (mine != generation) return@launch
-            val voice = engine?.let { offlineVoice(it, lang) } ?: return@launch done(failure(UNAVAILABLE))
-            val id = "u${next++}"
-            pending[id] = done
+    /** Speaks [text]; [done] gets exactly one reply, `failed` by [deadline] at the latest. Null when nothing was queued. */
+    fun speak(text: String, voice: Voice, deadline: Long, done: (JsonObject) -> Unit): String? {
+        val engine = tts ?: return null.also { done(failure(FAILED)) }
+        val id = utterances.start(deadline, done)
+        val queued = runCatching {
             engine.voice = voice
-            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id, failure(FAILED))
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        }.getOrNull() == TextToSpeech.SUCCESS
+        // An engine that refuses to queue has usually lost its service: rebind for the next speak.
+        if (!queued) return null.also { fail() }
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, Utterances.TICK_MS)
+        return id
+    }
+
+    /** Ends [id] without a reply (the caller sent one), silencing the engine while it still speaks it. */
+    fun cancel(id: String) {
+        if (utterances.cancel(id)) runCatching { tts?.stop() }
+    }
+
+    private fun check() {
+        val engine = tts ?: return fail()
+        when (utterances.tick(runCatching { engine.isSpeaking }.getOrDefault(false))) {
+            Utterances.Tick.DEAD -> return fail()
+            Utterances.Tick.EXPIRED -> runCatching { engine.stop() }
+            Utterances.Tick.FINE -> Unit
         }
+        if (!utterances.isEmpty) main.postDelayed(tick, Utterances.TICK_MS)
     }
 
-    private fun finish(id: String, result: JsonObject) = pending.remove(id)?.invoke(result)
-
-    override fun stop() {
-        generation++
-        pending.clear()
-        tts?.stop()
+    /** The engine is gone: every waiting speak replies `failed`, and the next call binds a new one. */
+    private fun fail() {
+        utterances.failAll()
+        drop()
     }
 
-    override fun shutdown() {
-        stop()
-        tts?.shutdown()
+    private fun drop() {
+        main.removeCallbacks(tick)
+        tts?.let { runCatching { it.shutdown() } }
         tts = null
         ready = null
+    }
+
+    /** The activity is gone: its sessions replied already. */
+    fun shutdown() {
+        utterances.cancelAll()
+        drop()
     }
 
     /** Called on a binder thread; the reply goes out on the main thread. */
     private inner class Progress : UtteranceProgressListener() {
         override fun onStart(utteranceId: String) {}
-        override fun onDone(utteranceId: String) { main.post { finish(utteranceId, spoken(false)) } }
-        override fun onStop(utteranceId: String, interrupted: Boolean) { main.post { finish(utteranceId, spoken(true)) } }
+        override fun onDone(utteranceId: String) { main.post { utterances.finish(utteranceId, spoken(false)) } }
+        override fun onStop(utteranceId: String, interrupted: Boolean) { main.post { utterances.finish(utteranceId, spoken(true)) } }
 
         @Deprecated("Deprecated in Java")
-        override fun onError(utteranceId: String) { main.post { finish(utteranceId, failure(FAILED)) } }
-        override fun onError(utteranceId: String, errorCode: Int) { main.post { finish(utteranceId, failure(FAILED)) } }
+        override fun onError(utteranceId: String) { main.post { utterances.finish(utteranceId, failure(FAILED)) } }
+        override fun onError(utteranceId: String, errorCode: Int) { main.post { utterances.finish(utteranceId, failure(FAILED)) } }
     }
+
+    private companion object {
+        const val VOICE_POLL_MS = 250L
+    }
+}
+
+/** One page's speech on the activity's [TtsEngine], speaking only with voices that need no network. */
+class TtsSpeech(private val engine: TtsEngine, private val scope: CoroutineScope) : Speech {
+    private var generation = 0
+    private var current: String? = null
+
+    override suspend fun canSpeak(lang: String) = engine.voice(lang, VoiceRules.STATUS_WAIT_MS) != null
+
+    override fun speak(text: String, lang: String, done: (JsonObject) -> Unit) {
+        val mine = generation
+        // The page's clock starts now, so the deadline does too, before any wait for the bind.
+        val deadline = SystemClock.uptimeMillis() + VoiceRules.speakDeadlineMs(text.length)
+        scope.launch {
+            val voice = engine.voice(lang, INIT_MS)
+            if (mine != generation) return@launch
+            if (voice == null) return@launch done(failure(UNAVAILABLE))
+            current = engine.speak(text, voice, deadline, done)
+        }
+    }
+
+    override fun stop() {
+        generation++
+        current?.let(engine::cancel)
+        current = null
+    }
+
+    /** The engine belongs to the activity and outlives this page. */
+    override fun shutdown() = stop()
 
     private companion object {
         const val INIT_MS = 4000L

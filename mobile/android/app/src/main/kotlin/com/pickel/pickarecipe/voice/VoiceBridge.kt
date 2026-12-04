@@ -17,8 +17,11 @@ import com.pickel.pickarecipe.cook.WakeLeases
 class VoiceBridge private constructor(private val activity: FragmentActivity) : DefaultLifecycleObserver {
     private val sessions = HashMap<View, VoiceSession>()
 
+    /** One TextToSpeech for all pages: a new document or tab doesn't bind it again. */
+    private val tts = TtsEngine(activity)
+
     fun session(page: View): VoiceSession = sessions.getOrPut(page) {
-        VoiceSession(TtsSpeech(activity, activity.lifecycleScope), DeviceRecognition(activity))
+        VoiceSession(TtsSpeech(tts, activity.lifecycleScope), DeviceRecognition(activity))
     }
 
     override fun onStop(owner: LifecycleOwner) = sessions.values.forEach { it.stop() }
@@ -26,6 +29,7 @@ class VoiceBridge private constructor(private val activity: FragmentActivity) : 
     override fun onDestroy(owner: LifecycleOwner) {
         sessions.values.forEach { it.shutdown() }
         sessions.clear()
+        tts.shutdown()
     }
 
     companion object {
@@ -45,10 +49,15 @@ class VoiceBridge private constructor(private val activity: FragmentActivity) : 
             existing(context)?.sessions?.remove(page)?.shutdown()
         }
 
-        /** WebPage hook: [page] committed [url]; leaving the page that spoke or listened stops both. */
+        /**
+         * WebPage hook: [page] committed [url]; leaving the page that spoke or listened stops both.
+         * A recipe page binds the TTS engine: a cold bind can outlast `voice.status`'s wait.
+         */
         fun visited(context: Context, page: View, url: String) {
+            val path = WakeLeases.pathOf(url)
+            if (VoiceRules.warmsSpeech(path)) (context as? FragmentActivity)?.takeUnless { it.isDestroyed }?.let { of(it).tts.warm() }
             val session = existing(context)?.sessions?.get(page) ?: return
-            if (session.path != null && session.path != WakeLeases.pathOf(url)) session.stop()
+            if (session.path != null && session.path != path) session.stop()
         }
     }
 }

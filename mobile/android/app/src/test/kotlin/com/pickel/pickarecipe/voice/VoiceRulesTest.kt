@@ -101,4 +101,22 @@ class VoiceRulesTest {
         assertEquals(6000L, VoiceRules.maxMs(data("""{"maxMs":6000}""")))
         listOf("999", "15001", "1500.5", "\"6000\"").forEach { assertNull(it, VoiceRules.maxMs(data("""{"maxMs":$it}"""))) }
     }
+
+    @Test
+    fun aSpeakGivesUpASecondBeforeThePage() {
+        assertEquals(4_000L, VoiceRules.speakDeadlineMs(0))
+        assertEquals(16_000L, VoiceRules.speakDeadlineMs(100))
+        assertEquals(179_000L, VoiceRules.speakDeadlineMs(4000))
+        assertTrue(VoiceRules.STATUS_WAIT_MS < 5000L - 1000L)
+    }
+
+    @Test
+    fun recipePagesAndCookModeWarmTheSpeechEngine() {
+        assertTrue(VoiceRules.warmsSpeech("/library/42"))
+        assertTrue(VoiceRules.warmsSpeech("/library/42/cook"))
+        assertTrue(VoiceRules.warmsSpeech("/library/42/cook/"))
+        assertFalse(VoiceRules.warmsSpeech("/library"))
+        assertFalse(VoiceRules.warmsSpeech("/library/42/edit"))
+        assertFalse(VoiceRules.warmsSpeech("/cook-log"))
+    }
 }
