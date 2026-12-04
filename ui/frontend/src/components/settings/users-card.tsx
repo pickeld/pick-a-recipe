@@ -38,6 +38,7 @@ function AddUserDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -53,12 +54,12 @@ function AddUserDialog({
     mutationFn: () => api.createUser(username.trim(), password, isAdmin),
     onSuccess: async ({ user }) => {
       await queryClient.invalidateQueries({ queryKey: ['users'] })
-      toast.success(`Created ${user.username}`)
+      toast.success(t('users.created', { username: user.username }))
       reset()
       onOpenChange(false)
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : 'Could not create the account')
+      toast.error(err instanceof Error ? err.message : t('users.createFailed'))
     },
   })
 
@@ -77,11 +78,8 @@ function AddUserDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add an account</DialogTitle>
-          <DialogDescription>
-            You choose the password and pass it on yourself — there is no
-            self-registration and no invitation email.
-          </DialogDescription>
+          <DialogTitle>{t('users.addTitle')}</DialogTitle>
+          <DialogDescription>{t('users.addBody')}</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
@@ -91,7 +89,7 @@ function AddUserDialog({
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="new-username">Username</Label>
+            <Label htmlFor="new-username">{t('users.username')}</Label>
             <Input
               id="new-username"
               value={username}
@@ -102,7 +100,7 @@ function AddUserDialog({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="new-user-password">Password</Label>
+            <Label htmlFor="new-user-password">{t('users.password')}</Label>
             <Input
               id="new-user-password"
               type="password"
@@ -111,18 +109,12 @@ function AddUserDialog({
               autoComplete="new-password"
               minLength={MIN_PASSWORD_LENGTH}
             />
-            <p className="text-xs text-muted-foreground">
-              At least {MIN_PASSWORD_LENGTH} characters. They can change it once
-              signed in.
-            </p>
+            <p className="text-xs text-muted-foreground">{t('users.passwordHint', { min: MIN_PASSWORD_LENGTH })}</p>
           </div>
           <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2.5">
             <div>
-              <Label htmlFor="new-user-admin">Administrator</Label>
-              <p className="text-xs text-muted-foreground">
-                Can change settings, see everyone's extractions, and manage
-                accounts.
-              </p>
+              <Label htmlFor="new-user-admin">{t('users.administrator')}</Label>
+              <p className="text-xs text-muted-foreground">{t('users.administratorHint')}</p>
             </div>
             <Switch
               id="new-user-admin"
@@ -136,10 +128,10 @@ function AddUserDialog({
               variant="outline"
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button type="submit" disabled={!canSubmit}>
-              {create.isPending ? 'Creating…' : 'Create account'}
+              {create.isPending ? t('users.creating') : t('users.create')}
             </Button>
           </DialogFooter>
         </form>
@@ -162,14 +154,14 @@ function ResetPasswordDialog({
   const reset = useMutation({
     mutationFn: (username: string) => api.resetUserPassword(username, password),
     onSuccess: async (_, username) => {
-      toast.success(`Password set for ${username}`)
+      toast.success(t('users.passwordSet', { username }))
       setPassword('')
       onClose()
       // The reset ended their app sign-ins.
       await queryClient.invalidateQueries({ queryKey: deviceListKey(username) })
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : 'Could not set the password')
+      toast.error(err instanceof Error ? err.message : t('users.passwordSetFailed'))
     },
   })
 
@@ -185,7 +177,7 @@ function ResetPasswordDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Set a new password</DialogTitle>
+          <DialogTitle>{t('users.setPassword')}</DialogTitle>
           <DialogDescription>
             {t('users.resetPasswordBody', { username: user?.username })}
           </DialogDescription>
@@ -198,7 +190,7 @@ function ResetPasswordDialog({
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="reset-password">New password</Label>
+            <Label htmlFor="reset-password">{t('account.new')}</Label>
             <Input
               id="reset-password"
               type="password"
@@ -210,13 +202,13 @@ function ResetPasswordDialog({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
               disabled={password.length < MIN_PASSWORD_LENGTH || reset.isPending}
             >
-              {reset.isPending ? 'Setting…' : 'Set password'}
+              {reset.isPending ? t('users.setting') : t('users.setPasswordButton')}
             </Button>
           </DialogFooter>
         </form>
@@ -247,7 +239,7 @@ function UserRow({
       await queryClient.invalidateQueries({ queryKey: ['users'] })
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : 'Could not change rights')
+      toast.error(err instanceof Error ? err.message : t('users.rightsFailed'))
     },
   })
 
@@ -260,10 +252,10 @@ function UserRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate font-medium">{user.username}</span>
-          {isSelf && <Badge variant="secondary">you</Badge>}
+          {isSelf && <Badge variant="secondary">{t('users.you')}</Badge>}
           {user.is_oidc && <Badge variant="outline">SSO</Badge>}
           {!user.has_password && !user.is_oidc && (
-            <Badge variant="outline">no password</Badge>
+            <Badge variant="outline">{t('users.noPassword')}</Badge>
           )}
         </div>
         {user.email && (
@@ -276,7 +268,7 @@ function UserRow({
           htmlFor={`admin-${user.username}`}
           className="text-xs text-muted-foreground"
         >
-          Admin
+          {t('users.admin')}
         </Label>
         <Switch
           id={`admin-${user.username}`}
@@ -331,10 +323,10 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
       await queryClient.invalidateQueries({ queryKey: ['users'] })
       await queryClient.invalidateQueries({ queryKey: ['tasks'] })
       await queryClient.invalidateQueries({ queryKey: ['recipes'] })
-      toast.success(`Deleted ${username}`)
+      toast.success(t('users.deleted', { username }))
     },
     onError: (err: unknown) => {
-      toast.error(err instanceof Error ? err.message : 'Could not delete the account')
+      toast.error(err instanceof Error ? err.message : t('users.deleteFailed'))
     },
   })
 
@@ -345,12 +337,9 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <UsersIcon className="size-4" />
-          Accounts
+          {t('users.title')}
         </CardTitle>
-        <CardDescription>
-          Everyone who can sign in to this instance. Only administrators can add
-          or remove accounts.
-        </CardDescription>
+        <CardDescription>{t('users.description')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {isLoading ? (
@@ -366,9 +355,9 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
                 onResetPassword={() => setResetting(user)}
                 onDelete={async () => {
                   const confirmed = await confirm({
-                    title: `Delete ${user.username}?`,
+                    title: t('users.deleteTitle', { username: user.username }),
                     message: t('users.deleteBody'),
-                    confirmLabel: 'Delete account',
+                    confirmLabel: t('users.deleteAccount'),
                     destructive: true,
                   })
                   if (confirmed) remove.mutate(user.username)
@@ -384,7 +373,7 @@ export function UsersCard({ currentUsername }: { currentUsername: string }) {
           onClick={() => setAdding(true)}
         >
           <UserPlusIcon />
-          Add account
+          {t('users.add')}
         </Button>
       </CardContent>
 

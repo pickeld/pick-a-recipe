@@ -146,17 +146,17 @@ function BrowserNotificationsCard() {
     try {
       if (next) {
         await enablePush(i18n.language)
-        toast.success('Notifications on for this browser')
+        toast.success(t('notifications.browser.on'))
       } else {
         await disablePush()
-        toast.success('Notifications off for this browser')
+        toast.success(t('notifications.browser.off'))
       }
       await refresh()
     } catch (err) {
       if (err instanceof ApiError && SUBSCRIBE_ERRORS.has(err.message)) {
         toast.error(t(`notifications.errors.${err.message}`))
       } else {
-        toast.error(err instanceof Error ? err.message : 'Could not change notifications')
+        toast.error(err instanceof Error ? err.message : t('notifications.browser.failed'))
       }
       // Re-read rather than assuming the toggle failed cleanly: permission may
       // have been granted even though registering the endpoint did not finish.
@@ -173,17 +173,14 @@ function BrowserNotificationsCard() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <BellIcon className="size-4" />
-          Notifications
+          {t('notifications.app.title')}
         </CardTitle>
-        <CardDescription>
-          Get told when a recipe finishes, fails, or is waiting for your approval —
-          even with the app closed. Approvals expire, so this is the one worth having.
-        </CardDescription>
+        <CardDescription>{t('notifications.browser.description')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4 max-w-md">
           <Label htmlFor="push-toggle" className="font-normal">
-            Notify this browser
+            {t('notifications.browser.toggle')}
           </Label>
           <Switch
             id="push-toggle"
@@ -194,23 +191,15 @@ function BrowserNotificationsCard() {
         </div>
 
         {!supported && (
-          <p className="text-xs text-muted-foreground">
-            This browser does not support web notifications. On iOS, add the app to your
-            Home Screen first.
-          </p>
+          <p className="text-xs text-muted-foreground">{t('notifications.browser.unsupported')}</p>
         )}
 
         {supported && blocked && (
-          <p className="text-xs text-destructive">
-            Notifications are blocked for this site. Re-allow them in your browser’s site
-            settings, then reload.
-          </p>
+          <p className="text-xs text-destructive">{t('notifications.browser.blocked')}</p>
         )}
 
         {supported && !blocked && (
-          <p className="text-xs text-muted-foreground">
-            Applies to this browser only — turn it on wherever you want to be notified.
-          </p>
+          <p className="text-xs text-muted-foreground">{t('notifications.browser.scope')}</p>
         )}
       </CardContent>
     </Card>
