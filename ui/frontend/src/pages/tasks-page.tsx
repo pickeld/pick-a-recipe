@@ -98,30 +98,30 @@ const BUCKET_ORDER: Record<RowBucket, number> = {
 }
 
 const GROUP_LABEL: Record<RowBucket, string> = {
-  approval: 'Needs you',
-  running: 'In flight',
-  queued: 'In flight',
-  done: 'Settled',
-  failed: 'Settled',
-  cancelled: 'Settled',
+  approval: 'tasks.groups.approval',
+  running: 'tasks.groups.active',
+  queued: 'tasks.groups.active',
+  done: 'tasks.groups.settled',
+  failed: 'tasks.groups.settled',
+  cancelled: 'tasks.groups.settled',
 }
 
 const STATUS_DISPLAY: Record<string, { label: string; variant: React.ComponentProps<typeof Badge>['variant']; className?: string }> = {
-  queued:            { label: 'Queued',          variant: 'secondary' },
-  pending:           { label: 'Queued',          variant: 'secondary' },
-  running:           { label: 'Processing',      variant: 'default' },
-  downloading:       { label: 'Downloading',     variant: 'default' },
-  transcribing:      { label: 'Transcribing',    variant: 'default' },
-  extracting:        { label: 'Extracting',      variant: 'default' },
-  creating:          { label: 'Creating recipe', variant: 'default' },
-  processing:        { label: 'Processing',      variant: 'default' },
-  uploading:         { label: 'Uploading',       variant: 'default' },
-  awaiting_approval: { label: 'Needs approval',  variant: 'outline', className: 'border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400' },
-  success:           { label: 'Done',            variant: 'outline', className: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
-  completed:         { label: 'Done',            variant: 'outline', className: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
-  failed:            { label: 'Failed',          variant: 'destructive' },
-  cancelled:         { label: 'Cancelled',       variant: 'outline' },
-  expired:           { label: 'Expired',         variant: 'outline' },
+  queued:            { label: 'job.status.queued',          variant: 'secondary' },
+  pending:           { label: 'job.status.queued',          variant: 'secondary' },
+  running:           { label: 'tasks.status.processing',    variant: 'default' },
+  downloading:       { label: 'tasks.status.downloading',   variant: 'default' },
+  transcribing:      { label: 'tasks.status.transcribing',  variant: 'default' },
+  extracting:        { label: 'tasks.status.extracting',    variant: 'default' },
+  creating:          { label: 'tasks.status.creating',      variant: 'default' },
+  processing:        { label: 'tasks.status.processing',    variant: 'default' },
+  uploading:         { label: 'job.status.uploading',       variant: 'default' },
+  awaiting_approval: { label: 'tasks.status.needsApproval', variant: 'outline', className: 'border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400' },
+  success:           { label: 'tasks.status.done',          variant: 'outline', className: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
+  completed:         { label: 'tasks.status.done',          variant: 'outline', className: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
+  failed:            { label: 'job.status.failed',          variant: 'destructive' },
+  cancelled:         { label: 'job.status.cancelled',       variant: 'outline' },
+  expired:           { label: 'job.status.expired',         variant: 'outline' },
 }
 
 type FilterBucket = '' | 'approval' | 'running' | 'queued' | 'done' | 'failed' | 'cancelled'
@@ -235,10 +235,11 @@ function mergeRows(jobs: Job[], recipes: CombinedItem[], tr: Translate): TaskRow
 // ===== Status badge =====
 
 function StatusBadge({ status }: { status: string }) {
-  const meta = STATUS_DISPLAY[status] ?? { label: status, variant: 'outline' as const }
+  const { t } = useTranslation()
+  const meta = STATUS_DISPLAY[status]
   return (
-    <Badge variant={meta.variant} className={meta.className}>
-      {meta.label}
+    <Badge variant={meta?.variant ?? 'outline'} className={meta?.className}>
+      {meta ? t(meta.label) : status}
     </Badge>
   )
 }
@@ -253,6 +254,7 @@ interface ApprovalGalleryProps {
 }
 
 function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectIndex }: ApprovalGalleryProps) {
+  const { t } = useTranslation()
   const { data } = useQuery<PendingUpload>({
     queryKey: ['pending-upload', uploadId],
     queryFn: () => api.getPendingUpload(uploadId),
@@ -276,8 +278,8 @@ function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectInd
   if (data?.recipe) {
     const r = data.recipe
     const ingCount = (r.recipeIngredient?.length ?? 0) + (r.recipeIngredients?.length ?? 0)
-    if (ingCount) summaryBits.push(`${ingCount} ingredients`)
-    if (r.recipeInstructions?.length) summaryBits.push(`${r.recipeInstructions.length} steps`)
+    if (ingCount) summaryBits.push(t('tasks.ingredients', { count: ingCount }))
+    if (r.recipeInstructions?.length) summaryBits.push(t('tasks.steps', { count: r.recipeInstructions.length }))
   }
 
   return (
@@ -315,13 +317,13 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
     setReuploadPending(true)
     try {
       await api.reuploadRecipe(data.id, target)
-      toast.success(`Recipe re-uploaded to ${target}!`)
+      toast.success(t('tasks.reuploaded', { target }))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Re-upload failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.reuploadFailed'))
     } finally {
       setReuploadPending(false)
     }
-  }, [data])
+  }, [data, t])
 
   const canManage = data?.can_manage === true
   const canReupload = canManage && data?.status === 'success' && data.recipe_data != null
@@ -331,7 +333,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
       <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
         <DialogHeader>
           <DialogTitle>
-            {isLoading ? 'Loading…' : (data?.recipe_name || data?.video_title || 'Recipe Details')}
+            {isLoading ? t('common.loading') : (data?.recipe_name || data?.video_title || t('tasks.detailTitle'))}
           </DialogTitle>
         </DialogHeader>
 
@@ -348,7 +350,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
             {data.thumbnail_data && (
               <img
                 src={`data:image/jpeg;base64,${data.thumbnail_data}`}
-                alt={data.recipe_name ?? 'Recipe'}
+                alt={data.recipe_name ?? t('tasks.imageAlt')}
                 className="w-full rounded-lg object-cover max-h-48"
               />
             )}
@@ -382,7 +384,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
                   onClick={() => onDelete(data.id)}
                 >
                   <Trash2Icon />
-                  Delete
+                  {t('common.delete')}
                 </Button>
               )}
               {canReupload && (
@@ -395,7 +397,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
                 >
                   <Button size="sm" disabled={reuploadPending}>
                     <UploadCloudIcon />
-                    Re-upload
+                    {t('tasks.reupload')}
                   </Button>
                 </NativeMenu>
               )}
@@ -420,6 +422,7 @@ function ApprovalReviewDialog({
   onClose,
   onConfirmed,
 }: ApprovalReviewDialogProps) {
+  const { t } = useTranslation()
   const { data, isLoading } = useQuery<PendingUpload>({
     queryKey: ['pending-upload', uploadId],
     queryFn: () => api.getPendingUpload(uploadId!),
@@ -457,23 +460,24 @@ function ApprovalReviewDialog({
         selected_image_index: selectedIndex,
         recipe,
       })
-      toast.success('Approved — uploading…')
+      toast.success(t('tasks.approved'))
       onConfirmed()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Approve failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.approveFailed'))
     } finally {
       setSaving(false)
     }
-  }, [uploadId, recipe, selectedIndex, onConfirmed])
+  }, [uploadId, recipe, selectedIndex, onConfirmed, t])
 
   return (
     <Dialog open={uploadId !== null} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="flex max-h-[calc(100svh-1rem)] flex-col gap-4 overflow-y-auto overscroll-contain sm:max-w-2xl">
         <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle>Review recipe</DialogTitle>
+          <DialogTitle>{t('tasks.reviewTitle')}</DialogTitle>
           <DialogDescription>
-            Edit the recipe, then confirm to upload
-            {data?.output_target ? ` to ${data.output_target}` : ''}.
+            {data?.output_target
+              ? t('tasks.reviewBodyTo', { target: data.output_target })
+              : t('tasks.reviewBody')}
           </DialogDescription>
         </DialogHeader>
         {isLoading && (
@@ -496,10 +500,10 @@ function ApprovalReviewDialog({
         )}
         <DialogFooter className="sticky bottom-0 z-10 mb-0 shrink-0 bg-muted">
           <Button variant="outline" onClick={onClose} disabled={saving}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button onClick={() => void handleConfirm()} disabled={saving || !recipe}>
-            Confirm upload
+            {t('tasks.confirmUpload')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -570,7 +574,7 @@ function TaskRowItem({
       {canManage ? (
         <input
           type="checkbox"
-          aria-label="Select task"
+          aria-label={t('tasks.selectTask')}
           checked={selected}
           className="mt-1 shrink-0 accent-primary"
           onChange={(e) => onSelect(row.key, e.target.checked)}
@@ -629,8 +633,7 @@ function TaskRowItem({
         )}
         {(row.status === 'failed' || row.status === 'expired') && (
           <p className="text-xs text-muted-foreground">
-            To report this, set <span className="font-mono">LOG_LEVEL=debug</span>, restart,
-            repeat it, and paste the container log into a bug report.
+            {t('job.reportHint', { flag: 'LOG_LEVEL=debug' })}
           </p>
         )}
       </div>
@@ -642,7 +645,7 @@ function TaskRowItem({
             onClick={() => onReview(row.pendingUploadId!, selectedImageIndex)}
           >
             <CheckIcon />
-            Approve
+            {t('tasks.approve')}
           </Button>
         )}
         {canManage && (row.status === 'failed' || row.status === 'expired') && (
@@ -658,7 +661,7 @@ function TaskRowItem({
             }}
           >
             <RotateCcwIcon />
-            Retry
+            {t('job.retry')}
           </Button>
         )}
         {isSuccess && (
@@ -668,16 +671,16 @@ function TaskRowItem({
             onClick={() => onViewRecipe(row.historyId!)}
           >
             <EyeIcon />
-            View
+            {t('tasks.view')}
           </Button>
         )}
 
         <NativeMenu
           align="end"
           items={[
-            isSuccess && { label: 'View recipe', icon: <EyeIcon />, onSelect: () => onViewRecipe(row.historyId!) },
+            isSuccess && { label: t('tasks.viewRecipe'), icon: <EyeIcon />, onSelect: () => onViewRecipe(row.historyId!) },
             isSuccess && canManage && {
-              label: 'Re-upload',
+              label: t('tasks.reupload'),
               icon: <UploadCloudIcon />,
               items: [
                 { label: 'Tandoor', icon: <UtensilsIcon />, onSelect: () => onReupload(row.historyId!, 'tandoor') },
@@ -685,22 +688,22 @@ function TaskRowItem({
               ],
             },
             isApproval && !!row.pendingUploadId && {
-              label: 'Reject',
+              label: t('tasks.reject'),
               icon: <XIcon />,
               destructive: true,
               onSelect: () => onReject(row.pendingUploadId!),
             },
-            isQueued && !!row.jobId && { label: 'Move earlier', icon: <ArrowUpIcon />, onSelect: () => onPriorityShift(row.jobId!, +1) },
-            isQueued && !!row.jobId && { label: 'Move later', icon: <ArrowDownIcon />, onSelect: () => onPriorityShift(row.jobId!, -1) },
+            isQueued && !!row.jobId && { label: t('tasks.moveEarlier'), icon: <ArrowUpIcon />, onSelect: () => onPriorityShift(row.jobId!, +1) },
+            isQueued && !!row.jobId && { label: t('tasks.moveLater'), icon: <ArrowDownIcon />, onSelect: () => onPriorityShift(row.jobId!, -1) },
             !isTerminal && !isApproval && !!row.jobId && 'separator',
             !isTerminal && !isApproval && !!row.jobId && {
-              label: 'Cancel job',
+              label: t('common.cancelJob'),
               icon: <BanIcon />,
               destructive: true,
               onSelect: () => onCancelJob(row.jobId!),
             },
             isTerminal && canManage && 'separator',
-            isTerminal && canManage && { label: 'Delete', icon: <Trash2Icon />, destructive: true, onSelect: () => onDeleteRow(row) },
+            isTerminal && canManage && { label: t('common.delete'), icon: <Trash2Icon />, destructive: true, onSelect: () => onDeleteRow(row) },
           ]}
         >
           <Button
@@ -738,10 +741,11 @@ function RowSkeleton() {
 // ===== Group header =====
 
 function GroupHeader({ label, count }: { label: string; count: number }) {
+  const { t } = useTranslation()
   return (
     <div className="flex items-center gap-2 pt-2 pb-1 first:pt-0">
       <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {label}
+        {t(label)}
       </span>
       <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
       <div className="flex-1 h-px bg-border" />
@@ -752,13 +756,13 @@ function GroupHeader({ label, count }: { label: string; count: number }) {
 // ===== Main page =====
 
 const FILTER_OPTIONS: { value: FilterBucket; label: string }[] = [
-  { value: '', label: 'All' },
-  { value: 'approval', label: 'Needs approval' },
-  { value: 'running', label: 'Running' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'done', label: 'Done' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'cancelled', label: 'Cancelled' },
+  { value: '', label: 'tasks.filters.all' },
+  { value: 'approval', label: 'tasks.filters.approval' },
+  { value: 'running', label: 'job.status.running' },
+  { value: 'queued', label: 'job.status.queued' },
+  { value: 'done', label: 'tasks.filters.done' },
+  { value: 'failed', label: 'job.status.failed' },
+  { value: 'cancelled', label: 'job.status.cancelled' },
 ]
 
 export function TasksPage() {
@@ -886,10 +890,10 @@ export function TasksPage() {
     if (!confirmed) return
     try {
       await api.cancelPendingUpload(uploadId)
-      toast.success('Rejected')
+      toast.success(t('tasks.rejected'))
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Reject failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.rejectFailed'))
     }
   }, [confirm, invalidate, t])
 
@@ -906,7 +910,7 @@ export function TasksPage() {
       await api.cancelJob(jobId)
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Cancel failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.cancelFailed'))
     }
   }, [confirm, invalidate, t])
 
@@ -917,28 +921,28 @@ export function TasksPage() {
       await api.setJobPriority(jobId, current + delta)
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Priority update failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.priorityFailed'))
     }
-  }, [rows, invalidate])
+  }, [rows, invalidate, t])
 
   const handleRetry = useCallback(async (url: string, historyId: number) => {
     try {
       const data = await api.retryJob({ url, history_id: historyId || undefined })
-      toast.success('Retry started!')
+      toast.success(t('job.retryStarted'))
       appNavigate(`/jobs/${data.job_id}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Retry failed')
+      toast.error(err instanceof Error ? err.message : t('job.retryFailed'))
     }
-  }, [])
+  }, [t])
 
   const handleReupload = useCallback(async (historyId: number, target: string) => {
     try {
       await api.reuploadRecipe(historyId, target)
-      toast.success(`Recipe re-uploaded to ${target}!`)
+      toast.success(t('tasks.reuploaded', { target }))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Re-upload failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.reuploadFailed'))
     }
-  }, [])
+  }, [t])
 
   const handleDeleteRow = useCallback(async (row: TaskRow) => {
     try {
@@ -947,35 +951,35 @@ export function TasksPage() {
       } else if (row.jobId) {
         await api.deleteJobEntry(row.jobId)
       }
-      toast.success('Item deleted')
+      toast.success(t('tasks.deleted'))
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Delete failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.deleteFailed'))
     }
-  }, [invalidate])
+  }, [invalidate, t])
 
   const confirmDeleteRow = useCallback(async (row: TaskRow) => {
     const confirmed = await confirm({
-      title: 'Delete item?',
-      message: 'This action cannot be undone.',
-      confirmLabel: 'Delete',
+      title: t('tasks.deleteTitle'),
+      message: t('tasks.cannotUndo'),
+      confirmLabel: t('common.delete'),
       destructive: true,
     })
     if (confirmed) await handleDeleteRow(row)
-  }, [confirm, handleDeleteRow])
+  }, [confirm, handleDeleteRow, t])
 
   const handleBulkAction = useCallback(async (action: BulkAction) => {
     const ids = Array.from(selected).filter((k) => !k.startsWith('h'))
     if (!ids.length) return
     try {
       const res = await api.bulkTaskAction(action, ids)
-      toast.success(`${res.succeeded} ${action}d, ${res.failed} skipped`)
+      toast.success(t(`tasks.bulkResult.${action}`, { succeeded: res.succeeded, failed: res.failed }))
       setSelected(new Set())
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Bulk action failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.bulkFailed'))
     }
-  }, [selected, invalidate])
+  }, [selected, invalidate, t])
 
   const handleBulkDelete = useCallback(async () => {
     const historyIds: number[] = []
@@ -987,13 +991,13 @@ export function TasksPage() {
     if (!historyIds.length && !jobIds.length) return
     try {
       const data = await api.bulkDelete({ history_ids: historyIds, job_ids: jobIds })
-      toast.success(`Deleted ${data.deleted_count} items`)
+      toast.success(t('tasks.bulkDeleted', { count: data.deleted_count }))
       setSelected(new Set())
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Bulk delete failed')
+      toast.error(err instanceof Error ? err.message : t('tasks.bulkDeleteFailed'))
     }
-  }, [selected, invalidate])
+  }, [selected, invalidate, t])
 
   const handleRecipeDelete = useCallback((historyId: number) => {
     setDeleteAfterCloseId(historyId)
@@ -1020,7 +1024,7 @@ export function TasksPage() {
       <div>
         <ScreenHeading className="text-xl font-semibold">{t('nav.tasks')}</ScreenHeading>
         <p className="text-sm text-muted-foreground">
-          Live jobs up top — everything that finished settles below as Done
+          {t('tasks.subtitle')}
         </p>
       </div>
 
@@ -1028,7 +1032,7 @@ export function TasksPage() {
         <div className="relative flex-1 min-w-48">
           <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           <Input
-            placeholder="Search tasks…"
+            placeholder={t('tasks.search')}
             enterKeyHint="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -1045,7 +1049,7 @@ export function TasksPage() {
               onClick={() => setFilter(opt.value)}
               className="relative"
             >
-              {opt.label}
+              {t(opt.label)}
               {opt.value === 'approval' && approvalCount > 0 && (
                 <span className="ml-1 rounded-full bg-amber-500 px-1 text-xs text-white">
                   {approvalCount}
@@ -1066,35 +1070,35 @@ export function TasksPage() {
               onChange={(e) => handleSelectAll(e.target.checked)}
               className="accent-primary"
             />
-            Select all
+            {t('tasks.selectAll')}
           </label>
         )}
 
         <Button size="sm" variant="outline" onClick={invalidate}>
           <RefreshCwIcon />
-          Refresh
+          {t('tasks.refresh')}
         </Button>
       </div>
 
       {selected.size > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2">
-          <span className="text-sm font-medium">{selected.size} selected</span>
+          <span className="text-sm font-medium">{t('tasks.selected', { count: selected.size })}</span>
           {hasApproval && (
             <Button size="sm" onClick={() => void handleBulkAction('approve')}>
               <CheckIcon />
-              Approve
+              {t('tasks.approve')}
             </Button>
           )}
           {hasApproval && (
             <Button size="sm" variant="destructive" onClick={() => void handleBulkAction('reject')}>
               <XIcon />
-              Reject
+              {t('tasks.reject')}
             </Button>
           )}
           {hasCancellable && (
             <Button size="sm" variant="secondary" onClick={() => void handleBulkAction('cancel')}>
               <BanIcon />
-              Cancel jobs
+              {t('tasks.cancelJobs')}
             </Button>
           )}
           <Button
@@ -1102,16 +1106,16 @@ export function TasksPage() {
             variant="destructive"
             onClick={async () => {
               const confirmed = await confirm({
-                title: `Delete ${selected.size} items?`,
-                message: 'This action cannot be undone.',
-                confirmLabel: 'Delete all',
+                title: t('tasks.bulkDeleteTitle', { count: selected.size }),
+                message: t('tasks.cannotUndo'),
+                confirmLabel: t('tasks.deleteAll'),
                 destructive: true,
               })
               if (confirmed) void handleBulkDelete()
             }}
           >
             <Trash2Icon />
-            Delete
+            {t('common.delete')}
           </Button>
         </div>
       )}
@@ -1130,8 +1134,8 @@ export function TasksPage() {
             <InboxIcon className="size-10 opacity-40" />
             <p className="text-sm">
               {rows.length > 0
-                ? 'Nothing matches the current search or filter.'
-                : 'Nothing here right now.'}
+                ? t('tasks.noMatch')
+                : t('tasks.empty')}
             </p>
           </div>
         )}
