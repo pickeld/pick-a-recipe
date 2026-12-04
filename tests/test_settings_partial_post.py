@@ -66,13 +66,17 @@ class SettingsPartialPostTests(unittest.TestCase):
         database.init_db()
         database.create_local_user('settings-admin', 'hash', is_admin=True)
         database.create_local_user('settings-user', 'hash', is_admin=False)
+        # The role comes from the row in both auth modes; under OIDC it also
+        # needs a recent check by the provider, which a real sign-in records.
+        with database.get_db() as conn:
+            conn.execute("UPDATE users SET role_checked_at = strftime('%s', 'now')")
+            conn.commit()
         cls.app = app
 
     def _client(self, username='settings-admin'):
         client = self.app.test_client()
         with client.session_transaction() as session:
             session['user'] = username
-            session['is_admin'] = username == 'settings-admin'
         return client
 
     def _store(self, **values):

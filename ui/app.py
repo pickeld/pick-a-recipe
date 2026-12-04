@@ -29,6 +29,7 @@ from flask import Flask, abort, render_template, request, redirect, url_for, ses
 from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
 import account_deletion_page
+import account_role
 import privacy_page
 import app_contract
 import app_login_codes
@@ -41,7 +42,7 @@ import push
 from helpers import apply_log_level, setup_logger
 from database import (
     init_db, load_config, save_config,
-    get_user, upsert_oidc_user,
+    demote_oidc_user, get_user, upsert_oidc_user,
     local_account_exists, claim_first_local_admin, set_user_password,
     on_families_revoked,
     sole_passwordless_username,
@@ -374,6 +375,7 @@ if AUTH_MODE not in ('local', 'oidc'):
     )
 
 LOCAL_AUTH = AUTH_MODE == 'local'
+account_role.configure(idp_managed=not LOCAL_AUTH)
 # Prefills the username field on the setup page. Only a default: whatever is
 # submitted there wins, so this is convenience, not configuration.
 LOCAL_USERNAME = (
@@ -544,24 +546,16 @@ def _session_identity() -> dict | None:
             'user_id': account['user_id'],
             'family_id': session['fam'],
         }
-    if not LOCAL_AUTH:
-        # The row only has to exist: admin rights keep coming from group
-        # membership resolved at sign-in, since the row is a cache of the last
-        # login and not the authority on them.
-        account = _session_account()
-        if account is None:
-            return None
-        return {
-            'username': session['user'],
-            'is_admin': bool(session.get('is_admin')),
-            'user_id': account['id'],
-        }
+    # The role comes from the row in both modes, never from the cookie, which
+    # lives 30 days: under OIDC an admin removed from OIDC_ADMIN_GROUP must not
+    # keep admin rights that long. account_role.is_admin also stops trusting
+    # an OIDC row's role a day after its last sign-in.
     account = _session_account()
     if account is None:
         return None
     return {
         'username': account['username'],
-        'is_admin': bool(account['is_admin']),
+        'is_admin': account_role.is_admin(account),
         'user_id': account['id'],
     }
 
@@ -967,7 +961,7 @@ def _wants_json() -> bool:
     return accept['application/json'] > accept['text/html']
 
 
-def _establish_session(username: str, *, is_admin: bool, user_id: int | None = None,
+def _establish_session(username: str, *, user_id: int | None = None,
                        family_id: str | None = None) -> None:
     """Start an authenticated session, discarding whatever preceded it.
 
@@ -987,7 +981,8 @@ def _establish_session(username: str, *, is_admin: bool, user_id: int | None = N
 
     session.clear()
     session['user'] = username
-    session['is_admin'] = is_admin
+    # No role in the cookie: every request reads it from the account row
+    # (account_role.is_admin).
     if user_id is not None:
         session['uid'] = user_id
     if family_id is not None:
@@ -1117,7 +1112,7 @@ def setup():
         return redirect(url_for('login'))
 
     auth_log.info('first account created: %s', user['username'])
-    _establish_session(user['username'], is_admin=True, user_id=user['id'])
+    _establish_session(user['username'], user_id=user['id'])
     return redirect(url_for('index'))
 
 
@@ -1205,7 +1200,7 @@ def api_setup():
         return jsonify({'error': 'Setup has already been completed.'}), 409
 
     auth_log.info('first account created: %s', user['username'])
-    _establish_session(user['username'], is_admin=True, user_id=user['id'])
+    _establish_session(user['username'], user_id=user['id'])
     return jsonify({'user': user['username'], 'is_admin': True})
 
 
@@ -1287,8 +1282,7 @@ def auth_local_login():
                              retry_after=rejected.retry_after)
 
     auth_log.info('signed in: %s from %s', user['username'], _client_ip())
-    _establish_session(user['username'], is_admin=bool(user['is_admin']),
-                       user_id=user['id'])
+    _establish_session(user['username'], user_id=user['id'])
     if _wants_json():
         return jsonify({
             'user': user['username'],
@@ -1494,10 +1488,12 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict, *, state: str):
     if not sub:
         return fail('invalid_identity', 'identity provider returned no subject claim')
     if username is None:
+        demote_oidc_user(sub)
         return fail('not_authorized', 'account is not in an authorized group')
 
     # Group membership is checked and the admin flag recorded here, once. The
-    # app code carries no role: bearer requests read users.is_admin live.
+    # app code carries no role: bearer requests read the row live, through
+    # account_role.is_admin.
     user = upsert_oidc_user(
         sub=sub,
         username=username,
@@ -1574,6 +1570,7 @@ def auth_callback():
         flash('Sign-in failed: identity provider did not provide a subject claim.', 'error')
         return redirect(url_for('login'))
     if username is None:
+        demote_oidc_user(sub)
         flash('Your account is not authorized to use Pick-a-Recipe. Ask an '
               'administrator to add you to the appropriate group in your '
               'identity provider.', 'error')
@@ -1588,7 +1585,7 @@ def auth_callback():
         is_admin=is_admin,
     )
 
-    _establish_session(user['username'], is_admin=is_admin, user_id=user['id'])
+    _establish_session(user['username'], user_id=user['id'])
 
     flash(f"Welcome, {user.get('name') or user['username']}!", 'success')
     return redirect(url_for('index'))
@@ -2947,8 +2944,7 @@ def auth_app_session():
     if account is None:
         auth_log.warning('app session handoff refused from %s', _client_ip())
         return _handoff_response(redirect(url_for('login')))
-    _establish_session(account['username'], is_admin=account['is_admin'],
-                       family_id=account['family_id'])
+    _establish_session(account['username'], family_id=account['family_id'])
     auth_log.info('app session handoff: %s from %s', account['username'], _client_ip())
     return _handoff_response(redirect(_safe_next(request.args.get('next'))))
 

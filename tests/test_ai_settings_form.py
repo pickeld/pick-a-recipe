@@ -87,6 +87,12 @@ class SettingsRoundTripTests(unittest.TestCase):
         app.config['TESTING'] = True
         database.init_db()
         database.create_local_user('tester', 'hash', is_admin=True)
+        # The role comes from the row in both auth modes; under OIDC it also
+        # needs a recent check by the provider, which a real sign-in records.
+        with database.get_db() as conn:
+            conn.execute("UPDATE users SET role_checked_at = strftime('%s', 'now') "
+                         "WHERE username = 'tester'")
+            conn.commit()
         cls.app = app
         cls.database = database
 
@@ -94,7 +100,6 @@ class SettingsRoundTripTests(unittest.TestCase):
         client = self.app.test_client()
         with client.session_transaction() as session:
             session['user'] = 'tester'
-            session['is_admin'] = True
         return client
 
     def _legacy_settings_html(self, client):

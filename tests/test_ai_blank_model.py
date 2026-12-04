@@ -180,13 +180,18 @@ class SettingsSaveTests(unittest.TestCase):
         app.config['TESTING'] = True
         database.init_db()
         database.create_local_user('blank-tester', 'hash', is_admin=True)
+        # The role comes from the row in both auth modes; under OIDC it also
+        # needs a recent check by the provider, which a real sign-in records.
+        with database.get_db() as conn:
+            conn.execute("UPDATE users SET role_checked_at = strftime('%s', 'now') "
+                         "WHERE username = 'blank-tester'")
+            conn.commit()
         cls.app = app
 
     def _client(self):
         client = self.app.test_client()
         with client.session_transaction() as session:
             session['user'] = 'blank-tester'
-            session['is_admin'] = True
         return client
 
     def _stored(self):

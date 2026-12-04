@@ -38,6 +38,11 @@ class ApiHealthAccessTests(unittest.TestCase):
         database.create_local_user('health-admin', 'hash', is_admin=True)
         database.create_local_user('health-user', 'hash', is_admin=False)
         database.create_local_user('health-admin2', 'hash', is_admin=True)
+        # The role comes from the row in both auth modes; under OIDC it also
+        # needs a recent check by the provider, which a real sign-in records.
+        with database.get_db() as conn:
+            conn.execute("UPDATE users SET role_checked_at = strftime('%s', 'now')")
+            conn.commit()
         cls.app = app
 
     def setUp(self):
@@ -58,7 +63,6 @@ class ApiHealthAccessTests(unittest.TestCase):
         if username:
             with client.session_transaction() as session:
                 session['user'] = username
-                session['is_admin'] = username.startswith('health-admin')
         return client
 
     def assert_status_only(self, response, ok=True):

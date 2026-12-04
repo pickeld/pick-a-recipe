@@ -21,6 +21,8 @@ import unicodedata
 
 import jwt
 
+import account_role
+
 from database import (  # noqa: F401
     GRACE_SECONDS, families_revoked, get_db, prune_web_session_codes,
     revoke_user_families,
@@ -341,7 +343,7 @@ def logout(refresh_token) -> None:
 def _live_account(cursor, username: str, family_id: str, now: int) -> dict | None:
     """The account row, gated on `family_id` still having a live tip for it."""
     row = cursor.execute(
-        '''SELECT u.id, u.username, u.is_admin FROM users AS u
+        '''SELECT u.id, u.username, u.is_admin, u.role_checked_at FROM users AS u
            WHERE u.username = ? AND EXISTS (
                SELECT 1 FROM mobile_refresh_tokens AS t
                WHERE t.family_id = ? AND t.user_id = u.id
@@ -352,7 +354,9 @@ def _live_account(cursor, username: str, family_id: str, now: int) -> dict | Non
     ).fetchone()
     if row is None:
         return None
-    return {'username': row['username'], 'is_admin': bool(row['is_admin']),
+    # The role is the row's, under the same rule as a cookie session; a token
+    # or code never carries one.
+    return {'username': row['username'], 'is_admin': account_role.is_admin(row, now=now),
             'user_id': row['id']}
 
 
