@@ -92,11 +92,13 @@ function AppNotificationsCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4 max-w-md">
-          <Label htmlFor="app-push-toggle" className="font-normal">
+          <Label id="app-push-toggle-label" htmlFor="app-push-toggle" className="font-normal">
             {t('notifications.app.toggle')}
           </Label>
           <Switch
             id="app-push-toggle"
+            // Named outright: Android WebView left a disabled switch with only its state ("Off, Switch").
+            aria-labelledby="app-push-toggle-label"
             checked={status?.enabled === true}
             // Turning off stays possible even when the server stopped offering push.
             disabled={status === null || busy || (!status.enabled && (!supported || blocked))}
@@ -179,11 +181,13 @@ function BrowserNotificationsCard() {
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4 max-w-md">
-          <Label htmlFor="push-toggle" className="font-normal">
+          <Label id="push-toggle-label" htmlFor="push-toggle" className="font-normal">
             {t('notifications.browser.toggle')}
           </Label>
           <Switch
             id="push-toggle"
+            // Named outright: Android WebView left a disabled switch with only its state ("Off, Switch").
+            aria-labelledby="push-toggle-label"
             checked={subscribed}
             disabled={!supported || blocked || busy || loading}
             onCheckedChange={handleToggle}

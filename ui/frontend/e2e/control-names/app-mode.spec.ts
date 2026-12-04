@@ -34,6 +34,8 @@ test.describe('at bridge 2', () => {
 
   test('cook mode progress has a value, timers speak by the minute, and focus stays in the tray on dismiss', async ({ page }) => {
     await page.goto(`${DETAIL}/cook?servings=4`)
+    // The WebView's root node takes the document title: the screen's name alone.
+    await expect(page).toHaveTitle('Cook mode')
     const progress = page.getByRole('progressbar', { name: 'Progress through the recipe' })
     await expect(progress).toHaveAttribute('aria-valuenow', '0')
     await expect(progress).toHaveAttribute('aria-valuetext', '0%')
@@ -54,6 +56,7 @@ test.describe('at bridge 2', () => {
     await report(page, [], 3)
     await expect(tray).toHaveCount(0)
     await expect(page.locator('body')).not.toBeFocused()
-    expect(await page.evaluate(() => document.activeElement?.closest('main') !== null)).toBe(true)
+    // Cook mode's h1 sits in its header, outside <main>; focus goes there, never to <main> itself.
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('H1')
   })
 })

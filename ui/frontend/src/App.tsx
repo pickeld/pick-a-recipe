@@ -126,8 +126,9 @@ export default function App() {
       <ThemeProvider>
         <BrowserRouter>
           <NativeNavigationHost />
-          <AppRoutes />
-          {/* Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults */}
+          {/* Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults.
+              Before the routes in the DOM: placed after them, its region came right after the Sous Chef button,
+              and TalkBack read the button as "in Notifications". */}
           <Toaster
             position="bottom-center"
             richColors
@@ -135,6 +136,7 @@ export default function App() {
             offset={{ bottom: 'calc(24px + var(--inset-bottom))' }}
             mobileOffset={{ bottom: 'calc(16px + var(--inset-bottom))' }}
           />
+          <AppRoutes />
           <TimerAlerts />
           <RouteAnnouncer />
         </BrowserRouter>

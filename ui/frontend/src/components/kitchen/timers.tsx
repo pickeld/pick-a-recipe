@@ -70,9 +70,13 @@ export function TimerAlerts() {
   return null
 }
 
-/** Where focus goes when the tray has no timer left to focus: the page's heading, else its main region. */
+/**
+ * Where focus goes when the tray has no timer left to focus: the page's h1, wherever it is (cook
+ * mode's sits in a header outside <main>), else main's first h2. Never <main> itself, which a
+ * screen reader would read out whole.
+ */
 function focusPage() {
-  const target = document.querySelector<HTMLElement>('main h1, main h2') ?? document.querySelector<HTMLElement>('main')
+  const target = ['main h1', 'h1', 'main h2'].map((q) => document.querySelector<HTMLElement>(q)).find(Boolean)
   if (!target) return
   if (!target.hasAttribute('tabindex')) target.tabIndex = -1
   target.focus({ preventScroll: true })

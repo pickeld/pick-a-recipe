@@ -39,10 +39,12 @@ test('task filters are a radio group: one tab stop, arrows move the selection', 
 
 test('dismissing the last web timer leaves focus on the page, not the body', async ({ page }) => {
   await page.goto(`${DETAIL}/cook?servings=4`)
+  await expect(page).toHaveTitle('Cook mode · Pick-a-Recipe')
   await page.getByTitle('Start timer').click()
   const tray = page.locator('[data-timer-tray]')
   await expect(tray.getByText('10 minutes left')).toBeAttached()
   await tray.getByRole('button', { name: 'Dismiss' }).click()
   await expect(tray).toHaveCount(0)
-  expect(await page.evaluate(() => document.activeElement?.closest('main') !== null)).toBe(true)
+  // Cook mode's h1 sits in its header, outside <main>; focus goes there, never to <main> itself.
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('H1')
 })
