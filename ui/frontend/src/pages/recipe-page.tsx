@@ -198,6 +198,7 @@ export function RecipePage() {
     placeholderData: keepPreviousData,
   })
   const { data: collections } = useQuery({ queryKey: ['kitchen', 'collections'], queryFn: kitchen.collections })
+  const manualCollections = collections?.collections.filter((c) => !c.smart) ?? []
   // The route may name the recipe by slug; translations are stored by id.
   const recipeKey = recipe?.id ?? ''
   const { data: translation } = useQuery({
@@ -351,10 +352,10 @@ export function RecipePage() {
                 onSelect: () => { if (!proposeVisit(editPath)) navigate(editPath, { state: over(location) }) },
               },
               { label: t('recipe.addPhoto'), icon: <ImagePlus />, onSelect: () => fileRef.current?.click() },
-              !!collections?.collections.length && {
+              !!manualCollections.length && {
                 label: t('collections.addTo'),
                 icon: <FolderPlus />,
-                items: collections.collections.map((c) => {
+                items: manualCollections.map((c) => {
                   const member = recipe.collections.some((rc) => rc.id === c.id)
                   return {
                     label: c.name,

@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useSocketEvent } from '@/lib/socket'
 
 const TOPIC_KEYS: Record<string, string[][]> = {
-  recipes: [['kitchen', 'recipes'], ['kitchen', 'recipe'], ['kitchen', 'tags'], ['kitchen', 'plan']],
+  recipes: [['kitchen', 'recipes'], ['kitchen', 'recipe'], ['kitchen', 'tags'], ['kitchen', 'creators'], ['kitchen', 'plan'], ['kitchen', 'collections']],
   collections: [['kitchen', 'collections'], ['kitchen', 'recipes']],
   plan: [['kitchen', 'plan']],
   shopping: [['kitchen', 'shopping']],
