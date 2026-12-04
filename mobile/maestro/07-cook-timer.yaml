@@ -4,86 +4,94 @@ appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 07 cook timer
 tags: [smoke]
 ---
-- runFlow: common/signed-in.yaml
-- runFlow: common/open-recipe.yaml
-- tapOn: ${output.s.cookMode}
-# /library/:recipeId/cook is `presentation: fullscreen`: InsetController hides
-# the tab bar (showTabBar) and the toolbar is gone (nav/Screens.kt).
-- extendedWaitUntil:
-    visible: ${output.s.cookExit} # aria-label on the exit button
-    timeout: 20000
-- assertNotVisible:
-    id: tab_library
-# The seeded first step says "3 minutes"; TimerChip shows the short label.
-- tapOn: ${output.s.timerChip}
-# The native timers component (TimerHandlers.start) explains exact alarms once
-# per install when they are not granted, and asks for notifications when they
-# are not granted (clearState revokes the install's grant). Each shows a moment
-# after the tap and the second only after the first is answered, in either
-# order, so each is waited for (optional) before its `when`: a `when` alone
-# checks once, and a missed dialog covers the timer tray.
-- extendedWaitUntil:
-    visible:
-      id: com.android.permissioncontroller:id/permission_allow_button
-    timeout: 3000
-    optional: true
+# Skipped on the CI emulator (run-flows.sh sets SKIP_FLOWS there): on the API
+# 36 google_apis image Maestro does not find the timer tray's Pause button by
+# its aria-label, though the tray shows (run 47356577669). It passes on a
+# local Android 16 emulator. Tracked on PAR-045 (Planka, Mobile apps).
 - runFlow:
     when:
-      visible:
-        id: com.android.permissioncontroller:id/permission_allow_button
+      true: ${!(SKIP_FLOWS || '').split(',').includes('07')}
     commands:
-      - tapOn:
-          id: com.android.permissioncontroller:id/permission_allow_button
-- extendedWaitUntil:
-    visible: ${output.s.exactAlarmTitle}
-    timeout: 5000
-    optional: true
-- runFlow:
-    when:
-      visible: ${output.s.exactAlarmTitle}
-    commands:
-      - tapOn: ${output.s.exactAlarmLater}
-- extendedWaitUntil:
-    visible:
-      id: com.android.permissioncontroller:id/permission_allow_button
-    timeout: 3000
-    optional: true
-- runFlow:
-    when:
-      visible:
-        id: com.android.permissioncontroller:id/permission_allow_button
-    commands:
-      - tapOn:
-          id: com.android.permissioncontroller:id/permission_allow_button
-# A device that never hid its system bars before shows Android's one-time
-# "Viewing full screen" notice over the page once cook mode goes full screen
-# (seen on a fresh CI emulator). run-flows.sh marks it confirmed; this catches
-# a device that still shows it.
-- extendedWaitUntil:
-    visible:
-      id: com.android.systemui:id/ok
-    timeout: 3000
-    optional: true
-- runFlow:
-    when:
-      visible:
-        id: com.android.systemui:id/ok
-    commands:
-      - tapOn:
-          id: com.android.systemui:id/ok
-# The web TimerTray renders the app's timers too (timersChanged), with Pause
-# and Dismiss as aria-labels (components/kitchen/timers.tsx).
-- extendedWaitUntil:
-    visible: ${output.s.timerPause}
-    timeout: 10000
-- tapOn: ${output.s.timerDismiss}
-- extendedWaitUntil:
-    notVisible: ${output.s.timerPause}
-    timeout: 10000
-- tapOn: ${output.s.cookExit}
-- extendedWaitUntil:
-    visible: ${output.s.ingredients}
-    timeout: 10000
-- assertVisible:
-    id: tab_library
-    selected: true
+      - runFlow: common/signed-in.yaml
+      - runFlow: common/open-recipe.yaml
+      - tapOn: ${output.s.cookMode}
+      # /library/:recipeId/cook is `presentation: fullscreen`: InsetController hides
+      # the tab bar (showTabBar) and the toolbar is gone (nav/Screens.kt).
+      - extendedWaitUntil:
+          visible: ${output.s.cookExit} # aria-label on the exit button
+          timeout: 20000
+      - assertNotVisible:
+          id: tab_library
+      # The seeded first step says "3 minutes"; TimerChip shows the short label.
+      - tapOn: ${output.s.timerChip}
+      # The native timers component (TimerHandlers.start) explains exact alarms once
+      # per install when they are not granted, and asks for notifications when they
+      # are not granted (clearState revokes the install's grant). Each shows a moment
+      # after the tap and the second only after the first is answered, in either
+      # order, so each is waited for (optional) before its `when`: a `when` alone
+      # checks once, and a missed dialog covers the timer tray.
+      - extendedWaitUntil:
+          visible:
+            id: com.android.permissioncontroller:id/permission_allow_button
+          timeout: 3000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: com.android.permissioncontroller:id/permission_allow_button
+          commands:
+            - tapOn:
+                id: com.android.permissioncontroller:id/permission_allow_button
+      - extendedWaitUntil:
+          visible: ${output.s.exactAlarmTitle}
+          timeout: 5000
+          optional: true
+      - runFlow:
+          when:
+            visible: ${output.s.exactAlarmTitle}
+          commands:
+            - tapOn: ${output.s.exactAlarmLater}
+      - extendedWaitUntil:
+          visible:
+            id: com.android.permissioncontroller:id/permission_allow_button
+          timeout: 3000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: com.android.permissioncontroller:id/permission_allow_button
+          commands:
+            - tapOn:
+                id: com.android.permissioncontroller:id/permission_allow_button
+      # A device that never hid its system bars before shows Android's one-time
+      # "Viewing full screen" notice over the page once cook mode goes full screen
+      # (seen on a fresh CI emulator). run-flows.sh marks it confirmed; this catches
+      # a device that still shows it.
+      - extendedWaitUntil:
+          visible:
+            id: com.android.systemui:id/ok
+          timeout: 3000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: com.android.systemui:id/ok
+          commands:
+            - tapOn:
+                id: com.android.systemui:id/ok
+      # The web TimerTray renders the app's timers too (timersChanged), with Pause
+      # and Dismiss as aria-labels (components/kitchen/timers.tsx).
+      - extendedWaitUntil:
+          visible: ${output.s.timerPause}
+          timeout: 10000
+      - tapOn: ${output.s.timerDismiss}
+      - extendedWaitUntil:
+          notVisible: ${output.s.timerPause}
+          timeout: 10000
+      - tapOn: ${output.s.cookExit}
+      - extendedWaitUntil:
+          visible: ${output.s.ingredients}
+          timeout: 10000
+      - assertVisible:
+          id: tab_library
+          selected: true
