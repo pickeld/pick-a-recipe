@@ -75,13 +75,16 @@ sealed interface ShareState {
  * upload cut off by process death is never restarted by itself: the restored sheet asks again,
  * and the kept key makes a repeat of one the server did queue return that job.
  * A video's [importer] runs it in [VideoUploadService], which outlives this model and waits out
- * short `Retry-After`s itself, so a video's Busy is shown at once.
+ * short `Retry-After`s itself, so a video's Busy is shown at once. Its Retry hands what is left
+ * of the wait to the service as `waitMillis` and starts it at once, on the tap: a wait here
+ * would start it from the background after Home, which Android refuses on 12+, or never if
+ * the sheet closed meanwhile. Every other import gets 0, since the wait happened here.
  */
 class ShareViewModel(
     private val shared: Shared,
     private val saved: SavedStateHandle,
     private val session: suspend () -> Session?,
-    private val importer: suspend (server: String, item: Shared, key: String) -> ShareOutcome,
+    private val importer: suspend (server: String, item: Shared, key: String, waitMillis: Long) -> ShareOutcome,
     private val newKey: () -> String = ::newIdempotencyKey,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : ViewModel() {
@@ -148,7 +151,8 @@ class ShareViewModel(
     private suspend fun post(item: Shared): ShareState {
         var waits = 0
         while (true) {
-            if (notBefore != Long.MIN_VALUE) delay(notBefore - now())
+            val wait = if (notBefore == Long.MIN_VALUE) 0L else (notBefore - now()).coerceAtLeast(0)
+            if (item !is Shared.Video && wait > 0) delay(wait)
             val current = try {
                 session()
             } catch (e: IOException) {
@@ -160,7 +164,8 @@ class ShareViewModel(
                 notBefore = Long.MIN_VALUE
                 return ShareState.Confirm(item, switchedTo = current.server)
             }
-            when (val outcome = importer(current.server, item, key)) {
+            notBefore = Long.MIN_VALUE
+            when (val outcome = importer(current.server, item, key, if (item is Shared.Video) wait else 0L)) {
                 is ShareOutcome.Started -> {
                     saved[KEY_SERVER] = current.server
                     saved[KEY_JOB] = outcome.jobId

@@ -29,8 +29,10 @@ import kotlinx.coroutines.launch
  * kill a long upload once the sheet is gone or the process is cached. [ShareActivity] starts it
  * on the user's tap, while the sheet is in front, with the server, the share's
  * `Idempotency-Key` (bound to the account by [ShareViewModel]) and the video; [VideoImporter]
- * does the upload as before, preflight and one-shot body included. [VideoUploads] carries the
- * progress and the outcome to a sheet that is still open.
+ * does the upload as before, preflight and one-shot body included. A Retry after Busy passes
+ * what is left of the server's `Retry-After`, and the service waits it out after its start, so
+ * the start always happens on the tap. [VideoUploads] carries the progress and the outcome to a
+ * sheet that is still open.
  *
  * The URI grant: the share granted read access to [ShareActivity] for as long as it lives. The
  * start intent carries the uri in its ClipData with [Intent.FLAG_GRANT_READ_URI_PERMISSION], and
@@ -85,6 +87,7 @@ class VideoUploadService : Service() {
             VideoUploads.ended(key, ShareOutcome.Failed(FileProblem.VideoUploadStopped))
             return
         }
+        val first = intent.getLongExtra(EXTRA_WAIT, 0)
         val video = Shared.Video(
             uri.toString(),
             intent.getStringExtra(EXTRA_TEXT),
@@ -108,6 +111,7 @@ class VideoUploadService : Service() {
                     uploadWithWaits(
                         upload = { importer.upload(server, video, key) },
                         stillBound = { account != null && boundAccount() == account },
+                        first = first,
                     ).also { bar.cancel() }
                 }
             } finally {
@@ -207,9 +211,10 @@ class VideoUploadService : Service() {
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_SIZE = "size"
+        private const val EXTRA_WAIT = "wait"
 
         /** The start intent: the uri travels in ClipData with the read grant, which moves to the service (see the class). */
-        internal fun upload(context: Context, server: String, video: Shared.Video, key: String): Intent =
+        internal fun upload(context: Context, server: String, video: Shared.Video, key: String, waitMillis: Long = 0): Intent =
             Intent(context, VideoUploadService::class.java)
                 .setAction(ACTION_UPLOAD)
                 .putExtra(EXTRA_KEY, key)
@@ -217,6 +222,7 @@ class VideoUploadService : Service() {
                 .putExtra(EXTRA_TEXT, video.text)
                 .putExtra(EXTRA_TITLE, video.title)
                 .putExtra(EXTRA_SIZE, video.size ?: -1L)
+                .putExtra(EXTRA_WAIT, waitMillis)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .apply { clipData = ClipData.newRawUri(null, video.uri.toUri()) }
     }

@@ -1,5 +1,6 @@
 package com.pickel.pickarecipe.share
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -69,10 +70,10 @@ class ShareActivity : AppCompatActivity() {
                     shared = sharedContentOf(intent, this@ShareActivity),
                     saved = createSavedStateHandle(),
                     session = { selectedSession(graph.sessionManager, servers) },
-                    importer = { server, item, key ->
+                    importer = { server, item, key, wait ->
                         when (item) {
                             is Shared.Link -> importer.start(server, item.url, key)
-                            is Shared.Video -> VideoUploads.run(applicationContext, server, item, key)
+                            is Shared.Video -> VideoUploads.run(applicationContext, server, item, key, wait)
                             else -> files.upload(server, item)
                         }
                     },
@@ -84,8 +85,15 @@ class ShareActivity : AppCompatActivity() {
     /** This sheet's share key for [VideoUploads], read when asked: the first tap mints it. */
     private val shareKey: () -> String? = { viewModel.shareKey }
 
+    /**
+     * This sheet listed its task in Recents. The flag lives on the system's task record, past this
+     * process, so it is saved: once no upload runs, the sheet being seen lists it no longer.
+     */
+    private var listed = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        listed = savedInstanceState?.getBoolean(STATE_LISTED) == true
         // Cancel in the upload's notification closes the sheet too.
         lifecycleScope.launch { VideoUploads.cancelled.collect { if (it == viewModel.shareKey) finish() } }
         setContent {
@@ -110,11 +118,41 @@ class ShareActivity : AppCompatActivity() {
         super.onStart()
         VideoUploads.sheetShown(shareKey)
         viewModel.shareKey?.let { UploadNotices.cancel(this, it) }
+        if (listed && !uploading()) showInRecents(false)
     }
 
+    /**
+     * The sheet's task is left out of Recents, and with notifications off no notice says how an
+     * upload went, nor shows it running. So leaving with Home mid-upload lists the task until the
+     * sheet is seen again with the outcome: otherwise nothing would lead back to it, and its Retry
+     * (with the share's key) would be lost. Closing the sheet is the user's choice, and its text
+     * says what it costs.
+     */
     override fun onStop() {
         VideoUploads.sheetHidden(shareKey)
+        if (!isFinishing && !isChangingConfigurations && uploading() && !UploadNotices.canShow(this)) showInRecents(true)
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_LISTED, listed)
+    }
+
+    private fun uploading() = (viewModel.state.value as? ShareState.Working)?.item is Shared.Video
+
+    /** Only in a task this sheet roots: inside the sharing app's task (no NEW_TASK) it is not ours to change. */
+    private fun showInRecents(show: Boolean) {
+        try {
+            getSystemService(ActivityManager::class.java).appTasks
+                .firstOrNull { it.taskInfo?.taskId == taskId && it.taskInfo?.baseActivity?.className == ShareActivity::class.java.name }
+                ?.let {
+                    it.setExcludeFromRecents(!show)
+                    listed = show
+                }
+        } catch (e: IllegalArgumentException) {
+            // The task is already gone.
+        }
     }
 
     private fun cancelUpload() {
@@ -140,6 +178,10 @@ class ShareActivity : AppCompatActivity() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(TimerTap.Held(content, server.trimEnd('/'), any = true).into(open))
         finish()
+    }
+
+    private companion object {
+        const val STATE_LISTED = "share.listedInRecents"
     }
 }
 

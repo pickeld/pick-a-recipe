@@ -310,7 +310,7 @@ class VideoImporterTest {
             video,
             saved,
             { current },
-            { s, item, key -> importer.upload(s, item as Shared.Video, key) },
+            { s, item, key, _ -> importer.upload(s, item as Shared.Video, key) },
             newKey = { "key-share-${++minted}" },
         )
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -330,7 +330,7 @@ class VideoImporterTest {
 
             // Process death mid-upload: nothing restarts by itself, and the tap reuses the key.
             val lost = SavedStateHandle(mapOf(ShareViewModel.KEY_IDEMPOTENCY to "key-share-1", ShareViewModel.KEY_ACCOUNT to shareAccount(session)))
-            val restored = ShareViewModel(video, lost, { session }, { s, item, key -> importer.upload(s, item as Shared.Video, key) })
+            val restored = ShareViewModel(video, lost, { session }, { s, item, key, _ -> importer.upload(s, item as Shared.Video, key) })
             assertEquals(ShareState.Confirm(video), restored.state.value)
             assertEquals(2, uploads)
             reply(200, QUEUED)
@@ -341,7 +341,7 @@ class VideoImporterTest {
             // Another account in use: back to Confirm, nothing uploaded.
             val other = Session(base, TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-other"))
             val bound = SavedStateHandle(mapOf(ShareViewModel.KEY_IDEMPOTENCY to "key-share-1", ShareViewModel.KEY_ACCOUNT to shareAccount(session)))
-            val switched = ShareViewModel(video, bound, { other }, { s, item, key -> importer.upload(s, item as Shared.Video, key) })
+            val switched = ShareViewModel(video, bound, { other }, { s, item, key, _ -> importer.upload(s, item as Shared.Video, key) })
             switched.confirm()
             assertEquals(ShareState.Confirm(video, switchedTo = base), switched.state.value)
             assertEquals(3, uploads)
@@ -352,9 +352,9 @@ class VideoImporterTest {
 
     @Test
     fun `a video the provider says is too large is refused before the sheet asks`() {
-        val vm = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES + 1), SavedStateHandle(), { null }, { _, _, _ -> error("posted") })
+        val vm = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES + 1), SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
         assertEquals(ShareState.Failed(FileProblem.VideoTooLarge), vm.state.value)
-        val ok = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES), SavedStateHandle(), { null }, { _, _, _ -> error("posted") })
+        val ok = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES), SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
         assertEquals(ShareState.Confirm(Shared.Video("c://v", size = MAX_VIDEO_BYTES)), ok.state.value)
     }
 

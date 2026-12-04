@@ -49,12 +49,13 @@ internal object VideoUploads {
      * Hands the upload to [VideoUploadService] and waits for its outcome. Called on the user's
      * tap, while the sheet is in front, so the foreground service may start. Leaving the wait
      * (the sheet closed) does not stop the upload: only [cancel] does. A cancelled upload never
-     * answers; its sheet closes on [cancelled].
+     * answers; its sheet closes on [cancelled]. [waitMillis] is what is left of the server's last
+     * `Retry-After`: the service waits it out, so the start itself is never put off.
      */
-    suspend fun run(context: Context, server: String, video: Shared.Video, key: String): ShareOutcome {
+    suspend fun run(context: Context, server: String, video: Shared.Video, key: String, waitMillis: Long = 0): ShareOutcome {
         uploads.update { it + (key to VideoUpload.Running()) }
         try {
-            ContextCompat.startForegroundService(context, VideoUploadService.upload(context, server, video, key))
+            ContextCompat.startForegroundService(context, VideoUploadService.upload(context, server, video, key, waitMillis))
         } catch (e: IllegalStateException) {
             // ForegroundServiceStartNotAllowedException (API 31+): the app was not in front after all.
             uploads.update { it - key }
@@ -103,13 +104,20 @@ internal object VideoUploads {
  * ([ShareViewModel.AUTO_WAIT_MILLIS], at most [ShareViewModel.AUTO_WAITS] times): a sheet
  * closed by then could not ask again. Before each repeat [stillBound] checks that the share's
  * account is still the one in use; if not, it ends as `Busy(0)`, and the sheet's Retry sends
- * the user back to Confirm. [wait] is [delay] outside tests.
+ * the user back to Confirm. [first] is a wait left over from the sheet's last try (its Retry
+ * after Busy), waited out and checked the same way before the first upload. [wait] is [delay]
+ * outside tests.
  */
 internal suspend fun uploadWithWaits(
     upload: suspend () -> ShareOutcome,
     stillBound: suspend () -> Boolean,
+    first: Long = 0,
     wait: suspend (Long) -> Unit = { delay(it) },
 ): ShareOutcome {
+    if (first > 0) {
+        wait(first)
+        if (!stillBound()) return ShareOutcome.Busy(0)
+    }
     var waits = 0
     while (true) {
         val outcome = upload()

@@ -60,7 +60,7 @@ class ShareViewModelTest {
             shared,
             saved,
             { session() },
-            { server, item, key ->
+            { server, item, key, _ ->
                 posts += server to ((item as? Shared.Link)?.url ?: item.toString())
                 keys += key
                 outcomes.removeFirstOrNull() ?: outcome
@@ -104,7 +104,7 @@ class ShareViewModelTest {
     @Test
     fun `a second tap while the first is in flight posts once`() {
         val gate = CompletableDeferred<ShareOutcome>()
-        val vm = ShareViewModel(ITEM, SavedStateHandle(), { SESSION }, { server, item, _ ->
+        val vm = ShareViewModel(ITEM, SavedStateHandle(), { SESSION }, { server, item, _, _ ->
             posts += server to (item as Shared.Link).url
             gate.await()
         })

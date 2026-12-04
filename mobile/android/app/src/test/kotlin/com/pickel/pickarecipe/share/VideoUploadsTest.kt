@@ -15,11 +15,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoUploadsTest {
-    private fun waits(vararg outcomes: ShareOutcome, bound: Boolean = true): Pair<ShareOutcome, List<Long>> {
+    private fun waits(vararg outcomes: ShareOutcome, bound: Boolean = true, first: Long = 0): Pair<ShareOutcome, List<Long>> {
         val queue = ArrayDeque(outcomes.toList())
         val waited = mutableListOf<Long>()
-        val end = runBlocking { uploadWithWaits({ queue.removeFirst() }, { bound }, { waited += it }) }
+        val end = runBlocking { uploadWithWaits({ queue.removeFirst() }, { bound }, first) { waited += it } }
         return end to waited
+    }
+
+    @Test
+    fun `a wait left from the sheet's last try is waited out in the service, then the account is checked`() {
+        assertEquals(ShareOutcome.Started("job-7") to listOf(42_000L), waits(ShareOutcome.Started("job-7"), first = 42_000))
+        assertEquals(ShareOutcome.Busy(0) to listOf(42_000L), waits(ShareOutcome.Started("job-7"), bound = false, first = 42_000))
     }
 
     @Test
@@ -69,10 +75,39 @@ class VideoUploadsTest {
         var posts = 0
         Dispatchers.setMain(UnconfinedTestDispatcher())
         try {
-            val vm = ShareViewModel(video, SavedStateHandle(), { session }, { _, _, _ -> posts++; ShareOutcome.Busy(1_000) }, newKey = { "k" })
+            val vm = ShareViewModel(video, SavedStateHandle(), { session }, { _, _, _, _ -> posts++; ShareOutcome.Busy(1_000) }, newKey = { "k" })
             vm.confirm()
             assertEquals(ShareState.Busy(video), vm.state.value)
             assertEquals(1, posts)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a video's Retry starts the service at once and hands it the rest of the wait`() {
+        val session = Session("https://r", TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account"))
+        val video = Shared.Video("c://v")
+        val waits = mutableListOf<Long>()
+        val outcomes = ArrayDeque(listOf<ShareOutcome>(ShareOutcome.Busy(60_000), ShareOutcome.Started("job-7")))
+        var clock = 0L
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        try {
+            val vm = ShareViewModel(
+                video,
+                SavedStateHandle(),
+                { session },
+                { _, _, _, wait -> waits += wait; outcomes.removeFirst() },
+                newKey = { "k" },
+                now = { clock },
+            )
+            vm.confirm()
+            clock = 15_000
+            vm.retry()
+            // No delay in the sheet: with an unconfined dispatcher the post ran inside retry().
+            assertEquals(ShareState.Started(video, "https://r", "job-7"), vm.state.value)
+            assertEquals(listOf(0L, 45_000L), waits)
         } finally {
             Dispatchers.resetMain()
         }

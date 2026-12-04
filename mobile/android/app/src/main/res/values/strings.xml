@@ -190,7 +190,7 @@
     <string name="share_confirm_video_body">Pick-a-Recipe will upload this video to your server and extract the recipe from it.</string>
     <string name="share_confirm_video_body_size">Pick-a-Recipe will upload this video (%1$s) to your server and extract the recipe from it.</string>
     <string name="share_uploading">Uploading the video… You can close this: the upload goes on, and a notification says how it went.</string>
-    <string name="share_uploading_unseen">Uploading the video… If you close this, the upload goes on, but with notifications off only this window can say how it went.</string>
+    <string name="share_uploading_unseen">Uploading the video… With notifications off only this window can say how it went. If you leave, you\'ll find it in Recent apps; if you close it, the upload goes on, but nothing will say how it went.</string>
     <string name="share_video_too_large_body">A video must be under 95 MB.</string>
     <string name="share_video_too_long_title">This video is too long</string>
     <string name="share_video_too_long_body">A video can be up to 20 minutes long.</string>

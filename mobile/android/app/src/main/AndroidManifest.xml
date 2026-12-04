@@ -102,7 +102,8 @@
         </activity>
 
         <!-- P2-5: share a link from another app to import it. Its own task, so the
-             sheet opens over the sharing app and leaves no trace in recents. A video's
+             sheet opens over the sharing app and leaves no trace in recents (except after Home
+             mid-upload with notifications off, see ShareActivity.onStop). A video's
              upload goes on in VideoUploadService when the sheet closes. -->
         <activity
             android:name=".share.ShareActivity"
