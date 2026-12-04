@@ -34,8 +34,9 @@ import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 
 /**
  * The ring's full-screen intent: when a timer ends with the screen off or locked, this screen
- * turns it on over the lock screen with Stop and Open cook mode. Stop only silences the ring, as
- * swiping the notification away does, and moves on to any other timer still ringing. Open asks to
+ * turns it on over the lock screen with Stop and Open cook mode. Stop dismisses the ended timer, as
+ * the chip's Dismiss does, so cook mode no longer lists it at 0:00; swiping the notification away
+ * only silences it. Stop then moves on to any other timer still ringing. Open asks to
  * dismiss the keyguard first, then opens cook mode as a tap on the notification would. It closes
  * by itself once no timer rings (stopped, removed, restarted, or its notification swiped away).
  */
@@ -85,9 +86,15 @@ class TimerRingActivity : AppCompatActivity() {
         silenced += ringing.id
     }
 
-    /** Silences this ring, then shows the next one that still sounds, if any. */
+    /**
+     * Dismisses this ended timer, which also silences its ring, then shows the next one that still
+     * sounds, if any. When the list can't be saved, the ring is still silenced.
+     */
     private fun stop() {
-        timer?.let(::silence)
+        timer?.let { ringing ->
+            KitchenTimers.command(this) { state, _ -> state.remove(ringing.id) }
+            silence(ringing)
+        }
         load()
     }
 
