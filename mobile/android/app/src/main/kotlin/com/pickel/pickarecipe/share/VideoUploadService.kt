@@ -39,8 +39,9 @@ import kotlinx.coroutines.launch
  * for `startService`/`startForegroundService` Android grants that to the service's start
  * itself (ActivityManager ties it to the ServiceRecord's delivered start), held until the
  * service stops or `stopSelf(startId)` covers that start. That holds within our own uid too: a
- * uri grant counts its owners, so the activity's end drops only the activity's. So the service only ever calls the
- * plain [stopSelf], once no upload runs, and the sheet may close mid-upload.
+ * uri grant counts its owners, so the activity's end drops only the activity's. So the service
+ * stops only once no upload runs, through [stopSelfResult] with the newest start id, and the
+ * sheet may close mid-upload.
  *
  * The notification shows the bar (determinate while bytes go out, indeterminate before and
  * while the server checks the video) with Cancel. At the end it goes, and unless a sheet for
@@ -63,9 +64,13 @@ class VideoUploadService : Service() {
     private var foreground: String? = null
     private var timedOut = false
 
+    /** The newest start delivered, so [finish] never stops the service over a start still queued. */
+    private var lastStartId = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val key = intent?.getStringExtra(EXTRA_KEY)
         when {
             key == null -> Unit
@@ -195,7 +200,10 @@ class VideoUploadService : Service() {
         foreground = null
         timedOut = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // Not the plain stopSelf(): another share's start may already be queued, and stopping
+        // over it would drop that start's URI grant and cancel its upload before it begins.
+        // With a newer start pending this keeps the service, whose onStartCommand goes on.
+        stopSelfResult(lastStartId)
     }
 
     override fun onDestroy() {
