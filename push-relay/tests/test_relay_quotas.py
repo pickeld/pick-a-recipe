@@ -54,6 +54,39 @@ def test_global_daily_cap_counts_only_accepted_sends(vapid):
     assert len(relay.senders['fcm'].calls) == 2
 
 
+def test_a_send_in_flight_holds_its_global_token(vapid):
+    # A second push that arrives while the first is still with FCM must not see the
+    # first one's token: otherwise concurrent sends could all pass the cap.
+    relay = Relay(global_day_rate=Rate(200_000, 86400, 1))
+    path = relay.path(vapid)
+    other = VapidKey()
+    other_path = relay.path(other, token=OTHER_TOKEN)
+    fake = relay.senders['fcm']
+    inner = []
+    original = fake.send
+
+    def send(device, ciphertext, options):
+        if not inner:
+            inner.append(relay.push(other_path, other).status_code)
+        return original(device, ciphertext, options)
+
+    fake.send = send
+    assert relay.push(path, vapid).status_code == 201
+    assert inner == [429]
+
+
+def test_limiter_refund_gives_one_token_back():
+    clock = Clock()
+    limiter = Limiter(Rate(1, 86400, 2), clock=clock)
+    assert [limiter.take('k'), limiter.take('k')] == [0, 0]
+    assert limiter.take('k') > 0
+    limiter.refund('k')
+    assert limiter.take('k') == 0
+    for _ in range(5):
+        limiter.refund('k')
+    assert [limiter.take('k'), limiter.take('k'), limiter.take('k') > 0] == [0, 0, True]  # capped at burst
+
+
 def test_a_provider_429_holds_that_device_until_retry_after(vapid):
     clock = Clock()
     relay = Relay(clock=clock)

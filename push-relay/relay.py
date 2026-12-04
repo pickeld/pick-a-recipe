@@ -477,7 +477,8 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callab
         # Only verified, bound pushes get here. A sender at its key limit spends
         # nothing from the device's buckets. The provider-quota breaker is in the
         # sender, right before its request, so every token it spends is a real send;
-        # the global daily cap is checked here and spent only once the send succeeds.
+        # the global daily cap is reserved here and given back if the send fails, so
+        # it counts only accepted sends and concurrent sends cannot overshoot it.
         vapid_fp, device_fp = key_fingerprint(credentials.raw_key).hex(), device.device_fingerprint()
         blocked = (
             on_hold(device)
@@ -488,18 +489,19 @@ def create_app(config: RelayConfig, senders: Mapping[str, Sender], clock: Callab
         )
         if blocked:
             return blocked
-        wait = global_day_limit.wait('all')
+        wait = global_day_limit.take('all')
         if wait:
             logger.warning('global daily push cap reached')
             return _error(429, 'rate_limited', {'Retry-After': _retry_after(wait)})
         try:
             sender.send(device, body, options)
         except DeliveryError as exc:
+            global_day_limit.refund('all')
             return delivery_error(device, exc)
         except Exception as exc:
+            global_day_limit.refund('all')
             logger.error('%s sender raised %s', device.platform, type(exc).__name__)
             return _error(503, 'provider_unavailable')
-        global_day_limit.take('all')
         resp = Response(status=201)
         resp.headers['Location'] = f'/m/{secrets.token_urlsafe(16)}'
         resp.headers['TTL'] = str(options.ttl)

@@ -94,6 +94,15 @@ class Limiter:
             tokens = min(self._burst, tokens + (now - stamp) * self._per_s)
         return 0 if tokens >= 1 else max(1, math.ceil((1 - tokens) / self._per_s))
 
+    def refund(self, key: str) -> None:
+        """Give back one token spent by take(), e.g. for a send the provider did not accept."""
+        with self._lock:
+            now = self._clock()
+            tokens, stamp = self._buckets.pop(key, (self._burst, now))
+            tokens = min(self._burst, tokens + (now - stamp) * self._per_s + 1)
+            self._buckets[key] = (tokens, now)
+            self._next_full = min(self._next_full, self._full_at(tokens, now))
+
     def _evict(self, now: float) -> None:
         if now >= self._next_full:
             for key in [k for k, (t, s) in self._buckets.items() if self._full_at(t, s) <= now]:
