@@ -86,6 +86,12 @@ object VoiceRules {
     /** A bind started at [startedAt] that has not completed by [now] is hung (the service died before onInit). */
     fun bindStuck(startedAt: Long, now: Long): Boolean = now - startedAt >= BIND_STUCK_MS
 
+    /** Pause before binding again after a bind that failed at once (a TTS service just killed). */
+    const val BIND_RETRY_MS = 300L
+
+    /** Whether a failed bind gets another try: only when one more pause still fits before [until]. */
+    fun retryBind(now: Long, until: Long): Boolean = now + BIND_RETRY_MS < until
+
     /** A TTS voice as [pickVoice] sees it. */
     data class VoiceOption(val name: String, val tag: String, val offline: Boolean, val installed: Boolean, val quality: Int)
 

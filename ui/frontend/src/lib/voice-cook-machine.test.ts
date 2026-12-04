@@ -444,6 +444,78 @@ describe('voice cook machine: status', () => {
     assert.deepEqual(seen.statuses, [none, none])
   })
 
+  it('speak:false is asked again once even while listen works (a speech engine still binding)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { machine, voice } = setup()
+    machine.checkStatus('en')
+    voice.statuses[0].reply.resolve({ ...STATUS, speak: false, listen: true })
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 2)
+  })
+
+  it('a speak that finds no engine earns a fresh re-check after the first one was spent', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { machine, voice } = setup()
+    const muted = { ...STATUS, speak: false, listen: true }
+    machine.checkStatus('en')
+    voice.statuses[0].reply.resolve(muted)
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    voice.statuses[1].reply.resolve(muted)
+    await flush()
+    // The re-check is spent; a speak then finds the engine gone (QA: TTS force-stopped mid-step).
+    const done = machine.speak('Step')
+    voice.speaks[0].reply.reject(new VoiceError('unavailable'))
+    await done
+    assert.equal(voice.statuses.length, 3)
+    voice.statuses[2].reply.resolve(muted)
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 4)
+    voice.statuses[3].reply.resolve(STATUS)
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 4)
+  })
+
+  it("a listen's unavailable does not re-arm the speech re-check (the recognizer, not the engine)", async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { machine, voice } = setup()
+    const muted = { ...STATUS, speak: false, listen: true }
+    machine.checkStatus('en')
+    voice.statuses[0].reply.resolve(muted)
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    voice.statuses[1].reply.resolve(muted)
+    await flush()
+    const done = machine.listen(TAP_LISTEN_MS)
+    voice.listens[0].reply.reject(new VoiceError('unavailable'))
+    await done
+    assert.equal(voice.statuses.length, 3)
+    voice.statuses[2].reply.resolve(muted)
+    await flush()
+    t.mock.timers.tick(STATUS_RECHECK_MS)
+    assert.equal(voice.statuses.length, 3)
+  })
+
+  it('a re-armed re-check replaces the pending one, so cancelStatus leaves no timer behind', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { machine, voice } = setup()
+    const muted = { ...STATUS, speak: false, listen: true }
+    machine.checkStatus('en')
+    voice.statuses[0].reply.resolve(muted)
+    await flush()
+    const done = machine.speak('Step')
+    voice.speaks[0].reply.reject(new VoiceError('unavailable'))
+    await done
+    voice.statuses[1].reply.resolve(muted)
+    await flush()
+    machine.cancelStatus()
+    t.mock.timers.tick(STATUS_RECHECK_MS * 2)
+    assert.equal(voice.statuses.length, 2)
+  })
+
   it('cancelStatus also cancels a pending re-check', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const { machine, voice } = setup()
