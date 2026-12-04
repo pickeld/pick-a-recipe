@@ -221,7 +221,7 @@ def test_column_is_added_without_a_numbered_migration(kitchen):
         cols = {r[1] for r in conn.execute("PRAGMA table_info(collections)")}
     assert "filter" in cols
     assert ("collections", "filter", "TEXT") in db.ADDED_COLUMNS
-    assert [v for v, _ in db.MIGRATIONS] == [1, 2]
+    assert not any("filter TEXT" in sql for _, sql in db.MIGRATIONS)
 
 
 # ===== HTTP =====
