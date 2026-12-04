@@ -260,9 +260,39 @@ _V2 = """
         );
 """
 
+# v3: event menus (kitchen/events.py). An event is a Shabbat or holiday meal
+# with a guest count; its dishes are library recipes, each in an optional
+# course. Deleting a recipe removes its dishes, deleting an event its dishes.
+_V3 = """
+        CREATE TABLE events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            event_date TEXT NOT NULL,
+            guests INTEGER NOT NULL,
+            preset TEXT,
+            courses TEXT NOT NULL DEFAULT '[]',
+            note TEXT NOT NULL DEFAULT '',
+            created_by TEXT,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        );
+        CREATE INDEX idx_events_date ON events(event_date);
+
+        CREATE TABLE event_dishes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+            recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+            course TEXT,
+            position INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX idx_event_dishes_event ON event_dishes(event_id, position);
+        CREATE INDEX idx_event_dishes_recipe ON event_dishes(recipe_id);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _V1),
     (2, _V2),
+    (3, _V3),
 ]
 
 
