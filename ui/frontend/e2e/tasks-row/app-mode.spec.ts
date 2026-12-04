@@ -25,23 +25,44 @@ async function openTasks(page: Page): Promise<void> {
   await open(page, '/tasks')
 }
 
+/** The target wraps in full, with nothing clipped or overflowing, and the start of the host stays readable. */
+async function expectReadable(page: Page, locale: string, width: number): Promise<void> {
+  const target = page.getByTestId('task-row-target')
+  await expect(target).toHaveCount(1)
+  const text = (await target.textContent()) ?? ''
+  expect(text.startsWith(locale === 'he-IL' ? '←' : '→')).toBe(true)
+  expect(text).toContain('Mealie')
+  const fits = await target.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)
+  expect(fits, `target "${text}" is cut at ${width} px`).toBe(true)
+  // The host truncates from its end in either language, so the start of the hostname is what shows.
+  const host = page.getByTestId('task-row-host')
+  await expect(host).toBeVisible()
+  const shown = await host.evaluate((el) => ({ dir: getComputedStyle(el).direction, width: el.clientWidth }))
+  expect(shown.dir).toBe('ltr')
+  expect(shown.width, `host is hidden at ${width} px`).toBeGreaterThan(30)
+}
+
 for (const locale of ['en-US', 'he-IL']) {
-  for (const width of [360, 412]) {
+  test.describe(`${locale} with large text`, () => {
+    test.use({ locale, viewport: { width: 360, height: 800 } })
+
+    test('the target still wraps in full at 130% text', async ({ page }) => {
+      await page.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '130%' })
+      })
+      await openTasks(page)
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe('20.8px')
+      await expectReadable(page, locale, 360)
+    })
+  })
+
+  for (const width of [320, 360, 412]) {
     test.describe(`${locale} at ${width} px`, () => {
       test.use({ locale, viewport: { width, height: 800 } })
 
-      test('a done row shows its whole target, pointing the reading direction', async ({ page }) => {
+      test('a done row shows its whole target and the start of its host', async ({ page }) => {
         await openTasks(page)
-        const target = page.getByTestId('task-row-target')
-        await expect(target).toHaveCount(1)
-        const text = (await target.textContent()) ?? ''
-        expect(text.startsWith(locale === 'he-IL' ? '←' : '→')).toBe(true)
-        expect(text).toContain('Tandoor')
-        // Three targets in Hebrew at 360 px take three lines, but nothing is clipped: no overflow either way.
-        const fits = await target.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)
-        expect(fits, `target "${text}" is cut at ${width} px`).toBe(true)
-        // The host is still on the row; it is the part that truncates.
-        await expect(page.getByText(/some-long-recipe-website-host/)).toHaveCount(1)
+        await expectReadable(page, locale, width)
         // On a phone View is icon-only, still named for screen readers.
         await expect(page.getByRole('button', { name: locale === 'he-IL' ? 'הצגה' : 'View', exact: true })).toBeVisible()
       })

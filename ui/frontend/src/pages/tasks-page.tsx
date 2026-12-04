@@ -556,14 +556,14 @@ function TaskRowItem({
 
   const displayTitle = resolvedTitle ?? row.title
 
-  // The target gets a line of its own: on a phone the row's text column is narrow, and in one truncated line with
-  // the age and host it was cut to "→ …". The host goes on the age line and is the part that truncates.
+  // The target gets a line of its own and wraps in full (at most three short names): on a phone the row's text column
+  // is narrow, and in one truncated line with the age and host it was cut to "→ …". The host goes on the age line and
+  // is the part that truncates.
   const target = row.bucket === 'done' && row.outputTarget
     ? t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) })
     : ''
-  const metaBits: string[] = [formatServerAge(row.updatedAt || row.createdAt, i18n.language)]
-  const h = hostOf(row.url)
-  if (h && row.bucket === 'done') metaBits.push(h)
+  const age = formatServerAge(row.updatedAt || row.createdAt, i18n.language)
+  const host = row.bucket === 'done' ? hostOf(row.url) : ''
   // A cancelled, failed or expired job keeps the progress it reached; a bar stuck at 90% would read as still running.
   const showProgress = isActive || (row.kind === 'job' && row.progress > 0 && !STOPPED_BUCKETS.has(row.bucket))
   const handleRowClick = useCallback((e: React.MouseEvent) => {
@@ -632,14 +632,17 @@ function TaskRowItem({
         )}
 
         {target && (
-          <p className="text-xs text-muted-foreground line-clamp-3 break-words" title={target} data-testid="task-row-target">
+          <p className="text-xs text-muted-foreground break-words" data-testid="task-row-target">
             {target}
           </p>
         )}
 
-        {metaBits.filter(Boolean).length > 0 && (
-          <p className="text-xs text-muted-foreground font-mono truncate">
-            {metaBits.filter(Boolean).join(' · ')}
+        {(age || host) && (
+          <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground font-mono whitespace-nowrap">
+            {age && <span>{age}</span>}
+            {/* When it does not fit beside the age it wraps to its own line. Its own LTR span, so in Hebrew too the
+                start of the hostname shows and the end is what truncates. */}
+            {host && <span dir="ltr" className="min-w-0 max-w-full truncate" data-testid="task-row-host">{host}</span>}
           </p>
         )}
 
