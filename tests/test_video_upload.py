@@ -583,6 +583,86 @@ def test_http_upload_contract():
     assert res['parts_left'] == []
 
 
+_ORIGIN_SCRIPT = """
+    import io
+    import database, mobile_auth, passwords, video_upload
+    import app as app_module
+    from app import app
+
+    app.config['TESTING'] = True
+    database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
+    user = database.get_user('admin')
+    bearer = {'Authorization': 'Bearer ' + mobile_auth.start_family('admin', user_id=user['id'])['access_token']}
+    app_module.get_job_manager().start_job = lambda job_id, *a, **k: None
+    video_upload.probe = lambda path, demuxer: video_upload.Probed(2.0, True)
+    video_upload.ACTIVE_PER_USER = 100
+    cookie = app.test_client()
+    signed_in = cookie.post('/auth/local/login',
+                            json={'username': 'admin', 'password': 'a properly long passphrase'}).status_code
+    anonymous = app.test_client()
+    head = b'\\x00\\x00\\x00\\x18ftypisom\\x00\\x00\\x02\\x00isomiso2'
+
+    def up(client, headers, **kw):
+        form = {'video': (io.BytesIO(head + b'\\x00' * 100), 'cake.mp4', 'video/mp4')}
+        return client.post('/api/jobs/upload', headers=headers, data=form,
+                           content_type='multipart/form-data', **kw).status_code
+
+    behind_proxy = {'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'recipes.example.test'}
+    emit(signed_in=signed_in, cases={
+        'cookie_own_origin': up(cookie, {'Origin': 'http://localhost'}),
+        'cookie_own_origin_port_spelled': up(cookie, {'Origin': 'http://localhost:80'}),
+        'cookie_foreign_origin': up(cookie, {'Origin': 'http://evil.example.test'}),
+        'cookie_sibling_origin': up(cookie, {'Origin': 'http://evil.localhost'}),
+        'cookie_other_port': up(cookie, {'Origin': 'http://localhost:8080'}),
+        'cookie_other_scheme': up(cookie, {'Origin': 'https://localhost'}),
+        'cookie_null_origin': up(cookie, {'Origin': 'null'}),
+        'cookie_origin_with_path': up(cookie, {'Origin': 'http://localhost/x'}),
+        'cookie_no_headers': up(cookie, {}),
+        'cookie_same_origin': up(cookie, {'Sec-Fetch-Site': 'same-origin'}),
+        'cookie_same_site': up(cookie, {'Sec-Fetch-Site': 'same-site', 'Origin': 'http://localhost'}),
+        'cookie_cross_site': up(cookie, {'Sec-Fetch-Site': 'cross-site'}),
+        'cookie_unknown_site': up(cookie, {'Sec-Fetch-Site': 'junk'}),
+        'bearer_no_headers': up(anonymous, bearer),
+        'bearer_foreign_origin': up(anonymous, {**bearer, 'Origin': 'http://evil.example.test'}),
+        'bearer_same_site': up(anonymous, {**bearer, 'Sec-Fetch-Site': 'same-site'}),
+        'proxy_public_origin': up(cookie, {**behind_proxy, 'Origin': 'https://recipes.example.test'}),
+        'proxy_http_origin': up(cookie, {**behind_proxy, 'Origin': 'http://recipes.example.test'}),
+        'proxy_inner_origin': up(cookie, {**behind_proxy, 'Origin': 'http://localhost'}),
+        'public_url_origin': up(cookie, {'Origin': 'https://public.example.test'}),
+        'public_url_sibling': up(cookie, {'Origin': 'https://evil.public.example.test'}),
+    })
+"""
+
+
+def _origin_cases(**env):
+    _result, _run = _harness()
+    res = _result(_run(_ORIGIN_SCRIPT, **_ENV, **env))
+    assert res['signed_in'] == 200
+    return res['cases']
+
+
+ALLOWED = {'cookie_own_origin', 'cookie_own_origin_port_spelled', 'cookie_same_origin',
+           'bearer_no_headers', 'bearer_foreign_origin', 'proxy_public_origin'}
+
+
+def test_a_cookie_upload_without_sec_fetch_site_needs_this_servers_origin():
+    cases = _origin_cases()
+    assert {name for name, status in cases.items() if status == 200} == ALLOWED
+    assert {status for name, status in cases.items() if name not in ALLOWED} == {403}
+
+
+def test_public_url_is_one_of_the_servers_origins():
+    cases = _origin_cases(PUBLIC_URL='https://public.example.test/')
+    assert {name for name, status in cases.items() if status == 200} == ALLOWED | {'public_url_origin'}
+    assert {status for name, status in cases.items() if name not in ALLOWED | {'public_url_origin'}} == {403}
+
+
+def test_without_trust_proxy_forwarded_headers_name_no_origin():
+    cases = _origin_cases(TRUST_PROXY='false')
+    assert cases['proxy_public_origin'] == 403
+    assert cases['proxy_inner_origin'] == 200
+
+
 _LARGE_SCRIPT = """
     import os, sys
     import database, mobile_auth, passwords, video_upload

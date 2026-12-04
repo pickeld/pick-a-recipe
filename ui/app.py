@@ -1961,6 +1961,73 @@ def _intake_start(ticket: dict, url: str, extra: dict | None = None) -> dict:
     return result
 
 
+_DEFAULT_PORTS = {'http': 80, 'https': 443}
+
+
+def _origin_of(url: str | None, *, exact: bool = False) -> str | None:
+    """`scheme://host:port` of an http(s) URL, lowercased with the port spelled
+    out, or None. `exact` is for an Origin header: anything beyond scheme,
+    host and port (a path, a query, credentials) makes it None, as does "null".
+    """
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    host = parts.hostname
+    if scheme not in _DEFAULT_PORTS or not host:
+        return None
+    if exact and (parts.path or parts.query or parts.fragment
+                  or parts.username is not None or parts.password is not None):
+        return None
+    if ':' in host:
+        host = f'[{host}]'
+    return f'{scheme}://{host}:{port or _DEFAULT_PORTS[scheme]}'
+
+
+def _own_origins() -> set[str]:
+    """The origins this server answers on: the one the request was sent to
+    (scheme and Host after ProxyFix), and PUBLIC_URL's when it is set.
+
+    The request's own origin is safe to trust here: a page cannot change the
+    Host a browser sends, nor add X-Forwarded-* without a CORS preflight this
+    server never grants. PUBLIC_URL covers a proxy that does not forward the
+    scheme.
+    """
+    origins = {_origin_of(f'{request.scheme}://{request.host}'),
+               _origin_of(os.environ.get('PUBLIC_URL'))}
+    origins.discard(None)
+    return origins
+
+
+def _from_another_site() -> bool:
+    """True when a page on another origin may have sent this request with the
+    user's session cookie: refuse it before doing anything.
+
+    For state-changing endpoints a page can reach with a plain form or a
+    CORS-free request (multipart or form bodies). Sec-Fetch-Site decides when
+    the browser sends it: cross-site and same-site (a sibling subdomain, which
+    SameSite=Lax lets the cookie reach) are refused for every caller. Without
+    it (Chromium leaves it out over plain HTTP, older browsers never send it)
+    a cookie-signed request needs an Origin equal to this server's own:
+    browsers send one on every POST from fetch, XHR or a form. Bearer callers
+    (the apps) send neither header and are not affected: a page cannot attach
+    the user's token.
+    """
+    site = request.headers.get('Sec-Fetch-Site')
+    if site in ('cross-site', 'same-site'):
+        return True
+    if site in ('same-origin', 'none'):
+        return False
+    if _session_identity() is None:
+        return False
+    origin = _origin_of(request.headers.get('Origin'), exact=True)
+    return origin is None or origin not in _own_origins()
+
+
 @app.route('/api/jobs/upload', methods=['GET'])
 @api_login_required
 def upload_limits():
@@ -1990,7 +2057,7 @@ def create_upload_job():
 
     # A form on another site cannot post a file here with the user's cookie
     # (SameSite=Lax covers cross-site; this covers sibling subdomains too).
-    if request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
+    if _from_another_site():
         return refuse(403, 'forbidden', 'Uploads must come from this site or the app')
     # The Idempotency-Key goes first: a retry of an upload that was queued
     # gets its job back (or 409 while it is still arriving) without sending

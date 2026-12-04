@@ -37,7 +37,7 @@
   "errors": [
     {"status": 400, "code": "bad_request", "when": "not multipart/form-data, no or empty video part, a second file, malformed body, non-UTF-8 field, bad Idempotency-Key"},
     {"status": 401, "code": null, "when": "not signed in (the standard API 401 body)"},
-    {"status": 403, "code": "forbidden", "when": "a browser marks the request Sec-Fetch-Site cross-site or same-site (another site's form)"},
+    {"status": 403, "code": "forbidden", "when": "a browser marks the request Sec-Fetch-Site cross-site or same-site (another site's form); or, signed in with the session cookie and without Sec-Fetch-Site (plain HTTP, older browsers), its Origin is missing or not this server's own scheme, host and port. Bearer callers send neither header and are never refused for it"},
     {"status": 408, "code": "timeout", "when": "the body took more than 30 minutes to arrive"},
     {"status": 409, "code": "busy", "when": "a request with this Idempotency-Key is still running; Retry-After. A request that ended without queueing a job (a short, stalled or malformed body, a dropped connection, any error) frees its key at once, so its retry is handled normally"},
     {"status": 413, "code": "too_large", "when": "the file passes max_bytes (Content-Length or counted while streaming), or a text field passes its limit; the body adds max_bytes, this server's limit. A 413 without this JSON body comes from a proxy in front of the server"},
