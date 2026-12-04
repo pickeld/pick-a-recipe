@@ -66,13 +66,14 @@ personalization by the developer, or developer communications.
 | Personal info > User IDs | Yes | No | Required | No | The username sent at sign-in; the server keeps it with the account. Purposes: App functionality, Account management. |
 | Personal info > Name, Email address | **No** (recommended) | No | n/a | n/a | The app never sends them. With single sign-on the server gets them from the sign-on provider, not from the app. Alternative: declare both as optional if the owner wants to cover SSO servers. |
 | Personal info > Other info | **Yes** (recommended) | No | Required | No | The password typed at sign-in. Google's list has no password type; declaring it here is the cautious reading. Alternative: leave it out, since it only authenticates and the server keeps a hash. |
-| Photos and videos > Photos | Yes | No | Optional | No | Recipe photos the user uploads through the WebView file picker (`nav/feel/FileChooser.kt`, P1-4 e1). |
+| Photos and videos > Photos | Yes | No | Optional | No | Recipe photos the user uploads through the WebView file picker (`nav/feel/FileChooser.kt`, P1-4 e1), and screenshots or photos shared to the app to import. |
+| Photos and videos > Videos | Yes | No | Optional | No | A cooking video the user shares to the app, or picks on the web Extract page, to import a recipe from it (`share/VideoUploadService.kt`, #300–#303, #321). The server keeps it on disk only while the import job runs, then deletes it (`ui/video_upload.py`). Not ephemeral: Google's "ephemeral" means processed in memory only, and the file is stored for the job's life. |
 | App activity > Other user-generated content | Yes | No | Optional | No | Recipes, notes, ratings, favorites, cook log, meal plans, shopping lists, pantry, Sous Chef questions. |
 | App activity > In-app search history | Yes | No | Optional | **Yes** (recommended, to confirm) | Library searches go to the server, which answers and does not store the query. Owner or a reviewer should confirm no search is logged. |
 | App activity > Other actions | Yes | No | Optional | No | Links to videos and recipe pages the user submits to import. The server keeps them in the job and history. Alternative: Web browsing > Web browsing history. Recommended against: these are links the user chose to import, not a record of sites visited. |
 | Device or other IDs | **Yes** (recommended) | No | Required | No | The server keeps a record per app sign-in (device label, platform, sign-in ID). Once push ships (P2-8/P2-9), the FCM push token too. Alternative: No until push ships, treating the device model as not an identifier. |
 | App info and performance | No | No | n/a | n/a | No crash, diagnostics or performance data. The user agent carries the build number and platform only. |
-| Location, Financial, Health, Messages, Audio, Files, Calendar, Contacts | No | No | n/a | n/a | Not accessed. The permissions are network access and state, and for kitchen timers notifications, exact alarms, boot completed, a foreground service and a wake lock; none reads personal data. |
+| Location, Financial, Health, Messages, Audio, Files, Calendar, Contacts | No | No | n/a | n/a | Not accessed. The permissions are network access and state, and for kitchen timers notifications, exact alarms, boot completed, a foreground service and a wake lock, and for shared video uploads a data sync foreground service; none reads personal data beyond the file the user shared. |
 
 Notes:
 
@@ -111,6 +112,7 @@ Notes:
 ## When to revisit
 
 - P1-3 (WebView, file picker, share target): photos and any share-to-import intent.
+- Shared video upload (#321): Videos above; its `dataSync` foreground service is declared in [foreground-service.md](foreground-service.md).
 - P2-8/P2-9 (push): Device or other IDs, and the FCM library's own data.
 - Any new SDK, permission or server endpoint the app calls.
 - The privacy policy changes.

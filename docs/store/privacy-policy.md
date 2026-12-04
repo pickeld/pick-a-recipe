@@ -48,7 +48,7 @@ The app sends data only to the server you entered:
 - **With every request:** the app's name, build number and platform, added to
   the user agent.
 - **When you use the app:** what you enter or upload, such as links to videos
-  and recipe pages, recipes, photos, ratings, favorites, private notes, your
+  and recipe pages, cooking videos you share to the app, recipes, photos, ratings, favorites, private notes, your
   cook log, meal plans, shopping lists, pantry items and Sous Chef questions.
 
 ## What your server does with it
@@ -67,6 +67,8 @@ modified copy or change its settings; ask them how they run it.
 - **Share links and calendar feeds:** when you create one, anyone with the link
   can see that recipe (read only) or your meal plan feed. The server keeps
   only a hash of the link's token. Regenerating a link turns the old one off.
+- **Uploaded videos:** a video you share to the app or upload is kept only
+  while its import runs, then deleted. The recipe made from it stays.
 
 To do its work, the server contacts other services. Your admin chooses which:
 

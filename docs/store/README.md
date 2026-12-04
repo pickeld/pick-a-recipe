@@ -12,7 +12,7 @@ only: these files do not cover any other platform.
 | [play-listing.md](play-listing.md) | Store listing copy in English and Hebrew, graphics specs |
 | [content-rating.md](content-rating.md) | IARC questionnaire, target audience and other App content answers |
 | [android-verification.md](android-verification.md) | Developer verification checklist and sideload instructions |
-| [foreground-service.md](foreground-service.md) | Special use foreground service declaration (kitchen timers) and its demo video |
+| [foreground-service.md](foreground-service.md) | Foreground service declarations: Special use (kitchen timers) and Data sync (shared video upload), with their demo videos |
 
 Every step only the owner can do (accounts, payments, ID documents, the
 keystore) starts with **Owner:**, so `grep -h '\*\*Owner:\*\*' docs/store/*.md`
