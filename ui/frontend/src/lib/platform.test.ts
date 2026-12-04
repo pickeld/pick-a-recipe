@@ -193,6 +193,33 @@ describe('clipboard', () => {
 })
 
 describe('urls and downloads', () => {
+  it('shares text through the app sheet with the link after it', async () => {
+    const sent = stubApp(['share'], () => ({ ok: true }))
+    assert.equal(await platform.shareText({ text: 'Produce:\n- 2 lemons', title: 'Groceries', url: '/shopping' }), 'opened')
+    assert.deepEqual({ ...sent[0].data, metadata: undefined }, {
+      url: 'https://recipes.example/shopping', text: 'Produce:\n- 2 lemons', title: 'Groceries', metadata: undefined,
+    })
+  })
+
+  it('shares text with navigator.share in a browser, and copies the text when it is missing or refused', async () => {
+    const share = mock.fn(async () => {})
+    stubEnv({ nav: { share } })
+    assert.equal(await platform.shareText({ text: 'list', title: 'Groceries', url: '/shopping' }), 'opened')
+    assert.deepEqual(share.mock.calls[0].arguments, [{ text: 'list', title: 'Groceries' }])
+
+    const abort = mock.fn(async () => { throw Object.assign(new Error('cancel'), { name: 'AbortError' }) })
+    stubEnv({ nav: { share: abort } })
+    assert.equal(await platform.shareText({ text: 'list', url: '/shopping' }), 'cancelled')
+
+    const writeText = writer()
+    const denied = mock.fn(async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }) })
+    stubEnv({ clipboard: { writeText }, nav: { share: denied } })
+    assert.equal(await platform.shareText({ text: 'list', url: '/shopping' }), 'copied')
+    stubEnv({ clipboard: { writeText } })
+    assert.equal(await platform.shareText({ text: 'list', url: '/shopping' }), 'copied')
+    assert.deepEqual(writeText.mock.calls.map((c) => c.arguments[0]), ['list', 'list'])
+  })
+
   it('shares only http(s) links', async () => {
     stubEnv({ clipboard: { writeText: writer() } })
     for (const bad of ['javascript:alert(1)', 'ftp://x.example/a', 'http://[bad']) await assert.rejects(platform.share({ url: bad }), code('invalidUrl'))
