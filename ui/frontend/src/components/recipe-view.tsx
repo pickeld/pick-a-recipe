@@ -1,4 +1,6 @@
 import { Fragment } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { groupIngredients } from '@/lib/ingredient-sections'
 import { textDirection } from '@/lib/kitchen-format'
 import { stepsFrom } from '@/lib/step-sections'
@@ -10,17 +12,20 @@ import type {
   Instruction,
 } from '@/types'
 
-function parseDuration(iso: string | null | undefined): string {
+/** An ISO 8601 duration (PT1H30M) in the app language; '' when empty, as given when not parsable. */
+function parseDuration(iso: string | null | undefined, t: TFunction): string {
   if (!iso) return ''
   const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/)
   if (!m) return iso
   const h = parseInt(m[1] ?? '0')
   const min = parseInt(m[2] ?? '0')
-  const parts: string[] = []
-  if (h) parts.push(`${h} hr`)
-  if (min) parts.push(`${min} min`)
-  return parts.join(' ') || iso
+  if (h && min) return t('time.hm', { h, m: min })
+  if (h) return t('time.h', { count: h })
+  if (min) return t('time.m', { count: min })
+  return iso
 }
+
+const NUTRITION_KEYS = ['calories', 'proteinContent', 'fatContent', 'carbohydrateContent', 'fiberContent', 'sugarContent', 'sodiumContent'] as const
 
 function toStringArray(val: string[] | string | null | undefined): string[] {
   if (!val) return []
@@ -78,9 +83,10 @@ interface RecipeViewProps {
 }
 
 export function RecipeView({ recipe }: RecipeViewProps) {
-  const prepTime = parseDuration(recipe.prepTime)
-  const cookTime = parseDuration(recipe.cookTime)
-  const totalTime = parseDuration(recipe.totalTime)
+  const { t } = useTranslation()
+  const prepTime = parseDuration(recipe.prepTime, t)
+  const cookTime = parseDuration(recipe.cookTime, t)
+  const totalTime = parseDuration(recipe.totalTime, t)
 
   const structuredIngredients = recipe.recipeIngredients ?? []
   const flatIngredients = recipe.recipeIngredient ?? []
@@ -100,16 +106,9 @@ export function RecipeView({ recipe }: RecipeViewProps) {
     .filter(Boolean)
 
   const nutrition = recipe.nutrition
-  const nutritionChips: { label: string; value: string }[] = []
-  if (nutrition) {
-    if (nutrition.calories) nutritionChips.push({ label: 'Calories', value: nutrition.calories })
-    if (nutrition.proteinContent) nutritionChips.push({ label: 'Protein', value: nutrition.proteinContent })
-    if (nutrition.fatContent) nutritionChips.push({ label: 'Fat', value: nutrition.fatContent })
-    if (nutrition.carbohydrateContent) nutritionChips.push({ label: 'Carbs', value: nutrition.carbohydrateContent })
-    if (nutrition.fiberContent) nutritionChips.push({ label: 'Fiber', value: nutrition.fiberContent })
-    if (nutrition.sugarContent) nutritionChips.push({ label: 'Sugar', value: nutrition.sugarContent })
-    if (nutrition.sodiumContent) nutritionChips.push({ label: 'Sodium', value: nutrition.sodiumContent })
-  }
+  const nutritionChips = NUTRITION_KEYS.flatMap((key) =>
+    nutrition?.[key] ? [{ key, value: nutrition[key] }] : [],
+  )
 
   return (
     <ScrollArea className="max-h-[60vh]">
@@ -125,25 +124,25 @@ export function RecipeView({ recipe }: RecipeViewProps) {
           <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
             {recipe.recipeYield && (
               <span>
-                <span className="font-medium text-foreground">Yield</span>{' '}
+                <span className="font-medium text-foreground">{t('editor.yield')}</span>{' '}
                 {recipe.recipeYield}
               </span>
             )}
             {prepTime && (
               <span>
-                <span className="font-medium text-foreground">Prep</span>{' '}
+                <span className="font-medium text-foreground">{t('editor.prep')}</span>{' '}
                 {prepTime}
               </span>
             )}
             {cookTime && (
               <span>
-                <span className="font-medium text-foreground">Cook</span>{' '}
+                <span className="font-medium text-foreground">{t('editor.cook')}</span>{' '}
                 {cookTime}
               </span>
             )}
             {totalTime && (
               <span>
-                <span className="font-medium text-foreground">Total</span>{' '}
+                <span className="font-medium text-foreground">{t('editor.total')}</span>{' '}
                 {totalTime}
               </span>
             )}
@@ -168,7 +167,7 @@ export function RecipeView({ recipe }: RecipeViewProps) {
 
         {(hasStructured || flatIngredients.length > 0) && (
           <div className="selectable">
-            <h3 className="mb-2 text-sm font-semibold">Ingredients</h3>
+            <h3 className="mb-2 text-sm font-semibold">{t('recipe.ingredients')}</h3>
             {hasStructured ? (
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2" dir={contentDir}>
                 {groupIngredients(structuredIngredients).map((group) => (
@@ -206,7 +205,7 @@ export function RecipeView({ recipe }: RecipeViewProps) {
           <>
             <Separator />
             <div>
-              <h3 className="mb-2 text-sm font-semibold">Instructions</h3>
+              <h3 className="mb-2 text-sm font-semibold">{t('recipe.steps')}</h3>
               <StepList instructions={recipe.recipeInstructions} dir={contentDir} />
             </div>
           </>
@@ -216,14 +215,14 @@ export function RecipeView({ recipe }: RecipeViewProps) {
           <>
             <Separator />
             <div>
-              <h3 className="mb-2 text-sm font-semibold">Nutrition</h3>
+              <h3 className="mb-2 text-sm font-semibold">{t('nutrition.title')}</h3>
               <div className="flex flex-wrap gap-2">
-                {nutritionChips.map(({ label, value }) => (
+                {nutritionChips.map(({ key, value }) => (
                   <div
-                    key={label}
+                    key={key}
                     className="rounded-lg bg-muted px-2 py-1 text-xs"
                   >
-                    <span className="text-muted-foreground">{label}: </span>
+                    <span className="text-muted-foreground">{t(`nutrition.keys.${key}`)}: </span>
                     <span className="font-medium">{value}</span>
                   </div>
                 ))}

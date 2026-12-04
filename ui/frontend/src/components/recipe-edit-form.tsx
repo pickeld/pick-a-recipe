@@ -54,18 +54,13 @@ function ingredientsFrom(recipe: RecipeData): StructuredIngredient[] {
   return [emptyIngredient()]
 }
 
-function nutritionChips(recipe: RecipeData): { label: string; value: string }[] {
+const NUTRITION_KEYS = ['calories', 'proteinContent', 'fatContent', 'carbohydrateContent', 'fiberContent', 'sugarContent', 'sodiumContent'] as const
+
+/** Nutrition values present on the recipe, as [nutrition.keys.* key, value]. */
+function nutritionChips(recipe: RecipeData): { key: string; value: string }[] {
   const nutrition = recipe.nutrition
   if (!nutrition) return []
-  const chips: { label: string; value: string }[] = []
-  if (nutrition.calories) chips.push({ label: 'Calories', value: nutrition.calories })
-  if (nutrition.proteinContent) chips.push({ label: 'Protein', value: nutrition.proteinContent })
-  if (nutrition.fatContent) chips.push({ label: 'Fat', value: nutrition.fatContent })
-  if (nutrition.carbohydrateContent) chips.push({ label: 'Carbs', value: nutrition.carbohydrateContent })
-  if (nutrition.fiberContent) chips.push({ label: 'Fiber', value: nutrition.fiberContent })
-  if (nutrition.sugarContent) chips.push({ label: 'Sugar', value: nutrition.sugarContent })
-  if (nutrition.sodiumContent) chips.push({ label: 'Sodium', value: nutrition.sodiumContent })
-  return chips
+  return NUTRITION_KEYS.flatMap((key) => (nutrition[key] ? [{ key, value: nutrition[key] }] : []))
 }
 
 function emitRecipe(
@@ -134,7 +129,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
   return (
     <div className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="recipe-name">Name</Label>
+          <Label htmlFor="recipe-name">{t('editor.name')}</Label>
           <Input
             id="recipe-name"
             dir="auto"
@@ -146,7 +141,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="recipe-description">Description</Label>
+          <Label htmlFor="recipe-description">{t('editor.description')}</Label>
           <Textarea
             id="recipe-description"
             dir="auto"
@@ -159,7 +154,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="recipe-yield">Yield</Label>
+          <Label htmlFor="recipe-yield">{t('editor.yield')}</Label>
           <Input
             id="recipe-yield"
             dir="auto"
@@ -174,7 +169,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Ingredients</h3>
+            <h3 className="text-sm font-semibold">{t('editor.ingredients')}</h3>
             <div className="flex gap-1.5">
               <Button
                 type="button"
@@ -183,7 +178,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 onClick={() => pushIngredients(addGroup(ingredientState, emptyIngredient()))}
               >
                 <PlusIcon />
-                Add section
+                {t('editor.addSection')}
               </Button>
               <Button
                 type="button"
@@ -192,7 +187,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 onClick={() => pushIngredients(addRow(ingredientState, emptyIngredient()))}
               >
                 <PlusIcon />
-                Add
+                {t('common.add')}
               </Button>
             </div>
           </div>
@@ -202,8 +197,8 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 {showsHeading(group) && (
                   <Input
                     className="h-8 text-xs font-semibold tracking-wide uppercase"
-                    placeholder="Section"
-                    aria-label="Section name"
+                    placeholder={t('editor.section')}
+                    aria-label={t('editor.sectionName')}
                     dir="auto"
                     value={group.section}
                     onChange={(e) => pushIngredients({
@@ -218,7 +213,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                     <div key={i} className="grid grid-cols-12 gap-1.5">
                       <Input
                         className="col-span-3"
-                        placeholder="Qty"
+                        placeholder={t('editor.qty')}
                         value={ing.quantity}
                         onChange={(e) => {
                           const next = ingredients.map((row, idx) =>
@@ -229,7 +224,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                       />
                       <Input
                         className="col-span-2"
-                        placeholder="Unit"
+                        placeholder={t('editor.unit')}
                         dir="auto"
                         value={ing.unit}
                         onChange={(e) => {
@@ -241,7 +236,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                       />
                       <Input
                         className="col-span-4"
-                        placeholder="Food"
+                        placeholder={t('editor.food')}
                         dir="auto"
                         value={ing.food}
                         onChange={(e) => {
@@ -253,7 +248,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                       />
                       <Input
                         className="col-span-2"
-                        placeholder="Notes"
+                        placeholder={t('editor.notes')}
                         dir="auto"
                         value={ing.notes}
                         onChange={(e) => {
@@ -286,7 +281,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Steps</h3>
+            <h3 className="text-sm font-semibold">{t('editor.steps')}</h3>
             <div className="flex gap-1.5">
               <Button
                 type="button"
@@ -295,7 +290,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 onClick={() => pushSteps(addGroup(stepState, emptyStep()))}
               >
                 <PlusIcon />
-                Add section
+                {t('editor.addSection')}
               </Button>
               <Button
                 type="button"
@@ -304,7 +299,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 onClick={() => pushSteps(addRow(stepState, emptyStep()))}
               >
                 <PlusIcon />
-                Add
+                {t('common.add')}
               </Button>
             </div>
           </div>
@@ -314,8 +309,8 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
                 {showsHeading(group) && (
                   <Input
                     className="h-8 text-xs font-semibold tracking-wide uppercase"
-                    placeholder="Section"
-                    aria-label="Step section name"
+                    placeholder={t('editor.section')}
+                    aria-label={t('editor.stepSectionName')}
                     dir="auto"
                     value={group.section}
                     onChange={(e) => pushSteps({
@@ -368,17 +363,17 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
           <>
             <Separator />
             <div>
-              <h3 className="mb-2 text-sm font-semibold">Nutrition</h3>
+              <h3 className="mb-2 text-sm font-semibold">{t('nutrition.title')}</h3>
               <p className="mb-2 text-xs text-muted-foreground">
-                Recalculated from ingredients after you confirm.
+                {t('editor.nutritionRecalc')}
               </p>
               <div className="flex flex-wrap gap-2">
-                {chips.map(({ label, value }) => (
+                {chips.map(({ key, value }) => (
                   <div
-                    key={label}
+                    key={key}
                     className="rounded-lg bg-muted px-2 py-1 text-xs"
                   >
-                    <span className="text-muted-foreground">{label}: </span>
+                    <span className="text-muted-foreground">{t(`nutrition.keys.${key}`)}: </span>
                     <span className="font-medium">{value}</span>
                   </div>
                 ))}

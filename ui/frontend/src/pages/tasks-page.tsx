@@ -761,8 +761,8 @@ const FILTER_OPTIONS: { value: FilterBucket; label: string }[] = [
   { value: 'running', label: 'job.status.running' },
   { value: 'queued', label: 'job.status.queued' },
   { value: 'done', label: 'tasks.filters.done' },
-  { value: 'failed', label: 'job.status.failed' },
-  { value: 'cancelled', label: 'job.status.cancelled' },
+  { value: 'failed', label: 'tasks.filters.failed' },
+  { value: 'cancelled', label: 'tasks.filters.cancelled' },
 ]
 
 export function TasksPage() {

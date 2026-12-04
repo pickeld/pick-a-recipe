@@ -23,7 +23,11 @@ function hasKey(messages: unknown, key: string, forms: string[]): boolean {
   return forms.every((f) => typeof lookup(messages, `${key}_${f}`) === 'string')
 }
 
-const page = readFileSync(new URL('../pages/tasks-page.tsx', import.meta.url), 'utf8')
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+const page = read('../pages/tasks-page.tsx')
+/** Components the Tasks page renders that hold their own strings. */
+const parts = ['../components/image-picker.tsx', '../components/recipe-edit-form.tsx', '../components/recipe-view.tsx']
+const keyPattern = /'((?:tasks|job|common|nav|editor|recipe|nutrition|time)\.[\w.]+)'/g
 
 describe('tasks page strings', () => {
   it('has every en tasks.* key in he, with all Hebrew plural forms', () => {
@@ -38,11 +42,27 @@ describe('tasks page strings', () => {
   })
 
   it('only references keys that exist in both locales', () => {
-    const keys = new Set([...page.matchAll(/'((?:tasks|job|common|nav)\.[\w.]+)'/g)].map((m) => m[1]))
+    const keys = new Set([page, ...parts.map(read)].flatMap((src) => [...src.matchAll(keyPattern)].map((m) => m[1])))
     assert.ok(keys.size > 20, 'expected the page to reference its strings by key')
     for (const key of keys) {
       assert.ok(hasKey(en, key, ['one', 'other']), `en is missing ${key}`)
       assert.ok(hasKey(he, key, ['one', 'two', 'other']), `he is missing ${key}`)
+    }
+  })
+
+  it('leaves no hard-coded English in the recipe components', () => {
+    for (const path of parts) {
+      const src = read(path)
+      for (const word of ['Ingredients', 'Instructions', 'Nutrition', 'Calories', 'Dish candidate', 'AI pick', 'Select the best photo', 'Add section', 'Yield']) {
+        assert.ok(!new RegExp("[>'\"`(=]\\s*" + word).test(src), `${path} still has "${word}"`)
+      }
+    }
+  })
+
+  it('has every nutrition chip label in both locales', () => {
+    for (const key of ['calories', 'proteinContent', 'fatContent', 'carbohydrateContent', 'fiberContent', 'sugarContent', 'sodiumContent']) {
+      assert.equal(typeof lookup(en, `nutrition.keys.${key}`), 'string')
+      assert.equal(typeof lookup(he, `nutrition.keys.${key}`), 'string')
     }
   })
 
