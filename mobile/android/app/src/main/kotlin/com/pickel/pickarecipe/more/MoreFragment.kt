@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -80,8 +81,9 @@ class MoreFragment : Fragment() {
                 var appearance by remember { mutableStateOf(store.read()) }
                 PickARecipeTheme(darkTheme = appearance.isDark(isSystemInDarkTheme())) {
                     val blocked = fullScreenBlocked
+                    val live = liveBlocked
                     MoreList(
-                        rows = remember(blocked) { moreRows(server, Build.VERSION.SDK_INT, language, blocked) },
+                        rows = remember(blocked, live) { moreRows(server, Build.VERSION.SDK_INT, language, blocked, live) },
                         appearance = appearance,
                         // P1-9: read once; a change recreates the activity and this fragment with it.
                         languages = remember { LanguageFlow(AppLocales.choice(), AppLocales::choose, ::openLanguageSettings) },
@@ -97,10 +99,15 @@ class MoreFragment : Fragment() {
 
     /** Read again on each return, so the row goes once the user allows it in the system page. */
     private var fullScreenBlocked by mutableStateOf(false)
+    private var liveBlocked by mutableStateOf(false)
 
     override fun onResume() {
         super.onResume()
         fullScreenBlocked = lockScreenTimersBlocked(Build.VERSION.SDK_INT, TimerNotices.canFullScreen(requireContext()))
+        liveBlocked = liveTimersBlocked(
+            TimerNotices.liveUpdateSupported(),
+            NotificationManagerCompat.from(requireContext()).canPostPromotedNotifications(),
+        )
     }
 
     private fun perform(action: MoreAction) {
@@ -111,6 +118,7 @@ class MoreFragment : Fragment() {
             is MoreAction.OpenPrivacy -> openInBrowser(action.url)
             MoreAction.ShareDiagnostics -> shareDiagnostics()
             MoreAction.LockScreenTimers -> openFullScreenIntentSettings()
+            MoreAction.LiveTimers -> openPromotionSettings()
             is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
         }
@@ -149,6 +157,18 @@ class MoreFragment : Fragment() {
         val context = requireContext()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", context.packageName, null))
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.timers_lock_screen_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** API 36+: the system page for this app's Live Updates; it takes the package as an extra. */
+    private fun openPromotionSettings() {
+        val context = requireContext()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         try {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {

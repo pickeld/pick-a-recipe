@@ -25,6 +25,9 @@ object KitchenTimers {
     /** The alarm mode the alarms were last planned in; a different one on resume plans them again. */
     private var applied: AlarmMode? = null
 
+    /** Whether they were planned for a Live Update; the user can turn promotion off in Settings. */
+    private var appliedLive: Boolean? = null
+
     /** Timers rung while their end could not be saved; the later save does not ring them again. */
     private val rungUnsaved = HashSet<String>()
 
@@ -70,7 +73,7 @@ object KitchenTimers {
      */
     fun resumed(context: Context) {
         store(context)
-        if (mode(context) != applied) reconcile(context)
+        if (mode(context) != applied || TimerNotices.liveUpdates(context) != appliedLive) reconcile(context)
     }
 
     fun mode(context: Context): AlarmMode {
@@ -108,7 +111,9 @@ object KitchenTimers {
 
     private fun follow(context: Context, actions: List<TimerAction>, after: TimerState, mode: AlarmMode, retry: Boolean = false) {
         val app = context.applicationContext
-        for (action in actions) {
+        val live = TimerNotices.liveUpdates(app)
+        val liveId = soonest(after)?.id?.takeIf { live && timerServiceNeeded(after, mode) }
+        for (action in withoutLiveCountdown(actions, liveId)) {
             when (action) {
                 is TimerAction.Schedule -> TimerAlarms.schedule(app, action.timer, action.mode)
                 is TimerAction.Unschedule -> TimerAlarms.cancel(app, action.id)
@@ -121,6 +126,7 @@ object KitchenTimers {
         }
         retick(app, after, retry)
         applied = mode
+        appliedLive = live
         TimerService.sync(app, after, mode)
     }
 

@@ -34,4 +34,11 @@
     <string name="timers_lock_screen_row">Show timers on the lock screen</string>
     <string name="timers_lock_screen_hint">Lets a finished timer turn the screen on</string>
     <string name="timers_lock_screen_unavailable">Can\'t open this setting on this device.</string>
+
+    <!-- The Live Update's status-bar chip: time left, rounded up. Keep within 7 characters. -->
+    <string name="timers_live_minutes">%1$d min</string>
+    <string name="timers_live_hours">%1$d h</string>
+    <!-- More, from API 36.1 while Live Updates are off for the app: opens the system toggle. -->
+    <string name="timers_live_row">Show timers as Live Updates</string>
+    <string name="timers_live_hint">Keeps the next timer in the status bar and on the lock screen</string>
 </resources>
