@@ -42,7 +42,8 @@ export function shouldTakeFocus(active: FocusedElement | null): boolean {
  */
 export function needsAnnouncement(title: string, focusedHeading: string | null, inApp = false): boolean {
   if (title === '') return false
-  if (focusedHeading === null) return true
+  // An empty h1 (a skeleton while data loads) reads nothing, so the title is still announced.
+  if (focusedHeading === null || focusedHeading.trim() === '') return true
   return !inApp && focusedHeading.trim() !== title
 }
 

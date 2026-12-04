@@ -131,6 +131,8 @@ const inApp = isNativeApp()
  */
 function AppToaster() {
   const ref = useRef<HTMLDivElement>(null)
+  // Once, on mount: sonner 2.0.8 keeps the same <section> for its lifetime. Re-check this on a sonner
+  // upgrade; e2e/library-shopping/app-mode.spec.ts fails if the tab stop comes back.
   useLayoutEffect(() => {
     if (inApp) ref.current?.querySelector('section')?.removeAttribute('tabindex')
   }, [])

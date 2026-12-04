@@ -86,6 +86,10 @@ describe('needsAnnouncement', () => {
     assert.equal(needsAnnouncement('Library', 'Pasta al limone', true), false)
     assert.equal(needsAnnouncement('Library', null, true), true)
   })
+
+  it('announces when the focused h1 is still empty', () => {
+    assert.equal(needsAnnouncement('Library', '  ', true), true)
+  })
 })
 
 describe('announcementText', () => {
