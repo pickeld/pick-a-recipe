@@ -15,6 +15,7 @@
     "src/lib/reload-guard.test.ts",
     "src/lib/native/*.test.ts",
     "src/lib/route-titles.test.ts",
+    "src/lib/tasks-i18n.test.ts",
     "src/lib/stage-message.test.ts",
     "src/lib/date-format.test.ts",
     "src/lib/platform.test.ts",
