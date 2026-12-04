@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { AudioLinesIcon, ChefHatIcon, WorkflowIcon } from 'lucide-react'
 
 import type { AiProvider, AppConfig } from '@/types'
@@ -33,23 +34,26 @@ function Task({ icon, title, description, children }: {
   )
 }
 
-function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+/** `children` gets the control's id, so the label names it. */
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
+  const id = useId()
   return (
     <div className="flex flex-col gap-1.5">
-      <Label>{label}</Label>
-      {children}
+      <Label htmlFor={id}>{label}</Label>
+      {children(id)}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
 }
 
-function Choice({ value, onChange, options }: {
+function Choice({ id, value, onChange, options }: {
+  id: string
   value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]
 }) {
   return (
-    <NativeSelect value={value} onValueChange={onChange} className="w-full" options={options} />
+    <NativeSelect id={id} value={value} onValueChange={onChange} className="w-full" options={options} />
   )
 }
 
@@ -59,6 +63,7 @@ export function AiTasksCard({ providers, get, set }: {
   get: Get
   set: Set
 }) {
+  const { t } = useTranslation()
   const catalogFor = useCatalogFor()
   const named = providers.filter(p => p.name.trim())
   const byId = (id: string) => named.find(p => p.id === id)
@@ -79,54 +84,53 @@ export function AiTasksCard({ providers, get, set }: {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <WorkflowIcon className="size-4" />
-          AI Tasks
+          {t('aiTasks.title')}
         </CardTitle>
-        <CardDescription>
-          Which account and model does each job. Leave a model empty to use that
-          account&apos;s default model.
-        </CardDescription>
+        <CardDescription>{t('aiTasks.description')}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {named.length === 0 && (
-          <p className="text-sm text-muted-foreground">Add an AI provider above first.</p>
+          <p className="text-sm text-muted-foreground">{t('aiTasks.empty')}</p>
         )}
 
         {extraction && (
           <Task
             icon={<ChefHatIcon className="size-4" />}
-            title="Recipes & Sous Chef"
-            description="Turns videos and pages into recipes, reads recipes from photos and links, and runs Sous Chef and its suggestions. Extraction reads on-screen text and picks the dish photo, so the model has to see images."
+            title={t('aiTasks.recipes')}
+            description={t('aiTasks.recipesHint')}
           >
-            <Field label="Provider">
-              <Choice
+            <Field label={t('aiProviders.provider')}>
+              {id => <Choice
+                id={id}
                 value={extraction.id}
                 onChange={v => {
                   set('ai_extraction_provider', v)
                   set('ai_extraction_model', '')
                 }}
                 options={providerOptions}
-              />
+              />}
             </Field>
             <ModelField
               catalog={catalogFor(extraction)}
               value={get('ai_extraction_model')}
               defaultModel={extraction.model}
               onChange={v => set('ai_extraction_model', v)}
-              placeholder={`Default: ${extraction.model || 'none set'}`}
+              placeholder={t('aiTasks.defaultPlaceholder', { model: extraction.model || t('aiTasks.noneSet') })}
             />
           </Task>
         )}
 
         <Task
           icon={<AudioLinesIcon className="size-4" />}
-          title="Speech to text"
-          description="Turns the video's audio into text. Whisper runs on this server with no API; a provider is faster on a small machine. Off builds recipes from on-screen text only."
+          title={t('aiTasks.speech')}
+          description={t('aiTasks.speechHint')}
         >
           <Field
-            label="Transcribe with"
-            hint={transcriber ? 'If the provider fails, the job falls back to Whisper on this server.' : undefined}
+            label={t('aiTasks.transcribeWith')}
+            hint={transcriber ? t('aiTasks.fallbackHint') : undefined}
           >
-            <Choice
+            {id => <Choice
+              id={id}
               value={speechValue}
               onChange={v => {
                 if (v === 'off' || v === 'local') {
@@ -137,11 +141,11 @@ export function AiTasksCard({ providers, get, set }: {
                 set('transcription_provider', v.slice('provider:'.length))
               }}
               options={[
-                { value: 'off', label: 'Off (on-screen text only)' },
-                { value: 'local', label: 'Whisper on this server' },
+                { value: 'off', label: t('aiTasks.off') },
+                { value: 'local', label: t('aiTasks.localWhisper') },
                 ...audioProviders.map(p => ({ value: `provider:${p.id}`, label: p.name })),
               ]}
-            />
+            />}
           </Field>
 
           {transcriber ? (
@@ -154,24 +158,19 @@ export function AiTasksCard({ providers, get, set }: {
             />
           ) : speechValue === 'local' ? (
             <>
-              <Field label="Whisper model" hint="Larger is more accurate but slower. Small suits mixed-language videos.">
-                <Choice
+              <Field label={t('aiTasks.whisperModel')} hint={t('aiTasks.whisperHint')}>
+                {id => <Choice
+                  id={id}
                   value={get('whisper_model') || 'small'}
                   onChange={v => set('whisper_model', v)}
-                  options={[
-                    { value: 'tiny', label: 'Tiny (fastest, least accurate)' },
-                    { value: 'base', label: 'Base' },
-                    { value: 'small', label: 'Small (recommended)' },
-                    { value: 'medium', label: 'Medium' },
-                    { value: 'large-v3', label: 'Large v3 (slowest, most accurate)' },
-                  ]}
-                />
+                  options={(['tiny', 'base', 'small', 'medium', 'large-v3'] as const).map(value => ({ value, label: t(`aiTasks.whisper.${value}`) }))}
+                />}
               </Field>
               <Field
-                label="HuggingFace token"
+                label={t('aiTasks.hfToken')}
                 hint={
                   <>
-                    Optional. Only downloads the Whisper weights faster. Get one at{' '}
+                    {t('aiTasks.hfHint')}{' '}
                     <ExternalLink
                       href="https://huggingface.co/settings/tokens"
                       rel="noreferrer"
@@ -182,13 +181,14 @@ export function AiTasksCard({ providers, get, set }: {
                   </>
                 }
               >
-                <Input
+                {id => <Input
+                  id={id}
                   type="password"
                   placeholder="hf_..."
                   autoComplete="off"
                   value={get('hf_token')}
                   onChange={e => set('hf_token', e.target.value)}
-                />
+                />}
               </Field>
             </>
           ) : null}

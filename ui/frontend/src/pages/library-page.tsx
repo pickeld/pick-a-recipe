@@ -44,7 +44,18 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
   const { t } = useTranslation()
   return (
     <AppLink to={`/library/${recipe.id}`} className="group flex h-full flex-col gap-2.5 rounded-2xl focus-visible:outline-none">
-      <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-muted shadow-sm ring-1 ring-black/5 transition-shadow group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-ring dark:ring-white/10">
+      {/* The name comes first in the DOM, so a screen reader says it before the photo's time and calorie chips; order-first keeps the photo on top */}
+      <div className="flex flex-1 flex-col gap-1 px-0.5">
+        <h3 className="line-clamp-2 font-semibold leading-snug" dir="auto">{recipe.name}</h3>
+        <KosherBadge info={recipe.kosher} hideUnknown className="self-start" />
+        {(recipe.rating || recipe.tags.length > 0) && (
+          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            {recipe.rating ? <Rating value={recipe.rating} size="sm" /> : null}
+            {recipe.tags.length > 0 && <span className="truncate" dir="auto">{recipe.tags.slice(0, 3).join(' · ')}</span>}
+          </div>
+        )}
+      </div>
+      <div className="relative order-first aspect-[4/3] overflow-hidden rounded-2xl bg-muted shadow-sm ring-1 ring-black/5 transition-shadow group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-ring dark:ring-white/10">
         <RecipeImage
           src={recipe.image_url}
           alt=""
@@ -66,16 +77,6 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
             ) : null}
           </div>
         ) : null}
-      </div>
-      <div className="flex flex-1 flex-col gap-1 px-0.5">
-        <h3 className="line-clamp-2 font-semibold leading-snug" dir="auto">{recipe.name}</h3>
-        <KosherBadge info={recipe.kosher} hideUnknown className="self-start" />
-        {(recipe.rating || recipe.tags.length > 0) && (
-          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-            {recipe.rating ? <Rating value={recipe.rating} size="sm" /> : null}
-            {recipe.tags.length > 0 && <span className="truncate" dir="auto">{recipe.tags.slice(0, 3).join(' · ')}</span>}
-          </div>
-        )}
       </div>
     </AppLink>
   )
@@ -399,7 +400,7 @@ export function LibraryPage() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('library.search')} className="ps-8" type="search" enterKeyHint="search" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('library.search')} aria-label={t('library.searchLabel')} className="ps-8" type="search" enterKeyHint="search" />
         </div>
         <NativeSelect
           value={sort}
