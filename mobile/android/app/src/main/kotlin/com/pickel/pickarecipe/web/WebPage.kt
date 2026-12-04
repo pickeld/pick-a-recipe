@@ -39,6 +39,7 @@ import com.pickel.pickarecipe.nav.feel.RendererBudget
 import com.pickel.pickarecipe.nav.feel.WebFeel
 import com.pickel.pickarecipe.session.bindProfile
 import com.pickel.pickarecipe.session.profileCookies
+import com.pickel.pickarecipe.voice.VoiceBridge
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -238,6 +239,7 @@ class WebPage(
     fun destroy() {
         dropRestore()
         WakeLock.documentGone(context, view) // P2-6
+        VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
         webView?.let(::discard)
         webView = null
     }
@@ -263,6 +265,7 @@ class WebPage(
     private fun resetDocument() {
         generation++
         WakeLock.documentGone(context, view) // P2-6: a new document holds no lease
+        VoiceBridge.documentGone(context, view) // wave 2: no speech or listen outlives it
         gate.reset()
         queuedData.clear()
         overlay.reset()
@@ -439,6 +442,7 @@ class WebPage(
             if (raw == null || mount.routeOf(raw) == null) return
             url = raw
             WakeLock.visited(context, view, raw) // P2-6
+            VoiceBridge.visited(context, view, raw) // wave 2: navigation away stops voice
             host.onUrlChanged(this@WebPage)
         }
     }

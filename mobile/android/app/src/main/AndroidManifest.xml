@@ -22,6 +22,9 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- API 36.1+: lets the running-timer notification be a Live Update. Install-time, no prompt. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Wave 2 hands-free cook mode: asked on the first listen, after a rationale. Recognition
+         runs on the device only; no audio leaves it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Browser sign-in: the HTTPS handlers that also serve Custom Tabs. -->
     <!-- P1-4e1: FileChooser pins each picker to a system app, so it must see them. -->
@@ -45,6 +48,13 @@
         <intent>
             <action android:name="android.intent.action.OPEN_DOCUMENT" />
             <data android:mimeType="*/*" />
+        </intent>
+        <!-- Wave 2 voice: the on-device recognizer and the TTS engine are other apps. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 

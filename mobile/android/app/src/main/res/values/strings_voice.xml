@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wave 2: hands-free cook mode's microphone rationale, shown before the system prompt. -->
+<resources>
+    <string name="voice_mic_title">Talk to cook mode?</string>
+    <string name="voice_mic_message">Pick-a-Recipe listens only while the mic button is lit. Speech is recognised on this phone; no audio leaves it.</string>
+    <string name="voice_mic_continue">Continue</string>
+    <string name="voice_mic_not_now">Not now</string>
+</resources>

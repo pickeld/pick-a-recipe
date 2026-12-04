@@ -13,7 +13,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 
 /** The bridge level this build speaks; contracts/bridge-contract.json `api_level`. */
-const val APP_BRIDGE_LEVEL = 3
+const val APP_BRIDGE_LEVEL = 4
 
 /**
  * The lowest level this build still speaks. A server whose `bridge_api.max`

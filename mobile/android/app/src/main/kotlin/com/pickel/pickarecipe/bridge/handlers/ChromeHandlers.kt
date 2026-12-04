@@ -29,6 +29,12 @@ object ChromeHandlers {
         BridgeHandlers.key("push", "enable") to PushHandlers.enable,
         BridgeHandlers.key("push", "disable") to PushHandlers.disable,
         BridgeHandlers.key("push", "language") to PushHandlers.language,
+        BridgeHandlers.key("voice", "status") to VoiceHandlers.status, // wave 2, level 4
+        BridgeHandlers.key("voice", "speak") to VoiceHandlers.speak,
+        BridgeHandlers.key("voice", "listen") to VoiceHandlers.listen,
+        BridgeHandlers.key("voice", "stop") to VoiceHandlers.stop,
+        BridgeHandlers.key("voice", "downloadModel") to VoiceHandlers.downloadModel,
+        BridgeHandlers.key("voice", "openSettings") to VoiceHandlers.openSettings,
         BridgeHandlers.key(BridgeCodec.APP, "localeChanged") to LocaleHandler(), // P1-9
     )
 

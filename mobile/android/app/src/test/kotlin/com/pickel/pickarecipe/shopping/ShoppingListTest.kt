@@ -50,7 +50,7 @@ class ShoppingListTest {
 
 class HttpShoppingRemoteTest {
     private val server = MockWebServer()
-    private val remote = HttpShoppingRemote({ OkHttpClient() }, "PickARecipeApp/7 (android; bridge 3)")
+    private val remote = HttpShoppingRemote({ OkHttpClient() }, "PickARecipeApp/7 (android; bridge 4)")
     private val base get() = server.url("/recipes").toString().removeSuffix("/")
 
     @Before
@@ -68,7 +68,7 @@ class HttpShoppingRemoteTest {
         val request = server.takeRequest()
         assertEquals("/recipes/api/kitchen/shopping", request.url.encodedPath)
         assertNull(request.url.query)
-        assertEquals("PickARecipeApp/7 (android; bridge 3)", request.headers["User-Agent"])
+        assertEquals("PickARecipeApp/7 (android; bridge 4)", request.headers["User-Agent"])
     }
 
     @Test

@@ -95,6 +95,8 @@ import com.pickel.pickarecipe.session.safeNext
 import com.pickel.pickarecipe.ui.BlockingScreen
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import com.pickel.pickarecipe.update.ResumeUpdates
+import com.pickel.pickarecipe.voice.MicAsk
+import com.pickel.pickarecipe.voice.MicPermission
 import com.pickel.pickarecipe.web.PageHost
 import com.pickel.pickarecipe.web.ServerMount
 import com.pickel.pickarecipe.web.WebPage
@@ -114,7 +116,7 @@ import kotlinx.serialization.json.put
  * per web screen and one standby. The path configuration decides what each
  * proposed visit becomes (ADR 0001, Option B).
  */
-class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner, ThemeHost, NotificationPermission {
+class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, RefreshHost, FilesOwner, ThemeHost, NotificationPermission, MicPermission {
     override lateinit var server: String
     override lateinit var userAgent: String
     override lateinit var profile: String
@@ -164,6 +166,7 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         notificationAsk?.complete(granted)
         notificationAsk = null
     }
+    private val mic = MicAsk(this) // wave 2: `voice.listen`'s rationale and prompt
     private val standbyBudget = RendererBudget({ SystemClock.elapsedRealtime() }) // P1-4d
     private val screenBudgets = RendererBudgets<String> { SystemClock.elapsedRealtime() } // P1-4d
     private var selected = ""
@@ -631,6 +634,8 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         return ask.await()
     }
+
+    override suspend fun requestMic(): Boolean = mic.requestMic()
 
     private fun signInFinished(result: ActivityResult) {
         signInOpen = false
