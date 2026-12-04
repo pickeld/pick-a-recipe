@@ -31,7 +31,12 @@ adb install -r -g "$APK" || exit 1
 device_locale() { adb shell getprop persist.sys.locale | tr -d '\r'; }
 if [[ "$LOCALE" == he && ! "$(device_locale)" =~ ^(he|iw) ]]; then
   echo "Device locale is '$(device_locale)'; switching to he-IL"
-  adb root >/dev/null && sleep 2 && adb wait-for-device
+  # adb root sometimes drops the connection on a freshly booted CI emulator
+  # ("unable to connect for root: closed"): try a few times.
+  for _ in 1 2 3; do
+    adb root >/dev/null 2>&1 && sleep 2 && adb wait-for-device && [[ "$(adb shell id -u | tr -d '\r')" == 0 ]] && break
+    sleep 5; adb wait-for-device
+  done
   adb shell setprop persist.sys.locale he-IL
   adb shell setprop ctl.restart zygote
   sleep 10
@@ -51,7 +56,12 @@ adb shell settings put secure immersive_mode_confirmations confirmed || true
 # 05-back-navigation's edge swipe needs gesture navigation.
 adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural || true
 
-envs=(-e "LOCALE=$LOCALE" -e "APP_ID=$APP_ID" -e "SERVER_URL=$SERVER_URL" -e "SHARE_URL=$SHARE_URL")
+# Flows that cannot pass on the CI emulator, by number (see each flow's
+# comment). Empty outside GitHub Actions unless set.
+if [[ -z "${SKIP_FLOWS+x}" ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then SKIP_FLOWS=07; else SKIP_FLOWS=; fi
+fi
+envs=(-e "LOCALE=$LOCALE" -e "APP_ID=$APP_ID" -e "SERVER_URL=$SERVER_URL" -e "SHARE_URL=$SHARE_URL" -e "SKIP_FLOWS=$SKIP_FLOWS")
 status=0
 
 maestro test "${envs[@]}" --format junit --output "$OUT/report.xml" \

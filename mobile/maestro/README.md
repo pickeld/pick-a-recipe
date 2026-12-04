@@ -209,3 +209,10 @@ Found by the first CI run (2026-12-04): the API 34 image's WebView is below
 the app's minimum, and `-change-locale` breaks `android-emulator-runner`'s
 unlock step. The workflow now uses API 36 and lets `run-flows.sh` switch the
 locale.
+
+Skipped in CI: `07` (cook timer). On the API 36 `google_apis` CI image
+Maestro does not find the timer tray's Pause button by its `aria-label`,
+though the tray shows (run 47356577669); it passes on a local Android 16
+emulator. Under GitHub Actions `run-flows.sh` passes `SKIP_FLOWS=07`, and the
+flow's body runs only when its number is not listed. Set `SKIP_FLOWS=` to run
+it anyway. Tracked on PAR-045.
