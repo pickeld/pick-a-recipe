@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.shortcuts
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -29,7 +30,8 @@ interface ShortcutSink {
 
 /**
  * Feature wave 1: the recently cooked recipes as dynamic launcher shortcuts. A cheap pull of the
- * cook log when an activity starts, at most every [REFRESH_MILLIS] per session; a session's end
+ * cook log when a session starts and when an activity starts, the latter at most every
+ * [REFRESH_MILLIS] per session; a session's end
  * ([ended]) clears them. Only a pull that got an answer counts toward that wait, so a start
  * while offline tries again on the next one. Publishing and clearing share one lock, and a publish checks the session
  * it fetched for is still [owner], so a fetch that ends after a sign-out publishes nothing.
@@ -44,13 +46,23 @@ class RecentShortcuts(
     private val lock = Mutex()
     private var last: Pair<ShortcutOwner, Long>? = null
 
-    fun foregrounded(): Job? {
+    /** An activity started: a pull, unless this session had one less than [REFRESH_MILLIS] ago. */
+    fun foregrounded(): Job? = pull(throttled = true)
+
+    /**
+     * A session started (a sign-in, or the stored one restored): its first pull waits for nothing.
+     * A cold start's first activity starts before the stored session loads, and a sign-in starts
+     * no activity, so without this the first recipe shortcuts waited for a later start.
+     */
+    fun sessionStarted(): Job? = pull(throttled = false)
+
+    private fun pull(throttled: Boolean): Job? {
         val who = owner() ?: return null
         val stamp = who to clock()
         val previous: Pair<ShortcutOwner, Long>?
         synchronized(this) {
             previous = last
-            if (previous != null && previous.first == who && stamp.second - previous.second < REFRESH_MILLIS) return null
+            if (throttled && previous != null && previous.first == who && stamp.second - previous.second < REFRESH_MILLIS) return null
             last = stamp // holds off a second start while this pull runs
         }
         return scope.launch {
@@ -68,12 +80,13 @@ class RecentShortcuts(
         return true
     }
 
-    /** The session ended, or the server changed: the recipe shortcuts go. */
-    fun ended(): Job = scope.launch {
-        lock.withLock {
-            synchronized(this@RecentShortcuts) { last = null }
-            sink.clear()
-        }
+    /**
+     * The session ended, or the server changed: the recipe shortcuts go. Undispatched, so the clear
+     * takes its place on the lock now, before the next session's first publish can.
+     */
+    fun ended(): Job {
+        synchronized(this) { last = null }
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) { lock.withLock { sink.clear() } }
     }
 
     companion object {

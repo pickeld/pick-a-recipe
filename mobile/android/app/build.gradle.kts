@@ -189,7 +189,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        resValues = true // shortcut_package
     }
 
     androidResources {
@@ -228,13 +227,6 @@ android {
 }
 
 androidComponents {
-    // res/xml/shortcuts.xml names the package its intents open, which differs per build type.
-    onVariants { variant ->
-        variant.resValues.put(
-            variant.makeResValueKey("string", "shortcut_package"),
-            variant.applicationId.map { com.android.build.api.variant.ResValue(it, "The package launcher shortcuts open") },
-        )
-    }
     onVariants(selector().withBuildType("release")) { variant ->
         variant.lifecycleTasks.registerPreBuild(verifyReleaseInputs)
     }

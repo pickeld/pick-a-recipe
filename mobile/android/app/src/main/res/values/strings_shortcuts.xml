@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Feature wave 1: launcher shortcuts and the Direct Share target. -->
 <resources>
-    <string name="shortcut_import_short">Import</string>
-    <string name="shortcut_import_long">Import a recipe</string>
     <string name="shortcut_search_short">Search</string>
     <string name="shortcut_search_long">Search recipes</string>
     <string name="shortcut_shopping_short">Shopping</string>

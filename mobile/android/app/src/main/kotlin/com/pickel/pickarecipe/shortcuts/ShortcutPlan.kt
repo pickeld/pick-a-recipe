@@ -15,7 +15,13 @@ import kotlinx.serialization.json.contentOrNull
  */
 object ShortcutPaths {
     /** res/xml/shortcuts.xml. The web library has no search-focus entry, so Search opens /library, whose field is on top. */
-    val STATIC = setOf("/import", "/shopping", "/planner", "/library")
+    val MANIFEST = setOf("/shopping", "/planner", "/library")
+
+    /** The share target's path: the launcher's Import, a dynamic shortcut ([SHARE_ID]). */
+    const val IMPORT = "/import"
+
+    /** Every fixed path a shortcut opens: the manifest ones and [IMPORT]. */
+    val STATIC = MANIFEST + IMPORT
 
     /** A plain recipe id, as the cook route in TimerTap takes it. */
     private val RECIPE_ID = Regex("[A-Za-z0-9_-]{1,64}")
@@ -41,8 +47,8 @@ const val RECIPE_PREFIX = "recipe:"
 const val SHORT_LABEL = 20
 const val LONG_LABEL = 40
 
-/** How many recent recipes get a shortcut: up to 3, within the launcher's limit next to the static and share ones. */
-fun recipeSlots(maxPerActivity: Int, static: Int = ShortcutPaths.STATIC.size, share: Int = 1): Int =
+/** How many recent recipes get a shortcut: up to 3, within the launcher's limit next to the manifest and share ones. */
+fun recipeSlots(maxPerActivity: Int, static: Int = ShortcutPaths.MANIFEST.size, share: Int = 1): Int =
     minOf(3, maxPerActivity - static - share).coerceAtLeast(0)
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -98,10 +104,30 @@ fun ownerTag(owner: ShortcutOwner): String = MessageDigest.getInstance("SHA-256"
     .take(6).joinToString("") { "%02x".format(it) }
 
 /**
- * The share shortcut's rank: above every recipe's. Rank orders only this app's dynamic shortcuts;
- * Launcher3 shows at most two of them, and below API 33 the share one is not hidden from it.
+ * The share shortcut's rank: the first of this app's dynamic shortcuts, recipes after it.
+ * It cannot be hidden from the launcher (setExcludedFromSurfaces drops it, see AndroidShortcutSink),
+ * so it is the launcher's Import and res/xml/shortcuts.xml has none. Launcher3 lists manifest
+ * shortcuts first, then dynamic ones by rank, keeps 4 and gives up to 2 of them to dynamic ones
+ * by dropping the last manifest ones: rank 0 keeps Import in the popup whatever the recipes.
  */
-const val SHARE_RANK = 100
+const val SHARE_RANK = 0
+
+/** The Direct Share "Import" target, a dynamic shortcut next to the recipe ones. */
+const val SHARE_ID = "share:import"
+
+/** A publish, in order: [remove] these dynamic shortcuts, then push [push], the share target first. */
+data class DynamicPlan(val remove: List<String>, val push: List<String>)
+
+/**
+ * The full dynamic set a publish leaves: the share target and up to [recipeSlots] of [recipes].
+ * Every other dynamic shortcut in [dynamic] goes, the share target never; it is pushed again each
+ * time, so a set that lost it gets it back. With the static ones the set stays within
+ * [maxPerActivity]: a push into a full activity evicts its highest rank number, the oldest recipe.
+ */
+fun dynamicPlan(dynamic: List<String>, recipes: List<RecipeShortcut>, maxPerActivity: Int): DynamicPlan {
+    val push = listOf(SHARE_ID) + recipes.take(recipeSlots(maxPerActivity)).map { it.id }
+    return DynamicPlan(remove = dynamic.filter { it !in push }, push = push)
+}
 
 /** A pinned shortcut as the system reports it. */
 data class PinnedShortcut(val id: String, val enabled: Boolean)
@@ -123,7 +149,7 @@ fun recipeShortcuts(recipes: List<RecentRecipe>, owner: ShortcutOwner): List<Rec
             longLabel = recipe.name,
             path = path,
             server = owner.server,
-            rank = index, // below SHARE_RANK, so Launcher3's two dynamic slots go to recipes
+            rank = SHARE_RANK + 1 + index, // after the share target, which keeps Launcher3's first dynamic slot
         )
     }
 }

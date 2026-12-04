@@ -29,10 +29,13 @@ class ShortcutPlanTest {
         val config = PathConfig.parse(File("src/main/assets/json/path-configuration.json").readText())
         val shown = setOf(Presentation.PUSH, Presentation.REPLACE_ROOT, Presentation.FULLSCREEN)
         (ShortcutPaths.STATIC + "/library/42").forEach { assertTrue(it, config.route(it).presentation in shown) }
-        val xml = File("src/main/res/xml/shortcuts.xml").readText()
-        val declared = Regex("""android:value="([^"]+)"""").findAll(xml).map { it.groupValues[1] }.toSet()
-        assertEquals(ShortcutPaths.STATIC, declared)
-        assertTrue(xml.contains(ShortcutActivity.EXTRA_PATH) && xml.contains(SHARE_CATEGORY))
+        for (sourceSet in listOf("main", "debug")) {
+            val xml = File("src/$sourceSet/res/xml/shortcuts.xml").readText()
+            val declared = Regex("""android:value="([^"]+)"""").findAll(xml).map { it.groupValues[1] }.toSet()
+            assertEquals(sourceSet, ShortcutPaths.MANIFEST, declared)
+            assertTrue(sourceSet, ShortcutPaths.IMPORT !in declared) // the share target is the launcher's Import
+            assertTrue(sourceSet, xml.contains(ShortcutActivity.EXTRA_PATH) && xml.contains(SHARE_CATEGORY))
+        }
     }
 
     @Test
@@ -70,8 +73,8 @@ class ShortcutPlanTest {
         val tag = ownerTag(owner)
         assertEquals(listOf("recipe:$tag:12", "recipe:$tag:5", "recipe:$tag:7"), shortcuts.map { it.id })
         assertEquals(listOf("/library/12", "/library/5", "/library/7"), shortcuts.map { it.path })
-        assertEquals(listOf(0, 1, 2), shortcuts.map { it.rank })
-        assertTrue(shortcuts.all { it.rank < SHARE_RANK }) // recipes take Launcher3's two dynamic slots
+        assertEquals(listOf(1, 2, 3), shortcuts.map { it.rank })
+        assertTrue(shortcuts.all { it.rank > SHARE_RANK }) // the share target keeps Launcher3's first dynamic slot
         val soup = shortcuts.first()
         assertEquals("x Lentil soup with a very long name tha…", soup.longLabel)
         assertEquals(LONG_LABEL, soup.longLabel.length)
@@ -107,7 +110,81 @@ class ShortcutPlanTest {
     fun recipeSlotsStayWithinTheLauncherLimit() {
         assertEquals(3, recipeSlots(15))
         assertEquals(3, recipeSlots(8))
-        assertEquals(1, recipeSlots(6))
+        assertEquals(2, recipeSlots(6))
+        assertEquals(1, recipeSlots(5))
         assertEquals(0, recipeSlots(4))
+        assertEquals(0, recipeSlots(2))
+    }
+
+    /** A launcher popup entry: [manifest] for res/xml/shortcuts.xml's, ranked by XML order. */
+    private data class Entry(val id: String, val manifest: Boolean, val rank: Int)
+
+    /**
+     * Launcher3's PopupPopulator.sortAndFilterShortcuts (Pixel launcher too): manifest first, then
+     * by rank; keep MAX_SHORTCUTS = 4, and let up to NUM_DYNAMIC = 2 dynamic ones in by dropping
+     * the last manifest ones kept.
+     */
+    private fun launcherPopup(entries: List<Entry>): List<String> {
+        val sorted = entries.sortedWith(compareBy<Entry> { !it.manifest }.thenBy { it.rank })
+        if (sorted.size <= 4) return sorted.map { it.id }
+        val kept = mutableListOf<Entry>()
+        var dynamic = 0
+        for (entry in sorted) {
+            if (kept.size < 4) {
+                kept += entry
+                if (!entry.manifest) dynamic++
+            } else if (!entry.manifest && dynamic < 2) {
+                dynamic++
+                kept.removeAt(kept.size - dynamic)
+                kept += entry
+            }
+        }
+        return kept.map { it.id }
+    }
+
+    @Test
+    fun theLauncherListsImportOnceWhateverTheRecipes() {
+        val xml = File("src/main/res/xml/shortcuts.xml").readText()
+        val manifest = Regex("""android:shortcutId="([^"]+)"""").findAll(xml).mapIndexed { i, m -> Entry(m.groupValues[1], true, i) }.toList()
+        assertEquals(listOf("search", "shopping", "planner"), manifest.map { it.id })
+        val expected = listOf(
+            listOf("search", "shopping", "planner", SHARE_ID), // signed out, or an empty cook log
+            listOf("search", "shopping", SHARE_ID, "recipe:a"),
+            listOf("search", "shopping", SHARE_ID, "recipe:a"),
+            listOf("search", "shopping", SHARE_ID, "recipe:a"),
+        )
+        for (count in 0..3) {
+            val recipes = recipeShortcuts(List(count) { RecentRecipe("${'a' + it}", "R$it") }, owner)
+            val ids = dynamicPlan(emptyList(), recipes, 15).push
+            val ranks = recipes.associate { it.id to it.rank } + (SHARE_ID to SHARE_RANK)
+            val popup = launcherPopup(manifest + ids.map { Entry(it, false, ranks.getValue(it)) })
+                .map { it.replace(Regex("^recipe:[0-9a-f]+:"), "recipe:") }
+            assertEquals("$count recipes", expected[count], popup)
+        }
+    }
+
+    private fun recipe(id: String, rank: Int) = RecipeShortcut("recipe:t:$id", id, id, "/library/$id", owner.server, rank)
+
+    @Test
+    fun theDynamicSetAlwaysHoldsTheShareTargetFirst() {
+        val recipes = listOf(recipe("1", 0), recipe("2", 1), recipe("3", 2))
+        val plan = dynamicPlan(listOf("recipe:t:9", SHARE_ID, "recipe:t:2", "legacy"), recipes, 15)
+        assertEquals(listOf(SHARE_ID, "recipe:t:1", "recipe:t:2", "recipe:t:3"), plan.push)
+        assertEquals(listOf("recipe:t:9", "legacy"), plan.remove)
+        // Lost earlier (or never stored): pushed again. No recipes left: the share target stays.
+        assertEquals(DynamicPlan(emptyList(), listOf(SHARE_ID)), dynamicPlan(emptyList(), emptyList(), 15))
+        assertEquals(DynamicPlan(listOf("recipe:t:1"), listOf(SHARE_ID)), dynamicPlan(listOf(SHARE_ID, "recipe:t:1"), emptyList(), 15))
+    }
+
+    @Test
+    fun theDynamicSetNeverFillsTheActivity() {
+        // A push into a full activity would evict the highest rank number.
+        val recipes = List(5) { recipe("$it", it) }
+        for (max in 0..15) {
+            val plan = dynamicPlan(emptyList(), recipes, max)
+            assertEquals(SHARE_ID, plan.push.first())
+            assertTrue("max $max", max < 4 || ShortcutPaths.MANIFEST.size + plan.push.size <= max)
+        }
+        assertEquals(listOf(SHARE_ID, "recipe:t:0"), dynamicPlan(emptyList(), recipes, 5).push)
     }
 }
