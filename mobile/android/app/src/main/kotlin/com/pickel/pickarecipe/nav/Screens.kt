@@ -110,6 +110,11 @@ class WebScreenFragment : Fragment() {
         }
         pullRefresh?.page = page // P1-4c
         showTitle(page.title)
+        // A sheet's child gets its view only after the sheet's onViewCreated has
+        // asked for visibility, when this page was not registered yet; ask again
+        // now, or the page stays hidden (blank) until the app comes back to the
+        // foreground. Tabs re-derive visibility from their back-stack changes.
+        if (parentFragment is WebSheetFragment) host.visibilityChanged()
     }
 
     fun showTitle(title: String?) {
@@ -279,6 +284,7 @@ class WebSheetFragment : BottomSheetDialogFragment() {
             val child = WebScreenFragment().apply { arguments = screenArgs }
             childFragmentManager.commitNow { add(R.id.sheet_stack, child) }
         }
+        // The child's view and page come after this (WebScreenFragment.showPage asks again); this hides the page beneath now.
         host.visibilityChanged()
     }
 

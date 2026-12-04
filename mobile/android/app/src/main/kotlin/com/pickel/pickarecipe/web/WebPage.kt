@@ -109,7 +109,9 @@ class WebPage(
     // P1-4e: one generation per document, so a file picker result never reaches a later one;
     // QA bug E: the native dialogs a document opened close with it, and its late replies are dropped.
     private val document = DocumentScope()
-    private var shown = false
+    /** Whether the shell shows this page, which the page sees as `document.visibilityState`. */
+    var shown = false
+        private set
     private var restore: ScrollRestore? = null
     private val restoreStep = Runnable { restoreScroll() }
     private var pendingVisit: String? = null
