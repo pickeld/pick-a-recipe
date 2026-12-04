@@ -64,7 +64,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Feature wave 1: Import, Search, Shopping and Planner, and the Direct Share target. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- A launcher shortcut's target. Not exported: only the system's shortcut launch reaches it.
+             Its own task, so a static shortcut's CLEAR_TASK leaves the app's task alone. -->
+        <activity
+            android:name=".shortcuts.ShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PickARecipe.Redirect" />
 
         <!-- The Custom Tabs fallback's callback. Keep this filter off LaunchActivity. -->
         <activity

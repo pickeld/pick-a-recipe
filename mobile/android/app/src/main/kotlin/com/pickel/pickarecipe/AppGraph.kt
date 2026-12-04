@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import com.pickel.pickarecipe.auth.AuthApi
 import com.pickel.pickarecipe.auth.AuthTransport
@@ -48,6 +49,10 @@ import com.pickel.pickarecipe.shopping.AppPrivateFile
 import com.pickel.pickarecipe.shopping.HttpShoppingRemote
 import com.pickel.pickarecipe.shopping.OfflineShopping
 import com.pickel.pickarecipe.shopping.OfflineShoppingStore
+import com.pickel.pickarecipe.shortcuts.AndroidShortcutSink
+import com.pickel.pickarecipe.shortcuts.HttpCookLog
+import com.pickel.pickarecipe.shortcuts.RecentShortcuts
+import com.pickel.pickarecipe.shortcuts.ShortcutOwner
 import com.pickel.pickarecipe.widget.ObservedShoppingFile
 import com.pickel.pickarecipe.widget.Widgets
 import java.io.File
@@ -197,10 +202,30 @@ class AppGraph(context: Context) {
     /** Starts the one collector behind [onSessionEnded]; PickARecipeApplication.onCreate calls it. */
     fun startSessionEnds() = sessionEnds.start(storeScope, sessionManager.state)
 
+    private val shortcutSink by lazy { AndroidShortcutSink(app) }
+
+    /** Feature wave 1: recently cooked recipes as launcher shortcuts, for the signed-in session. */
+    val shortcuts by lazy {
+        RecentShortcuts(
+            HttpCookLog(::authorizedClient, userAgent),
+            shortcutSink,
+            storeScope,
+            owner = {
+                sessionManager.state.value.let { state ->
+                    state.session?.takeIf { it.server == state.server }?.let { ShortcutOwner(it.server, it.pair.accountId, state.generation) }
+                }
+            },
+            clock = SystemClock::elapsedRealtime,
+        )
+    }
+
     init {
         // Feature wave 1: no widget shows an ended session's data.
         onSessionEnded(widgets::sessionEnded)
         onSessionStarted(widgets::sessionStarted)
+        // Feature wave 1: an ended session's recipe shortcuts go, pinned ones disabled.
+        onSessionEnded { shortcuts.ended() }
+        storeScope.launch { shortcutSink.publishShare() }
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
         // P2-9: an ended session's notices go; a session that starts pays the push deletes its account owes.
         storeScope.launch {
@@ -212,6 +237,7 @@ class AppGraph(context: Context) {
         }
         (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(offlineShopping::foregrounded))
         (app as? Application)?.registerActivityLifecycleCallbacks(Foreground(widgets::foregrounded)) // the plan widget's refresh
+        (app as? Application)?.registerActivityLifecycleCallbacks(Foreground { shortcuts.foregrounded() }) // recent-recipe shortcuts
     }
 }
 
