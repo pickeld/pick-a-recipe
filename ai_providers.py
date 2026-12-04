@@ -21,7 +21,7 @@ import math
 import re
 import threading
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Callable
 
 from helpers import setup_logger
@@ -211,6 +211,42 @@ def parse_providers(raw: str) -> list[AiProvider]:
     return providers
 
 
+class ProviderModelRequired(ProviderConfigError):
+    """A provider is being saved without a model name."""
+
+    code = "provider_model_required"
+
+    def __init__(self, name: str):
+        self.provider_name = name
+        super().__init__(
+            f"Provider {name!r} needs a model name. Set its default model, "
+            f"or remove the provider, then save again.")
+
+
+def require_models(records: list) -> list:
+    """Records worth saving: empty template rows dropped, named ones checked.
+
+    A row with neither a name nor a model is a template the user never filled
+    in. A named row with no model would fail every import, so it is refused.
+
+    Raises:
+        ProviderModelRequired: for the first named row without a model.
+    """
+    kept = []
+    for record in records:
+        if not isinstance(record, dict):
+            kept.append(record)
+            continue
+        name = str(record.get("name") or "").strip()
+        model = str(record.get("model") or "").strip()
+        if not name and not model:
+            continue
+        if not model:
+            raise ProviderModelRequired(name)
+        kept.append(record)
+    return kept
+
+
 def serialize_providers(providers: list[AiProvider]) -> str:
     return json.dumps([asdict(p) for p in providers], ensure_ascii=False)
 
@@ -249,8 +285,81 @@ def load_providers(cfg=None) -> list[AiProvider]:
     return stored if stored else _legacy_providers(cfg)
 
 
-def selected_provider(cfg=None) -> AiProvider:
+# A provider saved with a blank model used to fail every import (2026-12-04
+# incident). Where the record maps onto one of the pre-registry settings, its
+# *_model value is a known-good stand-in. Chosen by what the provider is, not
+# by its id: an id is only a slug and can outlive a change of provider kind.
+def legacy_model_key(provider: AiProvider) -> str | None:
+    """The legacy config key whose model a blank provider falls back to, if any."""
+    if provider.api_type == OPENAI:
+        return "openai_model"
+    if provider.api_type == GEMINI:
+        return "gemini_model"
+    if (provider.api_type == OPENAI_COMPATIBLE
+            and catalog_for_base_url(provider.base_url) == "openrouter"):
+        return "openrouter_model"
+    return None
+
+
+def fallback_model(provider: AiProvider, cfg) -> tuple[str, str] | None:
+    """(config key, model) standing in for this provider's blank model, or None."""
+    key = legacy_model_key(provider)
+    if provider.model or not key:
+        return None
+    model = str(getattr(cfg, key.upper(), "") or "").strip()
+    return (key, model) if model else None
+
+
+_warned_fallbacks: set[tuple[str, str]] = set()
+_warned_lock = threading.Lock()
+
+
+def _with_fallback_model(provider: AiProvider, cfg) -> AiProvider:
+    """``provider`` with a blank model filled in from legacy settings, in memory only."""
+    fallback = fallback_model(provider, cfg)
+    if fallback is None:
+        return provider
+    key, model = fallback
+    with _warned_lock:
+        first = (provider.id, model) not in _warned_fallbacks
+        _warned_fallbacks.add((provider.id, model))
+    if first:
+        logger.warning(
+            "[AI] Provider %r has no model name set; using %r from %s. "
+            "Set a model under Settings -> AI Providers.",
+            provider.label, model, key,
+        )
+    return replace(provider, model=model)
+
+
+def blank_model_notice(cfg=None) -> dict | None:
+    """What Settings and health say when the extraction provider has no model.
+
+    None when the selected provider has a model (or none is selected at all).
+    """
+    if cfg is None:
+        from config import config as cfg  # noqa: PLW0127
+    try:
+        provider = selected_provider(cfg, fill_blank_model=False)
+    except ProviderConfigError:
+        return None
+    if provider.model:
+        return None
+    fallback = fallback_model(provider, cfg)
+    return {
+        "provider_id": provider.id,
+        "provider": provider.label,
+        "fallback_model": fallback[1] if fallback else None,
+        "fallback_key": fallback[0] if fallback else None,
+    }
+
+
+def selected_provider(cfg=None, *, fill_blank_model: bool = True) -> AiProvider:
     """The provider configured for recipe extraction.
+
+    A blank model is filled from the matching legacy setting (see
+    ``fallback_model``) unless ``fill_blank_model`` is off. The filled model
+    lives only on the returned copy; the stored registry is left as it was.
 
     Raises:
         ProviderConfigError: nothing is configured, or the selection points at
@@ -267,13 +376,15 @@ def selected_provider(cfg=None) -> AiProvider:
     wanted = (cfg.AI_EXTRACTION_PROVIDER or cfg.LLM_PROVIDER or "").strip()
     by_id = {p.id: p for p in providers}
     if wanted in by_id:
-        return by_id[wanted]
-    if wanted:
-        logger.warning(
-            "[AI] Extraction provider %r is not configured; using %r instead.",
-            wanted, providers[0].id,
-        )
-    return providers[0]
+        chosen = by_id[wanted]
+    else:
+        if wanted:
+            logger.warning(
+                "[AI] Extraction provider %r is not configured; using %r instead.",
+                wanted, providers[0].id,
+            )
+        chosen = providers[0]
+    return _with_fallback_model(chosen, cfg) if fill_blank_model else chosen
 
 
 def model_choice(cfg=None) -> tuple[AiProvider, str, str | None]:

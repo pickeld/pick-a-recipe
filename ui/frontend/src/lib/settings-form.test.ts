@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { mergeLiveValues, visibleFailureNotices } from './settings-form.ts'
+import { mergeLiveValues, needsModel, pendingModelWarning, visibleFailureNotices } from './settings-form.ts'
 
 describe('mergeLiveValues', () => {
   it('keeps a key the draft missed when the input holds a new value', () => {
@@ -47,5 +47,36 @@ describe('visibleFailureNotices', () => {
     assert.deepEqual(notices, [
       { key: 'job:1', message: 'Gemini rejected the key' },
     ])
+  })
+})
+
+describe('needsModel', () => {
+  it('refuses a named row without a model and lets the empty template row through', () => {
+    assert.equal(needsModel({ id: 'gemini', name: 'OpenRouter', model: '' }), true)
+    assert.equal(needsModel({ id: 'gemini', name: 'OpenRouter', model: '  ' }), true)
+    assert.equal(needsModel({ id: '', name: '', model: '' }), false)
+    assert.equal(needsModel({ id: 'o', name: 'OpenAI', model: 'gpt-5-mini' }), false)
+  })
+})
+
+describe('pendingModelWarning', () => {
+  const warning = {
+    provider_id: 'gemini',
+    provider: 'OpenRouter',
+    fallback_model: 'openai/gpt-4o-mini',
+    fallback_key: 'openrouter_model',
+  }
+
+  it('shows the warning while the provider still has no model', () => {
+    assert.equal(pendingModelWarning(warning, null), warning)
+    assert.equal(pendingModelWarning(warning, [{ id: 'gemini', name: 'OpenRouter', model: '' }]), warning)
+  })
+
+  it('hides it once the form sets a model, or when there is none', () => {
+    assert.equal(
+      pendingModelWarning(warning, [{ id: 'gemini', name: 'OpenRouter', model: 'openai/gpt-4o-mini' }]),
+      null,
+    )
+    assert.equal(pendingModelWarning(null, []), null)
   })
 })

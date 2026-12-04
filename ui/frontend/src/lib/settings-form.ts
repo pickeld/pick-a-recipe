@@ -40,3 +40,33 @@ export function visibleFailureNotices(
   }
   return out
 }
+
+export interface ProviderRow {
+  id: string
+  name: string
+  model: string
+}
+
+/** A named provider with no model would fail every import, so it cannot be saved.
+An entirely empty row is a template the server drops, so it passes. */
+export function needsModel(row: ProviderRow): boolean {
+  return row.name.trim() !== '' && row.model.trim() === ''
+}
+
+/** The server's warning that the extraction provider has no model. */
+export interface ModelWarning {
+  provider_id: string
+  provider: string
+  fallback_model: string | null
+  fallback_key: string | null
+}
+
+/** The warning to show, or null once the form already gives that provider a model. */
+export function pendingModelWarning(
+  warning: ModelWarning | null | undefined,
+  rows: readonly ProviderRow[] | null,
+): ModelWarning | null {
+  if (!warning) return null
+  const row = rows?.find(r => r.id === warning.provider_id)
+  return row && row.model.trim() ? null : warning
+}

@@ -1,8 +1,10 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { PlusIcon, SearchIcon, ServerIcon, Trash2Icon } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { PlusIcon, SearchIcon, ServerIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 
 import { api } from '@/lib/api'
+import { needsModel, pendingModelWarning } from '@/lib/settings-form'
 import { cn } from '@/lib/utils'
 import { hostOf, useCatalogFor } from '@/components/settings/use-catalog-for'
 import { ExternalLink } from '@/components/external-link'
@@ -65,6 +67,7 @@ export function ModelField({
   defaultModel = '',
   onChange,
   placeholder,
+  error,
 }: {
   catalog: string
   task?: 'chat' | 'transcription'
@@ -74,8 +77,11 @@ export function ModelField({
   defaultModel?: string
   onChange: (value: string) => void
   placeholder: string
+  /** Shown under the field, and marks it invalid. */
+  error?: string
 }) {
   const listId = useId()
+  const errorId = useId()
   const [browsing, setBrowsing] = useState(false)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<'newest' | 'cheapest'>('newest')
@@ -121,7 +127,14 @@ export function ModelField({
         spellCheck={false}
         value={value}
         onChange={e => onChange(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
       />
+      {error && (
+        <p id={errorId} role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
       {browsing && (
         <div className="flex flex-col gap-2 rounded-md border border-border p-2">
           <div className="flex gap-2">
@@ -241,10 +254,14 @@ function kindOf(provider: AiProvider): Kind {
 export function AiProvidersCard({
   providers,
   onChange,
+  showModelErrors = false,
 }: {
   providers: AiProvider[] | null
   onChange: (providers: AiProvider[]) => void
+  /** After a refused save: mark every named provider that still has no model. */
+  showModelErrors?: boolean
 }) {
+  const { t } = useTranslation()
   const { data } = useQuery({
     queryKey: ['aiProviders'],
     queryFn: api.aiProviders,
@@ -260,6 +277,7 @@ export function AiProvidersCard({
   const apiTypes: Record<string, ApiTypeSpec> = data?.api_types ?? {}
   const rows = providers ?? data?.providers ?? []
   const catalogFor = useCatalogFor()
+  const warning = pendingModelWarning(data?.model_warning, providers)
 
   function update(index: number, patch: Partial<AiProvider>) {
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
@@ -306,6 +324,22 @@ export function AiProvidersCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        {warning && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+          >
+            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+            <p>
+              {warning.fallback_model
+                ? t('aiProviders.modelWarningFallback', {
+                    provider: warning.provider,
+                    model: warning.fallback_model,
+                  })
+                : t('aiProviders.modelWarningNone', { provider: warning.provider })}
+            </p>
+          </div>
+        )}
         {rows.length === 0 && (
           <p className="text-sm text-muted-foreground">
             No providers yet. Add one to start extracting recipes.
@@ -388,6 +422,11 @@ export function AiProvidersCard({
                   value={provider.model}
                   onChange={model => update(index, { model })}
                   placeholder={spec?.example_model ?? 'model-name'}
+                  error={
+                    showModelErrors && needsModel(provider)
+                      ? t('aiProviders.modelRequired')
+                      : undefined
+                  }
                 />
               </div>
 

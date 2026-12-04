@@ -12,11 +12,14 @@ import { post } from './native/bridge.ts'
 
 export class ApiError extends Error {
   status: number
+  /** The server's machine-readable `code`, when it sent one. */
+  code?: string
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -71,7 +74,11 @@ export async function request<T>(
       (data && typeof data === 'object' && 'error' in data
         ? String((data as { error: unknown }).error)
         : null) ?? `Request failed (${res.status})`
-    throw new ApiError(res.status, message)
+    const code =
+      data && typeof data === 'object' && 'code' in data
+        ? String((data as { code: unknown }).code)
+        : undefined
+    throw new ApiError(res.status, message, code)
   }
 
   return data as T
@@ -253,6 +260,7 @@ export const api = {
       providers: import('@/types').AiProvider[]
       api_types: Record<string, import('@/types').ApiTypeSpec>
       compatible_catalogs: Record<string, string>
+      model_warning?: import('./settings-form.ts').ModelWarning | null
     }>('/api/ai/providers'),
 
   modelCatalog: (catalog: string, task: 'chat' | 'transcription' = 'chat') =>
