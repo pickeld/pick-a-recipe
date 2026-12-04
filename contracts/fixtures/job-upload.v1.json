@@ -8,7 +8,7 @@
       "Idempotency-Key": "optional; 8-128 of A-Z a-z 0-9 - _; same replay rules as POST /api/jobs. A key already seen is answered before any cap or body check: its job comes back (Idempotent-Replayed: true), or 409 busy while that request still runs, without needing the body again"
     },
     "fields": {
-      "video": "required file part; exactly one; part Content-Type video/* or application/octet-stream (or none); the file name is ignored",
+      "video": "required file part; exactly one; part Content-Type video/* or application/octet-stream (or none); the file name never picks a type or path, and a sanitized copy (at most 200 characters) is kept for display only",
       "title": "optional text, at most 1024 bytes UTF-8; shown as the job's title",
       "text": "optional text, at most 16384 bytes UTF-8; the caption shared with the video, given to the recipe model like a video description"
     },

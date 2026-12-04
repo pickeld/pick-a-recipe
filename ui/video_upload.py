@@ -11,7 +11,9 @@ Every step treats the file as hostile:
   arrives. Reading stops once the file passes MAX_BYTES (or the whole body
   passes MAX_BYTES plus a small allowance for the text fields), with or
   without a Content-Length. Nothing is buffered whole in memory.
-- Type: the client's file name is never used, not even for the extension. The
+- Type: the client's file name never picks anything, not even the extension.
+  A sanitized copy (display_file_name) is kept only to show the user which
+  file the recipe came from; it is never part of a path. The
   declared part type must be a video type (or absent / octet-stream), and the
   first bytes must be an ISO-BMFF video (MP4, MOV, 3GP; not HEIF/AVIF images)
   or Matroska/WebM. That sniff, not the client, picks the demuxer.
@@ -42,6 +44,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -76,6 +79,7 @@ def max_bytes_from_env(raw: str | None = None) -> int:
 MAX_BYTES = max_bytes_from_env()
 MAX_SECONDS = 20 * 60
 FIELD_MAX = {'title': 1024, 'text': 16 * 1024}
+FILE_NAME_MAX = 200
 FILE_FIELD = 'video'
 # Allowance for the boundary lines, part headers and the text fields.
 _FORM_SLACK = 64 * 1024
@@ -127,6 +131,7 @@ class Received:
     title: str
     text: str
     size: int
+    file_name: str = ''
 
 
 def uploads_dir() -> str:
@@ -144,6 +149,16 @@ def _unlink(path: str) -> None:
         os.unlink(path)
     except FileNotFoundError:
         pass
+
+
+def display_file_name(raw: str | None) -> str:
+    """The client's file name made safe to show: last path segment, no control
+    or format characters (bidi overrides, zero-width), at most FILE_NAME_MAX
+    characters. Display only; never used as a path."""
+    name = re.split(r'[\\/]', raw or '')[-1]
+    name = unicodedata.normalize('NFC', name)
+    name = ''.join(ch for ch in name if unicodedata.category(ch)[0] != 'C')
+    return ' '.join(name.split())[:FILE_NAME_MAX]
 
 
 def _ffmpeg_input(demuxer: str, path: str) -> list[str]:
@@ -182,12 +197,12 @@ def receive(stream, content_type: str | None, content_length: int | None) -> Rec
     fd, tmp = tempfile.mkstemp(prefix='recv-', suffix='.part', dir=uploads_dir())
     try:
         with os.fdopen(fd, 'wb') as out:
-            fields, size = _decode(stream, boundary.encode('latin-1'), out, body_max)
+            fields, size, file_name = _decode(stream, boundary.encode('latin-1'), out, body_max)
         if size == 0:
             raise UploadRejected(400, 'bad_request', 'The video file is missing or empty')
         demuxer = sniff(tmp)
         return Received(path=tmp, demuxer=demuxer, title=fields.get('title', ''),
-                        text=fields.get('text', ''), size=size)
+                        text=fields.get('text', ''), size=size, file_name=file_name)
     except BaseException:
         _unlink(tmp)
         raise
@@ -195,11 +210,12 @@ def receive(stream, content_type: str | None, content_length: int | None) -> Rec
         _RECEIVING.release()
 
 
-def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str], int]:
+def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str], int, str]:
     decoder = MultipartDecoder(boundary, max_form_memory_size=_FORM_SLACK, max_parts=8)
     fields: dict[str, str] = {}
     part: tuple[str, str, bytearray] | None = None  # (kind, name, text buffer)
     seen_file = False
+    file_name = ''
     total = written = 0
     deadline = time.monotonic() + _RECEIVE_DEADLINE
     try:
@@ -220,6 +236,7 @@ def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str]
                     if not (declared.startswith('video/') or declared in _ALLOWED_PART_TYPES):
                         raise UploadRejected(415, 'unsupported_type', 'Only video files can be imported')
                     seen_file = True
+                    file_name = display_file_name(event.filename)
                     part = ('file', event.name, bytearray())
                 elif isinstance(event, Field):
                     part = ('field' if event.name in FIELD_MAX else 'skip', event.name, bytearray())
@@ -252,7 +269,7 @@ def _decode(stream, boundary: bytes, out, body_max: int) -> tuple[dict[str, str]
         raise UploadRejected(400, 'bad_request', 'The multipart body is malformed')
     if not seen_file:
         raise UploadRejected(400, 'bad_request', 'The "video" file field is missing')
-    return fields, written
+    return fields, written, file_name
 
 
 def sniff(path: str) -> str:
@@ -299,7 +316,7 @@ def store(received: Received, user_id: str | None, probed: Probed | None = None)
     token = secrets.token_hex(16)
     base = os.path.join(uploads_dir(), token)
     meta = {'user_id': user_id or '', 'demuxer': received.demuxer,
-            'title': received.title, 'text': received.text}
+            'title': received.title, 'text': received.text, 'file_name': received.file_name}
     if probed is not None:
         meta['has_audio'] = probed.has_audio
     fd = os.open(base + '.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -367,8 +384,9 @@ def run_job(job: dict, reporter, **pipeline_kwargs):
         except ValueError as exc:
             return PipelineResult(error=f'Error: {exc}')
         has_audio = meta.get('has_audio')
-        local = LocalVideo(path=out, vid_id=vid_id, title=meta.get('title') or 'Uploaded video',
-                           description=meta.get('text') or '',
+        file_name = display_file_name(meta.get('file_name') if isinstance(meta.get('file_name'), str) else '')
+        local = LocalVideo(path=out, vid_id=vid_id, title=meta.get('title') or file_name or 'Uploaded video',
+                           description=meta.get('text') or '', file_name=file_name,
                            has_audio=has_audio if isinstance(has_audio, bool) else None)
         return run_extraction_pipeline('', reporter, work_dir=work_dir, local_video=local, **pipeline_kwargs)
     finally:

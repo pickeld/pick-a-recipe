@@ -524,6 +524,12 @@ export function RecipePage() {
                 <ExternalLinkIcon className="size-3.5" />{t('recipe.source')}
               </ExternalLink>
             )}
+            {recipe.source_kind === 'upload' && (
+              <span className="text-muted-foreground" data-testid="upload-source">
+                {t('recipe.fromUploadedVideo')}
+                {recipe.source_file_name && <> · <bdi dir="auto">{recipe.source_file_name}</bdi></>}
+              </span>
+            )}
             <CreatorCredit creator={recipe.creator} />
           </div>
           {recipe.kosher && <KosherPanel info={recipe.kosher} busy={setKosher.isPending} onChange={(v) => setKosher.mutate(v)} />}

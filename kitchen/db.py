@@ -278,6 +278,9 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # ingredients (NULL until classified, filled lazily) and the user's value.
     ("recipes", "kosher_auto", "TEXT"),
     ("recipes", "kosher_override", "TEXT"),
+    # The file name a video was shared under, for recipes from an uploaded
+    # video (source_kind 'upload'). Display only, at most 200 characters.
+    ("recipes", "source_file_name", "TEXT"),
 ]
 
 

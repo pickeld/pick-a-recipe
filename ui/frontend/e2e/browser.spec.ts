@@ -54,6 +54,13 @@ test('a recipe from a video credits its creator on the recipe page and the publi
   }
 })
 
+test('a recipe from an uploaded video says so and names the file', async ({ page }) => {
+  const uploaded = { ...recipe('u'), source_kind: 'upload', source_file_name: 'IMG_1234.MOV' }
+  await page.route(/\/api\/kitchen\/recipes\/u$/, (route) => route.fulfill({ json: uploaded }))
+  await page.goto('/library/u')
+  await expect(page.getByTestId('upload-source')).toHaveText('From an uploaded video · IMG_1234.MOV')
+})
+
 test('copies the calendar feed link on a plain-HTTP LAN origin, and says so when it cannot', async ({ page, baseURL }) => {
   await stubExecCommand(page)
   await openIcsFeed(page, lanOrigin(baseURL))

@@ -70,7 +70,7 @@ def _make_video(path, seconds=2, fmt='mp4'):
 
 # ===== Receiving =====
 
-def test_receives_the_file_and_fields_ignoring_the_file_name(data_dir):
+def test_receives_the_file_and_fields_never_using_the_file_name_as_a_path(data_dir):
     got = _receive(_body([
         ('title', 'Pasta'.encode(), None, None),
         ('text', 'מתכון #pasta'.encode(), None, None),
@@ -79,6 +79,7 @@ def test_receives_the_file_and_fields_ignoring_the_file_name(data_dir):
     assert (got.title, got.text, got.demuxer, got.size) == ('Pasta', 'מתכון #pasta', 'mov', len(MP4_HEAD) + 100)
     assert os.path.dirname(got.path) == os.path.join(data_dir, 'uploads')
     assert os.path.basename(got.path).startswith('recv-') and 'passwd' not in got.path
+    assert got.file_name == 'passwd.mp4'  # display only: the last segment, sanitized
     assert open(got.path, 'rb').read().startswith(MP4_HEAD)
 
 

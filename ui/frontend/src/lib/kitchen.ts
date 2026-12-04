@@ -117,6 +117,8 @@ export interface Recipe {
   total_minutes: number | null
   source_url: string
   source_kind: string
+  /** The file name an uploaded video was shared under (source_kind 'upload'); display only. */
+  source_file_name?: string | null
   creator?: Creator | null
   language: string
   cuisine: string
