@@ -315,10 +315,11 @@ class Chef:
         segments: list[dict] | None = None,
         duration_s: float | None = None,
     ):
-        """``segments`` are the transcript's timed segments (local Whisper
-        only; Transcriber.segments) and ``duration_s`` the video's length.
-        With segments the model sees ``[mm:ss]`` markers and each step may
-        get a ``start_s``; without them no step has one.
+        """``segments`` are the transcript's timed segments (local Whisper or
+        a provider that returns timestamps; Transcriber.segments) and
+        ``duration_s`` the video's length. With segments the model sees
+        ``[mm:ss]`` markers and each step may get a ``start_s``; without them
+        no step has one.
         """
         logger.info("[AI Recipe] Initializing Chef...")
         self.session = AiSession(model=model)

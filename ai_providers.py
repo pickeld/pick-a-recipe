@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
@@ -1024,6 +1026,58 @@ def transcribe_audio(provider: AiProvider, audio_path: str, *,
     Uses the OpenAI ``audio.transcriptions`` surface, which every
     OpenAI-compatible gateway implements at the same path.
     """
+    return transcribe_audio_timed(
+        provider, audio_path, model=model, language=language,
+    )[0]
+
+
+# Whether a transcription model can answer ``verbose_json`` with segment
+# timestamps. Whisper can (OpenAI whisper-1, Groq's whisper-large-v3*, local
+# faster-whisper servers). OpenAI's gpt-4o(-mini)-transcribe family documents
+# json and text only. Anything else is tried once and remembered if refused.
+SEGMENTS_YES = "yes"
+SEGMENTS_NO = "no"
+SEGMENTS_TRY = "try"
+
+# (provider id, base URL, model) whose gateway refused verbose_json in this
+# process, so later jobs go straight to the plain request.
+_PLAIN_ONLY: set[tuple[str, str, str]] = set()
+_PLAIN_ONLY_LOCK = threading.Lock()
+
+
+def segment_support(provider: AiProvider, model: str) -> str:
+    """SEGMENTS_YES, SEGMENTS_NO or SEGMENTS_TRY for this provider and model."""
+    if not can_transcribe(provider):
+        return SEGMENTS_NO
+    # Gateways prefix the vendor ("openai/whisper-1"); the name is what counts.
+    name = (model or "").strip().lower().rsplit("/", 1)[-1]
+    if "whisper" in name:
+        return SEGMENTS_YES
+    if "transcribe" in name:
+        return SEGMENTS_NO
+    return SEGMENTS_TRY
+
+
+def _plain_key(provider: AiProvider, model: str) -> tuple[str, str, str]:
+    return (provider.id, (provider.base_url or "").strip(), (model or "").strip())
+
+
+def _refused_request(exc: Exception) -> bool:
+    """A 400 or 422: the gateway refused the request as sent, not the audio."""
+    return getattr(exc, "status_code", None) in (400, 422)
+
+
+def transcribe_audio_timed(provider: AiProvider, audio_path: str, *,
+                           model: str, language: str | None = None,
+                           ) -> tuple[str, list[dict] | None]:
+    """The transcript and its timed segments, or None when there are none.
+
+    Segments are ``[{"start": seconds, "text": str}]``, the shape local
+    Whisper gives (Transcriber.segments). They are asked for only where the
+    model can give them (see segment_support). A gateway that refuses the
+    timed request gets the plain one, and is not asked again in this process.
+    A malformed answer means no segments, never a failed transcription.
+    """
     if not can_transcribe(provider):
         raise ProviderConfigError(
             f"{provider.label} does not offer audio transcription. Pick a "
@@ -1031,11 +1085,92 @@ def transcribe_audio(provider: AiProvider, audio_path: str, *,
             f"locally."
         )
     session = AiSession(provider, model=model)
+    key = _plain_key(provider, model)
+    with _PLAIN_ONLY_LOCK:
+        plain_only = key in _PLAIN_ONLY
+    if segment_support(provider, model) != SEGMENTS_NO and not plain_only:
+        try:
+            result = _create_transcription(
+                session, audio_path, model, language, timed=True,
+            )
+        except Exception as exc:
+            if not _refused_request(exc):
+                raise
+            logger.info(
+                "[Transcribe] %s refused timestamps for %s (HTTP %s); "
+                "retrying without them.",
+                provider.label, model, getattr(exc, "status_code", "?"),
+            )
+            text = _transcript_text(_create_transcription(
+                session, audio_path, model, language, timed=False,
+            ))
+            # Only now: the plain request worked, so timestamps were the cause.
+            with _PLAIN_ONLY_LOCK:
+                _PLAIN_ONLY.add(key)
+            return text, None
+        segments = remote_segments(result)
+        text = _transcript_text(result)
+        if not text and segments:
+            text = " ".join(seg["text"] for seg in segments)
+        logger.info(
+            "[Transcribe] %s returned %s timed segments.",
+            provider.label, len(segments) if segments else "no",
+        )
+        return text, segments
+    result = _create_transcription(session, audio_path, model, language, timed=False)
+    return _transcript_text(result), None
+
+
+def _create_transcription(session: AiSession, audio_path: str, model: str,
+                          language: str | None, *, timed: bool) -> Any:
     with open(audio_path, "rb") as handle:
         kwargs: dict[str, Any] = {"model": model, "file": handle}
         if language:
             kwargs["language"] = language
-        result = session.client.audio.transcriptions.create(**kwargs)
-    # The SDK returns an object for the default response format and a plain
+        if timed:
+            kwargs["response_format"] = "verbose_json"
+            kwargs["timestamp_granularities"] = ["segment"]
+        return session.client.audio.transcriptions.create(**kwargs)
+
+
+def _field(item: Any, name: str) -> Any:
+    if isinstance(item, dict):
+        return item.get(name)
+    return getattr(item, name, None)
+
+
+def _transcript_text(result: Any) -> str:
+    # The SDK returns an object for JSON response formats and a plain
     # string when the gateway answers with text.
-    return (getattr(result, "text", None) or str(result) or "").strip()
+    if isinstance(result, str):
+        return result.strip()
+    text = _field(result, "text")
+    return (text if isinstance(text, str) else str(result or "")).strip()
+
+
+def remote_segments(result: Any) -> list[dict] | None:
+    """``segments[].start/text`` of a verbose_json answer, or None.
+
+    Any malformed segment (a start that is not a finite number >= 0, starts
+    going backwards, text that is not a string) drops them all: a wrong time
+    is worse than none. Empty segments are skipped, as with local Whisper.
+    """
+    raw = _field(result, "segments") if not isinstance(result, str) else None
+    if not isinstance(raw, (list, tuple)) or not raw:
+        return None
+    out: list[dict] = []
+    last = 0.0
+    for seg in raw:
+        start, text = _field(seg, "start"), _field(seg, "text")
+        if isinstance(start, bool) or not isinstance(start, (int, float)):
+            return None
+        start = float(start)
+        if not math.isfinite(start) or start < 0 or start < last:
+            return None
+        if not isinstance(text, str):
+            return None
+        last = start
+        text = text.strip()
+        if text:
+            out.append({"start": round(start, 2), "text": text})
+    return out or None

@@ -171,8 +171,8 @@ def run_extraction_pipeline(
         # Off means ignore audio entirely, including a transcription left over
         # from an earlier run. Writing an empty cache here would also stick:
         # turning speech to text back on would keep reusing that empty file.
-        # Timed transcript segments, from local Whisper only: they give each
-        # step its start second in the video.
+        # Timed transcript segments, from local Whisper or a provider that
+        # returns timestamps: they give each step its start second in the video.
         segments: list[dict] | None = None
         if config.TRANSCRIPTION_MODE == "off":
             reporter.update("transcribe", "Speech to text is off", 50)

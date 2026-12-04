@@ -2,9 +2,11 @@
 
 Local Whisper keeps its segment timings; the recipe model sees the transcript
 with [mm:ss] markers and gives each step a start_s; the server keeps only
-valid ones. A remote transcript has no timings, so its steps have none. The
-time is stored per step and returned as start_s, while the Tandoor and Mealie
-payloads, the Schema.org export and the public share stay as they were.
+valid ones. A remote transcript has timings only when its provider returns
+segment timestamps (tests/test_remote_step_times.py); otherwise its steps
+have none. The time is stored per step and returned as start_s, while the
+Tandoor and Mealie payloads, the Schema.org export and the public share stay
+as they were.
 """
 
 import copy
@@ -79,7 +81,7 @@ def test_local_whisper_exposes_segments_beside_the_same_text(local_mode):
     assert t.segments == [{'start': 0.0, 'text': 'Hello.'}, {'start': 65.4, 'text': 'Now fry it.'}]
 
 
-def test_remote_transcription_has_no_segments(local_mode):
+def test_remote_transcription_without_timestamps_has_no_segments(local_mode):
     t = _transcriber([_seg(0.0, 'unused')])
     t.segments = [{'start': 1, 'text': 'left over from an earlier run'}]
     with mock.patch.object(Transcriber, '_transcribe_with_provider', return_value='plain text'):

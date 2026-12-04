@@ -32,7 +32,7 @@ class Transcriber:
         self.model = None
         self.audio_path = self._get_audio_path()
         # Timed segments of the last transcribe(): [{"start": seconds, "text"}].
-        # None when the text came from a provider (plain text, no timings) or
+        # None when the text came from a provider that gave no timestamps, or
         # nothing was transcribed.
         self.segments: list[dict] | None = None
 
@@ -218,8 +218,11 @@ class Transcriber:
         return self._transcribe_locally(audio_path, lang)
 
     def _transcribe_with_provider(self, audio_path: str, lang: str | None) -> str | None:
-        """Transcription from the configured provider, or None to use Whisper."""
-        from ai_providers import transcribe_audio, transcription_provider
+        """Transcription from the configured provider, or None to use Whisper.
+
+        Sets ``self.segments`` when the provider gave segment timestamps.
+        """
+        from ai_providers import transcribe_audio_timed, transcription_provider
 
         provider = transcription_provider()
         if provider is None:
@@ -229,7 +232,7 @@ class Transcriber:
                 "[Transcribe] Transcribing through %s (%s)",
                 provider.label, config.TRANSCRIPTION_MODEL,
             )
-            return transcribe_audio(
+            text, segments = transcribe_audio_timed(
                 provider, audio_path,
                 model=config.TRANSCRIPTION_MODEL, language=lang,
             )
@@ -239,6 +242,8 @@ class Transcriber:
                 "local Whisper.", provider.label, exc,
             )
             return None
+        self.segments = segments
+        return text
 
     def _transcribe_locally(self, audio_path: str, lang: str | None) -> str:
         """faster-whisper on this machine, which needs no API and no network."""
