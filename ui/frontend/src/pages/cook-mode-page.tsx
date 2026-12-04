@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { useDirection } from '@/i18n'
 import { usePageTitle } from '@/hooks/use-page-title'
+import { useVoiceCook } from '@/hooks/use-voice-cook'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { isNativeApp } from '@/lib/native/app-mode'
@@ -21,6 +22,7 @@ import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/comp
 import { errorText } from '@/components/kitchen/bits'
 import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
+import { VoiceNote, VoicePanel, VoiceToggle } from '@/components/kitchen/voice-cook'
 import { useUnitPreference } from '@/pages/recipe-page'
 
 /**
@@ -155,6 +157,7 @@ export function CookModePage() {
     void platform.haptic.play('selection')
   }, [index, total])
   const go = useCallback((delta: number) => moveTo(index + delta), [index, moveTo])
+  const voice = useVoiceCook({ recipe: recipe ?? null, index, finished, go })
   // Back to the recipe below, never a new copy of it on top: Back would then return to this finished screen.
   // Once per recipe: a second exit before this screen goes away would leave the recipe too.
   const exit = useMemo(() => {
@@ -233,6 +236,7 @@ export function CookModePage() {
             {finished ? t('cook.finished') : t('cook.stepOf', { n: index + 1, total })} · {t('recipe.servingsLabel', { count: recipe.servings ?? 0 })}
           </p>
         </div>
+        <VoiceToggle voice={voice} />
         {wake.supported && (
           <Button variant="ghost" size="icon" onClick={wake.toggle} aria-pressed={wake.active} title={wake.active ? t('cook.awakeOn') : t('cook.awakeOff')}>
             {wake.active ? <Sun /> : <SunDim className="opacity-50" />}
@@ -242,6 +246,7 @@ export function CookModePage() {
       </header>
       <Progress value={total ? (Math.min(index, total) / total) * 100 : 0} className="h-1 rounded-none" aria-label={t('cook.progress')} />
       {wake.unavailable && <WakeLockHint />}
+      <VoiceNote voice={voice} />
 
       {/* Wide and tall enough: the whole list beside the step, at the start side (the right in Hebrew). */}
       <div className="flex min-h-0 flex-1 flex-col cook-wide:flex-row">
@@ -288,6 +293,7 @@ export function CookModePage() {
         </main>
       </div>
 
+      <VoicePanel voice={voice} />
       <footer className="flex items-center justify-between gap-3 border-t px-4 py-3">
         <Button variant="outline" size="lg" onClick={() => go(-1)} disabled={index === 0}>
           <Prev className="size-5" />{t('cook.previous')}
