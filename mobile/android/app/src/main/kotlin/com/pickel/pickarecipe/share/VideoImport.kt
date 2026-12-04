@@ -159,6 +159,12 @@ class VideoImporter(
     /** The default network moved: a connection opened on the old one is not reused. In-flight calls go on. Any thread. */
     fun networkChanged() = pool.evictAll()
 
+    /**
+     * The upload ended and [VideoUploadService] drops this importer: closes the idle connection
+     * its own pool still holds, which would otherwise stay open until the 5-minute idle timeout.
+     */
+    fun release() = pool.evictAll()
+
     private suspend fun <T> execute(call: Call, read: (Response) -> T): T {
         calls += call
         try {
@@ -300,8 +306,8 @@ class VideoImporter(
 /**
  * The shared file's name as the server may show it, or null when it says nothing: the last path
  * segment, without control or format characters (bidi overrides, zero-width), whitespace runs as
- * one space, at most [MAX_FILE_NAME_CHARS] characters (video_upload.display_file_name keeps
- * 200). A stem that is only "video" or digits (a provider's row id) names nothing.
+ * one space, at most [MAX_FILE_NAME_CHARS] code points, as video_upload.display_file_name counts
+ * them, so a character outside the BMP is never cut in half. A stem that is only "video" or digits (a provider's row id) names nothing.
  */
 internal fun uploadFileName(raw: String?): String? {
     val segment = raw?.substringAfterLast('/')?.substringAfterLast('\\') ?: return null
@@ -311,7 +317,8 @@ internal fun uploadFileName(raw: String?): String? {
     }.split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ")
     val stem = clean.substringBeforeLast('.').trim()
     if (stem.isEmpty() || stem.equals("video", ignoreCase = true) || stem.all(Char::isDigit)) return null
-    return clean.take(MAX_FILE_NAME_CHARS)
+    if (clean.codePointCount(0, clean.length) <= MAX_FILE_NAME_CHARS) return clean
+    return clean.substring(0, clean.offsetByCodePoints(0, MAX_FILE_NAME_CHARS))
 }
 
 internal const val MAX_FILE_NAME_CHARS = 200

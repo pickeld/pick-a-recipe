@@ -77,9 +77,9 @@ internal object UploadNotices {
         ) {
             return
         }
-        ensureChannel(context)
-        val tag = uploadNoticeTag(key)
         val text = AppLocales.localized(context)
+        ensureChannel(context, text)
+        val tag = uploadNoticeTag(key)
         val (title, body, tap) = when (notice) {
             is UploadNotice.Started -> Triple(
                 text.getString(R.string.share_upload_notice_started_title),
@@ -117,8 +117,8 @@ internal object UploadNotices {
 
     private fun isRtl(context: Context) = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 
-    fun ensureChannel(context: Context) {
-        val text = AppLocales.localized(context)
+    /** [text] is [context] in the app's language; a caller that has it already passes it, saving a read below API 33. */
+    fun ensureChannel(context: Context, text: Context = AppLocales.localized(context)) {
         val channel = NotificationChannel(CHANNEL, text.getString(R.string.push_channel_jobs), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = text.getString(R.string.push_channel_jobs_description)
         }

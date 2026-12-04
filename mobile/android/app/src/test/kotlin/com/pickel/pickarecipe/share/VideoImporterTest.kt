@@ -127,11 +127,29 @@ class VideoImporterTest {
     }
 
     @Test
+    fun `release closes the idle connection, so the next upload opens its own`() {
+        files.bytes["c://v"] = MP4
+        files.sizes["c://v"] = MP4.size.toLong()
+        reply(200, QUEUED)
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
+        val first = takeUpload().connectionIndex
+        importer.release()
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v"), "key-67890"))
+        assertTrue(takeUpload().connectionIndex > first)
+    }
+
+    @Test
     fun `a file name is the last segment without control or format characters, and a meaningless one is dropped`() {
         assertEquals("VID_20261203_101112.mp4", uploadFileName("VID_20261203_101112.mp4"))
         assertEquals("a b.mov", uploadFileName("/sdcard/DCIM/a \t\n b.mov"))
         assertEquals("שקשוקה.mp4", uploadFileName("C:\\x\\שקשוקה.mp4"))
         assertEquals("x".repeat(MAX_FILE_NAME_CHARS), uploadFileName("x".repeat(300)))
+        // The cap counts code points, as the server does: an emoji at the edge stays whole.
+        val emoji = "\uD83C\uDF73"
+        val edge = "x".repeat(MAX_FILE_NAME_CHARS - 1) + emoji
+        assertEquals(edge, uploadFileName(edge + "yy.mp4"))
+        assertEquals(emoji.repeat(MAX_FILE_NAME_CHARS), uploadFileName(emoji.repeat(250) + ".mp4"))
         listOf(null, "", "   ", "video", "Video.mp4", "video.MOV", "1000012345.mp4", "42", ".mp4", "\u200F\u200B").forEach {
             assertNull(it, uploadFileName(it))
         }

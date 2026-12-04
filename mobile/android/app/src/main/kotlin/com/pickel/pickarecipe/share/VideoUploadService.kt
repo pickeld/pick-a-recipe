@@ -81,6 +81,13 @@ class VideoUploadService : Service() {
     private var foreground: String? = null
     private var timedOut = false
 
+    /**
+     * This service in the app's language, resolved once per upload in [start]: below API 33
+     * [AppLocales.localized] reads AppCompat's locale file, and the progress notification is
+     * rebuilt on the main thread for every new percent.
+     */
+    private var text: Context? = null
+
     /** The newest start delivered, so [finish] never stops the service over a start still queued. */
     private var lastStartId = 0
 
@@ -104,6 +111,7 @@ class VideoUploadService : Service() {
         if (key in running) return
         if (server == null || uri == null) return VideoUploads.ended(key, ShareOutcome.Failed(FileProblem.VideoUnreadable))
         running[key] = UploadBar.Preparing
+        text = AppLocales.localized(this)
         if (!enterForeground(key)) {
             running.remove(key)
             VideoUploads.ended(key, ShareOutcome.Failed(FileProblem.VideoUploadStopped))
@@ -176,7 +184,7 @@ class VideoUploadService : Service() {
 
     private fun ended(key: String, server: String, outcome: ShareOutcome?) {
         running.remove(key) ?: return
-        importers.remove(key)
+        importers.remove(key)?.release()
         if (outcome == ShareOutcome.Unreachable) AppLog.w(TAG, "video upload ended unreachable; default network: ${network.describe()}")
         VideoUploads.ended(key, outcome)
         if (outcome != null && !VideoUploads.inSight(key)) noticeOf(outcome, server)?.let { UploadNotices.show(this, key, it) }
@@ -188,8 +196,8 @@ class VideoUploadService : Service() {
     }
 
     private fun notification(key: String): Notification {
-        UploadNotices.ensureChannel(this)
-        val text = AppLocales.localized(this)
+        val text = this.text ?: AppLocales.localized(this).also { this.text = it }
+        UploadNotices.ensureChannel(this, text)
         val bar = running[key] ?: UploadBar.Preparing
         val cancel = PendingIntent.getService(
             this,
@@ -222,6 +230,7 @@ class VideoUploadService : Service() {
         network.stop()
         foreground = null
         timedOut = false
+        text = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         // Not the plain stopSelf(): another share's start may already be queued, and stopping
         // over it would drop that start's URI grant and cancel its upload before it begins.
