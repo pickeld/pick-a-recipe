@@ -17,3 +17,10 @@ appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
       id: tab_extract
       selected: true
     timeout: 30000
+# The tab bar reports selected before MainActivity's open transition ends, and
+# a tap during the transition is dropped. The Extract page's own button shows
+# once its WebView has loaded, after the transition.
+- extendedWaitUntil:
+    visible: ${output.s.extractSubmit}
+    timeout: 30000
+- waitForAnimationToEnd

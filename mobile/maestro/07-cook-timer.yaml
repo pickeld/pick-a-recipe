@@ -17,13 +17,37 @@ tags: [smoke]
 # The seeded first step says "3 minutes"; TimerChip shows the short label.
 - tapOn: ${output.s.timerChip}
 # The native timers component (TimerHandlers.start) explains exact alarms once
-# per install when they are not granted. launchApp grants runtime permissions,
-# so the notification prompt is only a fallback.
+# per install when they are not granted, and asks for notifications when they
+# are not granted (clearState revokes the install's grant). Each shows a moment
+# after the tap and the second only after the first is answered, in either
+# order, so each is waited for (optional) before its `when`: a `when` alone
+# checks once, and a missed dialog covers the timer tray.
+- extendedWaitUntil:
+    visible:
+      id: com.android.permissioncontroller:id/permission_allow_button
+    timeout: 3000
+    optional: true
+- runFlow:
+    when:
+      visible:
+        id: com.android.permissioncontroller:id/permission_allow_button
+    commands:
+      - tapOn:
+          id: com.android.permissioncontroller:id/permission_allow_button
+- extendedWaitUntil:
+    visible: ${output.s.exactAlarmTitle}
+    timeout: 5000
+    optional: true
 - runFlow:
     when:
       visible: ${output.s.exactAlarmTitle}
     commands:
       - tapOn: ${output.s.exactAlarmLater}
+- extendedWaitUntil:
+    visible:
+      id: com.android.permissioncontroller:id/permission_allow_button
+    timeout: 3000
+    optional: true
 - runFlow:
     when:
       visible:

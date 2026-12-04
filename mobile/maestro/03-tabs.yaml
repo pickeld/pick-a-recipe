@@ -5,11 +5,9 @@ name: 03 tabs
 tags: [smoke]
 ---
 - runFlow: common/signed-in.yaml
-# VERIFY on the first emulator run: the WebView reports the URL input's
-# placeholder as hint text that a Maestro text selector matches.
-- extendedWaitUntil:
-    visible: ${output.s.extractPlaceholder}
-    timeout: 30000
+# The WebView does not report the URL input's placeholder as hint text, so the
+# Extract root is checked by its button (common/sign-in.yaml waits for it).
+- assertVisible: ${output.s.extractSubmit}
 # Tab ids: res/values/ids.xml, used as menu item ids in MainActivity TAB_ITEMS.
 # Each root is checked by its own content.
 - tapOn:

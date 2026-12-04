@@ -38,8 +38,8 @@ tags: [smoke]
 # 3. The same with the predictive back gesture: an edge swipe on a device with
 # gesture navigation (the CI run switches the emulator to it). Android takes
 # the back gesture from either edge, so the left edge works in RTL too.
-# VERIFY on the first emulator run: a 1% start lands in the gesture zone, and
-# the swipe is not taken as a WebView horizontal scroll. Not readable from code.
+# A 1% start lands in the gesture zone and is not taken as a WebView scroll
+# (confirmed on an Android 16 emulator, English and Hebrew).
 - tapOn: ${output.s.addToPlan}
 - extendedWaitUntil:
     visible: ${output.s.planDate}

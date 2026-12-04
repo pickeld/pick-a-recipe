@@ -12,8 +12,8 @@ tags: [smoke]
 - tapOn: ${output.s.connect}
 - assertVisible: ${output.s.addressInvalid}
 # A filled Compose field shows its value, not its label: find it by the value
-# and empty it so pick-server.yaml finds it by label again.
-# VERIFY on first emulator run.
+# and empty it so pick-server.yaml finds it by label again (confirmed on an
+# Android 16 emulator).
 - tapOn: not a server
 - eraseText
 - runFlow: common/pick-server.yaml

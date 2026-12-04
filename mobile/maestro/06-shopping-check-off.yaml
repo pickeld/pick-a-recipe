@@ -12,32 +12,38 @@ tags: [smoke]
     timeout: 20000
 # The item's <input type="checkbox"> carries aria-label = item.food
 # (shopping-page.tsx ItemRow, components/kitchen/bits.tsx Checkbox). The row's
-# text has the same words but is not checkable; it comes after the checkbox,
-# hence index 0 while both match checked=false.
-# VERIFY on the first emulator run: the WebView exposes the checkbox with its
-# aria-label and checked state. Not readable from code.
-- extendedWaitUntil:
-    visible:
-      text: ${output.cfg.item}
-      checked: false
-    timeout: 20000
+# text has the same words but is not clickable; it comes after the checkbox,
+# hence index 0.
+# The checked state is read from the page, not the checkbox: on Android 16
+# (WebView 158) the node reports checkable=false and checked=false even when
+# ticked, so a `checked:` selector never matches there. The "In the cart (1)"
+# heading shows only while the item is checked.
+# A run that stopped halfway left the item checked: uncheck it first.
+- runFlow:
+    when:
+      visible: ${output.s.inCartOne}
+    commands:
+      - tapOn:
+          text: ${output.cfg.item}
+          index: 0
+      - extendedWaitUntil:
+          notVisible: ${output.s.inCartOne}
+          timeout: 10000
+- assertNotVisible: ${output.s.inCartOne}
+- waitForAnimationToEnd
 - tapOn:
     text: ${output.cfg.item}
-    checked: false
     index: 0
 - extendedWaitUntil:
-    visible:
-      text: ${output.cfg.item}
-      checked: true
+    visible: ${output.s.inCartOne}
     timeout: 10000
-- assertVisible: ${output.s.inCartOne}
+# A checked item moves from its aisle to the cart section; a tap while it
+# moves can land on the old row and send checked=true again.
+- waitForAnimationToEnd
 # Restore the seed.
 - tapOn:
     text: ${output.cfg.item}
-    checked: true
+    index: 0
 - extendedWaitUntil:
-    notVisible:
-      text: ${output.cfg.item}
-      checked: true
+    notVisible: ${output.s.inCartOne}
     timeout: 10000
-- assertNotVisible: ${output.s.inCartOne}

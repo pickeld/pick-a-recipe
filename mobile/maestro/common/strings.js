@@ -53,7 +53,7 @@ var strings = {
     cancel: 'Cancel', // auth_cancel
     // web
     planToday: 'Today', // plan.today, a button on the planner root
-    extractPlaceholder: 'Paste URL here.*', // extract.placeholder
+    extractSubmit: 'Extract Recipe', // extract.submit, the Extract page's button
     ingredients: 'Ingredients', // recipe.ingredients
     cookMode: 'Cook mode', // recipe.cook
     addToPlan: 'Add to plan', // recipe.plan
@@ -96,7 +96,7 @@ var strings = {
     shareImport: 'ייבוא',
     cancel: 'ביטול',
     planToday: 'היום',
-    extractPlaceholder: 'הדביקו כאן כתובת.*',
+    extractSubmit: 'חילוץ מתכון',
     ingredients: 'מצרכים',
     cookMode: 'מצב בישול',
     addToPlan: 'הוספה לתכנון',
