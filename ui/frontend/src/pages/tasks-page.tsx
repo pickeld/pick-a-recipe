@@ -23,6 +23,7 @@ import { api } from '@/lib/api'
 import { formatServerAge, formatServerTime } from '@/lib/date-format'
 import { jobTitle } from '@/lib/job-title'
 import { stageMessageText } from '@/lib/stage-message'
+import { targetName } from '@/lib/target-name'
 import { appNavigate } from '@/lib/native/navigation'
 import { useSocketEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
@@ -317,7 +318,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
     setReuploadPending(true)
     try {
       await api.reuploadRecipe(data.id, target)
-      toast.success(t('tasks.reuploaded', { target }))
+      toast.success(t('tasks.reuploaded', { target: targetName(target, t) }))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('tasks.reuploadFailed'))
     } finally {
@@ -368,7 +369,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
                 </p>
               )}
               <p>{t('tasks.detailCreated', { time: formatServerTime(data.created_at, i18n.language) })}</p>
-              {data.output_target && <p>{t('tasks.detailUploadedTo', { target: data.output_target })}</p>}
+              {data.output_target && <p>{t('tasks.detailUploadedTo', { target: targetName(data.output_target, t) })}</p>}
             </div>
             {data.recipe_data && <RecipeView recipe={data.recipe_data} />}
           </div>
@@ -472,11 +473,11 @@ function ApprovalReviewDialog({
   return (
     <Dialog open={uploadId !== null} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="flex max-h-[calc(100svh-1rem)] flex-col gap-4 overflow-y-auto overscroll-contain sm:max-w-2xl">
-        <DialogHeader className="shrink-0 pr-8">
+        <DialogHeader className="shrink-0 pe-8">
           <DialogTitle>{t('tasks.reviewTitle')}</DialogTitle>
           <DialogDescription>
             {data?.output_target
-              ? t('tasks.reviewBodyTo', { target: data.output_target })
+              ? t('tasks.reviewBodyTo', { target: targetName(data.output_target, t) })
               : t('tasks.reviewBody')}
           </DialogDescription>
         </DialogHeader>
@@ -554,7 +555,7 @@ function TaskRowItem({
   const displayTitle = resolvedTitle ?? row.title
 
   const metaBits: string[] = [formatServerAge(row.updatedAt || row.createdAt, i18n.language)]
-  if (row.bucket === 'done' && row.outputTarget) metaBits.push('→ ' + row.outputTarget)
+  if (row.bucket === 'done' && row.outputTarget) metaBits.push(t('tasks.rowTarget', { target: targetName(row.outputTarget, t) }))
   const h = hostOf(row.url)
   if (h && row.bucket === 'done') metaBits.push(h)
   const handleRowClick = useCallback((e: React.MouseEvent) => {
@@ -938,7 +939,7 @@ export function TasksPage() {
   const handleReupload = useCallback(async (historyId: number, target: string) => {
     try {
       await api.reuploadRecipe(historyId, target)
-      toast.success(t('tasks.reuploaded', { target }))
+      toast.success(t('tasks.reuploaded', { target: targetName(target, t) }))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('tasks.reuploadFailed'))
     }
@@ -1030,13 +1031,13 @@ export function TasksPage() {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-48">
-          <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
+          <SearchIcon className="absolute start-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           <Input
             placeholder={t('tasks.search')}
             enterKeyHint="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-8"
+            className="ps-8"
           />
         </div>
 
@@ -1108,7 +1109,7 @@ export function TasksPage() {
               const confirmed = await confirm({
                 title: t('tasks.bulkDeleteTitle', { count: selected.size }),
                 message: t('tasks.cannotUndo'),
-                confirmLabel: t('tasks.deleteAll'),
+                confirmLabel: t('tasks.deleteSelected', { count: selected.size }),
                 destructive: true,
               })
               if (confirmed) void handleBulkDelete()

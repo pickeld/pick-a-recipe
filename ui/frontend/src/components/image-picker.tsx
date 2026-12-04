@@ -15,20 +15,24 @@ export function ImagePicker({ images, value, onChange }: ImagePickerProps) {
 
   return (
     <div className="space-y-2">
-      <p className="text-xs text-muted-foreground">
-        {t('tasks.pickPhoto')}
+      {/* The AI-pick legend is its own line: inline brackets around the star reversed in RTL. */}
+      <div className="space-y-0.5 text-xs text-muted-foreground">
+        <p>{t('tasks.pickPhoto')}</p>
         {images.some((i) => i.is_best) && (
-          <span className="ml-1">
-            (<StarIcon className="inline size-3 text-amber-500" /> = {t('tasks.aiPick')})
-          </span>
+          <p className="flex items-center gap-1">
+            <StarIcon className="size-3 shrink-0 text-amber-500" aria-hidden="true" />
+            <span>{t('tasks.aiPick')}</span>
+          </p>
         )}
-      </p>
+      </div>
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
         {images.map((img) => (
           <button
             key={img.index}
             type="button"
             onClick={() => onChange(img.index)}
+            aria-label={img.is_best ? t('tasks.photoAiPick', { n: img.index + 1 }) : t('tasks.photoAlt', { n: img.index + 1 })}
+            aria-pressed={img.index === value}
             className={cn(
               'relative aspect-square overflow-hidden rounded-lg ring-2 transition-all focus-visible:outline-none focus-visible:ring-ring',
               img.index === value
@@ -38,11 +42,11 @@ export function ImagePicker({ images, value, onChange }: ImagePickerProps) {
           >
             <img
               src={`data:image/jpeg;base64,${img.data}`}
-              alt={t('tasks.photoAlt', { n: img.index + 1 })}
+              alt=""
               className="size-full object-cover"
             />
             {img.is_best && (
-              <span className="absolute top-1 right-1 rounded-full bg-amber-500 p-0.5">
+              <span className="absolute top-1 end-1 rounded-full bg-amber-500 p-0.5">
                 <StarIcon className="size-3 text-white" />
               </span>
             )}

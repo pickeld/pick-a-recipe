@@ -4,6 +4,8 @@
  * module does not know is shown as the server sent it.
  */
 
+import { targetName } from './target-name.ts'
+
 type Translate = (key: string, options?: Record<string, string>) => string
 
 const EXACT: Record<string, string> = {
@@ -64,30 +66,13 @@ export function stageMessageKey(message: string): { key: string; params: Record<
   return null
 }
 
-// Upload target names the server puts in a message (uploaders.TARGET_LABELS joined by ' & ', 'no target' when
-// there is none, ui/app.py's 'recipe manager' fallback). Product names such as Mealie stay as they are.
-const TARGET_NAMES: Record<string, string> = {
-  library: 'library',
-  'no target': 'noTarget',
-  'recipe manager': 'recipeManager',
-}
 const TARGET_PARAMS = ['targets', 'target']
-
-function targetText(targets: string, t: Translate): string {
-  return targets
-    .split(' & ')
-    .map((part) => {
-      const name = part.trim().toLowerCase()
-      return Object.hasOwn(TARGET_NAMES, name) ? t(`job.stageMessage.targetNames.${TARGET_NAMES[name]}`) : part
-    })
-    .join(t('job.stageMessage.targetNames.joiner'))
-}
 
 /** A server stage message in the UI language; an unknown one as the server sent it. */
 export function stageMessageText(message: string, t: Translate): string {
   const found = stageMessageKey(message)
   if (!found) return message
   const params = { ...found.params }
-  for (const name of TARGET_PARAMS) if (params[name] !== undefined) params[name] = targetText(params[name], t)
+  for (const name of TARGET_PARAMS) if (params[name] !== undefined) params[name] = targetName(params[name], t)
   return t(found.key, params)
 }
