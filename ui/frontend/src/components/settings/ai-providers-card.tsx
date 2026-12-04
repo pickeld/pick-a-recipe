@@ -225,9 +225,9 @@ interface Kind {
 // What people pick from. OpenRouter is an OpenAI-compatible endpoint to the
 // server; here it is just another provider, with its address filled in.
 const KINDS: Kind[] = [
-  { value: 'openai', label: 'OpenAI', api_type: 'openai' },
-  { value: 'gemini', label: 'Google Gemini', api_type: 'gemini' },
-  { value: 'anthropic', label: 'Anthropic (Claude)', api_type: 'anthropic' },
+  { value: 'openai', label: 'OpenAI', api_type: 'openai', key_hint: 'aiProviders.openaiHint', key_link_label: 'aiProviders.openaiLink' },
+  { value: 'gemini', label: 'Google Gemini', api_type: 'gemini', key_hint: 'aiProviders.geminiHint', key_link_label: 'aiProviders.geminiLink' },
+  { value: 'anthropic', label: 'Anthropic (Claude)', api_type: 'anthropic', key_hint: 'aiProviders.anthropicHint', key_link_label: 'aiProviders.anthropicLink' },
   {
     value: 'openrouter',
     label: 'OpenRouter',
@@ -348,9 +348,11 @@ export function AiProvidersCard({
           const spec = apiTypes[provider.api_type]
           const kind = kindOf(provider)
           const keyPlaceholder = kind.key_placeholder ?? spec?.key_placeholder ?? 'sk-...'
-          const keyHint = kind.key_hint ? t(kind.key_hint) : spec?.key_hint
-          const keyUrl = kind.key_url ?? spec?.key_url
-          const keyLinkLabel = kind.key_link_label ? t(kind.key_link_label) : spec?.key_link_label
+          // Every known kind has its own text in both languages; the server's English is for an api_type this page doesn't know.
+          const own = kind.api_type === provider.api_type ? kind : undefined
+          const keyHint = own?.key_hint ? t(own.key_hint) : spec?.key_hint
+          const keyUrl = own?.key_url ?? spec?.key_url
+          const keyLinkLabel = own?.key_link_label ? t(own.key_link_label) : spec?.key_link_label
           const fieldId = (field: string) => `${baseId}-${index}-${field}`
           return (
             <div

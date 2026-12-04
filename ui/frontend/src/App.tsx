@@ -13,6 +13,7 @@ import { NativeNavigationHost, RenderedOutlet } from '@/components/native-naviga
 import { RouteAnnouncer } from '@/components/route-focus'
 import { ModalRoutes } from '@/components/route-dialog'
 import { Toaster } from '@/components/ui/sonner'
+import { isNativeApp } from '@/lib/native/app-mode'
 import { TimerAlerts } from '@/components/kitchen/timers'
 import { LoginPage } from '@/pages/login-page'
 import { SetupPage } from '@/pages/setup-page'
@@ -118,6 +119,21 @@ function AppRoutes() {
   )
 }
 
+/** Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults. */
+function AppToaster() {
+  return (
+    <Toaster
+      position="bottom-center"
+      richColors
+      closeButton
+      offset={{ bottom: 'calc(24px + var(--inset-bottom))' }}
+      mobileOffset={{ bottom: 'calc(16px + var(--inset-bottom))' }}
+    />
+  )
+}
+
+const inApp = isNativeApp()
+
 export default function App() {
   return (
     <OfflineQueryProvider client={queryClient}>
@@ -126,15 +142,12 @@ export default function App() {
       <ThemeProvider>
         <BrowserRouter>
           <NativeNavigationHost />
+          {/* In the app the toaster comes before the routes in the DOM: placed after them, its region came
+              right after the Sous Chef button, and TalkBack read the button as "in Notifications". The browser
+              keeps it last, so toasts stay after the page in the keyboard order. */}
+          {inApp && <AppToaster />}
           <AppRoutes />
-          {/* Above the home indicator and any bar drawn over the page. --inset-bottom is 0 outside the app, so the browser keeps sonner's defaults */}
-          <Toaster
-            position="bottom-center"
-            richColors
-            closeButton
-            offset={{ bottom: 'calc(24px + var(--inset-bottom))' }}
-            mobileOffset={{ bottom: 'calc(16px + var(--inset-bottom))' }}
-          />
+          {!inApp && <AppToaster />}
           <TimerAlerts />
           <RouteAnnouncer />
         </BrowserRouter>

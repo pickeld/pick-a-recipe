@@ -12,7 +12,9 @@ import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/ca
 import { useNativeConfirm } from '@/components/ui/native-confirm'
 import { api } from '@/lib/api'
 import { formatServerTime } from '@/lib/date-format'
+import { documentTitle, claimDocumentTitle } from '@/lib/document-title'
 import { jobTitle } from '@/lib/job-title'
+import { isNativeApp } from '@/lib/native/app-mode'
 import { appNavigate } from '@/lib/native/navigation'
 import { hasNativeToast } from '@/lib/platform'
 import { useJobRoom, useSocketEvent, useTransitionEvent } from '@/lib/socket'
@@ -41,15 +43,8 @@ export function JobPage() {
   })
 
   useEffect(() => {
-    const title = job && jobTitle(job, t)
-    if (title) {
-      document.title = `${title} — Pick-a-Recipe`
-    } else {
-      document.title = `${t('nav.jobProgress')} — Pick-a-Recipe`
-    }
-    return () => {
-      document.title = 'Pick-a-Recipe'
-    }
+    // Named after its recipe, over the route's own "Job progress".
+    return claimDocumentTitle(documentTitle((job && jobTitle(job, t)) || t('nav.jobProgress'), isNativeApp()))
   }, [job, t])
 
   useJobRoom(jobId)

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 function Progress({
   className,
   value,
+  getValueLabel,
   ...props
 }: React.ComponentProps<typeof ProgressPrimitive.Root>) {
   return (
@@ -16,6 +17,12 @@ function Progress({
         className
       )}
       value={value}
+      // The name goes into aria-valuetext too: Android WebView 151+ puts an aria-label on a progressbar
+      // where TalkBack 16 doesn't read it ("0%, Progress bar"), but speaks the value text.
+      getValueLabel={getValueLabel ?? ((v, max) => {
+        const pct = `${Math.round((v / max) * 100)}%`
+        return props['aria-label'] ? `${props['aria-label']}: ${pct}` : pct
+      })}
       {...props}
     >
       <ProgressPrimitive.Indicator

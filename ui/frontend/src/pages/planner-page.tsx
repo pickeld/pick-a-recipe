@@ -30,12 +30,13 @@ import { NativeMenu } from '@/components/ui/native-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox, PageHeader, RecipeImage, errorText } from '@/components/kitchen/bits'
 import { RecipePicker } from '@/components/kitchen/recipe-picker'
+import { uiLocale } from '@/lib/date-format'
 
 type View = 'week' | 'month'
 
 function useLocaleDate() {
   const { i18n } = useTranslation()
-  const locale = i18n.language === 'he' ? 'he-IL' : 'en-GB'
+  const locale = uiLocale(i18n.language)
   return (iso: string, opts: Intl.DateTimeFormatOptions) => parseISODate(iso).toLocaleDateString(locale, opts)
 }
 
@@ -107,7 +108,7 @@ function KosherWarning({ entries }: { entries: PlanEntry[] }) {
   )
 }
 
-function DropCell({ id, children, className, onAdd }: { id: string; children: ReactNode; className?: string; onAdd?: () => void }) {
+function DropCell({ id, children, className, onAdd, addLabel }: { id: string; children: ReactNode; className?: string; onAdd?: () => void; addLabel?: string }) {
   const { isOver, setNodeRef } = useDroppable({ id })
   const { t } = useTranslation()
   return (
@@ -118,7 +119,7 @@ function DropCell({ id, children, className, onAdd }: { id: string; children: Re
           type="button"
           onClick={onAdd}
           className="flex h-7 items-center justify-center rounded-md border border-dashed text-muted-foreground opacity-40 transition-opacity group-hover/cell:opacity-100 hover:bg-muted focus:opacity-100"
-          aria-label={t('plan.add')}
+          aria-label={addLabel ?? t('plan.add')}
         >
           <Plus className="size-3.5" />
         </button>
@@ -459,7 +460,8 @@ export function PlannerPage() {
                 <div key={slot} className="contents">
                   <div className="pt-2 text-xs font-medium text-muted-foreground">{t(`plan.slots.${slot}`)}</div>
                   {days.map((d) => (
-                    <DropCell key={`${d}|${slot}`} id={`${d}|${slot}`} className="border bg-muted/20" onAdd={() => setPicker({ date: d, slot })}>
+                    <DropCell key={`${d}|${slot}`} id={`${d}|${slot}`} className="border bg-muted/20" onAdd={() => setPicker({ date: d, slot })}
+                      addLabel={t('plan.addSlotOn', { slot: t(`plan.slots.${slot}`), day: fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }) })}>
                       <KosherWarning entries={byCell.get(`${d}|${slot}`) ?? []} />
                       {(byCell.get(`${d}|${slot}`) ?? []).map((e) => (
                         <EntryCard
@@ -483,7 +485,7 @@ export function PlannerPage() {
                 <div key={d} className="px-2 text-xs font-medium text-muted-foreground">{fmt(d, { weekday: 'short' })}</div>
               ))}
               {days.map((d) => (
-                <DropCell key={d} id={d} className={cn('min-h-28 border', !sameMonth(d, anchor) && 'opacity-50', d === today && 'border-primary')} onAdd={() => setPicker({ date: d, slot: 'dinner' })}>
+                <DropCell key={d} id={d} className={cn('min-h-28 border', !sameMonth(d, anchor) && 'opacity-50', d === today && 'border-primary')} onAdd={() => setPicker({ date: d, slot: 'dinner' })} addLabel={t('plan.addOn', { day: fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }) })}>
                   <div className="flex items-baseline justify-between px-1">
                     <span className={cn('text-xs font-medium', d === today && 'text-primary')}>{parseISODate(d).getDate()}</span>
                     {nutrition(d)}
