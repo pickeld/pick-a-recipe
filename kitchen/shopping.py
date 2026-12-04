@@ -314,3 +314,20 @@ def generate_from_plan(list_id: int, start: str, end: str) -> dict:
             totals["recipes"] += 1
         conn.commit()
     return totals
+
+
+def generate_from_event(list_id: int, event_id: int) -> dict:
+    """Add every dish of an event, scaled to its guests, to one list."""
+    from kitchen.events import cooking_list
+
+    guests, recipe_ids = cooking_list(event_id)
+    totals = {"added": 0, "recipes": 0}
+    overrides = aisles.load_overrides()
+    with connect() as conn:
+        _ensure_list(conn, list_id)
+        for recipe_id in recipe_ids:
+            result = add_recipe(list_id, recipe_id, guests, conn=conn, overrides=overrides)
+            totals["added"] += result["added"]
+            totals["recipes"] += 1
+        conn.commit()
+    return totals
