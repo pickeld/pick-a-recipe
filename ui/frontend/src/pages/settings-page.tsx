@@ -34,6 +34,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { ScreenHeading } from '@/components/screen-heading'
 import { useNativeConfirm } from '@/components/ui/native-confirm'
 
 type Draft = Partial<AppConfig>
@@ -226,7 +227,7 @@ export function SettingsPage() {
     return (
       <div className="mx-auto max-w-2xl px-4 py-6 flex flex-col gap-6">
         <div>
-          <h1 className="text-xl font-semibold">{t('nav.settings')}</h1>
+          <ScreenHeading className="text-xl font-semibold">{t('nav.settings')}</ScreenHeading>
           <p className="text-sm text-muted-foreground mt-1">
             Extraction settings are managed by an administrator.
           </p>
@@ -242,7 +243,7 @@ export function SettingsPage() {
     <div className="mx-auto max-w-2xl px-4 py-6 pb-24 flex flex-col gap-6">
       {confirmDialog}
       <div>
-        <h1 className="text-xl font-semibold">{t('nav.settings')}</h1>
+        <ScreenHeading className="text-xl font-semibold">{t('nav.settings')}</ScreenHeading>
         <p className="text-sm text-muted-foreground mt-1">Configure your Pick-a-Recipe application</p>
       </div>
 

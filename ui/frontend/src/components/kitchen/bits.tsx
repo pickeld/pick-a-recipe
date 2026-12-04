@@ -6,6 +6,7 @@ import { splitMinutes } from '@/lib/kitchen-format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
+import { ScreenHeading } from '@/components/screen-heading'
 
 export function useMinutesLabel() {
   const { t } = useTranslation()
@@ -165,7 +166,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
   return (
     <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+        <ScreenHeading className="text-xl font-semibold tracking-tight">{title}</ScreenHeading>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

@@ -1,6 +1,7 @@
 import { Suspense, useCallback } from 'react'
 import { Outlet } from 'react-router-dom'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/app-sidebar'
@@ -18,10 +19,11 @@ import { useSocketEvent } from '@/lib/socket'
 import type { JobFailedPayload } from '@/types'
 
 function JobFailureNotice() {
+  const { t } = useTranslation()
   useSocketEvent(
     'job_failed',
     useCallback((payload: JobFailedPayload) => {
-      const message = payload.error?.trim() || 'The job failed.'
+      const message = payload.error?.trim() || t('job.failed')
       const key = `job-failed-${payload.job_id}`
       if (hasNativeToast()) {
         if (!post('toast', 'show', { kind: 'error', message, key })) reportFailure(new Error(`toast.show not delivered: ${key}`))
@@ -29,7 +31,7 @@ function JobFailureNotice() {
       }
       // Stay up until dismissed. A short toast was gone before it could be read.
       toast.error(message, { duration: Infinity, id: key })
-    }, []),
+    }, [t]),
   )
   return null
 }

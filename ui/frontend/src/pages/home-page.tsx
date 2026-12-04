@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { api } from '@/lib/api'
+import { jobTitle } from '@/lib/job-title'
 import { hasNativeToast } from '@/lib/platform'
 import { visibleFailureNotices } from '@/lib/settings-form'
 import { useSocketEvent, useTransitionEvent } from '@/lib/socket'
@@ -114,31 +115,31 @@ export function HomePage() {
     (p: JobCompletePayload) => {
       invalidateJobs()
       void queryClient.invalidateQueries({ queryKey: ['history-recent'] })
-      toast.success(`Recipe "${p.recipe.name || 'Untitled'}" created successfully!`)
+      toast.success(t('extract.created', { name: p.recipe.name || t('job.untitled') }))
     },
-    [invalidateJobs, queryClient],
+    [invalidateJobs, queryClient, t],
   )
 
   const handleJobFailed = useCallback(
     (p: JobFailedPayload) => {
       invalidateJobs()
       void queryClient.invalidateQueries({ queryKey: ['history-recent-failed'] })
-      const message = p.error?.trim() || 'The job failed.'
+      const message = p.error?.trim() || t('job.failed')
       setLiveFailures((prev) => [
         { key: `job:${p.job_id}`, message },
         ...prev.filter((item) => item.key !== `job:${p.job_id}`),
       ])
       if (!hasNativeToast()) toast.error(message, { duration: Infinity, id: `job-failed-${p.job_id}` })
     },
-    [invalidateJobs, queryClient],
+    [invalidateJobs, queryClient, t],
   )
 
   const handleJobCancelled = useCallback(
     (_p: { job_id: string }) => {
       invalidateJobs()
-      toast.info('Job cancelled')
+      toast.info(t('job.cancelled'))
     },
-    [invalidateJobs],
+    [invalidateJobs, t],
   )
 
   const handleTransition = useCallback(
@@ -168,8 +169,8 @@ export function HomePage() {
       setUrlInput('')
       toast.success(
         data.queue_position > 1
-          ? `Job queued (position ${data.queue_position})`
-          : 'Job started!',
+          ? t('extract.queuedAt', { position: data.queue_position })
+          : t('extract.started'),
       )
     },
     onError: (err: Error) => {
@@ -182,7 +183,7 @@ export function HomePage() {
     onSuccess: (data) => {
       invalidateJobs()
       setBatchInput('')
-      toast.success(`Queued ${data.count} job(s)`)
+      toast.success(t('extract.queuedBatch', { count: data.count }))
     },
     onError: (err: Error) => {
       toast.error(err.message)
@@ -202,20 +203,20 @@ export function HomePage() {
   const handleSubmit = useCallback(() => {
     const url = urlInput.trim()
     if (!url) {
-      toast.error('Please enter a video URL')
+      toast.error(t('extract.enterUrl'))
       return
     }
     if (!isValidUrl(url)) {
-      toast.error('Please enter a valid URL')
+      toast.error(t('extract.invalidUrl'))
       return
     }
     createJobMutation.mutate(url)
-  }, [urlInput, createJobMutation])
+  }, [urlInput, createJobMutation, t])
 
   const handleBatchSubmit = useCallback(() => {
     const raw = batchInput.trim()
     if (!raw) {
-      toast.error('Enter at least one URL')
+      toast.error(t('extract.batchEmpty'))
       return
     }
     const urls = raw
@@ -223,11 +224,11 @@ export function HomePage() {
       .map((u) => u.trim())
       .filter(Boolean)
     if (urls.length > 50) {
-      toast.error('Maximum 50 URLs per batch')
+      toast.error(t('extract.batchMax'))
       return
     }
     batchJobsMutation.mutate(urls)
-  }, [batchInput, batchJobsMutation])
+  }, [batchInput, batchJobsMutation, t])
 
   if (
     sharedUrl &&
@@ -246,7 +247,7 @@ export function HomePage() {
       <div className="space-y-1 text-center">
         <h1 className="text-2xl font-bold">Pick-a-Recipe</h1>
         <p className="text-sm text-muted-foreground">
-          Extract recipes from TikTok, YouTube, Instagram and more
+          {t('extract.tagline')}
         </p>
       </div>
 
@@ -257,7 +258,7 @@ export function HomePage() {
             inputMode="url"
             enterKeyHint="go"
             autoCorrect="off"
-            placeholder="Paste URL here (TikTok, YouTube, Instagram, or any recipe website…)"
+            placeholder={t('extract.placeholder')}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             onKeyDown={(e) => {
@@ -273,7 +274,7 @@ export function HomePage() {
             disabled={createJobMutation.isPending}
           >
             <SparklesIcon />
-            Extract Recipe
+            {t('extract.submit')}
           </Button>
         </div>
 
@@ -286,13 +287,13 @@ export function HomePage() {
             <ChevronDownIcon
               className={`size-3.5 transition-transform ${batchOpen ? 'rotate-180' : ''}`}
             />
-            Batch import (multiple URLs)
+            {t('extract.batchToggle')}
           </button>
           {batchOpen && (
             <div className="space-y-2 border-t px-3 pb-3 pt-2">
               <Textarea
                 rows={4}
-                placeholder="One URL per line (max 50)…"
+                placeholder={t('extract.batchPlaceholder')}
                 value={batchInput}
                 onChange={(e) => setBatchInput(e.target.value)}
                 className="w-full resize-none text-sm"
@@ -304,7 +305,7 @@ export function HomePage() {
                 disabled={batchJobsMutation.isPending}
               >
                 <LayersIcon />
-                Queue All
+                {t('extract.queueAll')}
               </Button>
             </div>
           )}
@@ -340,7 +341,7 @@ export function HomePage() {
       {(activeJobs.length > 0 || jobsLoading) && (
         <section className="space-y-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            Active Jobs
+            {t('extract.activeJobs')}
             {!jobsLoading && (
               <span className="text-xs font-normal text-muted-foreground">
                 ({activeJobs.length})
@@ -369,7 +370,7 @@ export function HomePage() {
 
       {(recentCompleted.length > 0 || historyLoading) && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold">Recently Completed</h2>
+          <h2 className="text-sm font-semibold">{t('extract.recent')}</h2>
           {historyLoading ? (
             <div className="space-y-2">
               <Skeleton className="h-12 w-full rounded-lg" />
@@ -384,13 +385,13 @@ export function HomePage() {
                 >
                   <CheckCircle2Icon className="size-4 shrink-0 text-emerald-500" />
                   <span className="flex-1 truncate font-medium">
-                    {entry.recipe_name ?? entry.video_title ?? 'Untitled Recipe'}
+                    {jobTitle(entry, t) ?? t('job.untitled')}
                   </span>
                   <AppLink
                     to="/tasks"
                     className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
                   >
-                    View
+                    {t('extract.view')}
                   </AppLink>
                 </div>
               ))}
@@ -399,7 +400,7 @@ export function HomePage() {
           <AppLink to="/tasks">
             <Button variant="secondary" size="sm">
               <ListChecksIcon />
-              View All Tasks
+              {t('extract.viewAll')}
             </Button>
           </AppLink>
         </section>
