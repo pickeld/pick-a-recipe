@@ -19,6 +19,7 @@ and flags a menu that has meat and dairy dishes (or a dish already mixed).
 from __future__ import annotations
 
 import json
+import math
 from datetime import date
 from typing import Any
 
@@ -142,7 +143,8 @@ def _guests(value: Any) -> int:
         number = float(value)
     except (TypeError, ValueError):
         raise RecipeInvalid("guests must be a whole number")
-    if number != int(number):
+    # float() accepts "nan" and "inf", which int() cannot convert.
+    if not math.isfinite(number) or number != int(number):
         raise RecipeInvalid("guests must be a whole number")
     if not MIN_GUESTS <= number <= MAX_GUESTS:
         raise RecipeInvalid(f"guests must be between {MIN_GUESTS} and {MAX_GUESTS}")

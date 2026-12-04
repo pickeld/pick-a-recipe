@@ -129,6 +129,15 @@ def test_guest_bounds_are_inclusive(kitchen):
     assert events.get_event(events.create_event({"name": "b", "date": "2026-12-11", "guests": "200"}))["guests"] == 200
 
 
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", float("nan"), float("inf")])
+def test_non_finite_guests_are_refused(kitchen, bad):
+    event_id = events.create_event({"name": "a", "date": "2026-12-11", "guests": 4})
+    with pytest.raises(RecipeInvalid):
+        events.get_event(event_id, guests=bad)
+    with pytest.raises(RecipeInvalid):
+        events.create_event({"name": "b", "date": "2026-12-11", "guests": bad})
+
+
 def test_dishes_are_validated_and_bounded(kitchen, monkeypatch):
     soup = _recipe("Soup", ["1 onion"])
     event_id = _event()
