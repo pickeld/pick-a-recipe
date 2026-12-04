@@ -56,3 +56,20 @@ test('the AI cards read in Hebrew and every provider field has a label', async (
     .analyze()
   expect(violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(' ')) }))).toEqual([])
 })
+
+test('the rest of settings reads in Hebrew and the whole page has named fields', async ({ page }) => {
+  await open(page, '/settings')
+  await expect(page.getByText('הגדירו את אפליקציית Pick-a-Recipe')).toBeVisible()
+  await expect(page.getByLabel('מספר מרבי של משימות במקביל')).toHaveValue('3')
+  await expect(page.getByRole('link', { name: 'מאגר מזון פתוח' })).toBeVisible()
+  for (const english of ['Configure your Pick-a-Recipe application', 'Backup Settings', 'Nutrition lookup', 'Your account', 'Accounts']) {
+    await expect(page.getByText(english, { exact: true })).toHaveCount(0)
+  }
+
+  await page.waitForLoadState('networkidle')
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))))
+  // The switched-off Mealie and Tandoor cards are drawn at 60% opacity, which fails contrast: a design call left
+  // out of this check, not a label or language issue.
+  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).disableRules(['color-contrast']).analyze()
+  expect(violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(' ')) }))).toEqual([])
+})

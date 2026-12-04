@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useCallback, useId, useRef, useState } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -65,11 +65,13 @@ function FieldHint({ children }: { children: React.ReactNode }) {
   return <p className="text-xs text-muted-foreground mt-1">{children}</p>
 }
 
-function Field({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
+/** `children` gets the control's id, so the label names it. */
+function Field({ label, hint, children }: { label: string; hint?: React.ReactNode; children: (id: string) => React.ReactNode }) {
+  const id = useId()
   return (
     <div className="flex flex-col gap-1.5">
-      <Label>{label}</Label>
-      {children}
+      <Label htmlFor={id}>{label}</Label>
+      {children(id)}
       {hint && <FieldHint>{hint}</FieldHint>}
     </div>
   )
@@ -118,6 +120,7 @@ export function SettingsPage() {
   const [confirm, confirmDialog] = useNativeConfirm()
   const cookiesFileRef = useRef<HTMLInputElement>(null)
   const importFileRef = useRef<HTMLInputElement>(null)
+  const cookiesLabelId = useId()
 
   async function handleSave() {
     if (!dirty) return
@@ -131,7 +134,7 @@ export function SettingsPage() {
     try {
       await api.saveConfig(draft)
       setShowModelErrors(false)
-      toast.success('Settings saved')
+      toast.success(t('settings.saved'))
       if (providers) {
         queryClient.setQueryData(
           ['aiProviders'],
@@ -149,7 +152,7 @@ export function SettingsPage() {
         setShowModelErrors(true)
         toast.error(t('aiProviders.modelRequiredToast'))
       } else {
-        toast.error(err instanceof Error ? err.message : 'Failed to save settings')
+        toast.error(err instanceof Error ? err.message : t('settings.saveFailed'))
       }
     } finally {
       setSaving(false)
@@ -166,7 +169,7 @@ export function SettingsPage() {
       toast.success(result.message)
       await queryClient.invalidateQueries({ queryKey: ['config'] })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to upload cookies file')
+      toast.error(err instanceof Error ? err.message : t('settings.cookies.uploadFailed'))
     } finally {
       setCookiesUploading(false)
     }
@@ -174,9 +177,9 @@ export function SettingsPage() {
 
   async function handleDeleteCookies() {
     const confirmed = await confirm({
-      title: 'Delete cookies file?',
-      message: 'This will remove the uploaded cookies file. Downloads that required authentication may start failing.',
-      confirmLabel: 'Delete',
+      title: t('settings.cookies.deleteTitle'),
+      message: t('settings.cookies.deleteBody'),
+      confirmLabel: t('common.delete'),
       destructive: true,
     })
     if (!confirmed) return
@@ -185,7 +188,7 @@ export function SettingsPage() {
       toast.success(result.message)
       await queryClient.invalidateQueries({ queryKey: ['config'] })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to delete cookies')
+      toast.error(err instanceof Error ? err.message : t('settings.cookies.deleteFailed'))
     }
   }
 
@@ -212,12 +215,12 @@ export function SettingsPage() {
       const text = await file.text()
       const parsed: unknown = JSON.parse(text)
       await api.importSettings(parsed)
-      toast.success('Settings imported successfully')
+      toast.success(t('settings.backup.imported'))
       reset()
       await queryClient.invalidateQueries({ queryKey: ['config'] })
       await queryClient.invalidateQueries({ queryKey: ['session'] })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to import settings')
+      toast.error(err instanceof Error ? err.message : t('settings.backup.importFailed'))
     }
   }
 
@@ -276,12 +279,9 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <UtensilsIcon className="size-4" />
-            Nutrition lookup
+            {t('settings.nutrition.title')}
           </CardTitle>
-          <CardDescription>
-            Ingredients are costed from a built-in table first. Anything it does not
-            recognise can be looked up live in Open Food Facts.
-          </CardDescription>
+          <CardDescription>{t('settings.nutrition.description')}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex items-center gap-3">
@@ -293,21 +293,14 @@ export function SettingsPage() {
               }
             />
             <div>
-              <Label htmlFor="nutrition_lookup_enabled">
-                Look unknown ingredients up in Open Food Facts
-              </Label>
+              <Label htmlFor="nutrition_lookup_enabled">{t('settings.nutrition.toggle')}</Label>
               <p className="text-xs text-muted-foreground">
-                An{' '}
-                <ExternalLink
-                  href="https://world.openfoodfacts.org/"
-                  rel="noreferrer"
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
-                  open food database
-                </ExternalLink>{' '}
-                with worldwide coverage. No API key or account needed. Turn this
-                off for a fully offline instance; the built-in table keeps
-                working either way.
+                <Trans
+                  i18nKey="settings.nutrition.hint"
+                  components={{
+                    db: <ExternalLink href="https://world.openfoodfacts.org/" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground" />,
+                  }}
+                />
               </p>
             </div>
           </div>
@@ -319,35 +312,30 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <LanguagesIcon className="size-4" />
-            Recipe Language
+            {t('settings.language.title')}
           </CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field
-            label="Recipe Language"
-            hint="Language the final recipe is written in. Leave empty to keep each recipe in its own language."
-          >
-            <Input
+          <Field label={t('settings.language.title')} hint={t('settings.language.hint')}>
+            {id => <Input
+              id={id}
               type="text"
-              placeholder="Original language"
+              placeholder={t('settings.language.placeholder')}
               value={get('recipe_lang')}
               onChange={e => set('recipe_lang', e.target.value)}
-            />
+            />}
           </Field>
           <Field
-            label="Transcription Code"
-            hint={
-              <>
-                Two-letter code to translate recipes into (e.g. <code className="font-mono text-xs">he</code>, <code className="font-mono text-xs">en</code>). Leave empty to keep the original language and detect speech automatically.
-              </>
-            }
+            label={t('settings.language.code')}
+            hint={<Trans i18nKey="settings.language.codeHint" components={{ code: <code className="font-mono text-xs" /> }} />}
           >
-            <Input
+            {id => <Input
+              id={id}
               type="text"
               placeholder="auto"
               value={get('target_language')}
               onChange={e => set('target_language', e.target.value)}
-            />
+            />}
           </Field>
         </CardContent>
       </Card>
@@ -357,24 +345,20 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <SendIcon className="size-4" />
-            Recipe Export
+            {t('settings.export.title')}
           </CardTitle>
-          <CardDescription>
-            Where finished recipes get saved. Each enabled destination receives every recipe.
-          </CardDescription>
+          <CardDescription>{t('settings.export.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3 rounded-lg border px-4 py-3">
             <div>
-              <p className="text-sm font-medium">The Chef library (built in)</p>
-              <p className="text-xs text-muted-foreground">
-                Save every extracted recipe to this app&apos;s own library, planner and shopping list.
-              </p>
+              <p className="text-sm font-medium">{t('settings.export.library')}</p>
+              <p className="text-xs text-muted-foreground">{t('settings.export.libraryHint')}</p>
             </div>
             <Switch
               checked={libraryEnabled}
               onCheckedChange={checked => set('library_enabled', checked ? 'true' : 'false')}
-              aria-label="Enable the built-in library"
+              aria-label={t('settings.export.libraryToggle')}
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -388,16 +372,17 @@ export function SettingsPage() {
                     onCheckedChange={checked =>
                       set('mealie_enabled', checked ? 'true' : 'false')
                     }
-                    aria-label="Enable Mealie export"
+                    aria-label={t('settings.export.enable', { target: 'Mealie' })}
                   />
                 </div>
                 <CardDescription className="text-xs">
-                  {mealieEnabled ? 'Enabled' : 'Disabled'}
+                  {mealieEnabled ? t('settings.export.enabled') : t('settings.export.disabled')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
-                <Field label="Mealie URL">
-                  <Input
+                <Field label={t('settings.export.url', { target: 'Mealie' })}>
+                  {id => <Input
+                    id={id}
                     type="url"
                     placeholder="http://localhost:9925"
                     autoComplete="off"
@@ -408,16 +393,17 @@ export function SettingsPage() {
                     spellCheck={false}
                     value={get('mealie_host')}
                     onChange={e => set('mealie_host', e.target.value)}
-                  />
+                  />}
                 </Field>
-                <Field label="Mealie API Key">
-                  <Input
+                <Field label={t('settings.export.apiKey', { target: 'Mealie' })}>
+                  {id => <Input
+                    id={id}
                     type="password"
-                    placeholder="Your Mealie API key"
+                    placeholder={t('settings.export.apiKeyPlaceholder', { target: 'Mealie' })}
                     autoComplete="off"
                     value={get('mealie_api_key')}
                     onChange={e => set('mealie_api_key', e.target.value)}
-                  />
+                  />}
                 </Field>
               </CardContent>
             </Card>
@@ -432,16 +418,17 @@ export function SettingsPage() {
                     onCheckedChange={checked =>
                       set('tandoor_enabled', checked ? 'true' : 'false')
                     }
-                    aria-label="Enable Tandoor export"
+                    aria-label={t('settings.export.enable', { target: 'Tandoor' })}
                   />
                 </div>
                 <CardDescription className="text-xs">
-                  {tandoorEnabled ? 'Enabled' : 'Disabled'}
+                  {tandoorEnabled ? t('settings.export.enabled') : t('settings.export.disabled')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
-                <Field label="Tandoor URL">
-                  <Input
+                <Field label={t('settings.export.url', { target: 'Tandoor' })}>
+                  {id => <Input
+                    id={id}
                     type="url"
                     placeholder="https://tandoor.example.com"
                     autoComplete="off"
@@ -452,16 +439,17 @@ export function SettingsPage() {
                     spellCheck={false}
                     value={get('tandoor_host')}
                     onChange={e => set('tandoor_host', e.target.value)}
-                  />
+                  />}
                 </Field>
-                <Field label="Tandoor API Key">
-                  <Input
+                <Field label={t('settings.export.apiKey', { target: 'Tandoor' })}>
+                  {id => <Input
+                    id={id}
                     type="password"
-                    placeholder="Your Tandoor API key"
+                    placeholder={t('settings.export.apiKeyPlaceholder', { target: 'Tandoor' })}
                     autoComplete="off"
                     value={get('tandoor_api_key')}
                     onChange={e => set('tandoor_api_key', e.target.value)}
-                  />
+                  />}
                 </Field>
               </CardContent>
             </Card>
@@ -469,7 +457,7 @@ export function SettingsPage() {
 
           {!libraryEnabled && !mealieEnabled && !tandoorEnabled && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-              <strong>No recipe destination is enabled.</strong> Recipes will not be saved anywhere until you enable the library, Mealie or Tandoor.
+              <Trans i18nKey="settings.export.none" components={{ strong: <strong /> }} />
             </div>
           )}
 
@@ -482,8 +470,8 @@ export function SettingsPage() {
               }
             />
             <div>
-              <Label htmlFor="confirm_before_upload">Ask me before uploading</Label>
-              <FieldHint>Show a preview of the recipe first, then upload once you confirm.</FieldHint>
+              <Label htmlFor="confirm_before_upload">{t('settings.export.confirm')}</Label>
+              <FieldHint>{t('settings.export.confirmHint')}</FieldHint>
             </div>
           </div>
         </CardContent>
@@ -494,16 +482,14 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <VideoIcon className="size-4" />
-            Video Downloads (YouTube, Instagram, etc.)
+            {t('settings.cookies.title')}
           </CardTitle>
-          <CardDescription>
-            Configure authentication when downloads fail. YouTube may show bot-check errors; Instagram may block anonymous requests.
-          </CardDescription>
+          <CardDescription>{t('settings.cookies.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label>Upload Cookies File</Label>
-            <div className="flex items-center gap-3 flex-wrap">
+            <p id={cookiesLabelId} className="text-sm font-medium leading-none">{t('settings.cookies.label')}</p>
+            <div role="group" aria-labelledby={cookiesLabelId} className="flex items-center gap-3 flex-wrap">
               <Button
                 variant="outline"
                 size="sm"
@@ -511,16 +497,16 @@ export function SettingsPage() {
                 onClick={() => cookiesFileRef.current?.click()}
               >
                 <UploadIcon />
-                {cookiesUploading ? 'Uploading…' : 'Choose cookies.txt file'}
+                {cookiesUploading ? t('settings.cookies.uploading') : t('settings.cookies.choose')}
               </Button>
               {hasCookiesFile && (
                 <Button variant="destructive" size="sm" onClick={() => void handleDeleteCookies()}>
                   <Trash2Icon />
-                  Delete cookies
+                  {t('settings.cookies.delete')}
                 </Button>
               )}
               <span className="text-sm text-muted-foreground">
-                {hasCookiesFile ? 'Cookies file configured' : 'No cookies file uploaded'}
+                {hasCookiesFile ? t('settings.cookies.configured') : t('settings.cookies.missing')}
               </span>
             </div>
             <input
@@ -531,24 +517,21 @@ export function SettingsPage() {
               onChange={handleCookiesUpload}
             />
             <FieldHint>
-              Upload a Netscape-format cookies.txt file exported from your browser.{' '}
+              {t('settings.cookies.hint')}{' '}
               <ExternalLink
                 href="https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp"
                 rel="noreferrer"
                 className="underline underline-offset-2 hover:text-foreground"
               >
-                How to export cookies
+                {t('settings.cookies.howLink')}
               </ExternalLink>
             </FieldHint>
           </div>
 
           <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-            <p className="font-medium text-foreground mb-1">How to get cookies:</p>
+            <p className="font-medium text-foreground mb-1">{t('settings.cookies.howTitle')}</p>
             <ol className="list-decimal list-inside space-y-0.5">
-              <li>Install a browser extension like "Get cookies.txt LOCALLY" or "cookies.txt"</li>
-              <li>Log into the video site in your browser (YouTube, Instagram, etc.)</li>
-              <li>Use the extension to export cookies for that site</li>
-              <li>Click "Choose cookies.txt file" above to upload the exported file</li>
+              {(['step1', 'step2', 'step3', 'step4'] as const).map(step => <li key={step}>{t(`settings.cookies.${step}`)}</li>)}
             </ol>
           </div>
         </CardContent>
@@ -559,15 +542,13 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ListIcon className="size-4" />
-            Queue
+            {t('settings.queue.title')}
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field
-            label="Max Concurrent Jobs"
-            hint="Override with the MAX_CONCURRENT_JOBS environment variable."
-          >
-            <Input
+          <Field label={t('settings.queue.max')} hint={t('settings.queue.hint')}>
+            {id => <Input
+              id={id}
               type="number"
               min={1}
               max={16}
@@ -577,7 +558,7 @@ export function SettingsPage() {
                 set('max_concurrent_jobs', String(clamped))
               }}
               className="w-28"
-            />
+            />}
           </Field>
         </CardContent>
       </Card>
@@ -596,13 +577,9 @@ export function SettingsPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <UsersIcon className="size-4" />
-              Accounts
+              {t('users.title')}
             </CardTitle>
-            <CardDescription>
-              Sign-in, accounts and admin rights come from your identity
-              provider. Add or remove people there, and use its groups to
-              decide who administers this instance.
-            </CardDescription>
+            <CardDescription>{t('settings.ssoAccounts')}</CardDescription>
           </CardHeader>
         </Card>
       )}
@@ -619,27 +596,25 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <DatabaseBackupIcon className="size-4" />
-            Backup Settings
+            {t('settings.backup.title')}
           </CardTitle>
-          <CardDescription>
-            Download your settings as a JSON file or restore them from a previous backup.
-          </CardDescription>
+          <CardDescription>{t('settings.backup.description')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-4">
             <div className="flex flex-col gap-1.5">
               <Button variant="outline" onClick={handleExport}>
                 <DownloadIcon />
-                Export
+                {t('settings.backup.export')}
               </Button>
-              <FieldHint>Saves everything, including API keys, to a file on your device.</FieldHint>
+              <FieldHint>{t('settings.backup.exportHint')}</FieldHint>
             </div>
             <div className="flex flex-col gap-1.5">
               <Button variant="outline" onClick={() => importFileRef.current?.click()}>
                 <UploadIcon />
-                Import
+                {t('settings.backup.import')}
               </Button>
-              <FieldHint>Restore from a previously exported file.</FieldHint>
+              <FieldHint>{t('settings.backup.importHint')}</FieldHint>
               <input
                 ref={importFileRef}
                 type="file"
@@ -657,7 +632,7 @@ export function SettingsPage() {
         <div className="fixed bottom-0 left-0 right-0 z-40 flex justify-end border-t border-border bg-background/90 px-4 py-3 backdrop-blur-sm">
           <Button onClick={handleSave} disabled={saving}>
             <SaveIcon />
-            {saving ? 'Saving…' : 'Save Settings'}
+            {saving ? t('settings.saving') : t('settings.save')}
           </Button>
         </div>
       )}
