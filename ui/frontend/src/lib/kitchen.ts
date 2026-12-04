@@ -3,6 +3,7 @@
  * shopping, Sous Chef and importers.
  */
 import { ApiError, request } from '@/lib/api'
+import type { KosherInfo, KosherUserValue, KosherValue } from '@/lib/kosher'
 import type { StepLike } from '@/lib/step-sections'
 
 // ===== Types =====
@@ -32,6 +33,7 @@ export interface RecipeSummary {
   last_cooked: string | null
   cook_count: number
   calories: number | null
+  kosher?: KosherInfo
   source_kind: string
   language: string
   created_at: string
@@ -125,6 +127,7 @@ export interface Recipe {
   steps: Step[]
   nutrition: Nutrition | null
   collections: { id: number; name: string }[]
+  kosher?: KosherInfo
   user: UserMeta
   units: UnitSystem
   created_by: string | null
@@ -211,6 +214,8 @@ export interface PlanEntry {
   leftover_of: number | null
   note: string
   per_serving: Nutrients | null
+  /** Effective kosher category of the recipe; null for an entry without one. */
+  kosher?: KosherValue | null
   created_by: string | null
 }
 
@@ -345,6 +350,7 @@ export interface ListParams {
   max_time?: number
   favorites?: boolean
   collection?: number
+  kosher?: KosherValue
   sort?: string
   limit?: number
   offset?: number
@@ -403,6 +409,9 @@ export const kitchen = {
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/nutrition`, { method: 'PUT', json: { per_serving: perServing } }),
   resetNutrition: (id: string) =>
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/nutrition`, { method: 'DELETE' }),
+  /** The user's kosher category, or null to go back to the suggestion. */
+  setKosher: (id: string, value: KosherUserValue | null) =>
+    request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/kosher`, { method: 'PUT', json: { value } }),
   setMeta: (id: string, meta: Partial<Pick<UserMeta, 'favorite' | 'rating' | 'note'>>) =>
     request<UserMeta>(`${K}/recipes/${encodeURIComponent(id)}/me`, { method: 'PUT', json: meta }),
   markCooked: (id: string, body: { servings?: number | null; note?: string; cooked_on?: string }) =>

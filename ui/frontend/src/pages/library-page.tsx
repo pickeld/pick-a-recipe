@@ -6,6 +6,7 @@ import { BookOpen, Download, Flame, FolderHeart, Heart, History, Import, Plus, S
 import { toast } from 'sonner'
 
 import { kitchen, type ListParams, type RecipeSummary } from '@/lib/kitchen'
+import { KOSHER_VALUES, type KosherValue } from '@/lib/kosher'
 import { appNavigate } from '@/lib/native/navigation'
 import { platform } from '@/lib/platform'
 import { cn } from '@/lib/utils'
@@ -18,6 +19,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ChipsInput, EmptyState, Minutes, PageHeader, Rating, RecipeImage, errorText } from '@/components/kitchen/bits'
+import { KosherBadge } from '@/components/kitchen/kosher'
 import { EMPTY_EDITOR, RecipeEditor, valuesToPatch } from '@/components/kitchen/recipe-editor'
 
 const PAGE = 48
@@ -64,6 +66,7 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
       </div>
       <div className="flex flex-1 flex-col gap-1 px-0.5">
         <h3 className="line-clamp-2 font-semibold leading-snug" dir="auto">{recipe.name}</h3>
+        <KosherBadge info={recipe.kosher} hideUnknown className="self-start" />
         {(recipe.rating || recipe.tags.length > 0) && (
           <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             {recipe.rating ? <Rating value={recipe.rating} size="sm" /> : null}
@@ -125,6 +128,10 @@ export function LibraryPage() {
   const [tagStates, setTagStates] = useState<Record<string, TagState>>({})
   const [excludeFoods, setExcludeFoods] = useState<string[]>([])
   const [collection, setCollection] = useState<number | null>(Number(params.get('collection')) || null)
+  const [kosher, setKosher] = useState<KosherValue | null>(() => {
+    const v = params.get('kosher') as KosherValue | null
+    return v && KOSHER_VALUES.includes(v) ? v : null
+  })
   const [showFilters, setShowFilters] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -137,9 +144,10 @@ export function LibraryPage() {
     if (favorites) next.set('favorites', '1')
     if (maxTime) next.set('max_time', String(maxTime))
     if (collection) next.set('collection', String(collection))
+    if (kosher) next.set('kosher', kosher)
     setParams(next, { replace: true })
     setLimit(PAGE)
-  }, [q, sort, favorites, maxTime, collection, setParams])
+  }, [q, sort, favorites, maxTime, collection, kosher, setParams])
 
   const listParams: ListParams = useMemo(() => ({
     q,
@@ -147,11 +155,12 @@ export function LibraryPage() {
     favorites,
     max_time: maxTime ?? undefined,
     collection: collection ?? undefined,
+    kosher: kosher ?? undefined,
     tags: Object.entries(tagStates).filter(([, s]) => s === 'include').map(([n]) => n),
     exclude_tags: Object.entries(tagStates).filter(([, s]) => s === 'exclude').map(([n]) => n),
     exclude_ingredients: excludeFoods,
     limit,
-  }), [q, sort, favorites, maxTime, collection, tagStates, excludeFoods, limit])
+  }), [q, sort, favorites, maxTime, collection, kosher, tagStates, excludeFoods, limit])
 
   const { data, isLoading, isFetching, error, isPlaceholderData } = useQuery({
     queryKey: ['kitchen', 'recipes', listParams],
@@ -170,7 +179,7 @@ export function LibraryPage() {
       return next
     })
 
-  const filtersActive = favorites || maxTime || collection || excludeFoods.length || Object.keys(tagStates).length
+  const filtersActive = favorites || maxTime || collection || kosher || excludeFoods.length || Object.keys(tagStates).length
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -231,6 +240,20 @@ export function LibraryPage() {
                 ]}
               />
             )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted-foreground">{t('kosher.filter')}</span>
+            <NativeSelect
+              value={kosher ?? 'all'}
+              onValueChange={(v) => setKosher(v === 'all' ? null : (v as KosherValue))}
+              size="sm"
+              className="w-48"
+              aria-label={t('kosher.filter')}
+              options={[
+                { value: 'all', label: t('kosher.filterAll') },
+                ...KOSHER_VALUES.map((v) => ({ value: v, label: t(`kosher.values.${v}`) })),
+              ]}
+            />
           </div>
           {tags && tags.tags.length > 0 && (
             <div>
