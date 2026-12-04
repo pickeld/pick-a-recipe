@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
@@ -26,9 +27,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,7 +90,11 @@ fun SignInScreen(
         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.auth_sign_in_title), style = MaterialTheme.typography.headlineSmall)
+        Text(
+            stringResource(R.string.auth_sign_in_title),
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+        )
         // Addresses read left to right even when the layout is right to left.
         Text(state.baseUrl, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr))
         if (state.upgraded) {
@@ -113,17 +122,27 @@ fun SignInScreen(
                 onKeyboardAction = { if (canSubmit) submit() },
             )
         }
-        state.problem?.let { problem ->
+        if (state.busy) CircularProgressIndicator()
+        // PAR-042: one live-region node for "Signing in…" and the problem after it. A submit clears the
+        // problem and shows "Signing in…" in the same node, so even a repeated identical error is a text
+        // change TalkBack announces; a node that only appears is not announced.
+        val problem = state.problem
+        val status = when {
+            state.busy -> stringResource(R.string.auth_signing_in)
             // A 429's own text is shown as the server sent it, untranslated.
-            val text = state.serverText.takeIf { problem == SignInProblem.RateLimited } ?: stringResource(problem.message())
-            Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            problem != null -> state.serverText.takeIf { problem == SignInProblem.RateLimited } ?: stringResource(problem.message())
+            else -> null
+        }
+        if (status != null) {
+            Text(
+                status,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (state.busy) Color.Unspecified else MaterialTheme.colorScheme.error,
+                style = if (state.busy) LocalTextStyle.current else MaterialTheme.typography.bodyMedium,
+            )
         }
         state.ssoProblem?.let { problem ->
             Text(stringResource(problem.messageRes()), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        }
-        if (state.busy) {
-            CircularProgressIndicator()
-            Text(stringResource(R.string.auth_signing_in))
         }
         if (state.options.localAuth) {
             Button(submit, Modifier.fillMaxWidth(), enabled = canSubmit) { Text(stringResource(R.string.auth_sign_in)) }

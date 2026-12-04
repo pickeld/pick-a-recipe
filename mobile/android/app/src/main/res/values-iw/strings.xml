@@ -94,6 +94,8 @@
     <string name="pull_refresh_action">רענון</string>
     <!-- P1-4d: errors and offline. -->
     <string name="error_title">לא הצלחנו לטעון את הדף</string>
+    <!-- PAR-042: what TalkBack reads when the error view appears: the title, then the reason. -->
+    <string name="error_pane_title">%1$s. %2$s</string>
     <string name="error_message_network">כדאי לבדוק את החיבור ולנסות שוב.</string>
     <string name="error_message_server">הייתה בעיה בשרת. אפשר לנסות שוב בעוד רגע.</string>
     <string name="error_message_ssl">אישור האבטחה של השרת אינו מהימן, ולכן הדף לא נפתח.</string>

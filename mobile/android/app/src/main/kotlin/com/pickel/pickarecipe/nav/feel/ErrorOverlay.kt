@@ -34,9 +34,16 @@ class ErrorOverlay(
     fun show(failure: LoadFailure) {
         this.failure = failure
         val view = root ?: build().also { root = it }
+        // PAR-042: while the overlay is already showing, a new reason is announced by the live
+        // region; when it appears, the pane title reads the heading first, so no live region then.
+        message?.accessibilityLiveRegion = if (view.isVisible) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
         message?.setText(messageFor(failure.kind))
         details?.text = parent.context.getString(R.string.error_details_text, failure.code, failure.url)
         showDetails(false)
+        // PAR-042: TalkBack reads the pane title when the overlay appears: the heading, then the reason.
+        val context = parent.context
+        val paneTitle = context.getString(R.string.error_pane_title, context.getString(R.string.error_title), context.getString(messageFor(failure.kind)))
+        ViewCompat.setAccessibilityPaneTitle(view, paneTitle)
         view.isVisible = true
         view.bringToFront()
         hidePage(view)
@@ -89,8 +96,7 @@ class ErrorOverlay(
         val message = TextView(context).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
             gravity = Gravity.CENTER
-            // P3-1: the reason is read out when the overlay comes up, not only its title.
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            // PAR-042: no live region on arrival, which read the reason before the heading; the pane title (show) reads both in order.
             setPadding(0, pad / 3, 0, pad / 2)
         }
         val details = TextView(context).apply {
@@ -130,8 +136,9 @@ class ErrorOverlay(
         val scroll = ScrollView(context).apply {
             isFillViewport = true
             setBackgroundResource(R.color.background)
-            ViewCompat.setAccessibilityPaneTitle(this, context.getString(R.string.error_title))
             addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            // PAR-042: attached hidden, so show() makes it visible after the pane title is set and TalkBack hears "pane appeared".
+            isVisible = false
         }
         this.message = message
         this.details = details

@@ -103,6 +103,8 @@
     <string name="pull_refresh_action">Refresh</string>
     <!-- P1-4d: errors and offline. -->
     <string name="error_title">Couldn\'t load this page</string>
+    <!-- PAR-042: what TalkBack reads when the error view appears: the title, then the reason. -->
+    <string name="error_pane_title">%1$s. %2$s</string>
     <string name="error_message_network">Check your connection and try again.</string>
     <string name="error_message_server">The server had a problem. Try again in a moment.</string>
     <string name="error_message_ssl">The server\'s security certificate isn\'t trusted, so the page was not opened.</string>
