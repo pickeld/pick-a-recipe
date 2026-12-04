@@ -142,6 +142,8 @@ export function SettingsPage() {
       reset()
       await queryClient.invalidateQueries({ queryKey: ['config'] })
       await queryClient.invalidateQueries({ queryKey: ['aiProviders'] })
+      // The session lists the set-up upload targets (Mealie/Tandoor URL and token), which this save may change.
+      await queryClient.invalidateQueries({ queryKey: ['session'] })
     } catch (err) {
       if (err instanceof ApiError && err.code === 'provider_model_required') {
         setShowModelErrors(true)
@@ -213,6 +215,7 @@ export function SettingsPage() {
       toast.success('Settings imported successfully')
       reset()
       await queryClient.invalidateQueries({ queryKey: ['config'] })
+      await queryClient.invalidateQueries({ queryKey: ['session'] })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to import settings')
     }

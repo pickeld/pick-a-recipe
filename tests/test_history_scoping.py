@@ -53,6 +53,11 @@ _APP_PRELUDE = """
     app_module.get_job_manager().start_job = (
         lambda job_id, *a, **k: calls['start'].append(job_id))
 
+    # Re-upload refuses a target with no URL or token before any other work.
+    import config as config_module
+    config_module.set_config_value('mealie_host', 'http://mealie.test')
+    config_module.set_config_value('mealie_api_key', 'test-token')
+
     def _upload(target, recipe, image_path):
         calls['upload'].append(target)
         return True

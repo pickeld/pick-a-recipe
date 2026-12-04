@@ -780,6 +780,7 @@ const he = {
     empty: 'אין כאן כלום כרגע.',
     reuploaded: 'המתכון הועלה מחדש. יעד: {{target}}',
     reuploadFailed: 'ההעלאה מחדש נכשלה',
+    reuploadNotConfigured: '{{target}} עדיין לא מוגדר. הוסיפו כתובת ואסימון API בהגדרות.',
     approved: 'אושר — בהעלאה…',
     approveFailed: 'האישור נכשל',
     rejected: 'נדחה',

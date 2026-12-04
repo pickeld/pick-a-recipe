@@ -15,6 +15,40 @@ logger = setup_logger('upload')
 TARGET_LABELS = {'library': 'Library', 'tandoor': 'Tandoor', 'mealie': 'Mealie'}
 
 
+class TargetNotConfigured(ValueError):
+    """An external target was chosen but its URL or API token is not set.
+
+    Raised before any HTTP request, so the caller gets a clear message instead
+    of whatever `requests` says about an empty base URL.
+    """
+
+    code = 'target_not_configured'
+
+    def __init__(self, target: str):
+        self.target = target
+        label = TARGET_LABELS.get(target, target)
+        super().__init__(
+            f'{label} is not set up: add its URL and API token in Settings')
+
+
+def is_target_configured(target: str) -> bool:
+    """True when `target` can be sent to: the library always, others need URL + token."""
+    from config import config
+
+    if target == 'library':
+        return True
+    if target == 'mealie':
+        return bool(config.MEALIE_HOST.strip() and config.MEALIE_API_KEY.strip())
+    if target == 'tandoor':
+        return bool(config.TANDOOR_HOST.strip() and config.TANDOOR_API_KEY.strip())
+    return False
+
+
+def get_configured_targets() -> list[str]:
+    """Targets a recipe can be sent to right now, enabled or not, in label order."""
+    return [t for t in TARGET_LABELS if is_target_configured(t)]
+
+
 def get_enabled_targets() -> list[str]:
     """Return the upload targets currently enabled in Settings, in order."""
     from config import config
@@ -39,6 +73,8 @@ def format_targets(targets: list[str]) -> str:
 
 def upload_to_target(target: str, recipe_data: dict, image_path: Optional[str]) -> bool:
     """Send one recipe to one target. Raises on failure; True if the image went too."""
+    if target in TARGET_LABELS and not is_target_configured(target):
+        raise TargetNotConfigured(target)
     if target == 'library':
         from kitchen.library import save_pipeline_recipe
         save_pipeline_recipe(recipe_data, image_path)

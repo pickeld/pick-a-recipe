@@ -24,6 +24,7 @@ import { formatServerAge, formatServerTime } from '@/lib/date-format'
 import { jobTitle } from '@/lib/job-title'
 import { stageMessageText } from '@/lib/stage-message'
 import { isolate, targetName } from '@/lib/target-name'
+import { reuploadErrorMessage, reuploadTargets } from '@/lib/reupload-targets'
 import { appNavigate } from '@/lib/native/navigation'
 import { useSocketEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
@@ -299,6 +300,17 @@ function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectInd
 
 // ===== Recipe detail modal =====
 
+const REUPLOAD_ICONS: Record<string, React.ReactNode> = { tandoor: <UtensilsIcon />, mealie: <BookIcon /> }
+
+/** One menu entry per configured target; product names stay untranslated. */
+function reuploadItems(targets: string[], onPick: (target: string) => void) {
+  return targets.map((target) => ({
+    label: target === 'tandoor' ? 'Tandoor' : 'Mealie',
+    icon: REUPLOAD_ICONS[target],
+    onSelect: () => onPick(target),
+  }))
+}
+
 interface RecipeModalProps {
   historyId: number | null
   onClose: () => void
@@ -322,14 +334,16 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
       await api.reuploadRecipe(data.id, target)
       toast.success(t('tasks.reuploaded', { target: targetName(target, t) }))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('tasks.reuploadFailed'))
+      toast.error(reuploadErrorMessage(err, target, t))
     } finally {
       setReuploadPending(false)
     }
   }, [data, t])
 
+  const { data: session } = useSession({ fresh: true })
+  const targets = reuploadTargets(session)
   const canManage = data?.can_manage === true
-  const canReupload = canManage && data?.status === 'success' && data.recipe_data != null
+  const canReupload = canManage && data?.status === 'success' && data.recipe_data != null && targets.length > 0
 
   return (
     <Dialog open={historyId !== null} onOpenChange={(open) => { if (!open) onClose() }}>
@@ -393,10 +407,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
               {canReupload && (
                 <NativeMenu
                   align="end"
-                  items={[
-                    { label: 'Tandoor', icon: <UtensilsIcon />, onSelect: () => handleReupload('tandoor') },
-                    { label: 'Mealie', icon: <BookIcon />, onSelect: () => handleReupload('mealie') },
-                  ]}
+                  items={reuploadItems(targets, handleReupload)}
                 >
                   <Button size="sm" disabled={reuploadPending}>
                     <UploadCloudIcon />
@@ -528,6 +539,8 @@ interface TaskRowProps {
   onViewRecipe: (historyId: number) => void
   onDeleteRow: (row: TaskRow) => void
   onReupload: (historyId: number, target: string) => void
+  /** Configured targets the re-upload submenu offers; empty hides it. */
+  reuploadTo: string[]
 }
 
 function TaskRowItem({
@@ -542,6 +555,7 @@ function TaskRowItem({
   onViewRecipe,
   onDeleteRow,
   onReupload,
+  reuploadTo,
 }: TaskRowProps) {
   const { t, i18n } = useTranslation()
   const isTerminal = TERMINAL_STATUSES.has(row.status)
@@ -699,13 +713,10 @@ function TaskRowItem({
           align="end"
           items={[
             isSuccess && { label: t('tasks.viewRecipe'), icon: <EyeIcon />, onSelect: () => onViewRecipe(row.historyId!) },
-            isSuccess && canManage && {
+            isSuccess && canManage && reuploadTo.length > 0 && {
               label: t('tasks.reupload'),
               icon: <UploadCloudIcon />,
-              items: [
-                { label: 'Tandoor', icon: <UtensilsIcon />, onSelect: () => onReupload(row.historyId!, 'tandoor') },
-                { label: 'Mealie', icon: <BookIcon />, onSelect: () => onReupload(row.historyId!, 'mealie') },
-              ],
+              items: reuploadItems(reuploadTo, (target) => onReupload(row.historyId!, target)),
             },
             isApproval && !!row.pendingUploadId && {
               label: t('tasks.reject'),
@@ -788,7 +799,8 @@ const FILTER_OPTIONS: { value: FilterBucket; label: string }[] = [
 export function TasksPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { data: session } = useSession()
+  const { data: session } = useSession({ fresh: true })
+  const reuploadTo = useMemo(() => reuploadTargets(session), [session])
 
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<FilterBucket>('')
@@ -960,7 +972,7 @@ export function TasksPage() {
       await api.reuploadRecipe(historyId, target)
       toast.success(t('tasks.reuploaded', { target: targetName(target, t) }))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('tasks.reuploadFailed'))
+      toast.error(reuploadErrorMessage(err, target, t))
     }
   }, [t])
 
@@ -1181,6 +1193,7 @@ export function TasksPage() {
                 onViewRecipe={setRecipeModalId}
                 onDeleteRow={confirmDeleteRow}
                 onReupload={handleReupload}
+                reuploadTo={reuploadTo}
               />
             ))}
           </div>
