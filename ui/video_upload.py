@@ -43,6 +43,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -338,6 +339,27 @@ def _cut_off(exc: BaseException) -> UploadRejected:
     if isinstance(cause, TimeoutError):
         return UploadRejected(503, 'stalled', f'No data arrived for {READ_IDLE_TIMEOUT} seconds; send it again')
     return UploadRejected(400, 'bad_request', 'The upload ended early')
+
+
+def end_stall(wsgi_input, sock) -> None:
+    """Let the server drain the body of a stalled upload without a traceback.
+
+    After a read timeout, Python's socket file refuses every later read with
+    OSError("cannot read from timed out object"). Werkzeug's server drains an
+    unread body after the response through that same file (its handler's
+    rfile is ``wsgi.input`` for a body with a Content-Length) and logs that
+    OSError as "Error on request". Clearing the flag and shutting the read
+    side lets the drain read what is buffered and then end at EOF; the
+    response still goes out on the write side.
+    """
+    raw = getattr(wsgi_input, 'raw', None)
+    if isinstance(raw, socket.SocketIO):
+        raw._timeout_occurred = False
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RD)
+        except OSError:
+            pass
 
 
 def sniff(path: str) -> str:

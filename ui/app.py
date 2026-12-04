@@ -1983,6 +1983,8 @@ def create_upload_job():
             raise
     except video_upload.UploadRejected as exc:
         _intake_release(ticket)
+        if exc.code == 'stalled':
+            video_upload.end_stall(request.environ.get('wsgi.input'), request.environ.get('werkzeug.socket'))
         return refuse(exc.status, exc.code, exc.message, exc.retry_after)
     except BaseException:
         _intake_release(ticket)
