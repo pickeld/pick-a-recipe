@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Camera, FileUp, Link2, Loader2, Pencil, Server, Upload } from 'lucide-react'
+import { Camera, FileUp, Film, Link2, Loader2, Pencil, Server, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
@@ -21,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox, PageHeader, errorText } from '@/components/kitchen/bits'
 import { RecipeEditor, valuesFromSchema, valuesToSchema } from '@/components/kitchen/recipe-editor'
+import { VideoUploadPanel } from '@/components/video-upload-panel'
 
 /**
  * The first bridge level whose app gets the `/import/:token/options` rule (`since` in contracts/parity.yaml). From it
@@ -298,6 +299,7 @@ export function ImportPage() {
         <Tabs defaultValue="url">
           <TabsList className="flex-wrap">
             <TabsTrigger value="url"><Link2 className="size-4" />{t('import.tabs.url')}</TabsTrigger>
+            <TabsTrigger value="video"><Film className="size-4" />{t('import.tabs.video')}</TabsTrigger>
             <TabsTrigger value="file"><FileUp className="size-4" />{t('import.tabs.file')}</TabsTrigger>
             <TabsTrigger value="photos"><Camera className="size-4" />{t('import.tabs.photos')}</TabsTrigger>
             <TabsTrigger value="json">{t('import.tabs.json')}</TabsTrigger>
@@ -312,6 +314,10 @@ export function ImportPage() {
                 <Button type="submit" disabled={busy || !url.trim()}>{busy && <Loader2 className="size-4 animate-spin" />}{t('import.fetch')}</Button>
               </form>
             </CardContent></Card>
+          </TabsContent>
+
+          <TabsContent value="video">
+            <Card><CardContent className="pt-6"><VideoUploadPanel /></CardContent></Card>
           </TabsContent>
 
           <TabsContent value="file">
