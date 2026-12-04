@@ -788,6 +788,7 @@ const he = {
     priorityFailed: 'עדכון העדיפות נכשל',
     deleted: 'הפריט נמחק',
     deleteFailed: 'המחיקה נכשלה',
+    deleteActive: 'המשימה עדיין רצה. יש לבטל אותה קודם.',
     bulkResult: {
       approve: 'אושרו: {{succeeded}}, דולגו: {{failed}}',
       reject: 'נדחו: {{succeeded}}, דולגו: {{failed}}',

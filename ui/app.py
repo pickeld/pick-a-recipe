@@ -49,6 +49,7 @@ from database import (
     LastAdminError,
     get_history, get_history_entry, get_history_count, delete_history_entry,
     delete_history_entries_bulk, delete_job_entry, delete_jobs_bulk,
+    HistoryJobActiveError,
     get_combined_history_and_jobs, get_combined_history_and_jobs_count,
     get_job, get_active_jobs,
     list_jobs_by_states, count_jobs_by_states, update_job_priority,
@@ -2258,9 +2259,18 @@ def get_history_item(history_id):
 @app.route('/api/history/<int:history_id>', methods=['DELETE'])
 @api_login_required
 def delete_history_item(history_id):
-    """Delete a history entry the caller may manage; anything else is a 404."""
+    """Delete a history entry the caller may manage; anything else is a 404.
+
+    Its finished job record goes with it, or the Tasks page would list the job
+    again. While that job is still active the delete is refused with a 409.
+    """
     user_id, is_admin = _scope()
-    if delete_history_entry(history_id, user_id=user_id, is_admin=is_admin):
+    try:
+        deleted = delete_history_entry(history_id, user_id=user_id, is_admin=is_admin)
+    except HistoryJobActiveError:
+        return jsonify({'error': 'This task is still running. Cancel it first.',
+                        'code': 'task_active'}), 409
+    if deleted:
         return jsonify({'status': 'deleted', 'id': history_id})
     return jsonify({'error': 'History entry not found'}), 404
 
@@ -2271,7 +2281,9 @@ def bulk_delete_history():
     """Delete multiple history entries and/or job entries at once.
 
     Ids the caller may not manage, or that do not exist, are skipped without
-    an error; the counts are the rows actually deleted.
+    an error; the counts are the rows actually deleted. A history entry takes
+    its finished job record with it (not counted in deleted_jobs); an entry
+    whose job is still active is skipped.
     """
     data = request.get_json(silent=True)
     if not data or not isinstance(data, dict):

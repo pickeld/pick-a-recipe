@@ -19,7 +19,7 @@ import {
   UtensilsIcon,
   BookIcon,
 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { formatServerAge, formatServerTime } from '@/lib/date-format'
 import { jobTitle } from '@/lib/job-title'
 import { stageMessageText } from '@/lib/stage-message'
@@ -955,7 +955,11 @@ export function TasksPage() {
       toast.success(t('tasks.deleted'))
       invalidate()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('tasks.deleteFailed'))
+      if (err instanceof ApiError && err.code === 'task_active') {
+        toast.error(t('tasks.deleteActive'))
+      } else {
+        toast.error(err instanceof Error ? err.message : t('tasks.deleteFailed'))
+      }
     }
   }, [invalidate, t])
 
