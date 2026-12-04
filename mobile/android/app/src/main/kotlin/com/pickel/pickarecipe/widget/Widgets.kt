@@ -8,12 +8,18 @@ import androidx.core.net.toUri
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.updateAll
+import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.launch.LaunchActivity
 import com.pickel.pickarecipe.main.MainActivity
+import com.pickel.pickarecipe.shopping.AppPrivateFile
+import com.pickel.pickarecipe.shopping.Remote
 import com.pickel.pickarecipe.shopping.ShoppingFile
 import com.pickel.pickarecipe.timers.KitchenTimers
 import com.pickel.pickarecipe.timers.TimerTap
+import java.io.File
+import java.io.IOException
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val PLAN_FOREGROUND_MILLIS = 15 * 60 * 1000L
 
 /**
  * The home-screen widgets' redraws. A widget keeps no data of its own (no Glance state): each
@@ -62,9 +70,83 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
         KitchenTimers.store(app).listen { timersChanged() }
     }
 
+    private val planTicks = MutableStateFlow(0L)
+    val planChanges: StateFlow<Long> = planTicks.asStateFlow()
+
+    /** Today's plan for the signed-in account; cleared with its session. */
+    val planCache = PlanCache(AppPrivateFile(File(app.filesDir, "widgets/plan.json")))
+    private val planRemote by lazy { PlanRemote(app.appGraph::authorizedClient, app.appGraph.userAgent) }
+
+    @Volatile
+    private var planAttempt: Long? = null
+
+    private fun planChanged() {
+        planTicks.update { it + 1 }
+        scope.launch { update(PlanWidget()) }
+    }
+
+    /** Fetches today's plan for the signed-in session and saves it, unless the session ended meanwhile. */
+    suspend fun refreshPlan() {
+        val graph = app.appGraph
+        val session = graph.pushSession() ?: return
+        val server = session.server ?: return
+        val since = planCache.epoch
+        val day = LocalDate.now().toString()
+        val fetched = planRemote.day(server, day) as? Remote.Ok ?: return
+        if (graph.sessionManager.state.value.generation != session.generation) return
+        val plan = CachedPlan(server, session.session?.pair?.accountId, day, System.currentTimeMillis(), fetched.value)
+        val saved = try {
+            planCache.save(since, plan)
+        } catch (e: IOException) {
+            AppLog.w("Widgets", "could not save the plan: ${e.javaClass.simpleName}")
+            false
+        }
+        if (saved) planChanged()
+    }
+
+    /**
+     * An activity started: with a plan widget placed and someone signed in, its refreshes run (at
+     * most every 15 min). The work runs in order with [sessionEnded], so an end's cancel is never
+     * followed by this start's schedule.
+     */
+    fun foregrounded() = inOrder { startPlanRefresh() }
+
+    /** Schedules the plan's refreshes for the session signed in now, unless it ends while the widgets are looked up. */
+    private suspend fun startPlanRefresh() {
+        val sessions = app.appGraph.sessionManager
+        val state = sessions.state.value
+        if (state.session == null || state.session.server != state.server) return
+        val last = planAttempt
+        if (last != null && System.currentTimeMillis() - last < PLAN_FOREGROUND_MILLIS) return
+        planAttempt = System.currentTimeMillis()
+        if (!placed(PlanWidget::class.java)) return
+        if (sessions.state.value.generation != state.generation) return
+        PlanRefresh.schedule(app)
+        PlanRefresh.now(app)
+    }
+
+    /** Set once the stored session is loaded: a session start before that is the restore, which [refreshAll] covers. */
+    @Volatile
+    private var loaded = false
+
     /** Redraws the account's widgets from what is stored now: at startup, once the stored session is loaded. */
     fun refreshAll() {
+        loaded = true
         shoppingChanged()
+        planChanged()
+    }
+
+    /**
+     * A session started (a sign-in, or one over a held session), after [sessionEnded] for the one
+     * it replaced: the plan's refreshes run again, and today's plan is fetched at once. A session
+     * hook listener: it returns at once, and the work runs in [scope] after the end's.
+     */
+    fun sessionStarted() {
+        if (!loaded) return
+        inOrder {
+            planAttempt = null
+            startPlanRefresh()
+        }
     }
 
     /**
@@ -81,13 +163,19 @@ class Widgets(private val app: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * A session ended: every account widget is redrawn signed out before any later session work
-     * runs. A session hook listener: it returns at once, and the work runs in [scope]. Timers are
-     * the device's, not the account's, as their notifications are.
+     * A session ended: the plan cache goes and its refreshes stop until [sessionStarted], and the
+     * shopping and plan widgets are redrawn signed out, all before any later session work runs.
+     * A session hook listener: it returns at once, and the work runs in [scope]. Timers are the
+     * device's, not the account's, as their notifications are.
      */
     fun sessionEnded() = inOrder {
+        planAttempt = null
+        planCache.clear()
+        PlanRefresh.cancel(app)
         shoppingTicks.update { it + 1 }
+        planTicks.update { it + 1 }
         update(ShoppingWidget())
+        update(PlanWidget())
     }
 
     private suspend fun placed(widget: Class<out GlanceAppWidget>): Boolean =

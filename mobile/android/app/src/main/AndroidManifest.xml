@@ -220,6 +220,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/timer_widget_info" />
         </receiver>
+        <receiver
+            android:name=".widget.PlanWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_plan_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/plan_widget_info" />
+        </receiver>
 
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider

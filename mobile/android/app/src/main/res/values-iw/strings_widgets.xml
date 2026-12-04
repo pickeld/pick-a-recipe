@@ -20,4 +20,14 @@
         <item quantity="two">ועוד %1$d טיימרים</item>
         <item quantity="other">ועוד %1$d טיימרים</item>
     </plurals>
+    <string name="widget_plan_title">התוכנית להיום</string>
+    <string name="widget_plan_description">הארוחות שתכננת להיום.</string>
+    <string name="widget_plan_signed_out">יש להתחבר כדי לראות את התוכנית</string>
+    <string name="widget_plan_empty">אין ארוחות מתוכננות להיום</string>
+    <string name="widget_plan_not_loaded">יש לפתוח את האפליקציה כדי לטעון את התוכנית להיום</string>
+    <string name="widget_plan_untitled">ארוחה</string>
+    <string name="widget_plan_breakfast">ארוחת בוקר</string>
+    <string name="widget_plan_lunch">ארוחת צהריים</string>
+    <string name="widget_plan_dinner">ארוחת ערב</string>
+    <string name="widget_plan_snack">נשנוש</string>
 </resources>

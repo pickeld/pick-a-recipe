@@ -271,5 +271,6 @@ dependencies {
 dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
+    implementation(libs.androidx.work.runtime.ktx) // the plan widget's refresh
     testImplementation(libs.androidx.glance.appwidget.testing)
 }

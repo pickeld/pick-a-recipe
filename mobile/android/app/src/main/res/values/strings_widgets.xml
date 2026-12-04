@@ -19,4 +19,14 @@
         <item quantity="one">+%1$d more timer</item>
         <item quantity="other">+%1$d more timers</item>
     </plurals>
+    <string name="widget_plan_title">Today\'s plan</string>
+    <string name="widget_plan_description">The meals you planned for today.</string>
+    <string name="widget_plan_signed_out">Sign in to see your plan</string>
+    <string name="widget_plan_empty">Nothing planned for today</string>
+    <string name="widget_plan_not_loaded">Open the app to load today\'s plan</string>
+    <string name="widget_plan_untitled">Meal</string>
+    <string name="widget_plan_breakfast">Breakfast</string>
+    <string name="widget_plan_lunch">Lunch</string>
+    <string name="widget_plan_dinner">Dinner</string>
+    <string name="widget_plan_snack">Snack</string>
 </resources>
