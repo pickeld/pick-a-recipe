@@ -74,7 +74,8 @@ sealed interface ShareState {
  * lost its read grant shows [FileProblem.Unreadable] on the next tap instead of retrying. An
  * upload cut off by process death is never restarted by itself: the restored sheet asks again,
  * and the kept key makes a repeat of one the server did queue return that job.
- * [progress] is the running upload's share of bytes written, null when there is none to show.
+ * A video's [importer] runs it in [VideoUploadService], which outlives this model and waits out
+ * short `Retry-After`s itself, so a video's Busy is shown at once.
  */
 class ShareViewModel(
     private val shared: Shared,
@@ -83,7 +84,6 @@ class ShareViewModel(
     private val importer: suspend (server: String, item: Shared, key: String) -> ShareOutcome,
     private val newKey: () -> String = ::newIdempotencyKey,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
-    val progress: StateFlow<Float?> = MutableStateFlow(null),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(initial())
     val state: StateFlow<ShareState> = mutableState.asStateFlow()
@@ -177,7 +177,7 @@ class ShareViewModel(
                 is ShareOutcome.Busy -> {
                     val wait = outcome.retryAfterMillis
                     notBefore = now() + wait
-                    if (wait > AUTO_WAIT_MILLIS || waits++ >= AUTO_WAITS) return ShareState.Busy(item)
+                    if (item is Shared.Video || wait > AUTO_WAIT_MILLIS || waits++ >= AUTO_WAITS) return ShareState.Busy(item)
                 }
                 ShareOutcome.SignedOut -> return ShareState.SignedOut
                 ShareOutcome.Unreachable -> return ShareState.Unreachable(item)

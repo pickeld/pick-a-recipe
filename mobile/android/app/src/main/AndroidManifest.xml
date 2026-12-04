@@ -13,6 +13,8 @@
          type specialUse that keeps the CPU awake until the next timer ends. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- A shared video uploads in VideoUploadService, a foreground service of type dataSync. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The ring wakes the screen with TimerRingActivity. From API 34 Play grants this only to
          alarm and calling apps; TimerNotices checks canUseFullScreenIntent and otherwise rings
@@ -100,8 +102,8 @@
         </activity>
 
         <!-- P2-5: share a link from another app to import it. Its own task, so the
-             sheet opens over the sharing app and leaves no trace in recents, except
-             while a video uploads or its outcome has no notice to show (ShareActivity lists the task then). -->
+             sheet opens over the sharing app and leaves no trace in recents. A video's
+             upload goes on in VideoUploadService when the sheet closes. -->
         <activity
             android:name=".share.ShareActivity"
             android:excludeFromRecents="true"
@@ -194,6 +196,14 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
+
+        <!-- A shared video's upload, started from the share sheet's tap. dataSync: it moves the
+             user's file to their server; shortService ends after about 3 minutes, too short
+             for 95 MiB. Android 15 caps dataSync at 6 hours a day and calls onTimeout. -->
+        <service
+            android:name=".share.VideoUploadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- P1-9: AppCompat keeps the in-app language choice below API 33 and hands it to
              the system's per-app language on the first start on 33+. -->

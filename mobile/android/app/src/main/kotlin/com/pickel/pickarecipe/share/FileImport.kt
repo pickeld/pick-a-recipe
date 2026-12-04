@@ -74,6 +74,9 @@ enum class FileProblem {
     /** A 401 after an upload that outlived the access token (a proxy held the body): a faster link is needed. */
     VideoUploadOutlivedToken,
 
+    /** Android stopped the upload's foreground service: Android 15's daily dataSync time ran out, or it refused the start. */
+    VideoUploadStopped,
+
     /** 413 without the server's code: a proxy in front of it refused a body this large. */
     ProxyTooLarge,
 }

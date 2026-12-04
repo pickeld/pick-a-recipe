@@ -179,7 +179,8 @@
     <string name="share_confirm_video_title">לייבא את הסרטון?</string>
     <string name="share_confirm_video_body">Pick-a-Recipe יעלה את הסרטון לשרת שלך ויחלץ ממנו את המתכון.</string>
     <string name="share_confirm_video_body_size">Pick-a-Recipe יעלה את הסרטון (%1$s) לשרת שלך ויחלץ ממנו את המתכון.</string>
-    <string name="share_uploading">הסרטון עולה… יש להשאיר את החלון פתוח עד שההעלאה תסתיים.</string>
+    <string name="share_uploading">הסרטון עולה… אפשר לסגור את החלון: ההעלאה תימשך, והתראה תספר איך היא הסתיימה.</string>
+    <string name="share_uploading_unseen">הסרטון עולה… גם אם החלון ייסגר ההעלאה תימשך, אבל כשההתראות כבויות רק החלון הזה יכול לספר איך היא הסתיימה.</string>
     <string name="share_video_too_large_body">סרטון צריך להיות קטן מ-95MB.</string>
     <string name="share_video_too_long_title">הסרטון ארוך מדי</string>
     <string name="share_video_too_long_body">אורך סרטון יכול להיות עד 20 דקות.</string>
@@ -194,5 +195,9 @@
     <string name="share_server_full_body">אין בו כרגע מקום לסרטון נוסף. אפשר לנסות שוב מאוחר יותר.</string>
     <string name="share_proxy_too_large_body">השרת שלך, או שרת ביניים שלפניו, סירב לקבל קובץ גדול כל כך.</string>
     <string name="share_upload_notice_started_title">הסרטון הועלה</string>
+    <string name="share_upload_progress_title">סרטון עולה</string>
+    <string name="share_upload_checking">השרת בודק את הסרטון…</string>
+    <string name="share_upload_stopped_title">ההעלאה הופסקה</string>
+    <string name="share_upload_stopped_body">מערכת Android הפסיקה את ההעלאה: היא מגבילה את משך הזמן שבו אפליקציה יכולה להעלות ברקע בכל יום. אפשר לשתף את הסרטון שוב מאוחר יותר.</string>
     <string name="share_video_outlived_token_body">ההעלאה נמשכה יותר מהזמן שהשרת שלך מקבל. אפשר לנסות שוב בחיבור מהיר יותר, למשל ברשת Wi-Fi.</string>
 </resources>

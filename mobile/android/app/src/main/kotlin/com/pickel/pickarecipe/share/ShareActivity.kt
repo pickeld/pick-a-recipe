@@ -1,6 +1,5 @@
 package com.pickel.pickarecipe.share
 
-import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -22,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -31,8 +31,6 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.createSavedStateHandle
@@ -47,8 +45,6 @@ import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import kotlinx.coroutines.launch
 
-private const val STATE_LISTED = "com.pickel.pickarecipe.share.LISTED"
-
 /**
  * P2-5: the `ACTION_SEND` target. A translucent sheet over the sharing app
  * that shows the link and, once the user taps Import, starts the import in
@@ -57,7 +53,9 @@ private const val STATE_LISTED = "com.pickel.pickarecipe.share.LISTED"
  * Shared photos (up to [MAX_PHOTOS]) or one PDF are uploaded the same way, read through the
  * share's URI grant, which lasts while this activity does; the staged batch then opens in the
  * app at `/import/<token>/options` on the server it was uploaded to. One shared video is
- * uploaded to `POST /api/jobs/upload` and queues a job, which Open shows as a link's does.
+ * uploaded to `POST /api/jobs/upload` by [VideoUploadService], which takes the grant along, and
+ * queues a job, which Open shows as a link's does. The sheet may close mid-upload: the service
+ * goes on and posts the outcome; only Cancel, here or in its notification, stops it.
  */
 class ShareActivity : AppCompatActivity() {
     private val viewModel: ShareViewModel by viewModels {
@@ -67,7 +65,6 @@ class ShareActivity : AppCompatActivity() {
                 val servers = ServerStore(applicationContext.serverDataStore)
                 val importer = ShareImporter(graph.authorizedClient())
                 val files = FileImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
-                val videos = VideoImporter(graph.authorizedClient(), ResolverFiles(contentResolver))
                 ShareViewModel(
                     shared = sharedContentOf(intent, this@ShareActivity),
                     saved = createSavedStateHandle(),
@@ -75,24 +72,26 @@ class ShareActivity : AppCompatActivity() {
                     importer = { server, item, key ->
                         when (item) {
                             is Shared.Link -> importer.start(server, item.url, key)
-                            is Shared.Video -> videos.upload(server, item, key)
+                            is Shared.Video -> VideoUploads.run(applicationContext, server, item, key)
                             else -> files.upload(server, item)
                         }
                     },
-                    progress = videos.progress,
                 )
             }
         }
     }
 
+    /** This sheet's share key for [VideoUploads], read when asked: the first tap mints it. */
+    private val shareKey: () -> String? = { viewModel.shareKey }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        listed = savedInstanceState?.getBoolean(STATE_LISTED) ?: false
-        watchUpload()
+        // Cancel in the upload's notification closes the sheet too.
+        lifecycleScope.launch { VideoUploads.cancelled.collect { if (it == viewModel.shareKey) finish() } }
         setContent {
             PickARecipeTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
-                val progress by viewModel.progress.collectAsStateWithLifecycle()
+                val progress by remember { VideoUploads.progressOf(shareKey) }.collectAsStateWithLifecycle(null)
                 ShareSheet(
                     state,
                     progress,
@@ -100,69 +99,27 @@ class ShareActivity : AppCompatActivity() {
                     onRetry = viewModel::retry,
                     onOpenApp = ::openApp,
                     onOpenPath = ::openPath,
+                    onCancelUpload = ::cancelUpload,
                     onClose = ::finish,
                 )
             }
         }
     }
 
-    /**
-     * This sheet listed its task in Recents. The flag lives on the system's task record, past this
-     * process, so it is saved: once no upload runs, the sheet being seen lists it no longer.
-     */
-    private var listed = false
-
     override fun onStart() {
         super.onStart()
+        VideoUploads.sheetShown(shareKey)
         viewModel.shareKey?.let { UploadNotices.cancel(this, it) }
-        if (listed && !holdsOpen(viewModel.state.value)) showInRecents(false)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(STATE_LISTED, listed)
+    override fun onStop() {
+        VideoUploads.sheetHidden(shareKey)
+        super.onStop()
     }
 
-    /**
-     * The sheet's task is left out of Recents, so Home during a video upload would leave no way
-     * back to it: while one runs the task is listed, and an upload that ends out of sight posts
-     * a notice that carries the outcome itself ([uploadEnd]). When no notice can be seen, the
-     * task stays listed until the sheet is. Collected while stopped too, unlike the sheet's own
-     * state. The process may still be killed while cached during a long upload; running it in
-     * a foreground service is a planned follow-up.
-     */
-    private fun watchUpload() = lifecycleScope.launch {
-        var before: ShareState? = null
-        viewModel.state.collect { now ->
-            val was = before
-            before = now
-            if (was == null || holdsOpen(was) == holdsOpen(now)) return@collect
-            if (holdsOpen(now)) return@collect showInRecents(true)
-            val visible = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-            val key = viewModel.shareKey
-            when (val end = uploadEnd(was, now, visible, key != null && UploadNotices.canShow(this@ShareActivity))) {
-                is UploadEnd.Notify -> {
-                    UploadNotices.show(this@ShareActivity, key ?: return@collect, end.notice)
-                    if (!end.keepListed) showInRecents(false)
-                }
-                UploadEnd.KeepListed -> Unit // listed until onStart sees the sheet
-                null -> showInRecents(false)
-            }
-        }
-    }
-
-    /** Only in a task this sheet roots: inside the sharing app's task (no NEW_TASK) it is not ours to change. */
-    private fun showInRecents(show: Boolean) {
-        try {
-            getSystemService(ActivityManager::class.java).appTasks
-                .firstOrNull { it.taskInfo?.taskId == taskId && it.taskInfo?.baseActivity?.className == ShareActivity::class.java.name }
-                ?.let {
-                    it.setExcludeFromRecents(!show)
-                    listed = show
-                }
-        } catch (e: IllegalArgumentException) {
-            // The task is already gone.
-        }
+    private fun cancelUpload() {
+        viewModel.shareKey?.let(VideoUploads::cancel)
+        finish()
     }
 
     /** As the launcher icon does: brings a running app to the front instead of starting a second one. */
@@ -194,6 +151,7 @@ private fun ShareSheet(
     onRetry: () -> Unit,
     onOpenApp: () -> Unit,
     onOpenPath: (server: String?, path: String?) -> Unit,
+    onCancelUpload: () -> Unit,
     onClose: () -> Unit,
 ) {
     when (state) {
@@ -210,23 +168,28 @@ private fun ShareSheet(
             Action(R.string.auth_cancel, onClose)
             Action(R.string.share_import, onConfirm)
         }
-        is ShareState.Working -> Sheet(
-            null,
-            stringResource(
-                when (state.item) {
-                    is Shared.Link -> R.string.share_working
-                    is Shared.Video -> R.string.share_uploading
-                    else -> R.string.share_reading
-                },
-            ),
-            linkOf(state.item),
-            progress = true,
-            // Only a video's upload reports its bytes; past the last one the server is still checking it.
-            fraction = progress?.takeIf { state.item is Shared.Video && it < 1f },
-            dismissible = !holdsOpen(state),
-            onClose = onClose,
-        ) {
-            Action(R.string.auth_cancel, onClose)
+        is ShareState.Working -> {
+            val video = state.item is Shared.Video
+            val context = LocalContext.current
+            val seen = remember { UploadNotices.canShow(context) }
+            Sheet(
+                null,
+                stringResource(
+                    when {
+                        video -> if (seen) R.string.share_uploading else R.string.share_uploading_unseen
+                        state.item is Shared.Link -> R.string.share_working
+                        else -> R.string.share_reading
+                    },
+                ),
+                linkOf(state.item),
+                progress = true,
+                // Only a video's upload reports its bytes; past the last one the server is still checking it.
+                fraction = progress?.takeIf { video && it < 1f },
+                // A video's upload goes on in VideoUploadService when the sheet closes; only Cancel stops it.
+                onClose = onClose,
+            ) {
+                Action(R.string.auth_cancel, if (video) onCancelUpload else onClose)
+            }
         }
         is ShareState.Started -> Sheet(R.string.share_started_title, R.string.share_started_body, linkOf(state.item), onClose = onClose) {
             Action(R.string.share_done, onClose)
@@ -307,13 +270,8 @@ internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) 
     FileProblem.VideoUploadTooSlow -> R.string.share_video_too_slow_title to R.string.share_video_too_slow_body
     FileProblem.ProxyTooLarge -> R.string.share_too_large_title to R.string.share_proxy_too_large_body
     FileProblem.VideoUploadOutlivedToken -> R.string.share_video_too_slow_title to R.string.share_video_outlived_token_body
+    FileProblem.VideoUploadStopped -> R.string.share_upload_stopped_title to R.string.share_upload_stopped_body
 }
-
-/**
- * A video upload can run for many minutes, so a stray tap outside the sheet or a back press
- * must not throw it away: only its Cancel button stops it.
- */
-internal fun holdsOpen(state: ShareState): Boolean = state is ShareState.Working && state.item is Shared.Video
 
 @Composable
 private fun Sheet(
@@ -326,7 +284,7 @@ private fun Sheet(
     actions: @Composable () -> Unit,
 ) = Sheet(title?.let { stringResource(it) }, stringResource(body), url, server, null, progress, null, onClose = onClose, actions = actions)
 
-/** [fraction], when set, makes the [progress] bar show how far it has come. Unless [dismissible], only an action closes it. */
+/** [fraction], when set, makes the [progress] bar show how far it has come. */
 @Composable
 private fun Sheet(
     title: String?,
@@ -336,13 +294,11 @@ private fun Sheet(
     note: String? = null,
     progress: Boolean = false,
     fraction: Float? = null,
-    dismissible: Boolean = true,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = { if (dismissible) onClose() },
-        properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible),
+        onDismissRequest = onClose,
         title = title?.let { { Text(it, style = LocalTextStyle.current.copy(textDirection = sheetDirection())) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

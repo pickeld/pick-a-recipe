@@ -172,7 +172,7 @@ class VideoImporter(
         return measure(uri)?.also { measured = uri to it }
     }
 
-    /** The stream's length, read once in chunks; null past the cap. Closing the sheet stops it. */
+    /** The stream's length, read once in chunks; null past the cap. Cancelling the upload stops it. */
     private suspend fun measure(uri: String): Long? {
         val buffer = ByteArray(64 * 1024)
         var total = 0L

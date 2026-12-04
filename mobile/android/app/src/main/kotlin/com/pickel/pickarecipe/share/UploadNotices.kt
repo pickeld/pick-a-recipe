@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.timers.TimerTap
 
-/** What to post when a video upload ends while its sheet is out of sight. It carries the outcome itself. */
+/** What to post when a video upload ends while no sheet for it is in sight. It carries the outcome itself. */
 internal sealed interface UploadNotice {
     /** A tap opens job [jobId] on [server], as the sheet's Open does. */
     data class Started(val server: String, val jobId: String) : UploadNotice
@@ -24,40 +24,18 @@ internal sealed interface UploadNotice {
     data class Ended(@StringRes val title: Int, @StringRes val body: Int) : UploadNotice
 }
 
-/** What happens when a video upload ends out of sight. */
-internal sealed interface UploadEnd {
-    /**
-     * Post [notice]. The task leaves Recents again, unless [keepListed]: an outcome the sheet can
-     * retry keeps it listed until the sheet is seen, since the notice's tap opens only the app.
-     */
-    data class Notify(val notice: UploadNotice, val keepListed: Boolean = false) : UploadEnd
-
-    /** No notice can say it (none may be shown, or the sheet must ask again): Recents keeps the task until the sheet is seen. */
-    data object KeepListed : UploadEnd
-}
-
-/** Null unless the upload in [before] ([holdsOpen]) ended in [now] while the sheet was not [visible]. */
-internal fun uploadEnd(before: ShareState, now: ShareState, visible: Boolean, canNotify: Boolean): UploadEnd? {
-    if (visible || !holdsOpen(before) || holdsOpen(now)) return null
-    val notice = uploadNotice(now)
-    if (notice == null || !canNotify) return UploadEnd.KeepListed
-    return UploadEnd.Notify(notice, keepListed = now is ShareState.Unreachable || now is ShareState.Busy)
-}
-
-/** The notice for [now], with the strings the sheet shows for it; null when only the sheet can go on (it asks again). */
-internal fun uploadNotice(now: ShareState): UploadNotice? = when (now) {
-    is ShareState.Started -> if (now.server != null && now.jobId != null) {
-        UploadNotice.Started(now.server, now.jobId)
-    } else {
-        UploadNotice.Ended(R.string.share_started_title, R.string.share_started_body)
-    }
-    is ShareState.Failed -> problemText(now.problem).let { (title, body) -> UploadNotice.Ended(title, body) }
-    ShareState.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body)
-    is ShareState.Unreachable -> UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)
-    is ShareState.Busy -> UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
-    ShareState.Refused -> UploadNotice.Ended(R.string.share_refused_title, R.string.share_refused_body)
-    ShareState.StorageFailed -> UploadNotice.Ended(R.string.auth_storage_title, R.string.auth_storage_body)
-    is ShareState.Confirm, is ShareState.Working, is ShareState.Staged, ShareState.NoLink -> null
+/**
+ * The notice for an upload to [server] that ended in [outcome], with the strings the sheet shows
+ * for it. A closed sheet can't offer Retry: after Unreachable or Busy the user shares again.
+ */
+internal fun noticeOf(outcome: ShareOutcome, server: String): UploadNotice? = when (outcome) {
+    is ShareOutcome.Started -> UploadNotice.Started(server, outcome.jobId)
+    is ShareOutcome.Failed -> problemText(outcome.problem).let { (title, body) -> UploadNotice.Ended(title, body) }
+    ShareOutcome.SignedOut -> UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body)
+    ShareOutcome.Unreachable -> UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)
+    is ShareOutcome.Busy -> UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body)
+    ShareOutcome.Refused -> UploadNotice.Ended(R.string.share_refused_title, R.string.share_refused_body)
+    is ShareOutcome.Staged -> null
 }
 
 /** One notification per share, by its idempotency [key], so two shares at once each keep theirs. */
@@ -69,14 +47,15 @@ internal fun uploadNoticeTag(key: String) = "share-upload-$key"
  * Nothing in it depends on finding this sheet's task again: a failure's tap opens the app.
  */
 internal object UploadNotices {
-    private const val CHANNEL = "jobs"
+    /** Also the upload's ongoing notification's channel: [VideoUploadService] posts it silently. */
+    const val CHANNEL = "jobs"
     private const val ID = 1
 
     /** Whether a notice would be seen: notifications on, the permission on API 33+, and the channel not silenced. */
     fun canShow(context: Context): Boolean {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled() || !permitted(context)) return false
-        channel(context)
+        ensureChannel(context)
         return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
@@ -86,7 +65,7 @@ internal object UploadNotices {
         ) {
             return
         }
-        channel(context)
+        ensureChannel(context)
         val tag = uploadNoticeTag(key)
         val (title, body, tap) = when (notice) {
             is UploadNotice.Started -> Triple(
@@ -120,7 +99,7 @@ internal object UploadNotices {
     private fun permitted(context: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun channel(context: Context) {
+    fun ensureChannel(context: Context) {
         val channel = NotificationChannel(CHANNEL, context.getString(R.string.push_channel_jobs), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = context.getString(R.string.push_channel_jobs_description)
         }
