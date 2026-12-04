@@ -19,6 +19,7 @@ class MoreRowsTest {
                 MoreAction.OpenPath("/settings"),
                 MoreAction.ChangeServer,
                 MoreAction.ChooseAppearance,
+                MoreAction.DynamicColour,
                 MoreAction.ChooseLanguage(perApp = true),
                 MoreAction.OpenPrivacy("https://recipes.example/privacy?lang=en"),
                 MoreAction.ShareDiagnostics,
@@ -54,6 +55,18 @@ class MoreRowsTest {
         fun language(sdk: Int) = moreRows("https://r.example", sdk).firstNotNullOf { it.action as? MoreAction.ChooseLanguage }
         assertEquals(MoreAction.ChooseLanguage(perApp = true), language(33))
         assertEquals(MoreAction.ChooseLanguage(perApp = false), language(32))
+    }
+
+    @Test
+    fun offersDynamicColourOnlyFromApi31() {
+        fun offered(sdk: Int) = MoreAction.DynamicColour in moreRows("https://r.example", sdk).map { it.action }
+        assertEquals(listOf(false, false, true, true), listOf(29, 30, 31, 36).map(::offered))
+    }
+
+    @Test
+    fun hidesDynamicColourWhereMaterialCannotApplyIt() {
+        val actions = moreRows("https://r.example", 31, dynamicColourAvailable = false).map { it.action }
+        assertEquals(false, MoreAction.DynamicColour in actions)
     }
 
     @Test

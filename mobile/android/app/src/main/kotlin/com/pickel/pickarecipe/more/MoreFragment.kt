@@ -25,12 +25,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +51,7 @@ import androidx.core.text.BidiFormatter
 import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.color.DynamicColors
 import com.pickel.pickarecipe.R
 import com.pickel.pickarecipe.diagnostics.DiagnosticsReport
 import com.pickel.pickarecipe.diagnostics.DiagnosticsShare
@@ -57,6 +60,7 @@ import com.pickel.pickarecipe.locale.LanguageChoice
 import com.pickel.pickarecipe.nav.MoreScreenFactory
 import com.pickel.pickarecipe.nav.ShellHost
 import com.pickel.pickarecipe.timers.TimerNotices
+import com.pickel.pickarecipe.ui.theme.DynamicColourStore
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -77,19 +81,26 @@ class MoreFragment : Fragment() {
             val server = shell?.server.orEmpty()
             val language = AppLocales.current(requireContext()).code
             val store = AppearanceStore(requireContext())
+            val dynamicColour = DynamicColourStore(requireContext())
             setContent {
                 var appearance by remember { mutableStateOf(store.read()) }
                 PickARecipeTheme(darkTheme = appearance.isDark(isSystemInDarkTheme())) {
                     val blocked = fullScreenBlocked
                     val live = liveBlocked
                     MoreList(
-                        rows = remember(blocked, live) { moreRows(server, Build.VERSION.SDK_INT, language, blocked, live) },
+                        rows = remember(blocked, live) { moreRows(server, Build.VERSION.SDK_INT, language, blocked, live, DynamicColors.isDynamicColorAvailable()) },
                         appearance = appearance,
+                        dynamicColour = remember { dynamicColour.enabled },
                         // P1-9: read once; a change recreates the activity and this fragment with it.
                         languages = remember { LanguageFlow(AppLocales.choice(), AppLocales::choose, ::openLanguageSettings) },
                         onAppearance = {
                             appearance = it
                             store.write(it)
+                        },
+                        // Like a night-mode change: the activity and its theme are made again.
+                        onDynamicColour = {
+                            dynamicColour.enabled = it
+                            activity?.recreate()
                         },
                         onAction = ::perform,
                     )
@@ -121,6 +132,7 @@ class MoreFragment : Fragment() {
             MoreAction.LiveTimers -> openPromotionSettings()
             is MoreAction.ChooseLanguage -> Unit
             MoreAction.ChooseAppearance -> Unit
+            MoreAction.DynamicColour -> Unit
         }
     }
 
@@ -193,8 +205,10 @@ class MoreFragment : Fragment() {
 private fun MoreList(
     rows: List<MoreRow>,
     appearance: Appearance,
+    dynamicColour: Boolean,
     languages: LanguageFlow,
     onAppearance: (Appearance) -> Unit,
+    onDynamicColour: (Boolean) -> Unit,
     onAction: (MoreAction) -> Unit,
 ) {
     var choosingAppearance by remember { mutableStateOf(false) }
@@ -204,6 +218,10 @@ private fun MoreList(
     Surface(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = WindowInsets.safeDrawing.asPaddingValues()) {
             items(rows, key = { it.title }) { row ->
+                if (row.action == MoreAction.DynamicColour) {
+                    SwitchRowItem(row, dynamicColour, onDynamicColour)
+                    return@items
+                }
                 MoreRowItem(row, appearance, languages.current) {
                     when (row.action) {
                         MoreAction.ChooseAppearance -> choosingAppearance = true
@@ -296,6 +314,17 @@ private fun MoreRowItem(row: MoreRow, appearance: Appearance, language: Language
             null
         },
     ) { Text(stringResource(row.title), color = color) }
+}
+
+/** The whole row toggles, and reads as one switch to TalkBack. */
+@Composable
+private fun SwitchRowItem(row: MoreRow, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem(
+        modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        supportingContent = row.hint?.let { { Text(stringResource(it)) } },
+        leadingContent = { Icon(painterResource(row.icon), contentDescription = null) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+    ) { Text(stringResource(row.title)) }
 }
 
 @Composable

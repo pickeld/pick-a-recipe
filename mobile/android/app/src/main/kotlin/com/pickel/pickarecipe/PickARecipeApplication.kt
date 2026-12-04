@@ -5,6 +5,7 @@ import android.content.Context
 import com.pickel.pickarecipe.diagnostics.AppLog
 import com.pickel.pickarecipe.more.AppearanceStore
 import com.pickel.pickarecipe.push.FirebaseSetup
+import com.pickel.pickarecipe.ui.theme.DynamicColourStore
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -16,6 +17,7 @@ class PickARecipeApplication : Application() {
         super.onCreate()
         AppLog.init(cacheDir) // P3-3: earlier runs' warnings for "Share diagnostics"
         AppearanceStore(this).applyStored() // below API 31 AppCompat forgets the night mode with the process
+        DynamicColourStore.install(this) // Material You on API 31+, unless turned off in More > Appearance
         // P2-9: FCM delivers to a process it starts, so the app exists before any message or new token.
         FirebaseSetup.ready(this)
         graph.startSessionEnds() // before anything loads the stored session
