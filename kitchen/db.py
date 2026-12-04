@@ -247,8 +247,22 @@ _V1 = """
 
 # Each entry is one SQL script. executescript() commits whatever is open
 # before it starts, so the transaction has to live inside the script itself.
+# v2: on-demand translations (kitchen/translate.py), one row per recipe and
+# target language. payload holds only words; quantities stay on the original.
+_V2 = """
+        CREATE TABLE recipe_translations (
+            recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+            lang TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            PRIMARY KEY (recipe_id, lang)
+        );
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _V1),
+    (2, _V2),
 ]
 
 

@@ -6,7 +6,7 @@ import json
 
 from flask import Response, jsonify, request, send_file
 
-from kitchen import images, recipes, tokens
+from kitchen import images, recipes, tokens, translate
 from kitchen.convert import SYSTEMS
 from kitchen.db import connect
 from kitchen.web import (
@@ -89,6 +89,7 @@ def get_recipe(recipe_id: str):
         recipe_id, username=current_user(), servings=arg_float("servings"), units=_units(),
     )
     data["share_links"] = tokens.share_count(data["id"])
+    data["translations"] = translate.list_translations(data["id"])
     return jsonify(data)
 
 

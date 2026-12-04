@@ -8,7 +8,7 @@ from typing import Any
 
 from flask import jsonify
 
-from kitchen import souschef
+from kitchen import souschef, translate
 from kitchen.recipes import save_from_schema, update_recipe, get_recipe
 from kitchen.web import KitchenError, body, current_user, notify, protected_blueprint
 
@@ -150,6 +150,28 @@ def apply_plan():
 def review(recipe_id: str):
     with _one_at_a_time():
         return jsonify(souschef.review_recipe(recipe_id))
+
+
+@bp.post("/recipes/<recipe_id>/translations")
+def translate_recipe(recipe_id: str):
+    """Translate into {"lang": "en" | "he"} now, replacing a stored translation."""
+    lang = str(body().get("lang") or "")
+    with _one_at_a_time():
+        result = translate.translate(recipe_id, lang)
+    notify("recipes", recipe_id=recipe_id)
+    return jsonify(result)
+
+
+@bp.get("/recipes/<recipe_id>/translations/<lang>")
+def get_translation(recipe_id: str, lang: str):
+    return jsonify(translate.get_translation(recipe_id, lang))
+
+
+@bp.delete("/recipes/<recipe_id>/translations/<lang>")
+def delete_translation(recipe_id: str, lang: str):
+    translate.delete_translation(recipe_id, lang)
+    notify("recipes", recipe_id=recipe_id)
+    return jsonify({"status": "deleted"})
 
 
 @bp.post("/recipes/<recipe_id>/ai/tags")
