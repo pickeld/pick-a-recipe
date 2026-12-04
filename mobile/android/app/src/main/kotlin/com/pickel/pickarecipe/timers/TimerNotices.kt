@@ -12,12 +12,14 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.pickel.pickarecipe.R
 
 /**
  * P2-7: a timer's notifications, tagged with its id. The ring sounds as an alarm and repeats
  * until it is tapped or dismissed; where allowed, it also wakes the screen with [TimerRingActivity]. The countdown shows only without an exact alarm, grouped
- * under [TimerService]'s notification while the service runs.
+ * under [TimerService]'s notification while the service runs, which on API 36.1+ may instead be
+ * a Live Update for the timer that ends first (TimerLive.kt).
  */
 object TimerNotices {
     private const val RING_CHANNEL = "timers_ring"
@@ -68,7 +70,7 @@ object TimerNotices {
      * counting down to the timer that ends first. Shown by `startForeground`, which needs no
      * POST_NOTIFICATIONS; without that grant it only appears in the task manager.
      */
-    fun service(context: Context, state: TimerState): Notification {
+    fun service(context: Context, state: TimerState, live: Boolean = liveUpdates(context), now: Long = System.currentTimeMillis()): Notification {
         channels(context)
         val summary = serviceSummary(state)
         val next = when (summary) {
@@ -82,7 +84,7 @@ object TimerNotices {
             is ServiceSummary.Many -> context.resources.getQuantityString(R.plurals.timers_service_running, summary.count, summary.count) to
                 context.getString(R.string.timers_service_next, summary.next.label)
         }
-        return NotificationCompat.Builder(context, COUNTDOWN_CHANNEL)
+        val builder = NotificationCompat.Builder(context, COUNTDOWN_CHANNEL)
             .setSmallIcon(R.drawable.ic_timer)
             .setContentTitle(title)
             .setContentText(text)
@@ -90,8 +92,6 @@ object TimerNotices {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-            .setGroup(COUNTDOWN_GROUP)
-            .setGroupSummary(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .apply {
                 if (next != null) {
@@ -99,8 +99,42 @@ object TimerNotices {
                     setContentIntent(TimerTap.pending(context, next))
                 }
             }
-            .build()
+        if (live && next != null) promote(context, builder, next, now) else builder.setGroup(COUNTDOWN_GROUP).setGroupSummary(true)
+        return builder.build()
     }
+
+    /**
+     * A Live Update ([liveUpdateSdk]): ongoing, titled, not colorized, no custom view, not a group
+     * summary, on a channel above IMPORTANCE_MIN, as promotion requires. The system decides; if it
+     * declines, this is an ordinary ongoing notification with a progress bar.
+     */
+    private fun promote(context: Context, builder: NotificationCompat.Builder, timer: KitchenTimer, now: Long) {
+        val progress = liveProgress(timer, now)
+        val chip = when (val it = liveChip(timer.endsAt - now)) {
+            null -> null
+            is LiveChip.Minutes -> context.getString(R.string.timers_live_minutes, it.count)
+            is LiveChip.Hours -> context.getString(R.string.timers_live_hours, it.count)
+        }
+        builder.setRequestPromotedOngoing(true)
+            .setShortCriticalText(chip)
+            .setStyle(
+                NotificationCompat.ProgressStyle()
+                    .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(progress.total)))
+                    .setProgress(progress.elapsed)
+                    .setProgressTrackerIcon(IconCompat.createWithResource(context, R.drawable.ic_timer)),
+            )
+    }
+
+    /** API 36.1+ and the user's promotion setting on: [service] is a Live Update. */
+    fun liveUpdates(context: Context): Boolean = liveUpdateSupported() &&
+        NotificationManagerCompat.from(context).canPostPromotedNotifications()
+
+    fun liveUpdateSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+        liveUpdateSdk(Build.VERSION.SDK_INT, Build.VERSION.SDK_INT_FULL)
+
+    /** Whether [service]'s notification is still up: the user may have swiped it away. */
+    fun serviceShown(context: Context): Boolean = context.getSystemService(NotificationManager::class.java)
+        .activeNotifications.any { it.id == SERVICE_ID && it.tag == null }
 
     /**
      * Whether the ring may open [TimerRingActivity] over the lock screen. From API 34 Play grants

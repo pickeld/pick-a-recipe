@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -24,6 +26,19 @@ import androidx.core.content.ContextCompat
  */
 class TimerService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * A Live Update's bar moves only when posted again; not once the user has swiped it away.
+     * If the user turned promotion off meanwhile, the countdowns are planned again first: the
+     * soonest timer's own countdown was hidden for the Live Update and has to come back.
+     */
+    private val liveTick = Runnable {
+        when {
+            KitchenTimers.liveChanged(this) -> KitchenTimers.reconcile(this)
+            TimerNotices.serviceShown(this) -> refresh(KitchenTimers.state(this), KitchenTimers.mode(this))
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,8 +56,25 @@ class TimerService : Service() {
 
     /** Foreground first, always: a service started with `startForegroundService` must call it, even to stop. */
     fun refresh(state: TimerState, mode: AlarmMode) {
-        if (!enterForeground(state) || !timerServiceNeeded(state, mode)) return finish()
-        hold(wakeLockMillis(state, System.currentTimeMillis()))
+        val needed = timerServiceNeeded(state, mode)
+        if (!enterForeground(state)) {
+            // A Live Update stood in for this timer's countdown (withoutLiveCountdown).
+            if (needed) soonest(state)?.let { TimerNotices.countdown(this, it) }
+            return finish()
+        }
+        if (!needed) return finish()
+        val now = System.currentTimeMillis()
+        hold(wakeLockMillis(state, now))
+        handler.removeCallbacks(liveTick)
+        val next = soonest(state) ?: return
+        if (TimerNotices.liveUpdates(this)) {
+            // The system removes this notification if the process dies, and the soonest timer has
+            // no countdown of its own: the guard brings it back in a new process.
+            TimerAlarms.guardLive(this)
+            liveRefreshDelay(next.endsAt - now)?.let { handler.postDelayed(liveTick, it) }
+        } else {
+            TimerAlarms.cancelLiveGuard(this)
+        }
     }
 
     private fun enterForeground(state: TimerState): Boolean = try {
@@ -72,6 +104,8 @@ class TimerService : Service() {
 
     private fun finish() {
         if (running === this) running = null
+        handler.removeCallbacks(liveTick)
+        TimerAlarms.cancelLiveGuard(this)
         release()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -83,6 +117,8 @@ class TimerService : Service() {
 
     override fun onDestroy() {
         if (running === this) running = null
+        handler.removeCallbacks(liveTick)
+        TimerAlarms.cancelLiveGuard(this)
         release()
         super.onDestroy()
     }
@@ -103,7 +139,8 @@ class TimerService : Service() {
                     ContextCompat.startForegroundService(context, Intent(context, TimerService::class.java))
                 } catch (e: IllegalStateException) {
                     // Started from the background (ForegroundServiceStartNotAllowedException from
-                    // API 31): the window alarm and the countdown notifications stay.
+                    // API 31): the window alarm and the countdown notifications stay, the soonest's too.
+                    soonest(state)?.let { TimerNotices.countdown(context, it) }
                 }
             }
         }

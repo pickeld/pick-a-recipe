@@ -18,6 +18,8 @@
          alarm and calling apps; TimerNotices checks canUseFullScreenIntent and otherwise rings
          as a heads-up notification. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- API 36.1+: lets the running-timer notification be a Live Update. Install-time, no prompt. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- Browser sign-in: the HTTPS handlers that also serve Custom Tabs. -->
     <!-- P1-4e1: FileChooser pins each picker to a system app, so it must see them. -->

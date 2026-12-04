@@ -89,4 +89,13 @@ class MoreRowsTest {
         assertEquals(MoreAction.LockScreenTimers, actions[actions.indexOf(MoreAction.ChooseLanguage(perApp = true)) + 1])
         assertEquals(false, MoreAction.LockScreenTimers in rows.map { it.action })
     }
+
+    @Test
+    fun offersTheLiveUpdatesRowOnlyWhereSupportedAndTurnedOff() {
+        assertEquals(true, liveTimersBlocked(liveUpdateSupported = true, canPostPromoted = false))
+        assertEquals(false, liveTimersBlocked(liveUpdateSupported = true, canPostPromoted = true))
+        assertEquals(false, liveTimersBlocked(liveUpdateSupported = false, canPostPromoted = false))
+        assertEquals(true, MoreAction.LiveTimers in moreRows("https://r.example", 36, liveBlocked = true).map { it.action })
+        assertEquals(false, MoreAction.LiveTimers in rows.map { it.action })
+    }
 }

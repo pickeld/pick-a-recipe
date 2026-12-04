@@ -10,7 +10,8 @@ enum class AlarmMode {
     /**
      * No `SCHEDULE_EXACT_ALARM` grant: [TimerService] keeps the process awake and rings on time.
      * A `setWindow` alarm and the countdown notifications stay as the fallback, for when the
-     * service cannot start or the process dies.
+     * service cannot start or the process dies. With a Live Update the soonest timer's countdown
+     * comes back on the Live Update guard ([TimerAlarms.guardLive]) after a process death.
      */
     WINDOW,
 }
