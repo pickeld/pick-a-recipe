@@ -30,6 +30,7 @@ from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
 import account_deletion_page
 import account_role
+import job_watchers
 import privacy_page
 import app_contract
 import app_login_codes
@@ -308,7 +309,30 @@ def _count_pending_approvals() -> int:
 
 
 # Use threading mode instead of eventlet to avoid monkey-patching issues with SSL/requests
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+class _ScopedSocketIO(SocketIO):
+    """Before an emit to a job room, drop watchers who are no longer admins.
+
+    See job_watchers: an admin watching another account's job keeps the room
+    only while the role lasts, so a demotion or an expired OIDC role ends the
+    events at the next emit, not when the socket disconnects.
+    """
+
+    def emit(self, event, *args, **kwargs):
+        room = kwargs.get('to') or kwargs.get('room')
+        if isinstance(room, str) and room.startswith('job_'):
+            job_watchers.prune(room, _account_still_admin, _leave_socket_room)
+        return super().emit(event, *args, **kwargs)
+
+
+def _account_still_admin(username: str) -> bool:
+    return account_role.is_admin(get_user(username))
+
+
+def _leave_socket_room(sid: str, room: str) -> None:
+    socketio.server.leave_room(sid, room, namespace='/')
+
+
+socketio = _ScopedSocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 # Initialize database
 init_db()
@@ -3891,6 +3915,11 @@ def handle_subscribe_job(data):
             emit('error', {'message': 'Job not found'})
             return
         join_room(f'job_{job_id}')
+        # Another account's job is visible only to an admin: keep the room
+        # only while that role lasts (job_watchers).
+        owner = job.get('user_id')
+        if owner and owner != user_id:
+            job_watchers.watch(f'job_{job_id}', request.sid, user_id)
         emit('subscribed', {'job_id': job_id, 'status': 'subscribed'})
 
 
@@ -3901,7 +3930,13 @@ def handle_unsubscribe_job(data):
     job_id = _socket_job_id(data)
     if job_id:
         leave_room(f'job_{job_id}')
+        job_watchers.unwatch(f'job_{job_id}', request.sid)
         emit('unsubscribed', {'job_id': job_id, 'status': 'unsubscribed'})
+
+
+@socketio.on('disconnect')
+def handle_disconnect(*_args):
+    job_watchers.forget_sid(request.sid)
 
 
 @socketio.on('confirm_upload')
