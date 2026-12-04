@@ -1902,6 +1902,13 @@ def _intake_start(ticket: dict, url: str, extra: dict | None = None) -> dict:
     return result
 
 
+@app.route('/api/jobs/upload', methods=['GET'])
+@api_login_required
+def upload_limits():
+    """This server's upload limits, so a client can check a file before sending it."""
+    return jsonify({'max_bytes': video_upload.MAX_BYTES, 'max_seconds': video_upload.MAX_SECONDS})
+
+
 @app.route('/api/jobs/upload', methods=['POST'])
 @api_login_required
 def create_upload_job():

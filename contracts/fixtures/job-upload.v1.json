@@ -29,6 +29,10 @@
     "message": "Job queued for processing",
     "max_bytes": 99614720
   },
+  "limits_endpoint": {
+    "request": "GET /api/jobs/upload, same auth",
+    "response": {"max_bytes": 99614720, "max_seconds": 1200}
+  },
   "replay_header": "Idempotent-Replayed: true",
   "errors": [
     {"status": 400, "code": "bad_request", "when": "not multipart/form-data, no or empty video part, a second file, malformed body, non-UTF-8 field, bad Idempotency-Key"},
