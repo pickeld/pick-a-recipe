@@ -107,7 +107,23 @@ these labels now and then.
 
 ### Demo video
 
-[`media/fgs-data-sync-demo.mp4`](media/fgs-data-sync-demo.mp4): DEMO_PENDING
+[`media/fgs-data-sync-demo.mp4`](media/fgs-data-sync-demo.mp4): 79 s, 1080x2400,
+one take, recorded on 2026-12-04 on an API 36 emulator with the signed release
+build v26.12.04-34 and the upload throttled to about 1.1 MB/s (on the server:
+the emulator's network speed setting does not slow traffic to the host at
+10.0.2.2). In order:
+
+| Time | Shown |
+|---|---|
+| 0-3 s | Home screen; Files opens Videos > Movies with a 67 MB test video |
+| 6 s | Long press selects the video |
+| 8-12 s | Share: the system share sheet; Pick-a-Recipe is picked |
+| 13 s | The app's sheet: "Import this video?" with its size (67 MB) |
+| 15 s | Import: the sheet says the upload goes on in the background, with a progress bar |
+| 18 s | Home: the user leaves the app; the upload goes on |
+| 21-75 s | The shade: the ongoing "Uploading a video" notification with its progress bar and Cancel |
+| 75 s | "The server is checking the video" |
+| 78.5 s | "Video uploaded": the upload ended, the service stopped and its notification was replaced |
 
 Video link for the form:
 <https://github.com/pickeld/pick-a-recipe/raw/main/docs/store/media/fgs-data-sync-demo.mp4>
