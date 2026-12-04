@@ -60,21 +60,22 @@ class AndroidShortcutSink(context: Context) : ShortcutSink {
     }
 
     /**
-     * Sharing Shortcuts: one long-lived "Import" target in the Direct Share row. A share through it
-     * goes to ShareActivity, as the `<share-target>` says; a tap on it anywhere else opens /import.
+     * Sharing Shortcuts: one long-lived "Import" target in the Direct Share row, and the launcher's
+     * Import. A share through it goes to ShareActivity, as the `<share-target>` says; a tap on it
+     * anywhere else opens /import.
      * Every [publish] pushes it again, so a signed-in account always has it.
      */
     fun publishShare() = guarded("share") { ShortcutManagerCompat.pushDynamicShortcut(app, shareInfo()) }
 
     // Never setExcludedFromSurfaces(SURFACE_LAUNCHER): from API 33 the system drops such a pushed
     // shortcut without storing it (ShortcutPackage.pushDynamicShortcut), and below it the compat
-    // library skips it, so Direct Share would never see it. Its high rank keeps it out of the
-    // launcher's dynamic slots instead.
+    // library skips it, so Direct Share would never see it. So it is also the launcher's Import
+    // (res/xml/shortcuts.xml has none), first among the dynamic shortcuts by [SHARE_RANK].
     private fun shareInfo() = ShortcutInfoCompat.Builder(app, SHARE_ID)
         .setShortLabel(app.getString(R.string.shortcut_share_short))
         .setLongLabel(app.getString(R.string.shortcut_share_long))
         .setIcon(IconCompat.createWithResource(app, R.drawable.ic_shortcut_import))
-        .setIntent(ShortcutActivity.intent(app, "/import", server = null))
+        .setIntent(ShortcutActivity.intent(app, ShortcutPaths.IMPORT, server = null))
         .setCategories(setOf(SHARE_CATEGORY))
         .setLongLived(true)
         .setRank(SHARE_RANK)

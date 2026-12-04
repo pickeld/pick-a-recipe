@@ -84,7 +84,7 @@ class RecentShortcutsTest {
 
     @Test
     fun noRoomLeftPublishesAnEmptyListWithoutAsking() = runTest {
-        sink.max = 5
+        sink.max = 4 // 3 manifest shortcuts and the share target
         shortcuts().foregrounded()?.join()
         assertEquals(listOf("publish:"), sink.events)
         assertEquals(emptyList<Int>(), asked)

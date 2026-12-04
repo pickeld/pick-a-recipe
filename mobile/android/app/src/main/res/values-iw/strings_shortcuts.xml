@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shortcut_import_short">ייבוא</string>
-    <string name="shortcut_import_long">ייבוא מתכון</string>
     <string name="shortcut_search_short">חיפוש</string>
     <string name="shortcut_search_long">חיפוש מתכונים</string>
     <string name="shortcut_shopping_short">קניות</string>

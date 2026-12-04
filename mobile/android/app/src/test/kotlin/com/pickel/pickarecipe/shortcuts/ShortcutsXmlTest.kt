@@ -32,7 +32,7 @@ class ShortcutsXmlTest {
         assertEquals(setOf("debug", "release"), buildTypes.keys)
         for ((buildType, suffix) in buildTypes) {
             val packages = target.findAll(copy(buildType).readText()).map { it.groupValues[1] }.toList()
-            assertEquals(buildType, 4, packages.size)
+            assertEquals(buildType, 3, packages.size)
             assertTrue(buildType, packages.all { it == applicationId + suffix })
         }
         assertEquals("debug", BuildConfig.APPLICATION_ID, applicationId + buildTypes.getValue("debug"))
