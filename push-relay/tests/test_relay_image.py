@@ -15,3 +15,9 @@ def test_every_copied_file_is_in_the_build_context():
     }
     assert copied and copied <= allowed, copied - allowed
     assert all((RELAY / name).is_file() for name in copied)
+
+
+def test_every_relay_module_is_copied():
+    copied = {name for line in (RELAY / 'Dockerfile').read_text().splitlines() if line.startswith('COPY ')
+              for name in line.split()[1:-1]}
+    assert {p.name for p in RELAY.glob('*.py')} <= copied

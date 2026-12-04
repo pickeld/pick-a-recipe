@@ -25,7 +25,7 @@ Secrets come from OpenBao and go only into the stack's env in Portainer:
 
 `portainer/push-relay-stack.yml` sets the rest: `RELAY_ORIGIN=https://push.pickel.me`,
 `ALLOWED_APP_IDS=com.pickel.pickarecipe`, `TRUSTED_PROXY_COUNT=2`,
-`TRUSTED_PROXY_IPS=192.168.127.251` and the built-in rate limits. A stack env
+`TRUSTED_PROXY_IPS=192.168.127.251`, `REQUIRE_TOKEN_PROOF=off` and the built-in rate limits. A stack env
 entry with the same name overrides any of them.
 
 ## Proxy count

@@ -180,8 +180,19 @@ class FcmSender:
             android['collapse_key'] = b64url_encode(hashlib.sha256(material.encode()).digest()[:16])
         return {'message': {'token': device.token, 'data': data, 'android': android}}
 
+    @staticmethod
+    def challenge_message(device: Registration, nonce: str, ttl: int) -> dict:
+        # High priority so it arrives while the app waits; one per registration, which is rare.
+        android = {'ttl': f'{ttl}s', 'priority': 'HIGH'}
+        return {'message': {'token': device.token, 'data': {'c': nonce}, 'android': android}}
+
     def send(self, device: Registration, ciphertext: bytes, options: PushOptions) -> None:
-        body = self.message(device, ciphertext, options)
+        self._post(self.message(device, ciphertext, options))
+
+    def challenge(self, device: Registration, nonce: str, ttl: int) -> None:
+        self._post(self.challenge_message(device, nonce, ttl))
+
+    def _post(self, body: dict) -> None:
         # The token first: a failed OAuth exchange sends nothing, so it spends no quota.
         access = self._token.get()
         wait = self._quota.take('fcm')

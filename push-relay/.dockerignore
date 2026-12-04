@@ -3,6 +3,7 @@
 !relay.py
 !security.py
 !limits.py
+!proof.py
 !providers.py
 !wsgi.py
 !gunicorn_logging.py

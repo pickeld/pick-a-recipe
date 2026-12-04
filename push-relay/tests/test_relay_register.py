@@ -90,7 +90,7 @@ def test_unrouted_requests_get_json_errors(relay):
     resp = relay.client.get('/register')
     assert (resp.status_code, resp.get_json()) == (405, {'error': 'method_not_allowed'})
     assert 'POST' in resp.headers['Allow']
-    assert [rule.endpoint for rule in relay.app.url_map.iter_rules()] == ['healthz', 'register', 'push']
+    assert [rule.endpoint for rule in relay.app.url_map.iter_rules()] == ['healthz', 'challenge', 'register', 'push']
 
 
 def test_unhandled_errors_are_json_and_log_frames_only(relay, vapid, caplog, monkeypatch):

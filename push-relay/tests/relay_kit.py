@@ -74,6 +74,7 @@ class VapidKey:
 class FakeSender:
     def __init__(self):
         self.calls = []
+        self.challenges = []
         self.error = None
 
     def send(self, device, ciphertext, options):
@@ -81,9 +82,14 @@ class FakeSender:
             raise self.error
         self.calls.append((device, ciphertext, options))
 
+    def challenge(self, device, nonce, ttl):
+        if self.error:
+            raise self.error
+        self.challenges.append((device, nonce, ttl))
+
 
 class Relay:
-    def __init__(self, keys=None, platforms=('fcm', 'apns'), senders=None, **overrides):
+    def __init__(self, keys=None, platforms=('fcm', 'apns'), senders=None, clock=time.time, **overrides):
         settings = dict(
             origin=ORIGIN,
             seal_keys=KeyRing(keys or seal_keys('k1')),
@@ -94,10 +100,11 @@ class Relay:
             register48_rate=ROOMY,
             device_rate=ROOMY,
             vapid_rate=ROOMY,
+            challenge_rate=ROOMY,
         )
         settings.update(overrides)
         self.senders = {p: FakeSender() for p in platforms} if senders is None else senders
-        self.app = create_app(RelayConfig(**settings), self.senders)
+        self.app = create_app(RelayConfig(**settings), self.senders, clock=clock)
         self.client = self.app.test_client()
 
     def registration(self, vapid, platform='fcm', **fields) -> bytes:
@@ -113,6 +120,18 @@ class Relay:
             '/register', data=self.registration(vapid, platform, **fields),
             content_type='application/json', environ_base={'REMOTE_ADDR': ip},
         )
+
+    def challenge(self, vapid, platform='fcm', ip='127.0.0.1', **fields):
+        return self.client.post(
+            '/register/challenge', data=self.registration(vapid, platform, **fields),
+            content_type='application/json', environ_base={'REMOTE_ADDR': ip},
+        )
+
+    def nonce(self, vapid, **fields) -> str:
+        """The nonce a challenge for this registration delivered to the device."""
+        resp = self.challenge(vapid, **fields)
+        assert resp.status_code == 202, resp.get_json()
+        return self.senders['fcm'].challenges[-1][1]
 
     def path(self, vapid, **fields) -> str:
         resp = self.register(vapid, **fields)
