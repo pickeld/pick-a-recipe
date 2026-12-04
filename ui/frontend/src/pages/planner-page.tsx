@@ -266,11 +266,6 @@ export function PlannerPage() {
   const [servingsFor, setServingsFor] = useState<PlanEntry | null>(null)
   const [servingsDraft, setServingsDraft] = useState('')
   const [dragging, setDragging] = useState<PlanEntry | null>(null)
-  // dnd-kit's drag announcements go to an assertive role=status region that is empty until a drag. Exposed from load,
-  // TalkBack speaks a bare "status" and stops on it, so it stays aria-hidden until focus is on the board or a pointer
-  // drag is pending: the region is in the tree before its first announcement, and then speaks as before.
-  const [liveRegion, setLiveRegion] = useState<HTMLDivElement | null>(null)
-  const [armed, setArmed] = useState(false)
   const [icsOpen, setIcsOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
 
@@ -450,16 +445,7 @@ export function PlannerPage() {
         </div>
       </div>
 
-      <DndContext
-        sensors={sensors}
-        accessibility={{ container: liveRegion ?? undefined }}
-        onDragPending={() => setArmed(true)}
-        onDragAbort={() => setArmed(false)}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-        onDragCancel={() => setDragging(null)}
-      >
-        <div onFocus={() => setArmed(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setArmed(false) }}>
+      <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
         {view === 'week' ? (
           <div className="overflow-x-auto pb-2">
             <div className="grid min-w-[980px] grid-cols-[5.5rem_repeat(7,minmax(0,1fr))] gap-1">
@@ -511,10 +497,8 @@ export function PlannerPage() {
             </div>
           </div>
         )}
-        </div>
         <DragOverlay>{dragging ? <EntryCard entry={dragging} overlay /> : null}</DragOverlay>
       </DndContext>
-      <div ref={setLiveRegion} aria-hidden={armed || dragging ? undefined : true} />
       <p className="mt-2 text-xs text-muted-foreground">{t('plan.dragHint')}</p>
 
       <RecipePicker
