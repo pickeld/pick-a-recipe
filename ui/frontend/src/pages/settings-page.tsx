@@ -16,7 +16,8 @@ import {
   UtensilsIcon,
 } from 'lucide-react'
 
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
+import { needsModel } from '@/lib/settings-form'
 import { PlatformError, platform } from '@/lib/platform'
 import type { AiProvider, AppConfig } from '@/types'
 import { ExternalLink } from '@/components/external-link'
@@ -112,6 +113,7 @@ export function SettingsPage() {
   )
 
   const [saving, setSaving] = useState(false)
+  const [showModelErrors, setShowModelErrors] = useState(false)
   const [cookiesUploading, setCookiesUploading] = useState(false)
   const [confirm, confirmDialog] = useNativeConfirm()
   const cookiesFileRef = useRef<HTMLInputElement>(null)
@@ -119,9 +121,16 @@ export function SettingsPage() {
 
   async function handleSave() {
     if (!dirty) return
+    // A provider without a model fails every import; the server refuses it too.
+    if ('ai_providers' in draft && providers?.some(needsModel)) {
+      setShowModelErrors(true)
+      toast.error(t('aiProviders.modelRequiredToast'))
+      return
+    }
     setSaving(true)
     try {
       await api.saveConfig(draft)
+      setShowModelErrors(false)
       toast.success('Settings saved')
       if (providers) {
         queryClient.setQueryData(
@@ -134,7 +143,12 @@ export function SettingsPage() {
       await queryClient.invalidateQueries({ queryKey: ['config'] })
       await queryClient.invalidateQueries({ queryKey: ['aiProviders'] })
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to save settings')
+      if (err instanceof ApiError && err.code === 'provider_model_required') {
+        setShowModelErrors(true)
+        toast.error(t('aiProviders.modelRequiredToast'))
+      } else {
+        toast.error(err instanceof Error ? err.message : 'Failed to save settings')
+      }
     } finally {
       setSaving(false)
     }
@@ -247,7 +261,11 @@ export function SettingsPage() {
         <p className="text-sm text-muted-foreground mt-1">Configure your Pick-a-Recipe application</p>
       </div>
 
-      <AiProvidersCard providers={providers} onChange={setProviders} />
+      <AiProvidersCard
+        providers={providers}
+        onChange={setProviders}
+        showModelErrors={showModelErrors}
+      />
 
       <AiTasksCard providers={providerRows} get={get} set={set} />
 

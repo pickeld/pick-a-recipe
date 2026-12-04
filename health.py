@@ -104,7 +104,8 @@ def check_llm(probe_network: bool = False) -> dict:
             listing the provider's models. Off by default.
     """
     from ai_providers import (
-        ProviderConfigError, describe, selected_provider, validate,
+        ProviderConfigError, blank_model_notice, describe, selected_provider,
+        validate,
     )
 
     config.reload()
@@ -114,6 +115,34 @@ def check_llm(probe_network: bool = False) -> dict:
         return _result(
             "llm", False, str(exc),
             "Add a provider under Settings -> AI Providers.",
+        )
+
+    notice = blank_model_notice(config)
+    if notice and notice["override_model"]:
+        return _result(
+            "llm", False,
+            f"Provider {notice['provider']!r} has no model name set; imports "
+            f"use the extraction model override {notice['override_model']!r} "
+            f"(from ai_extraction_model).",
+            f"Set a default model for {notice['provider']} under Settings -> "
+            f"AI Providers.",
+        )
+    if notice and notice["fallback_model"]:
+        return _result(
+            "llm", False,
+            f"Provider {notice['provider']!r} has no model name set, so the "
+            f"app is using the fallback model {notice['fallback_model']!r} "
+            f"(from {notice['fallback_key']}).",
+            f"Set a default model for {notice['provider']} under Settings -> "
+            f"AI Providers.",
+        )
+    if notice:
+        return _result(
+            "llm", False,
+            f"Provider {notice['provider']!r} has no model name set, so every "
+            f"import fails at the AI step.",
+            f"Set a default model for {notice['provider']} under Settings -> "
+            f"AI Providers.",
         )
 
     try:

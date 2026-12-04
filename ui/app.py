@@ -1585,13 +1585,14 @@ def _providers_from_form(form, existing_keys: dict | None = None) -> str:
     The plain-HTML settings page posts one parallel list per column rather than
     JSON, so rows arrive as provider_name[], provider_api_type[] and so on. A
     row with neither a name nor a model is an empty template row the user never
-    filled in, and is dropped.
+    filled in, and is dropped. A named row without a model raises
+    ProviderModelRequired, so the caller saves nothing.
 
     A blank API key keeps the key already stored for that provider. Browsers
     omit or clear password inputs, and treating that as "delete the key" is
     how a save used to wipe a provider that the user had just configured.
     """
-    from ai_providers import AiProvider, serialize_providers, slugify
+    from ai_providers import AiProvider, ProviderModelRequired, serialize_providers, slugify
 
     names = form.getlist('provider_name[]')
     api_types = form.getlist('provider_api_type[]')
@@ -1611,6 +1612,8 @@ def _providers_from_form(form, existing_keys: dict | None = None) -> str:
         model = _at(models)
         if not name and not model:
             continue
+        if not model:
+            raise ProviderModelRequired(name)
         provider_id = _at(ids) or slugify(name)
         if provider_id in seen:
             provider_id = f'{provider_id}-{index}'
@@ -1650,7 +1653,9 @@ def api_ai_providers():
     """
     from dataclasses import asdict
 
-    from ai_providers import _COMPATIBLE_CATALOGS, API_TYPES, load_providers
+    from ai_providers import (
+        _COMPATIBLE_CATALOGS, API_TYPES, blank_model_notice, load_providers,
+    )
     from config import config as app_config
 
     # The settings page renders this list, not the raw config row. Reload so
@@ -1661,6 +1666,8 @@ def api_ai_providers():
         'providers': [asdict(p) for p in load_providers()],
         'api_types': API_TYPES,
         'compatible_catalogs': _COMPATIBLE_CATALOGS,
+        # The extraction provider has no model: Settings shows a warning.
+        'model_warning': blank_model_notice(app_config),
     })
 
 
@@ -1718,7 +1725,12 @@ def settings():
                 for record in stored_providers:
                     if isinstance(record, dict) and record.get('id'):
                         existing_keys[str(record['id'])] = str(record.get('api_key') or '')
-            config['ai_providers'] = _providers_from_form(request.form, existing_keys)
+            from ai_providers import ProviderModelRequired
+            try:
+                config['ai_providers'] = _providers_from_form(request.form, existing_keys)
+            except ProviderModelRequired as exc:
+                flash(str(exc), 'error')
+                return redirect(url_for('settings'))
         for key in (
             'ai_extraction_provider',
             'ai_extraction_model',
@@ -3184,13 +3196,27 @@ def api_post_config():
         # password inputs that browsers and password managers often leave empty.
         from dataclasses import asdict
 
-        from ai_providers import AiProvider, parse_providers, serialize_providers
+        from ai_providers import (
+            AiProvider, ProviderModelRequired, parse_providers, require_models,
+            serialize_providers,
+        )
         existing_keys = {
             provider.id: provider.api_key
             for provider in parse_providers(current.get('ai_providers') or '')
         }
+        raw = filtered['ai_providers']
+        try:
+            records = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw
+        except ValueError:
+            records = None
+        if isinstance(records, list):
+            try:
+                raw = json.dumps(require_models(records))
+            except ProviderModelRequired as exc:
+                return jsonify({'error': str(exc), 'code': exc.code,
+                                'provider': exc.provider_name}), 400
         merged = []
-        for provider in parse_providers(filtered['ai_providers']):
+        for provider in parse_providers(raw if isinstance(raw, str) else ''):
             api_key = provider.api_key or existing_keys.get(provider.id, '')
             if api_key != provider.api_key:
                 provider = AiProvider(**{**asdict(provider), 'api_key': api_key})
