@@ -173,7 +173,7 @@ for (const constructs of [false, true]) {
         }, { permission: 'granted' }),
       })
     }, constructs)
-    const steps = [{ position: 1, section: '', text: 'Boil the eggs.', timers: [{ seconds: 5, max_seconds: null, label: 'Eggs' }], ingredient_refs: [] }]
+    const steps = [{ position: 1, section: '', text: 'Boil the eggs.', timers: [{ seconds: 5, max_seconds: null, label: '5 seconds' }], ingredient_refs: [] }]
     await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: { ...recipe('a'), steps } }))
     await page.clock.install()
     await page.goto('/library/a/cook')
@@ -184,8 +184,8 @@ for (const constructs of [false, true]) {
     })
     await page.clock.runFor(6000)
 
-    await expect.poll(() => page.evaluate(() => window.__notified)).toEqual(['Timer done: Eggs'])
-    await expect(page.getByText('Timer done: Eggs')).toHaveCount(constructs ? 0 : 1)
+    await expect.poll(() => page.evaluate(() => window.__notified)).toEqual(['Timer done: 5 sec'])
+    await expect(page.getByText('Timer done: 5 sec')).toHaveCount(constructs ? 0 : 1)
   })
 }
 

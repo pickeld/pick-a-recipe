@@ -90,6 +90,11 @@ class WebPage(
     val view = FrameLayout(context).also(WebFeel::container).apply { // P1-4
         // PAR-042: the frame is never a TalkBack stop of its own; the WebView's tree and the overlays in it stay.
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        // P3-1: it holds input focus for a pushed screen until the page rendered (see [focusContent]):
+        // not a TalkBack node, so the move is silent, and Back never gets focus meanwhile.
+        isFocusable = true
+        isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
     }
     val mount = ServerMount(host.server)
     val origin: String = mount.origin
@@ -131,6 +136,17 @@ class WebPage(
     /** P3-1: the held visit started, so the next render reveals, even of a route it redirected to. */
     private var revealOnRender = false
     private val revealCap = Runnable { reveal() }
+    /** P3-1: the route last loaded or navigated to has rendered (shown, if a reveal held it). */
+    private var routeRendered = false
+    /** P3-1: [focusContent] waits for [routeRendered] to hand input focus to the WebView. */
+    private var focusOnRender = false
+    private val focusStep = Runnable { focusWhenSettled() }
+    /** When [focusWebSoon] started waiting for the web's focus to settle. */
+    private var focusWaitStarted = 0L
+    /** P3-1: a route that never counts as rendered still gets the WebView focused after [RENDER_CAP_MS]. */
+    private val focusFallback = Runnable { if (focusOnRender) { focusOnRender = false; focusWeb() } }
+    /** P3-1: offline, a route that never renders (its lazy chunk can't load) shows the error view. */
+    private val renderCap = Runnable { renderMissed() }
 
     /** The last main-frame request's URL and method, from the network thread. */
     @Volatile private var mainFrameRequest: Pair<String, String>? = null
@@ -179,6 +195,7 @@ class WebPage(
         }
         if (!errors.retrying) errors.hide() // P1-4d; P3-1: after Retry, until it renders or fails
         web.settings.cacheMode = LoadErrorPolicy.startCacheMode(NetworkState.offline) // P1-4d, P2-11
+        armRenderCap()
         web.loadUrl(target, headers)
         return true
     }
@@ -208,6 +225,8 @@ class WebPage(
         clearVisit()
         if (!emit("navigate", data)) return onMissed()
         if (ServerMount.sameVisit(path, pathUnder(origin, url))) return
+        routeRendered = false
+        armRenderCap()
         if (!shown) {
             revealAfter = path
             revealOnRender = false
@@ -241,10 +260,66 @@ class WebPage(
         webView?.let { if (value) it.onResume() else it.onPause() }
     }
 
-    /** P3-1: a pushed screen's content takes input focus, which TalkBack follows, so Back never holds it. */
+    /**
+     * P3-1: a pushed screen's content takes input focus, which TalkBack follows, so Back never holds it.
+     * The frame holds it first, silently; the WebView gets it only once the route rendered and the web
+     * had time to focus its h1. Chromium turns that DOM focus into TalkBack's focus only while the WebView
+     * has input focus, and a WebView focused earlier is read as itself: "Webview" with the title of
+     * whatever its document showed (the standby's stale "Extraction").
+     */
     fun focusContent(web: Boolean = true) {
         if (errors.failure != null) return errors.focus()
-        if (web) webView?.takeIf { !it.hasFocus() }?.requestFocus()
+        val webView = webView ?: return
+        if (!web || webView.hasFocus()) return
+        view.requestFocus()
+        if (routeRendered) return focusWebSoon()
+        focusOnRender = true
+        main.removeCallbacks(focusFallback)
+        main.postDelayed(focusFallback, RENDER_CAP_MS)
+    }
+
+    /**
+     * After the route rendered, the web may still wait up to 3 s for its h1 (data loading, see
+     * route-focus.tsx). The WebView takes input focus once the web marked the screen settled, or
+     * after [FOCUS_CAP_MS]; an older web without the mark is settled once its h1 has focus.
+     */
+    private fun focusWebSoon() {
+        focusOnRender = false
+        main.removeCallbacks(focusFallback)
+        main.removeCallbacks(focusStep)
+        focusWaitStarted = SystemClock.uptimeMillis()
+        main.postDelayed(focusStep, FOCUS_POLL_MS)
+    }
+
+    private fun focusWhenSettled() {
+        val web = webView ?: return
+        if (!view.isFocused || errors.failure != null) return
+        if (SystemClock.uptimeMillis() - focusWaitStarted >= FOCUS_CAP_MS) return focusWeb()
+        val generation = document.generation
+        web.evaluateJavascript(ROUTE_SETTLED_SCRIPT) { result ->
+            if (webView !== web || document.generation != generation) return@evaluateJavascript
+            if (result == "true") focusWeb() else main.postDelayed(focusStep, FOCUS_POLL_MS)
+        }
+    }
+
+    /**
+     * Only while the frame still holds input focus: a tap or a key press since then wins. A TalkBack
+     * swipe moves only accessibility focus, so it does not stop this.
+     */
+    private fun focusWeb() {
+        if (view.isFocused && errors.failure == null) webView?.requestFocus()
+    }
+
+    private fun armRenderCap() {
+        main.removeCallbacks(renderCap)
+        main.postDelayed(renderCap, RENDER_CAP_MS)
+    }
+
+    private fun renderMissed() {
+        // During Retry the old failure is still set; the queue in ErrorOverlay.show keeps "Trying again…" up.
+        if (routeRendered || (errors.failure != null && !errors.retrying) || !NetworkState.offline) return
+        reveal()
+        errors.show(LoadErrorPolicy.unrendered(url))
     }
 
     private fun reveal() {
@@ -286,6 +361,9 @@ class WebPage(
     fun destroy() {
         dropRestore()
         main.removeCallbacks(revealCap)
+        main.removeCallbacks(focusStep)
+        main.removeCallbacks(focusFallback)
+        main.removeCallbacks(renderCap)
         WakeLock.documentGone(context, view) // P2-6
         VoiceBridge.documentGone(context, view) // wave 2: engines go with the page
         webView?.let(::discard)
@@ -319,6 +397,7 @@ class WebPage(
         overlay.reset()
         clearVisit()
         reveal()
+        routeRendered = false
     }
 
     private fun clearVisit() {
@@ -350,13 +429,19 @@ class WebPage(
                 "visitRendered" -> {
                     confirmVisit(envelope)
                     val held = revealAfter
-                    if (held == null || revealOnRender || envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true) reveal()
+                    val current = held == null || revealOnRender || envelope.string("path")?.let { ServerMount.sameVisit(held, it) } == true
+                    if (current) {
+                        reveal()
+                        routeRendered = true
+                        main.removeCallbacks(renderCap)
+                    }
                     gate.rendered().forEach(::emitQueued)
                     if (restore != null) {
                         main.removeCallbacks(restoreStep)
                         main.post(restoreStep)
                     }
-                    errors.hide() // P1-4d
+                    errors.hide() // P1-4d; P3-1: with focus on the view, the frame takes it back
+                    if (current && (focusOnRender || view.isFocused)) focusWebSoon()
                 }
                 "overlayState" -> overlay.reported(envelope.data["open"]?.toString() == "true")
             }
@@ -446,7 +531,9 @@ class WebPage(
             gate.finished().forEach(::emitQueued)
             cookies.flush()
             // P3-1: a document that never says visitRendered hides the view; a retry that failed unnamed shows it again.
-            if (errors.retrying) if (mainFrame.ok) errors.hide() else errors.retryFailed()
+            // Offline, a document from the cache may still fail to render (its lazy chunk can't load): the view stays
+            // up until visitRendered hides it or the render cap shows the failure again.
+            if (errors.retrying) if (!mainFrame.ok) errors.retryFailed() else if (!NetworkState.offline) errors.hide()
             url?.let { host.onPageFinished(this@WebPage, it, mainFrame.ok) }
         }
 
@@ -506,6 +593,15 @@ class WebPage(
         const val VISIT_CONFIRM_MS = 1_000L
         const val SCROLL_RETRY_MS = 100L
         const val REVEAL_CAP_MS = 3_000L
+        /** After visitRendered: how often to ask whether the web's focus settled, and how long at most (its cap is 3 s). */
+        const val FOCUS_POLL_MS = 100L
+        const val FOCUS_CAP_MS = 3_500L
+        /** True once route-focus.tsx marked this screen settled; with an older web, once its h1 has focus. */
+        const val ROUTE_SETTLED_SCRIPT =
+            "(function(){var d=document.documentElement.getAttribute('data-route-settled');" +
+                "if(d!==null)return d===location.pathname;" +
+                "var a=document.activeElement;return !!a&&a.hasAttribute('data-route-focus')})()"
+        const val RENDER_CAP_MS = 5_000L
     }
 }
 

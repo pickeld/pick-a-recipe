@@ -25,8 +25,26 @@ class WebNamesTest {
     }
 
     @Test
-    fun anEmptyTextFieldGetsItsLabelToo() {
-        assertEquals(Fix(Field.Tooltip, "Title"), fix(text = ""))
+    fun anEmptyTextFieldWithoutAHintGetsItsLabelAsHint() {
+        // TalkBack 16 says only "Edit box" for an empty field and never reads its tooltip.
+        assertEquals(Fix(Field.Hint, "Title"), fix(text = ""))
+        assertEquals(Fix(Field.Hint, "Title"), fix(text = null))
+        assertEquals(Fix(Field.Hint, "Title"), fix(text = "  ", hint = " "))
+        assertEquals(Fix(Field.Hint, "Title"), fix(text = "", tooltip = "Shown to everyone"))
+    }
+
+    @Test
+    fun anEmptyTextFieldWithAPlaceholderGetsATooltip() {
+        assertEquals(Fix(Field.Tooltip, "Title"), fix(text = "", hint = "Maestro soup"))
+    }
+
+    @Test
+    fun aFieldNamedByItsHintIsNotNamedAgainOnceFilled() {
+        // Filled later, fresh node info carries no hint: the name moves to the tooltip, once.
+        assertEquals(Fix(Field.Tooltip, "Title"), fix(text = "Maestro soup"))
+        // Node info that kept the fixed hint is already named.
+        assertNull(fix(text = "Maestro soup", hint = "Title"))
+        assertNull(fix(text = "", hint = "Title"))
     }
 
     @Test
@@ -43,7 +61,7 @@ class WebNamesTest {
 
     @Test
     fun theNameIsTrimmedAndItsSpacesCollapsed() {
-        assertEquals(Fix(Field.Tooltip, "Recipe link"), fix(supplemental = "  Recipe \n  link "))
+        assertEquals(Fix(Field.Tooltip, "Recipe link"), fix(text = "https://x", supplemental = "  Recipe \n  link "))
     }
 
     @Test
@@ -98,6 +116,7 @@ class WebNamesTest {
     @Test
     fun theDuplicateCheckMatchesWholeWordsOnly() {
         assertEquals(Fix(Field.Tooltip, "Name"), fix(hint = "Rename the event", supplemental = "Name"))
+        assertEquals(Fix(Field.Hint, "Name"), fix(text = "", supplemental = "Name"))
         assertEquals(
             Fix(Field.ContentDescription, "Title, Subtitle"),
             fix(className = "android.widget.Button", text = "Subtitle", supplemental = "Title"),
@@ -114,7 +133,7 @@ class WebNamesTest {
     @Test
     fun aPasswordFieldsMaskDoesNotHideItsLabel() {
         assertEquals(Fix(Field.Tooltip, "Password"), fix(text = "••••••", supplemental = "Password"))
-        assertEquals(Fix(Field.Tooltip, "Password"), fix(text = "", supplemental = "Password"))
+        assertEquals(Fix(Field.Hint, "Password"), fix(text = "", supplemental = "Password"))
     }
 
     @Test

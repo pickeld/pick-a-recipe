@@ -60,13 +60,14 @@ private fun restoreName(info: AccessibilityNodeInfo) {
     ) ?: return
     when (fix.field) {
         WebNames.Field.Tooltip -> info.tooltipText = fix.value
+        WebNames.Field.Hint -> info.hintText = fix.value
         WebNames.Field.ContentDescription -> info.contentDescription = fix.value
     }
 }
 
 /** Where a web node's supplemental name goes so TalkBack speaks it. Pure, for tests. */
 internal object WebNames {
-    enum class Field { Tooltip, ContentDescription }
+    enum class Field { Tooltip, Hint, ContentDescription }
 
     data class Fix(val field: Field, val value: String)
 
@@ -93,6 +94,9 @@ internal object WebNames {
         if (if (textField) typed == key else hasWords(typed, key)) return null
         if (listOf(contentDescription, hint, tooltip).any { hasWords(normalize(it), key) }) return null
         return when {
+            // P3-1: TalkBack 16 reads an empty field with no hint as "Edit box" and skips its tooltip, so the
+            // name is the hint there. A field filled later gets fresh node info, and the tooltip then.
+            textField && typed.isEmpty() && hint.isNullOrBlank() -> Fix(Field.Hint, name)
             // Never a content description here: TalkBack would read it instead of what the user typed.
             textField -> Fix(Field.Tooltip, join(name, tooltip))
             // TalkBack reads a content description instead of the text, so keep the text (a picker's choice,

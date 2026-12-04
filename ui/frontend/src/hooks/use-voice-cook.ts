@@ -121,7 +121,7 @@ export function useVoiceCook({ recipe, index, finished, go }: {
     if (!timers.length) return say('voice.noTimer')
     const owned = timerBackend().getSnapshot()
     const name = recipe?.name ?? ''
-    const find = (timer: StepTimer) => owned.find((k) => !k.done && k.recipe === name && k.label === (timer.label || chipLabel(timer)))
+    const find = (timer: StepTimer) => owned.find((k) => !k.done && k.recipe === name && k.label === (chipLabel(timer) || timer.label))
     if (!start) {
       const running = timers.map(find).find((k) => k && k.pausedLeft === null)
       if (!running) return say('voice.noRunningTimer')

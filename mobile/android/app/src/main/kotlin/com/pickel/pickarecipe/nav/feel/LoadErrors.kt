@@ -43,6 +43,9 @@ object LoadErrorPolicy {
 
     fun renderer(url: String) = LoadFailure(FailureKind.RENDERER, "renderer gone", url)
 
+    /** P3-1: offline, the document loaded (from the cache) but its screen never rendered, as a lazy chunk that can't load. */
+    fun unrendered(url: String) = LoadFailure(FailureKind.NETWORK, "not rendered offline", url)
+
     /** P2-11: offline, a screen's start URL comes from the HTTP cache when it has one. */
     fun startCacheMode(offline: Boolean): Int =
         if (offline) WebSettings.LOAD_CACHE_ELSE_NETWORK else WebSettings.LOAD_DEFAULT
