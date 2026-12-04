@@ -42,12 +42,13 @@ class AndroidShortcutSink(context: Context) : ShortcutSink {
 
     override fun maxPerActivity(): Int = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app)
 
-    override fun publish(shortcuts: List<RecipeShortcut>) = guarded("publish") {
+    override fun publish(shortcuts: List<RecipeShortcut>, owner: ShortcutOwner) = guarded("publish") {
         val ids = shortcuts.map { it.id }.toSet()
         val stale = recipeIds(ShortcutManagerCompat.FLAG_MATCH_DYNAMIC) { it.id !in ids }
         if (stale.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(app, stale)
-        // The same account back: its pinned shortcuts, disabled at the sign-out, work again.
-        val disabled = recipeIds(ShortcutManagerCompat.FLAG_MATCH_PINNED) { !it.isEnabled && it.id in ids }
+        // The same account back: all its pinned shortcuts, disabled at the sign-out, work again.
+        val pinned = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_PINNED).map { PinnedShortcut(it.id, it.isEnabled) }
+        val disabled = toReenable(pinned, owner)
         if (disabled.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(app, disabled.map(::recipeInfo))
         shortcuts.forEach { ShortcutManagerCompat.pushDynamicShortcut(app, info(it)) }
     }
@@ -71,7 +72,7 @@ class AndroidShortcutSink(context: Context) : ShortcutSink {
             .setIntent(ShortcutActivity.intent(app, "/import", server = null))
             .setCategories(setOf(SHARE_CATEGORY))
             .setLongLived(true)
-            .setRank(0)
+            .setRank(SHARE_RANK)
             // The static Import is in the launcher already. Below API 33 the compat library would not
             // publish an excluded shortcut at all, and Direct Share would lose it.
             .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setExcludedFromSurfaces(ShortcutInfoCompat.SURFACE_LAUNCHER) }

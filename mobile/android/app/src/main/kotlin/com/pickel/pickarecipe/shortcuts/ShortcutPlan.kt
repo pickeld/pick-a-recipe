@@ -47,22 +47,31 @@ fun recipeSlots(maxPerActivity: Int, static: Int = ShortcutPaths.STATIC.size, sh
 
 private val json = Json { ignoreUnknownKeys = true }
 private val TAG = Regex("<[^>]*>")
-private val ENTITY = Regex("&(?:[a-zA-Z]+|#[0-9]+|#x[0-9a-fA-F]+);")
+private val ENTITY = Regex("&(?:([a-zA-Z]+)|#([0-9]+)|#[xX]([0-9a-fA-F]+));")
+private val NAMED = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ")
 private val SPACE = Regex("\\s+")
 private val HIDDEN = setOf(Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED)
     .map(Byte::toInt).toSet()
 
 /**
- * A recipe name as plain launcher text: tags and entities dropped, control and format characters
+ * A recipe name as plain launcher text: tags dropped, entities decoded (an unknown one becomes a space), control and format characters
  * (bidi overrides too) removed, whitespace collapsed, at most [max] characters with an ellipsis.
  * Null when nothing is left.
  */
 fun shortcutLabel(raw: String, max: Int): String? {
-    val plain = ENTITY.replace(TAG.replace(raw, " "), " ")
+    val plain = ENTITY.replace(TAG.replace(raw, " ")) { match -> decodeEntity(match.groupValues) }
     val visible = buildString { plain.codePoints().filter { Character.getType(it) !in HIDDEN }.forEach(::appendCodePoint) }
     val text = SPACE.replace(visible, " ").trim().ifEmpty { return null }
     if (text.codePointCount(0, text.length) <= max) return text
     return text.substring(0, text.offsetByCodePoints(0, max - 1)).trimEnd() + "…"
+}
+
+/** The launcher shows plain text, so a decoded `<` is only a character; the filter after drops control ones. */
+private fun decodeEntity(groups: List<String>): String {
+    val (_, name, decimal, hex) = groups
+    if (name.isNotEmpty()) return NAMED[name] ?: " "
+    val code = (if (decimal.isNotEmpty()) decimal.toIntOrNull() else hex.toIntOrNull(16)) ?: return " "
+    return if (Character.isValidCodePoint(code) && code !in 0xD800..0xDFFF) String(Character.toChars(code)) else " "
 }
 
 /**
@@ -88,6 +97,21 @@ fun ownerTag(owner: ShortcutOwner): String = MessageDigest.getInstance("SHA-256"
     .digest("${owner.server}\n${owner.accountId.orEmpty()}".toByteArray())
     .take(6).joinToString("") { "%02x".format(it) }
 
+/**
+ * The share shortcut's rank: above every recipe's. Rank orders only this app's dynamic shortcuts;
+ * Launcher3 shows at most two of them, and below API 33 the share one is not hidden from it.
+ */
+const val SHARE_RANK = 100
+
+/** A pinned shortcut as the system reports it. */
+data class PinnedShortcut(val id: String, val enabled: Boolean)
+
+/** The disabled pinned recipe shortcuts of [owner]'s account: all of them work again once it is back. */
+fun toReenable(pinned: List<PinnedShortcut>, owner: ShortcutOwner): List<String> {
+    val prefix = "$RECIPE_PREFIX${ownerTag(owner)}:"
+    return pinned.filter { !it.enabled && it.id.startsWith(prefix) }.map { it.id }
+}
+
 /** The shortcuts for [recipes], newest first: id `recipe:<owner>:<recipe>`, opening the recipe page on [owner]'s server. */
 fun recipeShortcuts(recipes: List<RecentRecipe>, owner: ShortcutOwner): List<RecipeShortcut> {
     val tag = ownerTag(owner)
@@ -99,7 +123,7 @@ fun recipeShortcuts(recipes: List<RecentRecipe>, owner: ShortcutOwner): List<Rec
             longLabel = recipe.name,
             path = path,
             server = owner.server,
-            rank = index + 1, // 0 is the share shortcut's
+            rank = index, // below SHARE_RANK, so Launcher3's two dynamic slots go to recipes
         )
     }
 }

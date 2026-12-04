@@ -38,7 +38,12 @@ class ShortcutPlanTest {
     @Test
     fun labelsArePlainTrimmedText() {
         assertEquals("Shakshuka", shortcutLabel("  <b>Shakshuka</b>\n", 40))
-        assertEquals("Fish chips", shortcutLabel("Fish&amp;chips", 40))
+        assertEquals("Fish&chips", shortcutLabel("Fish&amp;chips", 40))
+        assertEquals("Mom's <best> \"stew\"", shortcutLabel("Mom&#39;s &lt;best&gt; &quot;stew&quot;", 40))
+        assertEquals("Café", shortcutLabel("Caf&#xE9;", 40))
+        assertEquals("a b", shortcutLabel("a&unknown;b", 40))
+        assertEquals("evil", shortcutLabel("&#8238;evil&#0;&#xD800;", 40))
+        assertEquals("x", shortcutLabel("x&#99999999;", 40))
         assertEquals("Mac & cheese", shortcutLabel("Mac & cheese", 40))
         assertEquals("a b", shortcutLabel("a&nbsp;b", 40))
         assertEquals("evil", shortcutLabel("‮evil\u0000", 40))
@@ -65,7 +70,8 @@ class ShortcutPlanTest {
         val tag = ownerTag(owner)
         assertEquals(listOf("recipe:$tag:12", "recipe:$tag:5", "recipe:$tag:7"), shortcuts.map { it.id })
         assertEquals(listOf("/library/12", "/library/5", "/library/7"), shortcuts.map { it.path })
-        assertEquals(listOf(1, 2, 3), shortcuts.map { it.rank })
+        assertEquals(listOf(0, 1, 2), shortcuts.map { it.rank })
+        assertTrue(shortcuts.all { it.rank < SHARE_RANK }) // recipes take Launcher3's two dynamic slots
         val soup = shortcuts.first()
         assertEquals("x Lentil soup with a very long name tha…", soup.longLabel)
         assertEquals(LONG_LABEL, soup.longLabel.length)
@@ -81,6 +87,20 @@ class ShortcutPlanTest {
         assertEquals(ownerTag(owner), ownerTag(owner.copy(generation = 9)))
         assertNotEquals(ownerTag(owner), ownerTag(owner.copy(accountId = "acct-2")))
         assertNotEquals(ownerTag(owner), ownerTag(owner.copy(server = "https://other.test")))
+    }
+
+    @Test
+    fun theReturningAccountGetsAllItsDisabledPinnedRecipesBack() {
+        val tag = ownerTag(owner)
+        val other = ownerTag(owner.copy(accountId = "acct-2"))
+        val pinned = listOf(
+            PinnedShortcut("recipe:$tag:12", enabled = false), // pinned long ago, not among the newest
+            PinnedShortcut("recipe:$tag:9", enabled = true),
+            PinnedShortcut("recipe:$other:12", enabled = false), // another account's stays off
+            PinnedShortcut("recipe:${tag}x:3", enabled = false),
+            PinnedShortcut("share:import", enabled = false),
+        )
+        assertEquals(listOf("recipe:$tag:12"), toReenable(pinned, owner.copy(generation = 7)))
     }
 
     @Test

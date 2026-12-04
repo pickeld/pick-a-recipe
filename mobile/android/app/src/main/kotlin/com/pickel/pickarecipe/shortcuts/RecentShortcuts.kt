@@ -17,8 +17,11 @@ interface ShortcutSink {
     /** The launcher's limit per activity. */
     fun maxPerActivity(): Int
 
-    /** Makes [shortcuts] the recipe shortcuts, replacing the earlier ones. */
-    fun publish(shortcuts: List<RecipeShortcut>)
+    /**
+     * Makes [shortcuts] the recipe shortcuts, replacing the earlier ones, and turns back on every
+     * pinned recipe shortcut of [owner]'s account ([toReenable]), not only the published ones.
+     */
+    fun publish(shortcuts: List<RecipeShortcut>, owner: ShortcutOwner)
 
     /** Removes every recipe shortcut, and disables the pinned ones. */
     fun clear()
@@ -27,7 +30,8 @@ interface ShortcutSink {
 /**
  * Feature wave 1: the recently cooked recipes as dynamic launcher shortcuts. A cheap pull of the
  * cook log when an activity starts, at most every [REFRESH_MILLIS] per session; a session's end
- * ([ended]) clears them. Publishing and clearing share one lock, and a publish checks the session
+ * ([ended]) clears them. Only a pull that got an answer counts toward that wait, so a start
+ * while offline tries again on the next one. Publishing and clearing share one lock, and a publish checks the session
  * it fetched for is still [owner], so a fetch that ends after a sign-out publishes nothing.
  */
 class RecentShortcuts(
@@ -42,22 +46,26 @@ class RecentShortcuts(
 
     fun foregrounded(): Job? {
         val who = owner() ?: return null
-        val now = clock()
+        val stamp = who to clock()
+        val previous: Pair<ShortcutOwner, Long>?
         synchronized(this) {
-            val previous = last
-            if (previous != null && previous.first == who && now - previous.second < REFRESH_MILLIS) return null
-            last = who to now
+            previous = last
+            if (previous != null && previous.first == who && stamp.second - previous.second < REFRESH_MILLIS) return null
+            last = stamp // holds off a second start while this pull runs
         }
-        return scope.launch { refresh(who) }
+        return scope.launch {
+            if (!refresh(who)) synchronized(this@RecentShortcuts) { if (last === stamp) last = previous }
+        }
     }
 
-    private suspend fun refresh(who: ShortcutOwner) {
+    /** False when the cook log gave no usable answer. */
+    private suspend fun refresh(who: ShortcutOwner): Boolean {
         val slots = recipeSlots(sink.maxPerActivity())
-        val recipes = if (slots == 0) emptyList() else cookLog.recent(who.server, slots) ?: return
+        val recipes = if (slots == 0) emptyList() else cookLog.recent(who.server, slots) ?: return false
         lock.withLock {
-            if (owner() != who) return
-            sink.publish(recipeShortcuts(recipes, who))
+            if (owner() == who) sink.publish(recipeShortcuts(recipes, who), who)
         }
+        return true
     }
 
     /** The session ended, or the server changed: the recipe shortcuts go. */

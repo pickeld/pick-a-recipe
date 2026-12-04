@@ -23,7 +23,7 @@ class RecentShortcutsTest {
 
         override fun maxPerActivity() = max
 
-        override fun publish(shortcuts: List<RecipeShortcut>) {
+        override fun publish(shortcuts: List<RecipeShortcut>, owner: ShortcutOwner) {
             events += "publish:" + shortcuts.joinToString(",") { it.path }
         }
 
@@ -67,6 +67,19 @@ class RecentShortcutsTest {
         owner = null
         assertNull(shortcuts.foregrounded())
         assertEquals(emptyList<String>(), sink.events)
+    }
+
+    @Test
+    fun aPullWithNoAnswerDoesNotHoldOffTheNextStart() = runTest {
+        val shortcuts = shortcuts()
+        answer = { null } // offline at the first start
+        shortcuts.foregrounded()!!.join()
+        answer = { listOf(soup) }
+        now += 1000
+        shortcuts.foregrounded()!!.join() // back online: pulls at once
+        assertNull(shortcuts.foregrounded())
+        assertEquals(listOf("publish:/library/12"), sink.events)
+        assertEquals(listOf(3, 3), asked)
     }
 
     @Test
