@@ -194,6 +194,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- Feature wave 1: home-screen widgets (Glance). Exported for the launcher's widget host. -->
+        <receiver
+            android:name=".widget.ShoppingWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_shopping_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/shopping_widget_info" />
+        </receiver>
+
         <!-- P1-4e: camera captures for <input capture>. -->
         <provider
             android:name="androidx.core.content.FileProvider"

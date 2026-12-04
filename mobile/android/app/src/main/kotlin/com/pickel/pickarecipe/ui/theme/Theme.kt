@@ -12,13 +12,13 @@ private val Brand = Color(0xFF6366F1)
 private val BackgroundLight = Color(0xFFFFFFFF)
 private val BackgroundDark = Color(0xFF0A0A0A)
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = Brand,
     background = BackgroundLight,
     surface = BackgroundLight,
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Brand,
     background = BackgroundDark,
     surface = BackgroundDark,

@@ -48,6 +48,8 @@ import com.pickel.pickarecipe.shopping.AppPrivateFile
 import com.pickel.pickarecipe.shopping.HttpShoppingRemote
 import com.pickel.pickarecipe.shopping.OfflineShopping
 import com.pickel.pickarecipe.shopping.OfflineShoppingStore
+import com.pickel.pickarecipe.widget.ObservedShoppingFile
+import com.pickel.pickarecipe.widget.Widgets
 import java.io.File
 import com.pickel.pickarecipe.session.deleteWebProfile
 import java.util.concurrent.TimeUnit
@@ -118,9 +120,12 @@ class AppGraph(context: Context) {
     /** One per process, so the 30 s re-handoff limit holds across activity restarts. */
     val sessionGate = WebSessionHandoff(session, lang = { AppLocales.forWeb().code }) // P1-9
 
-    /** P2-12: the last shopping list, for a cold start without network. */
+    /** Feature wave 1: the home-screen widgets' redraws, in a scope of their own. */
+    val widgets = Widgets(app, CoroutineScope(Dispatchers.Default + SupervisorJob()))
+
+    /** P2-12: the last shopping list, for a cold start without network. Its writes redraw the shopping widget. */
     val offlineShopping = OfflineShopping(
-        OfflineShoppingStore(AppPrivateFile(File(app.filesDir, "offline/shopping.json"))),
+        OfflineShoppingStore(ObservedShoppingFile(AppPrivateFile(File(app.filesDir, "offline/shopping.json")), widgets::shoppingChanged)),
         HttpShoppingRemote(::authorizedClient, userAgent),
         shoppingScope,
         signedInServer = { session.server },
@@ -193,6 +198,8 @@ class AppGraph(context: Context) {
     fun startSessionEnds() = sessionEnds.start(storeScope, sessionManager.state)
 
     init {
+        // Feature wave 1: no widget shows an ended session's data.
+        onSessionEnded(widgets::sessionEnded)
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
         // P2-9: an ended session's notices go; a session that starts pays the push deletes its account owes.
         storeScope.launch {

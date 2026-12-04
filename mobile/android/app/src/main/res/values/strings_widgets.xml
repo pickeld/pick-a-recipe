@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widgets -->
+    <string name="widget_signed_out">Sign in to see your list</string>
+    <string name="widget_shopping_description">Your shopping list. Tap an item to check it off.</string>
+    <string name="widget_shopping_title">Shopping list</string>
+    <string name="widget_shopping_to_buy">%1$d to buy</string>
+    <string name="widget_shopping_empty">Nothing to buy</string>
+    <string name="widget_shopping_not_loaded">Open the app to load your list</string>
+</resources>

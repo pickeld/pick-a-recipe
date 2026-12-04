@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widgets -->
+    <string name="widget_signed_out">יש להתחבר כדי לראות את הרשימה</string>
+    <string name="widget_shopping_description">רשימת הקניות שלך. הקשה על פריט מסמנת אותו.</string>
+    <string name="widget_shopping_title">רשימת קניות</string>
+    <string name="widget_shopping_to_buy">%1$d לקנייה</string>
+    <string name="widget_shopping_empty">אין מה לקנות</string>
+    <string name="widget_shopping_not_loaded">יש לפתוח את האפליקציה כדי לטעון את הרשימה</string>
+</resources>
