@@ -50,7 +50,30 @@ from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDeco
 
 from config import DATA_DIR
 
-MAX_BYTES = 300 * 1024 * 1024
+# Cloudflare's free and pro plans refuse request bodies over 100 MB with a
+# bare 413 before the app sees them, so the default stays under that. A
+# server without such a proxy can raise it with UPLOAD_MAX_BYTES.
+DEFAULT_MAX_BYTES = 95 * 1024 * 1024
+MAX_BYTES_CEILING = 2 * 1024 * 1024 * 1024
+_MAX_BYTES_FLOOR = 1024 * 1024
+
+
+def max_bytes_from_env(raw: str | None = None) -> int:
+    """UPLOAD_MAX_BYTES as a whole number of bytes, clamped to 1 MiB..2 GiB.
+
+    Unset, empty or unreadable means DEFAULT_MAX_BYTES.
+    """
+    raw = os.environ.get('UPLOAD_MAX_BYTES', '') if raw is None else raw
+    try:
+        value = int(raw.strip().replace('_', ''))
+    except ValueError:
+        return DEFAULT_MAX_BYTES
+    if value <= 0:
+        return DEFAULT_MAX_BYTES
+    return max(_MAX_BYTES_FLOOR, min(value, MAX_BYTES_CEILING))
+
+
+MAX_BYTES = max_bytes_from_env()
 MAX_SECONDS = 20 * 60
 FIELD_MAX = {'title': 1024, 'text': 16 * 1024}
 FILE_FIELD = 'video'

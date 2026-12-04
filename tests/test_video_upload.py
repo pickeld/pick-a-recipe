@@ -312,6 +312,26 @@ _SCRIPT = """
     out['image'] = up(data={'video': (io.BytesIO(b'\\x89PNG\\r\\n\\x1a\\n' + b'\\x00' * 40), 'a.mp4', 'video/mp4')})
     out['two_more'] = [up()['status'], up()['status']]
     out['fourth_active'] = up()
+    # A key already seen is answered before the caps: the job it queued counts
+    # against them, and a lost 200 must not turn into a refusal on retry.
+    out['replay_at_cap'] = up('upload-0001-abcdef')
+    out['new_key_at_cap'] = up('upload-0002-abcdef')
+    video_upload.ACTIVE_PER_USER = 10
+    out['new_key_after_cap'] = up('upload-0002-abcdef')
+    real_capacity = video_upload.check_capacity
+
+    def full(path=None):
+        raise video_upload.UploadRejected(503, 'storage_full', 'Low on disk', 600)
+    video_upload.check_capacity = full
+    out['replay_when_full'] = up('upload-0001-abcdef')
+    out['new_key_when_full'] = up('upload-0003-abcdef')
+    video_upload.check_capacity = real_capacity
+    out['new_key_after_full'] = up('upload-0003-abcdef')
+    # A replay needs no body, nor one that would pass the checks today.
+    out['replay_without_body'] = up('upload-0001-abcdef', data={})
+    video_upload.MAX_BYTES = 50
+    out['too_large'] = up()
+    out['replay_over_cap'] = up('upload-0001-abcdef')
     out['files_at_end'] = len(os.listdir(uploads))
     out['parts_left'] = [n for n in os.listdir(uploads) if n.endswith('.part')]
     emit(**out)
@@ -340,14 +360,47 @@ def test_http_upload_contract():
     assert res['two_more'] == [200, 200]
     assert (res['fourth_active']['status'], res['fourth_active']['body']['code']) == (429, 'too_many_uploads')
     assert res['fourth_active']['retry_after'] == '60'
-    assert res['files_at_end'] == 6
+    assert first['body']['max_bytes'] == video_upload.MAX_BYTES
+
+    job_id = first['body']['job_id']
+    for name in ('replay_at_cap', 'replay_when_full', 'replay_without_body', 'replay_over_cap'):
+        assert (res[name]['status'], res[name]['replayed'], res[name]['body']['job_id']) == (200, 'true', job_id), name
+        assert res[name]['body']['max_bytes'] == video_upload.MAX_BYTES, name
+    # A refused new key is released: the same key works once the cap allows.
+    assert (res['new_key_at_cap']['status'], res['new_key_at_cap']['body']['code']) == (429, 'too_many_uploads')
+    assert (res['new_key_after_cap']['status'], res['new_key_after_cap']['replayed']) == (200, None)
+    assert (res['new_key_when_full']['status'], res['new_key_when_full']['body']['code']) == (503, 'storage_full')
+    assert (res['new_key_after_full']['status'], res['new_key_after_full']['replayed']) == (200, None)
+    assert res['too_large']['status'] == 413
+    assert res['too_large']['body'] == {'error': res['too_large']['body']['error'], 'code': 'too_large', 'max_bytes': 50}
+    assert res['files_at_end'] == 10
     assert res['parts_left'] == []
+
+
+@pytest.mark.parametrize('raw, expected', [
+    ('', 95 * 1024 * 1024),
+    ('   ', 95 * 1024 * 1024),
+    ('not a number', 95 * 1024 * 1024),
+    ('0', 95 * 1024 * 1024),
+    ('-5', 95 * 1024 * 1024),
+    ('500000000', 500_000_000),
+    ('1_000_000_000', 1_000_000_000),
+    ('10', 1024 * 1024),
+    ('99999999999', 2 * 1024 ** 3),
+])
+def test_upload_max_bytes_comes_from_the_environment(raw, expected):
+    assert video_upload.max_bytes_from_env(raw) == expected
+
+
+def test_the_default_cap_fits_under_cloudflare():
+    assert video_upload.DEFAULT_MAX_BYTES == 99614720 < 100_000_000
+    assert video_upload.max_bytes_from_env(None) == video_upload.MAX_BYTES  # no UPLOAD_MAX_BYTES in tests
 
 
 def test_fixture_matches_the_limits_and_codes():
     with open(FIXTURE) as fh:
         fixture = json.load(fh)
-    assert fixture['limits']['max_bytes'] == video_upload.MAX_BYTES
+    assert fixture['limits']['max_bytes'] == video_upload.DEFAULT_MAX_BYTES == fixture['response']['max_bytes']
     assert fixture['limits']['max_seconds'] == video_upload.MAX_SECONDS
     assert fixture['limits']['active_uploads_per_user'] == video_upload.ACTIVE_PER_USER
     import job_intake

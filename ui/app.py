@@ -1871,9 +1871,13 @@ def _intake_release(ticket: dict) -> None:
         job_intake.release(ticket['owner'], ticket['key'])
 
 
-def _intake_start(ticket: dict, url: str) -> dict:
-    """Queue the job, count it against the rate limit and remember its key."""
+def _intake_start(ticket: dict, url: str, extra: dict | None = None) -> dict:
+    """Queue the job, count it against the rate limit and remember its key.
+
+    ``extra`` keys are added to the answer, and so to its replay.
+    """
     key, owner = ticket['key'], ticket['owner']
+    extra = extra or {}
     created: list[str] = []
 
     def on_created(job_id: str) -> None:
@@ -1887,10 +1891,12 @@ def _intake_start(ticket: dict, url: str) -> dict:
             # The job exists and may already be queued: a retry must get it
             # back, not queue it again.
             job_intake.finish(owner, key, {'job_id': created[0], 'status': 'queued', 'url': url,
-                                           'message': 'Job queued for processing'})
+                                           'message': 'Job queued for processing', **extra})
         elif key:
             job_intake.release(owner, key)
         raise
+    if extra:
+        result = {**result, **extra}
     if key:
         job_intake.finish(owner, key, result)
     return result
@@ -1906,7 +1912,12 @@ def create_upload_job():
     limit as POST /api/jobs; the checks are in video_upload.
     """
     def refuse(status: int, code: str, message: str, retry_after: int | None = None):
-        response = jsonify({'error': message, 'code': code})
+        body = {'error': message, 'code': code}
+        if code == 'too_large':
+            # Tells a client this server's limit. A bare 413 without this
+            # JSON comes from a proxy in front of the server instead.
+            body['max_bytes'] = video_upload.MAX_BYTES
+        response = jsonify(body)
         if retry_after:
             response.headers['Retry-After'] = str(retry_after)
         return response, status
@@ -1915,17 +1926,23 @@ def create_upload_job():
     # (SameSite=Lax covers cross-site; this covers sibling subdomains too).
     if request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
         return refuse(403, 'forbidden', 'Uploads must come from this site or the app')
+    # The Idempotency-Key goes first: a retry of an upload that was queued
+    # gets its job back (or 409 while it is still arriving) without sending
+    # the body again, whatever the caps below would say now. They count the
+    # job it queued, so checking them first would refuse its own replay.
+    ticket, refusal = _intake_begin()
+    if refusal is not None:
+        return refusal
     try:
         video_upload.check_capacity()
     except video_upload.UploadRejected as exc:
+        _intake_release(ticket)
         return refuse(exc.status, exc.code, exc.message, exc.retry_after)
     user_id = _current_username()
     active = [j for j in get_active_jobs(user_id=user_id) if video_upload.is_upload_url(j.get('url'))]
     if len(active) >= video_upload.ACTIVE_PER_USER:
+        _intake_release(ticket)
         return refuse(429, 'too_many_uploads', 'Wait for your other uploaded videos to finish', 60)
-    ticket, refusal = _intake_begin()
-    if refusal is not None:
-        return refusal
     try:
         received = video_upload.receive(request.stream, request.content_type, request.content_length)
         try:
@@ -1942,7 +1959,7 @@ def create_upload_job():
         _intake_release(ticket)
         raise
     try:
-        result = _intake_start(ticket, url)
+        result = _intake_start(ticket, url, extra={'max_bytes': video_upload.MAX_BYTES})
     except BaseException:
         # No job was queued for it (or it failed before its worker ran); the
         # hourly prune would catch the file too.
