@@ -50,6 +50,9 @@ targets:
         buildPhase: resources
       - path: ../../contracts/parity.yaml
         buildPhase: resources
+      # Its api_level is the level the golden document is compiled at.
+      - path: ../../contracts/bridge-contract.json
+        buildPhase: resources
     dependencies:
       - target: PickARecipe
     settings:
