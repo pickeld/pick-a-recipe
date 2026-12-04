@@ -327,10 +327,16 @@ def _cut_off(exc: BaseException) -> UploadRejected:
     Werkzeug's LimitedStream (a body with a Content-Length) turns a short read
     and any OSError, a socket timeout included, into ClientDisconnected; the
     OSError is then its context.
+
+    A stall is answered 503 ``stalled`` with no Retry-After, not 408
+    ``timeout``: a client treats ``timeout`` (the 30-minute deadline) as final,
+    while a stall is a network loss that a retry with the same key gets past.
+    A client that knows no ``stalled`` reads it by its status, as a server it
+    could not reach.
     """
     cause = exc if isinstance(exc, OSError) else exc.__context__
     if isinstance(cause, TimeoutError):
-        return UploadRejected(408, 'timeout', f'No data arrived for {READ_IDLE_TIMEOUT} seconds')
+        return UploadRejected(503, 'stalled', f'No data arrived for {READ_IDLE_TIMEOUT} seconds; send it again')
     return UploadRejected(400, 'bad_request', 'The upload ended early')
 
 

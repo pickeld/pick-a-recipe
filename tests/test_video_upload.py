@@ -327,7 +327,7 @@ def _limited(stream, length):
 @pytest.mark.parametrize('error, status, code', [
     (None, 400, 'bad_request'),                       # the body ended before its Content-Length
     (ConnectionResetError(), 400, 'bad_request'),     # the connection dropped
-    (TimeoutError(), 408, 'timeout'),                 # nothing arrived for READ_IDLE_TIMEOUT
+    (TimeoutError(), 503, 'stalled'),                 # nothing arrived for READ_IDLE_TIMEOUT
 ])
 def test_a_cut_off_body_is_refused_and_frees_its_slot(data_dir, monkeypatch, error, status, code):
     sem = video_upload.threading.BoundedSemaphore(1)
@@ -354,7 +354,7 @@ def test_a_stalled_connection_times_out_instead_of_blocking(data_dir, monkeypatc
         with pytest.raises(UploadRejected) as exc:
             video_upload.receive(_limited(server.makefile('rb'), len(body)),
                                  f'multipart/form-data; boundary={BOUNDARY}', len(body), sock=server)
-        assert (exc.value.status, exc.value.code) == (408, 'timeout')
+        assert (exc.value.status, exc.value.code, exc.value.retry_after) == (503, 'stalled', None)
         assert time.monotonic() - started < 5
         assert _uploads(data_dir) == []
     finally:
@@ -708,7 +708,7 @@ def test_a_cut_off_upload_frees_its_idempotency_key():
     _result, _run = _harness()
     res = _result(_run(_RETRY_SCRIPT, **_ENV))
     for name, status, code in (('short', 400, 'bad_request'), ('reset', 400, 'bad_request'),
-                               ('stall', 408, 'timeout')):
+                               ('stall', 503, 'stalled')):
         assert (res[name]['status'], res[name]['body']['code']) == (status, code), name
     assert res['error'] in ('raised', {'status': 500, 'body': None, 'replayed': None, 'retry_after': None})
     for name in ('short_retry', 'reset_retry', 'stall_retry', 'error_retry'):
@@ -723,6 +723,94 @@ def test_a_cut_off_upload_frees_its_idempotency_key():
         ('true', res['first']['body']['job_id'])
     assert res['starts'] == res['jobs'] == 5
     assert res['parts_left'] == []
+
+
+_STALL_SCRIPT = """
+    import http.client, json, os, socket, sys, threading, time
+    import database, mobile_auth, passwords, video_upload
+    import app as app_module
+    from app import app
+    from werkzeug.serving import make_server
+    sys.path.insert(0, os.path.join(os.getcwd(), 'tests'))
+    from test_video_upload import BOUNDARY, MP4_HEAD, _body
+
+    database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
+    user = database.get_user('admin')
+    token = mobile_auth.start_family('admin', user_id=user['id'])['access_token']
+    starts = []
+    app_module.get_job_manager().start_job = lambda job_id, *a, **k: starts.append(job_id)
+    video_upload.probe = lambda path, demuxer: video_upload.Probed(2.0, True)
+    video_upload.READ_IDLE_TIMEOUT = 0.5  # job_intake.claim keeps its real 30 s wait
+    receiving = threading.Event()
+    real_receive = video_upload.receive
+
+    def spy(*a, **k):
+        receiving.set()
+        return real_receive(*a, **k)
+    video_upload.receive = spy
+    # The production server: socketio.run in threading mode serves through
+    # this same Werkzeug request handler, which puts werkzeug.socket in the environ.
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_port
+    body = _body([('title', b'Cake', None, None), ('video', MP4_HEAD + b'\\x00' * 300_000, 'a.mp4', 'video/mp4')])
+    headers = {'Authorization': 'Bearer ' + token, 'Idempotency-Key': 'stall-real-0001',
+               'Content-Type': f'multipart/form-data; boundary={BOUNDARY}', 'Content-Length': str(len(body))}
+    uploads = os.path.join(os.environ['DATA_DIR'], 'uploads')
+
+    # The phone loses its network halfway: no more bytes, and no FIN or RST.
+    phone = socket.create_connection(('127.0.0.1', port))
+    head = 'POST /api/jobs/upload HTTP/1.1\\r\\nHost: localhost\\r\\n'
+    head += ''.join(f'{k}: {v}\\r\\n' for k, v in headers.items()) + '\\r\\n'
+    phone.sendall(head.encode() + body[:150_000])
+    out = {'receiving': receiving.wait(10)}
+
+    # Its retry with the same key, sent while the first request still holds it.
+    started = time.monotonic()
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=60)
+    conn.request('POST', '/api/jobs/upload', body=body, headers=headers)
+    r = conn.getresponse()
+    out['retry'] = {'status': r.status, 'body': json.loads(r.read() or b'null'),
+                    'replayed': r.getheader('Idempotent-Replayed')}
+    out['retry_seconds'] = time.monotonic() - started
+
+    phone.settimeout(5)
+    answer = b''
+    try:
+        while chunk := phone.recv(65536):
+            answer += chunk
+    except TimeoutError:
+        pass  # still blocked: the first request never gave up
+    phone.close()
+    status_line, _, rest = answer.partition(b'\\r\\n')
+    out['stalled'] = {'status_line': status_line.decode(), 'retry_after': b'retry-after:' in rest.lower(),
+                      'body': json.loads(rest.split(b'\\r\\n\\r\\n', 1)[1]) if answer else None}
+    out['starts'] = len(starts)
+    out['parts_left'] = [n for n in os.listdir(uploads) if n.endswith('.part')]
+    server.shutdown()
+    emit(**out)
+"""
+
+
+def test_a_stalled_upload_on_a_real_connection_frees_its_key_for_the_retry():
+    """The airplane-mode case end to end, through the server's own socket.
+
+    Without the read timeout on environ['werkzeug.socket'] the first request
+    blocks for good, and the retry waits out claim's 30 s and gets 409.
+    """
+    _result, _run = _harness()
+    proc = _run(_STALL_SCRIPT, **_ENV)
+    res = _result(proc)
+    assert res['receiving']
+    assert res['retry']['status'] == 200, res['retry']  # 409 busy after 30 s without the timeout
+    assert (res['retry']['replayed'], res['retry']['body']['status']) == (None, 'queued')
+    assert res['retry_seconds'] < 10
+    assert res['stalled']['status_line'].split()[1:2] == ['503'], res['stalled']
+    assert res['stalled']['body']['code'] == 'stalled'
+    assert not res['stalled']['retry_after']
+    assert res['starts'] == 1
+    assert res['parts_left'] == []
+    assert 'Error on request' not in proc.stderr, proc.stderr
 
 
 @pytest.mark.parametrize('raw, expected', [
