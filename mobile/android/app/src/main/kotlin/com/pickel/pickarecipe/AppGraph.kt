@@ -22,6 +22,7 @@ import com.pickel.pickarecipe.nav.feel.DownloadSaver
 import com.pickel.pickarecipe.nav.feel.NetworkState
 import com.pickel.pickarecipe.push.EncryptedPushStore
 import com.pickel.pickarecipe.push.ChallengeWaiter
+import com.pickel.pickarecipe.push.FcmEvents
 import com.pickel.pickarecipe.push.FirebaseTokens
 import com.pickel.pickarecipe.push.HttpPushApi
 import com.pickel.pickarecipe.push.JobNotices
@@ -75,6 +76,7 @@ class AppGraph(context: Context) {
     private val storeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val revokeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val shoppingScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val pushScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     val userAgent = appUserAgent(BuildConfig.VERSION_CODE)
     val authApi: AuthTransport = AuthApi(userAgent, deviceLabel(Build.MANUFACTURER, Build.MODEL))
@@ -162,6 +164,9 @@ class AppGraph(context: Context) {
             },
         )
     }
+
+    /** PAR-059: the FCM service's token changes and challenges, handled off its one intent thread. */
+    val fcmEvents by lazy { FcmEvents(pushScope, pushChallenges) { token -> pushSession()?.let { push.tokenChanged(token) } } }
 
     /** The UnifiedPush library reads this app's push keys through it. */
     val pushKeys by lazy { PushKeyManager { push } }

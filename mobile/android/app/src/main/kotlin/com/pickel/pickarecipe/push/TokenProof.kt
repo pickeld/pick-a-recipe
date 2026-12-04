@@ -152,15 +152,24 @@ data class RelayEndpoint(val endpoint: String, val token: String)
 /**
  * PAR-059: registers an FCM token with the relay, proving this app instance owns it. A relay
  * without `/register/challenge` gets the old registration without a proof. Neither the token
- * nor the nonce is ever logged.
+ * nor the nonce is ever logged. The whole flow ends within [deadlineMillis], pauses, nonce
+ * waits and relay calls together, so `push.enable` (and a `push.disable` queued behind it)
+ * answers inside the bridge's 2 minutes.
  */
 class TokenProofFlow(
     private val relay: RelayApi,
     private val fcm: FcmTokens,
     private val challenges: ChallengeWaiter,
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    private val deadlineMillis: Long = DEADLINE_MILLIS,
 ) {
-    suspend fun register(origin: String, token: String?, vapidKey: String, appId: String): RelayEndpoint {
+    suspend fun register(origin: String, token: String?, vapidKey: String, appId: String): RelayEndpoint =
+        withTimeoutOrNull(deadlineMillis) { attempt(origin, token, vapidKey, appId) } ?: run {
+            AppLog.i(TAG, "the relay registration took over ${deadlineMillis / 1000} s")
+            throw PushFailure(PushFailure.NETWORK)
+        }
+
+    private suspend fun attempt(origin: String, token: String?, vapidKey: String, appId: String): RelayEndpoint {
         var current = token ?: fcm.token()
         val attempt = ProofAttempt()
         while (true) {
@@ -208,7 +217,10 @@ class TokenProofFlow(
         }
     }
 
-    private companion object {
-        const val TAG = "PushProof"
+    companion object {
+        private const val TAG = "PushProof"
+
+        /** Leaves `push.enable` time for the server calls around the proof within its 2 minutes. */
+        const val DEADLINE_MILLIS = 90_000L
     }
 }

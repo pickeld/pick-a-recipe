@@ -1,6 +1,8 @@
 package com.pickel.pickarecipe.push
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -160,6 +162,34 @@ class TokenProofTest {
         assertEquals(ChallengeWaiter.TIMEOUT_MILLIS, currentTime)
         assertEquals(1, relay.calls.size)
         assertFalse(waiter.offer(nonce))
+    }
+
+    @Test
+    fun theWholeFlowEndsWithinItsDeadline() = runTest {
+        // A 20 s pause, a nonce 50 s late, a refused proof, then no nonce: 130 s without the deadline.
+        relay.challenge(ChallengeAnswer.RateLimited(20)).challenge(ChallengeAnswer.Sent).register(ProofAttempt.INVALID_PROOF)
+            .challenge(ChallengeAnswer.Sent)
+        val late = launch {
+            delay(70_000)
+            assertTrue(waiter.offer(nonce))
+        }
+        try {
+            TokenProofFlow(relay, fcm, waiter).register(origin, null, "BVAPID", "app")
+            fail("expected network")
+        } catch (e: PushFailure) {
+            assertEquals(PushFailure.NETWORK, e.code)
+        }
+        late.join()
+        assertEquals(TokenProofFlow.DEADLINE_MILLIS, currentTime)
+        assertEquals(4, relay.calls.size)
+        assertFalse(waiter.offer(nonce))
+    }
+
+    @Test
+    fun theDeadlineLeavesTheBridgeTimeForTheServerCalls() {
+        // push.enable's 2 minutes also cover the handshake and VAPID key calls before the proof.
+        assertTrue(TokenProofFlow.DEADLINE_MILLIS <= 90_000)
+        assertTrue(TokenProofFlow.DEADLINE_MILLIS > ChallengeWaiter.TIMEOUT_MILLIS + ProofAttempt.MAX_PAUSE_SECONDS * 1000)
     }
 
     @Test
