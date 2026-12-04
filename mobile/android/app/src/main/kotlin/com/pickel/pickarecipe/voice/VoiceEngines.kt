@@ -40,6 +40,7 @@ private val main = Handler(Looper.getMainLooper())
 class TtsEngine(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ready: CompletableDeferred<Boolean>? = null
+    private var boundAt = 0L
     private val utterances = Utterances(SystemClock::uptimeMillis)
     private val tick = Runnable { check() }
 
@@ -48,8 +49,18 @@ class TtsEngine(private val context: Context) {
         bind()
     }
 
-    private fun bind(): CompletableDeferred<Boolean> = ready ?: CompletableDeferred<Boolean>().also { deferred ->
+    private fun bind(): CompletableDeferred<Boolean> {
+        ready?.let { pending ->
+            // A service that dies before onInit never calls back: past the bound, bind anew.
+            if (pending.isCompleted || !VoiceRules.bindStuck(boundAt, SystemClock.uptimeMillis())) return pending
+            drop()
+        }
+        return newBind()
+    }
+
+    private fun newBind(): CompletableDeferred<Boolean> = CompletableDeferred<Boolean>().also { deferred ->
         ready = deferred
+        boundAt = SystemClock.uptimeMillis()
         // The listener may run inside the constructor (no engine at all), so a failed bind is
         // dropped from a post: waiters see false, and the next call binds again.
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -61,7 +72,10 @@ class TtsEngine(private val context: Context) {
         }
     }
 
-    /** The bound engine, waiting at most [waitMs]; a failed bind is dropped so the next call binds again. */
+    /**
+     * The bound engine, waiting at most [waitMs]; a failed bind is dropped so the next call binds
+     * again, and so is one still pending after [VoiceRules.BIND_STUCK_MS] (see [bind]).
+     */
     private suspend fun engine(waitMs: Long): TextToSpeech? {
         val wait = bind()
         val ok = withTimeoutOrNull(waitMs) { wait.await() } ?: return null

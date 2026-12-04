@@ -50,12 +50,13 @@ class VoiceBridge private constructor(private val activity: FragmentActivity) : 
         }
 
         /**
-         * WebPage hook: [page] committed [url]; leaving the page that spoke or listened stops both.
-         * A recipe page binds the TTS engine: a cold bind can outlast `voice.status`'s wait.
+         * WebPage hook: [page] committed [url], whose route below the server's mount is [route];
+         * leaving the page that spoke or listened stops both. A recipe page binds the TTS engine:
+         * a cold bind can outlast `voice.status`'s wait.
          */
-        fun visited(context: Context, page: View, url: String) {
+        fun visited(context: Context, page: View, url: String, route: String) {
             val path = WakeLeases.pathOf(url)
-            if (VoiceRules.warmsSpeech(path)) (context as? FragmentActivity)?.takeUnless { it.isDestroyed }?.let { of(it).tts.warm() }
+            if (VoiceRules.warmsSpeech(route)) (context as? FragmentActivity)?.takeUnless { it.isDestroyed }?.let { of(it).tts.warm() }
             val session = existing(context)?.sessions?.get(page) ?: return
             if (session.path != null && session.path != path) session.stop()
         }

@@ -3,6 +3,7 @@ package com.pickel.pickarecipe.voice
 import com.pickel.pickarecipe.voice.VoiceRules.Languages
 import com.pickel.pickarecipe.voice.VoiceRules.ListenStatus
 import com.pickel.pickarecipe.voice.VoiceRules.VoiceOption
+import com.pickel.pickarecipe.web.ServerMount
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -118,5 +119,24 @@ class VoiceRulesTest {
         assertFalse(VoiceRules.warmsSpeech("/library"))
         assertFalse(VoiceRules.warmsSpeech("/library/42/edit"))
         assertFalse(VoiceRules.warmsSpeech("/cook-log"))
+    }
+
+    @Test
+    fun aServerUnderASubPathWarmsOnItsRouteNotTheRawPath() {
+        val mount = ServerMount("https://host:8443/recipes")
+        assertTrue(VoiceRules.warmsSpeech(mount.routeOf("https://host:8443/recipes/library/42")!!))
+        assertTrue(VoiceRules.warmsSpeech(mount.routeOf("https://host:8443/recipes/library/42/cook?step=2#top")!!))
+        assertFalse(VoiceRules.warmsSpeech(mount.routeOf("https://host:8443/recipes/library")!!))
+        assertFalse(VoiceRules.warmsSpeech("/recipes/library/42"))
+    }
+
+    @Test
+    fun aBindWithoutItsInitCallbackIsHungAfterTheBound() {
+        assertFalse(VoiceRules.bindStuck(startedAt = 1000L, now = 1000L))
+        assertFalse(VoiceRules.bindStuck(startedAt = 1000L, now = 1000L + VoiceRules.BIND_STUCK_MS - 1))
+        assertTrue(VoiceRules.bindStuck(startedAt = 1000L, now = 1000L + VoiceRules.BIND_STUCK_MS))
+        // Longer than any single wait, so a slow cold bind is never dropped while a call waits on it.
+        assertTrue(VoiceRules.BIND_STUCK_MS > VoiceRules.STATUS_WAIT_MS)
+        assertTrue(VoiceRules.BIND_STUCK_MS >= 2 * 4000L)
     }
 }

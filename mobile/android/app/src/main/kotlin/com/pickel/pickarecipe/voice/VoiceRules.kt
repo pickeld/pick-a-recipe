@@ -73,8 +73,18 @@ object VoiceRules {
 
     private val RECIPE_PAGE = Regex("^/library/[^/]+(/cook)?/?$")
 
-    /** A recipe page or its cook mode: cook mode is a tap away, so the TTS engine binds ahead of `voice.status`. */
-    fun warmsSpeech(path: String): Boolean = RECIPE_PAGE.matches(path)
+    /**
+     * A recipe page or its cook mode: cook mode is a tap away, so the TTS engine binds ahead of
+     * `voice.status`. [route] is the path below the server's mount (`ServerMount.routeOf`), with
+     * any query left on it.
+     */
+    fun warmsSpeech(route: String): Boolean = RECIPE_PAGE.matches(route.substringBefore('?'))
+
+    /** How long a TTS bind may stay without its init callback before the next call binds anew. */
+    const val BIND_STUCK_MS = 8000L
+
+    /** A bind started at [startedAt] that has not completed by [now] is hung (the service died before onInit). */
+    fun bindStuck(startedAt: Long, now: Long): Boolean = now - startedAt >= BIND_STUCK_MS
 
     /** A TTS voice as [pickVoice] sees it. */
     data class VoiceOption(val name: String, val tag: String, val offline: Boolean, val installed: Boolean, val quality: Int)
