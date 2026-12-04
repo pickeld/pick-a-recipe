@@ -23,7 +23,7 @@ import { api } from '@/lib/api'
 import { formatServerAge, formatServerTime } from '@/lib/date-format'
 import { jobTitle } from '@/lib/job-title'
 import { stageMessageText } from '@/lib/stage-message'
-import { targetName } from '@/lib/target-name'
+import { isolate, targetName } from '@/lib/target-name'
 import { appNavigate } from '@/lib/native/navigation'
 import { useSocketEvent } from '@/lib/socket'
 import { useSession } from '@/hooks/use-session'
@@ -555,7 +555,7 @@ function TaskRowItem({
   const displayTitle = resolvedTitle ?? row.title
 
   const metaBits: string[] = [formatServerAge(row.updatedAt || row.createdAt, i18n.language)]
-  if (row.bucket === 'done' && row.outputTarget) metaBits.push(t('tasks.rowTarget', { target: targetName(row.outputTarget, t) }))
+  if (row.bucket === 'done' && row.outputTarget) metaBits.push(t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) }))
   const h = hostOf(row.url)
   if (h && row.bucket === 'done') metaBits.push(h)
   const handleRowClick = useCallback((e: React.MouseEvent) => {

@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 
 import en from '../locales/en.ts'
 import he from '../locales/he.ts'
-import { targetName } from './target-name.ts'
+import { isolate, targetName } from './target-name.ts'
 
 const source = (path: string) => readFileSync(new URL(`../../../../${path}`, import.meta.url), 'utf8')
 
@@ -35,8 +35,8 @@ describe('targetName', () => {
   })
 
   it('names the no-target and fallback values', () => {
-    assert.equal(targetName('none', t), 'שום יעד')
-    assert.equal(targetName('no target', t), 'שום יעד')
+    assert.equal(targetName('none', t), 'ללא יעד')
+    assert.equal(targetName('no target', t), 'ללא יעד')
     assert.equal(targetName('recipe manager', t), 'מנהל המתכונים')
     assert.equal(targetName('', t), 'מנהל המתכונים')
     assert.equal(targetName(null, t), 'מנהל המתכונים')
@@ -56,6 +56,15 @@ describe('targetName', () => {
       assert.equal(targetName(id, translator(en)), label, `${id} should read as ${label}`)
       assert.equal(targetName(label, translator(en)), label)
     }
+  })
+
+  it('wraps a name in a first-strong isolate', () => {
+    assert.equal(isolate('Tandoor'), '\u2068Tandoor\u2069')
+  })
+
+  it('never glues the Hebrew prefix ל to a target slot, which may hold Hebrew or Latin', () => {
+    const hebrew = source('ui/frontend/src/locales/he.ts')
+    assert.ok(!/ל-\{\{targets?\}\}/.test(hebrew), 'he.ts attaches ל- to {{target}}')
   })
 
   it('is used wherever the web shows an output_target', () => {

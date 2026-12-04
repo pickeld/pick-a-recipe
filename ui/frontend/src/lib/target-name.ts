@@ -24,6 +24,14 @@ function partName(part: string, t: Translate): string {
   return part.trim()
 }
 
+/**
+ * `text` as a bidi isolate (FSI…PDI), so a Latin name inside a Hebrew line acts as one neutral unit and does not
+ * merge with a Latin neighbour (a URL host after ' · ') into a run that moves away from its arrow or label.
+ */
+export function isolate(text: string): string {
+  return `\u2068${text}\u2069`
+}
+
 /** The output_target in the UI language; an empty one reads as "recipe manager", like the server's fallback. */
 export function targetName(raw: string | null | undefined, t: Translate): string {
   const value = (raw ?? '').trim()

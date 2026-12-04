@@ -89,6 +89,8 @@ describe('tasks page strings', () => {
   it('points the target arrow along the reading direction', () => {
     assert.equal(lookup(en, 'tasks.rowTarget'), '→ {{target}}')
     assert.equal(lookup(he, 'tasks.rowTarget'), '← {{target}}')
+    // Isolated, the name stays next to the arrow when a Latin URL host follows it in the Hebrew row meta.
+    assert.ok(page.includes("t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) })"))
   })
 
   it('labels the photo picker buttons and the toaster in both locales', () => {
