@@ -87,7 +87,8 @@ export async function startVisibility(page: Page, state: DocumentVisibilityState
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => current === 'hidden' })
     window.__setVisibility = (next) => {
       current = next
-      document.dispatchEvent(new Event('visibilitychange'))
+      // Bubbles like the browser's own event, so window listeners (TanStack Query's focus manager) see it too.
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     }
   }, state)
 }

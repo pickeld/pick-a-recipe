@@ -340,7 +340,7 @@ function RecipeModal({ historyId, onClose, onDelete }: RecipeModalProps) {
     }
   }, [data, t])
 
-  const { data: session } = useSession()
+  const { data: session } = useSession({ fresh: true })
   const targets = reuploadTargets(session)
   const canManage = data?.can_manage === true
   const canReupload = canManage && data?.status === 'success' && data.recipe_data != null && targets.length > 0
@@ -799,7 +799,7 @@ const FILTER_OPTIONS: { value: FilterBucket; label: string }[] = [
 export function TasksPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { data: session } = useSession()
+  const { data: session } = useSession({ fresh: true })
   const reuploadTo = useMemo(() => reuploadTargets(session), [session])
 
   const [search, setSearch] = useState('')
