@@ -49,12 +49,12 @@ import com.pickel.pickarecipe.shopping.AppPrivateFile
 import com.pickel.pickarecipe.shopping.HttpShoppingRemote
 import com.pickel.pickarecipe.shopping.OfflineShopping
 import com.pickel.pickarecipe.shopping.OfflineShoppingStore
-import com.pickel.pickarecipe.widget.ObservedShoppingFile
-import com.pickel.pickarecipe.widget.Widgets
 import com.pickel.pickarecipe.shortcuts.AndroidShortcutSink
 import com.pickel.pickarecipe.shortcuts.HttpCookLog
 import com.pickel.pickarecipe.shortcuts.RecentShortcuts
 import com.pickel.pickarecipe.shortcuts.ShortcutOwner
+import com.pickel.pickarecipe.widget.ObservedShoppingFile
+import com.pickel.pickarecipe.widget.Widgets
 import java.io.File
 import com.pickel.pickarecipe.session.deleteWebProfile
 import java.util.concurrent.TimeUnit
