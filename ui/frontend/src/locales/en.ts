@@ -255,6 +255,17 @@ const en = {
     wakeHintHttp: 'Browsers keep the screen on only over HTTPS or in the app. Turn off auto-lock while you cook.',
     dismissHint: 'Dismiss',
     progress: 'Progress through the recipe',
+    ask: {
+      open: 'Ask about this step',
+      label: 'Your question about this step',
+      placeholder: 'Can I use oil instead of butter?',
+      send: 'Ask',
+      close: 'Close the question',
+      thinking: 'Thinking…',
+      unavailable: 'Asking needs an AI provider, and this server has none.',
+      busy: 'Too many questions for now. Try again in a little while.',
+      disclaimer: 'AI answer: check it before you rely on it.',
+    },
   },
   voice: {
     on: 'Voice on: steps are read aloud',

@@ -519,6 +519,12 @@ export const kitchen = {
       `${K}/recipes/${encodeURIComponent(id)}/ai/review`, { method: 'POST' }),
   suggestTags: (id: string, apply = false) =>
     request<{ tags: string[] }>(`${K}/recipes/${encodeURIComponent(id)}/ai/tags`, { method: 'POST', json: { apply } }),
+  askStep: (id: string, body: { step: number; question: string; lang: 'en' | 'he' },
+    opts: { servings?: number | null; units?: UnitSystem } = {}, signal?: AbortSignal) =>
+    request<{ answer: string }>(`${K}/recipes/${encodeURIComponent(id)}/ai/ask${qs({
+      servings: opts.servings ?? undefined,
+      units: opts.units && opts.units !== 'original' ? opts.units : undefined,
+    })}`, { method: 'POST', json: body, signal }),
   linkSteps: (id: string) =>
     request<{ updated: number }>(`${K}/recipes/${encodeURIComponent(id)}/ai/link-steps`, { method: 'POST' }),
 
