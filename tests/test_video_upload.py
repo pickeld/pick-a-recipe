@@ -289,6 +289,86 @@ def test_concurrent_receives_are_bounded(data_dir, monkeypatch):
     assert (exc.value.status, exc.value.code, exc.value.retry_after) == (503, 'busy', 30)
 
 
+class _CutStream(io.RawIOBase):
+    """`data`, then `error` raised (or, with error None, a short end).
+
+    It claims to be `length` bytes long, so Werkzeug's test client sends that
+    as the Content-Length.
+    """
+
+    def __init__(self, data, error=None, length=None):
+        self._data, self._error = io.BytesIO(data), error
+        self.length = len(data) if length is None else length
+        self._at_end = False
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.length if self._at_end else self._data.tell()
+
+    def seek(self, pos, whence=0):
+        # Werkzeug's test client measures the stream with seek(0, 2) and seeks back.
+        self._at_end = whence == 2
+        return self.tell()
+
+    def readinto(self, b):
+        n = self._data.readinto(b)
+        if n or self._error is None:
+            return n
+        raise self._error
+
+
+def _limited(stream, length):
+    from werkzeug.wsgi import LimitedStream
+    return LimitedStream(stream, length)
+
+
+@pytest.mark.parametrize('error, status, code', [
+    (None, 400, 'bad_request'),                       # the body ended before its Content-Length
+    (ConnectionResetError(), 400, 'bad_request'),     # the connection dropped
+    (TimeoutError(), 408, 'timeout'),                 # nothing arrived for READ_IDLE_TIMEOUT
+])
+def test_a_cut_off_body_is_refused_and_frees_its_slot(data_dir, monkeypatch, error, status, code):
+    sem = video_upload.threading.BoundedSemaphore(1)
+    monkeypatch.setattr(video_upload, '_RECEIVING', sem)
+    body = _body([('video', MP4_HEAD + b'\x00' * 200_000, 'a.mp4', 'video/mp4')])
+    for stream in (_limited(_CutStream(body[:100_000], error), len(body)),  # with a Content-Length
+                   _CutStream(body[:100_000], error)):                      # chunked, read as is
+        with pytest.raises(UploadRejected) as exc:
+            video_upload.receive(stream, f'multipart/form-data; boundary={BOUNDARY}', None)
+        assert (exc.value.status, exc.value.code) == (status, code)
+        assert _uploads(data_dir) == []
+        assert sem.acquire(blocking=False)
+        sem.release()
+
+
+def test_a_stalled_connection_times_out_instead_of_blocking(data_dir, monkeypatch):
+    import socket
+    monkeypatch.setattr(video_upload, 'READ_IDLE_TIMEOUT', 0.3)
+    server, client = socket.socketpair()
+    try:
+        body = _body([('video', MP4_HEAD + b'\x00' * 200_000, 'a.mp4', 'video/mp4')])
+        client.sendall(body[:100_000])  # then the phone loses its network: no FIN, no RST
+        started = time.monotonic()
+        with pytest.raises(UploadRejected) as exc:
+            video_upload.receive(_limited(server.makefile('rb'), len(body)),
+                                 f'multipart/form-data; boundary={BOUNDARY}', len(body), sock=server)
+        assert (exc.value.status, exc.value.code) == (408, 'timeout')
+        assert time.monotonic() - started < 5
+        assert _uploads(data_dir) == []
+    finally:
+        server.close()
+        client.close()
+
+
+def test_the_idle_timeout_is_under_the_idempotency_wait():
+    import inspect
+    import job_intake
+    wait = inspect.signature(job_intake.claim).parameters['wait'].default
+    assert video_upload.READ_IDLE_TIMEOUT + 3 <= wait
+
+
 # ===== ffprobe and ffmpeg =====
 
 def test_ffmpeg_inputs_pin_the_demuxer_and_file_protocol():
@@ -541,6 +621,108 @@ def test_http_upload_of_a_large_video_with_boundary_like_bytes():
     assert res['over']['status'] == 413
     assert res['over']['body'] == {'error': 'The video is larger than the upload limit', 'code': 'too_large',
                                    'max_bytes': 2 * 1024 * 1024}
+
+
+
+_RETRY_SCRIPT = """
+    import io, os, sys, threading
+    import database, job_intake, mobile_auth, passwords, video_upload
+    import app as app_module
+    from app import app
+    sys.path.insert(0, os.path.join(os.getcwd(), 'tests'))
+    from test_video_upload import BOUNDARY, MP4_HEAD, _CutStream, _body
+
+    app.config['TESTING'] = True
+    database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
+    user = database.get_user('admin')
+    auth = {'Authorization': 'Bearer ' + mobile_auth.start_family('admin', user_id=user['id'])['access_token']}
+    starts = []
+    app_module.get_job_manager().start_job = lambda job_id, *a, **k: starts.append(job_id)
+    video_upload.probe = lambda path, demuxer: video_upload.Probed(2.0, True)
+    video_upload.ACTIVE_PER_USER = 100
+    real_claim = job_intake.claim
+    job_intake.claim = lambda user, key, wait=30.0: real_claim(user, key, wait=0.5)
+    client = app.test_client()
+    body = _body([('title', b'Cake', None, None), ('video', MP4_HEAD + b'\\x00' * 300_000, 'a.mp4', 'video/mp4')])
+    uploads = os.path.join(os.environ['DATA_DIR'], 'uploads')
+
+    def up(key, stream=None):
+        r = client.post('/api/jobs/upload', input_stream=stream or io.BytesIO(body), content_length=len(body),
+                        content_type=f'multipart/form-data; boundary={BOUNDARY}',
+                        headers={**auth, 'Idempotency-Key': key})
+        return {'status': r.status_code, 'body': r.get_json(), 'replayed': r.headers.get('Idempotent-Replayed'),
+                'retry_after': r.headers.get('Retry-After')}
+
+    out = {}
+    # (1) The body ends early: refused, and the key is free for the retry.
+    out['short'] = up('retry-short-0001', _CutStream(body[:150_000], length=len(body)))
+    out['short_retry'] = up('retry-short-0001')
+    # (2) The connection drops, stalls, or the read raises.
+    out['reset'] = up('retry-reset-0001', _CutStream(body[:150_000], ConnectionResetError(), len(body)))
+    out['reset_retry'] = up('retry-reset-0001')
+    out['stall'] = up('retry-stall-0001', _CutStream(body[:150_000], TimeoutError(), len(body)))
+    out['stall_retry'] = up('retry-stall-0001')
+    real_receive = video_upload.receive
+
+    def broken(*a, **k):
+        raise RuntimeError('boom')
+    video_upload.receive = broken
+    try:
+        out['error'] = up('retry-error-0001')
+    except RuntimeError:
+        out['error'] = 'raised'
+    video_upload.receive = real_receive
+    out['error_retry'] = up('retry-error-0001')
+    # (3) A key that queued a job replays it.
+    out['replay'] = up('retry-short-0001')
+    out['starts_before_concurrent'] = len(starts)
+
+    # (4) A second request while the first is still streaming gets 409.
+    class Slow(_CutStream):
+        def __init__(self):
+            super().__init__(body)
+            self.reading, self.go = threading.Event(), threading.Event()
+
+        def readinto(self, b):
+            if self._data.tell() >= 150_000:
+                self.reading.set()
+                self.go.wait(10)
+            return self._data.readinto(b)
+    slow, first = Slow(), {}
+    worker = threading.Thread(target=lambda: first.update(up('retry-busy-00001', slow)))
+    worker.start()
+    slow.reading.wait(10)
+    out['concurrent'] = up('retry-busy-00001')
+    slow.go.set()
+    worker.join(10)
+    out['first'] = first
+    out['after_first'] = up('retry-busy-00001')
+    out['starts'] = len(starts)
+    out['jobs'] = len(set(starts))
+    out['parts_left'] = [n for n in os.listdir(uploads) if n.endswith('.part')]
+    emit(**out)
+"""
+
+
+def test_a_cut_off_upload_frees_its_idempotency_key():
+    _result, _run = _harness()
+    res = _result(_run(_RETRY_SCRIPT, **_ENV))
+    for name, status, code in (('short', 400, 'bad_request'), ('reset', 400, 'bad_request'),
+                               ('stall', 408, 'timeout')):
+        assert (res[name]['status'], res[name]['body']['code']) == (status, code), name
+    assert res['error'] in ('raised', {'status': 500, 'body': None, 'replayed': None, 'retry_after': None})
+    for name in ('short_retry', 'reset_retry', 'stall_retry', 'error_retry'):
+        assert (res[name]['status'], res[name]['replayed'], res[name]['body']['status']) == (200, None, 'queued'), name
+    assert res['replay']['replayed'] == 'true'
+    assert res['replay']['body']['job_id'] == res['short_retry']['body']['job_id']
+    assert res['starts_before_concurrent'] == 4
+    assert (res['concurrent']['status'], res['concurrent']['body']['code']) == (409, 'busy')
+    assert res['concurrent']['retry_after'] == '5'
+    assert res['first']['status'] == 200
+    assert (res['after_first']['replayed'], res['after_first']['body']['job_id']) == \
+        ('true', res['first']['body']['job_id'])
+    assert res['starts'] == res['jobs'] == 5
+    assert res['parts_left'] == []
 
 
 @pytest.mark.parametrize('raw, expected', [
