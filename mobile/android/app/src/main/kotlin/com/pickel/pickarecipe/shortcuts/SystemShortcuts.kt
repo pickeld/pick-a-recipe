@@ -2,7 +2,6 @@ package com.pickel.pickarecipe.shortcuts
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -16,7 +15,6 @@ import okhttp3.Request
 
 /** The `<share-target>` category in res/xml/shortcuts.xml. */
 const val SHARE_CATEGORY = "com.pickel.pickarecipe.category.SHARE_IMPORT"
-private const val SHARE_ID = "share:import"
 private const val COOK_LOG_PATH = "/api/kitchen/cook-log"
 private const val MAX_COOK_LOG_BYTES = 256L * 1024
 
@@ -43,14 +41,15 @@ class AndroidShortcutSink(context: Context) : ShortcutSink {
     override fun maxPerActivity(): Int = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app)
 
     override fun publish(shortcuts: List<RecipeShortcut>, owner: ShortcutOwner) = guarded("publish") {
-        val ids = shortcuts.map { it.id }.toSet()
-        val stale = recipeIds(ShortcutManagerCompat.FLAG_MATCH_DYNAMIC) { it.id !in ids }
-        if (stale.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(app, stale)
+        val dynamic = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC).map { it.id }
+        val plan = dynamicPlan(dynamic, shortcuts, maxPerActivity())
+        if (plan.remove.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(app, plan.remove)
         // The same account back: all its pinned shortcuts, disabled at the sign-out, work again.
         val pinned = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_PINNED).map { PinnedShortcut(it.id, it.isEnabled) }
         val disabled = toReenable(pinned, owner)
         if (disabled.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(app, disabled.map(::recipeInfo))
-        shortcuts.forEach { ShortcutManagerCompat.pushDynamicShortcut(app, info(it)) }
+        val recipes = shortcuts.associateBy { it.id }
+        plan.push.forEach { id -> ShortcutManagerCompat.pushDynamicShortcut(app, recipes[id]?.let(::info) ?: shareInfo()) }
     }
 
     override fun clear() = guarded("clear") {
@@ -63,22 +62,23 @@ class AndroidShortcutSink(context: Context) : ShortcutSink {
     /**
      * Sharing Shortcuts: one long-lived "Import" target in the Direct Share row. A share through it
      * goes to ShareActivity, as the `<share-target>` says; a tap on it anywhere else opens /import.
+     * Every [publish] pushes it again, so a signed-in account always has it.
      */
-    fun publishShare() = guarded("share") {
-        val info = ShortcutInfoCompat.Builder(app, SHARE_ID)
-            .setShortLabel(app.getString(R.string.shortcut_share_short))
-            .setLongLabel(app.getString(R.string.shortcut_share_long))
-            .setIcon(IconCompat.createWithResource(app, R.drawable.ic_shortcut_import))
-            .setIntent(ShortcutActivity.intent(app, "/import", server = null))
-            .setCategories(setOf(SHARE_CATEGORY))
-            .setLongLived(true)
-            .setRank(SHARE_RANK)
-            // The static Import is in the launcher already. Below API 33 the compat library would not
-            // publish an excluded shortcut at all, and Direct Share would lose it.
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setExcludedFromSurfaces(ShortcutInfoCompat.SURFACE_LAUNCHER) }
-            .build()
-        ShortcutManagerCompat.pushDynamicShortcut(app, info)
-    }
+    fun publishShare() = guarded("share") { ShortcutManagerCompat.pushDynamicShortcut(app, shareInfo()) }
+
+    // Never setExcludedFromSurfaces(SURFACE_LAUNCHER): from API 33 the system drops such a pushed
+    // shortcut without storing it (ShortcutPackage.pushDynamicShortcut), and below it the compat
+    // library skips it, so Direct Share would never see it. Its high rank keeps it out of the
+    // launcher's dynamic slots instead.
+    private fun shareInfo() = ShortcutInfoCompat.Builder(app, SHARE_ID)
+        .setShortLabel(app.getString(R.string.shortcut_share_short))
+        .setLongLabel(app.getString(R.string.shortcut_share_long))
+        .setIcon(IconCompat.createWithResource(app, R.drawable.ic_shortcut_import))
+        .setIntent(ShortcutActivity.intent(app, "/import", server = null))
+        .setCategories(setOf(SHARE_CATEGORY))
+        .setLongLived(true)
+        .setRank(SHARE_RANK)
+        .build()
 
     private fun info(shortcut: RecipeShortcut) = ShortcutInfoCompat.Builder(app, shortcut.id)
         .setShortLabel(shortcut.shortLabel)

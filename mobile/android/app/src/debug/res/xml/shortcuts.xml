@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Feature wave 1: launcher shortcuts. Each opens ShortcutActivity, which accepts only the paths
+     in ShortcutPaths.STATIC. Search opens the library: the web has no search-focus entry.
+     android:targetPackage must be a literal: the system reads it as written, never resolving a
+     resource reference. So each build type has its own copy with its application id: release's in
+     src/main, debug's (".debug" suffix) in src/debug. Keep them identical otherwise (ShortcutsXmlTest). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/ic_shortcut_import"
+        android:shortcutId="import"
+        android:shortcutLongLabel="@string/shortcut_import_long"
+        android:shortcutShortLabel="@string/shortcut_import_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
+            android:targetPackage="com.pickel.pickarecipe.debug">
+            <extra
+                android:name="com.pickel.pickarecipe.shortcuts.PATH"
+                android:value="/import" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutId="search"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutShortLabel="@string/shortcut_search_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
+            android:targetPackage="com.pickel.pickarecipe.debug">
+            <extra
+                android:name="com.pickel.pickarecipe.shortcuts.PATH"
+                android:value="/library" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/ic_shortcut_shopping"
+        android:shortcutId="shopping"
+        android:shortcutLongLabel="@string/shortcut_shopping_long"
+        android:shortcutShortLabel="@string/shortcut_shopping_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
+            android:targetPackage="com.pickel.pickarecipe.debug">
+            <extra
+                android:name="com.pickel.pickarecipe.shortcuts.PATH"
+                android:value="/shopping" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/ic_shortcut_planner"
+        android:shortcutId="planner"
+        android:shortcutLongLabel="@string/shortcut_planner_long"
+        android:shortcutShortLabel="@string/shortcut_planner_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
+            android:targetPackage="com.pickel.pickarecipe.debug">
+            <extra
+                android:name="com.pickel.pickarecipe.shortcuts.PATH"
+                android:value="/planner" />
+        </intent>
+    </shortcut>
+    <!-- Sharing Shortcuts: the "Import" target AndroidShortcutSink publishes shows in the Direct
+         Share row; a share through it goes to ShareActivity, which takes text/plain only. -->
+    <share-target android:targetClass="com.pickel.pickarecipe.share.ShareActivity">
+        <data android:mimeType="text/plain" />
+        <category android:name="com.pickel.pickarecipe.category.SHARE_IMPORT" />
+    </share-target>
+</shortcuts>

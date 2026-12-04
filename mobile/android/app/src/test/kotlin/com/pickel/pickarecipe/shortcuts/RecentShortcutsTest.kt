@@ -128,4 +128,53 @@ class RecentShortcutsTest {
         // The stored session loading ends nothing, nor does a sign-in after the sign-out already did.
         assertEquals(listOf("publish:/library/12", "clear", "publish:/library/12", "clear"), sink.events)
     }
+
+    @Test
+    fun aSessionStartPullsAtOnceAndTheThrottleHoldsAfterIt() = runTest {
+        val shortcuts = shortcuts()
+        owner = null
+        assertNull(shortcuts.foregrounded()) // a cold start: the activity starts before the session loads
+        owner = ShortcutOwner(server, "acct", 1)
+        shortcuts.sessionStarted()!!.join() // the stored session loaded
+        assertNull(shortcuts.foregrounded())
+        now += 1000
+        assertNull(shortcuts.foregrounded())
+        shortcuts.ended().join()
+        owner = ShortcutOwner(server, "acct", 2)
+        shortcuts.sessionStarted()!!.join() // a sign-in starts no activity
+        assertNull(shortcuts.foregrounded())
+        now += RecentShortcuts.REFRESH_MILLIS
+        shortcuts.foregrounded()!!.join()
+        assertEquals(listOf("publish:/library/12", "clear", "publish:/library/12", "publish:/library/12"), sink.events)
+    }
+
+    @Test
+    fun aSessionStartPullsEvenRightAfterAPullForTheSameOwner() = runTest {
+        val shortcuts = shortcuts()
+        shortcuts.foregrounded()!!.join()
+        shortcuts.sessionStarted()!!.join()
+        owner = null
+        assertNull(shortcuts.sessionStarted())
+        assertEquals(List(2) { "publish:/library/12" }, sink.events)
+    }
+
+    @Test
+    fun aSessionStartThatGetsNoAnswerLeavesTheNextStartFree() = runTest {
+        val shortcuts = shortcuts()
+        answer = { null }
+        shortcuts.sessionStarted()!!.join()
+        answer = { listOf(soup) }
+        shortcuts.foregrounded()!!.join()
+        assertEquals(listOf("publish:/library/12"), sink.events)
+    }
+
+    @Test
+    fun theEndedSessionsClearTakesTheLockBeforeTheNextSessionsPublish() = runTest {
+        val shortcuts = shortcuts()
+        shortcuts.ended()
+        assertEquals(listOf("clear"), sink.events) // queued on the lock before ended() returned
+        shortcuts.sessionStarted()
+        runCurrent()
+        assertEquals(listOf("clear", "publish:/library/12"), sink.events)
+    }
 }

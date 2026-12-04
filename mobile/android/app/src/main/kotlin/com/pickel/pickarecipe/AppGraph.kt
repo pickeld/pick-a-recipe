@@ -225,6 +225,7 @@ class AppGraph(context: Context) {
         onSessionStarted(widgets::sessionStarted)
         // Feature wave 1: an ended session's recipe shortcuts go, pinned ones disabled.
         onSessionEnded { shortcuts.ended() }
+        onSessionStarted { shortcuts.sessionStarted() } // a session's first recipe shortcuts, unthrottled
         storeScope.launch { shortcutSink.publishShare() }
         shoppingScope.launch { sessionManager.signedOut.collect { offlineShopping.signedOut(it.reason) } }
         // P2-9: an ended session's notices go; a session that starts pays the push deletes its account owes.

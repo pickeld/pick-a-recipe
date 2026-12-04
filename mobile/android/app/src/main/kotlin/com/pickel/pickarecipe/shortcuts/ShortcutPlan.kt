@@ -103,6 +103,24 @@ fun ownerTag(owner: ShortcutOwner): String = MessageDigest.getInstance("SHA-256"
  */
 const val SHARE_RANK = 100
 
+/** The Direct Share "Import" target, a dynamic shortcut next to the recipe ones. */
+const val SHARE_ID = "share:import"
+
+/** A publish, in order: [remove] these dynamic shortcuts, then push [push], the share target first. */
+data class DynamicPlan(val remove: List<String>, val push: List<String>)
+
+/**
+ * The full dynamic set a publish leaves: the share target and up to [recipeSlots] of [recipes].
+ * Every other dynamic shortcut in [dynamic] goes, the share target never; it is pushed again each
+ * time, so a set that lost it gets it back. With the static ones the set stays within
+ * [maxPerActivity], which matters: a push into a full activity evicts its highest rank number,
+ * and that is the share target's [SHARE_RANK].
+ */
+fun dynamicPlan(dynamic: List<String>, recipes: List<RecipeShortcut>, maxPerActivity: Int): DynamicPlan {
+    val push = listOf(SHARE_ID) + recipes.take(recipeSlots(maxPerActivity)).map { it.id }
+    return DynamicPlan(remove = dynamic.filter { it !in push }, push = push)
+}
+
 /** A pinned shortcut as the system reports it. */
 data class PinnedShortcut(val id: String, val enabled: Boolean)
 

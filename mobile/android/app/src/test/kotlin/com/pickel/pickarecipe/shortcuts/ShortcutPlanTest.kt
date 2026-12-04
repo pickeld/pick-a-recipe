@@ -29,10 +29,12 @@ class ShortcutPlanTest {
         val config = PathConfig.parse(File("src/main/assets/json/path-configuration.json").readText())
         val shown = setOf(Presentation.PUSH, Presentation.REPLACE_ROOT, Presentation.FULLSCREEN)
         (ShortcutPaths.STATIC + "/library/42").forEach { assertTrue(it, config.route(it).presentation in shown) }
-        val xml = File("src/main/res/xml/shortcuts.xml").readText()
-        val declared = Regex("""android:value="([^"]+)"""").findAll(xml).map { it.groupValues[1] }.toSet()
-        assertEquals(ShortcutPaths.STATIC, declared)
-        assertTrue(xml.contains(ShortcutActivity.EXTRA_PATH) && xml.contains(SHARE_CATEGORY))
+        for (sourceSet in listOf("main", "debug")) {
+            val xml = File("src/$sourceSet/res/xml/shortcuts.xml").readText()
+            val declared = Regex("""android:value="([^"]+)"""").findAll(xml).map { it.groupValues[1] }.toSet()
+            assertEquals(sourceSet, ShortcutPaths.STATIC, declared)
+            assertTrue(sourceSet, xml.contains(ShortcutActivity.EXTRA_PATH) && xml.contains(SHARE_CATEGORY))
+        }
     }
 
     @Test
@@ -109,5 +111,30 @@ class ShortcutPlanTest {
         assertEquals(3, recipeSlots(8))
         assertEquals(1, recipeSlots(6))
         assertEquals(0, recipeSlots(4))
+    }
+
+    private fun recipe(id: String, rank: Int) = RecipeShortcut("recipe:t:$id", id, id, "/library/$id", owner.server, rank)
+
+    @Test
+    fun theDynamicSetAlwaysHoldsTheShareTargetFirst() {
+        val recipes = listOf(recipe("1", 0), recipe("2", 1), recipe("3", 2))
+        val plan = dynamicPlan(listOf("recipe:t:9", SHARE_ID, "recipe:t:2", "legacy"), recipes, 15)
+        assertEquals(listOf(SHARE_ID, "recipe:t:1", "recipe:t:2", "recipe:t:3"), plan.push)
+        assertEquals(listOf("recipe:t:9", "legacy"), plan.remove)
+        // Lost earlier (or never stored): pushed again. No recipes left: the share target stays.
+        assertEquals(DynamicPlan(emptyList(), listOf(SHARE_ID)), dynamicPlan(emptyList(), emptyList(), 15))
+        assertEquals(DynamicPlan(listOf("recipe:t:1"), listOf(SHARE_ID)), dynamicPlan(listOf(SHARE_ID, "recipe:t:1"), emptyList(), 15))
+    }
+
+    @Test
+    fun theDynamicSetNeverFillsTheActivity() {
+        // A push into a full activity would evict the highest rank number: the share target's.
+        val recipes = List(5) { recipe("$it", it) }
+        for (max in 0..15) {
+            val plan = dynamicPlan(emptyList(), recipes, max)
+            assertEquals(SHARE_ID, plan.push.first())
+            assertTrue("max $max", max < 5 || ShortcutPaths.STATIC.size + plan.push.size <= max)
+        }
+        assertEquals(listOf(SHARE_ID, "recipe:t:0"), dynamicPlan(emptyList(), recipes, 6).push)
     }
 }

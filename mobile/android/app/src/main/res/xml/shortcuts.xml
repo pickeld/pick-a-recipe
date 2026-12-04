@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Feature wave 1: launcher shortcuts. Each opens ShortcutActivity, which accepts only the paths
-     in ShortcutPaths.STATIC. The target package is the build's application id (debug has a suffix),
-     from a generated string. Search opens the library: the web has no search-focus entry. -->
+     in ShortcutPaths.STATIC. Search opens the library: the web has no search-focus entry.
+     android:targetPackage must be a literal: the system reads it as written, never resolving a
+     resource reference. So each build type has its own copy with its application id: release's in
+     src/main, debug's (".debug" suffix) in src/debug. Keep them identical otherwise (ShortcutsXmlTest). -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:icon="@drawable/ic_shortcut_import"
@@ -11,7 +13,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
-            android:targetPackage="@string/shortcut_package">
+            android:targetPackage="com.pickel.pickarecipe">
             <extra
                 android:name="com.pickel.pickarecipe.shortcuts.PATH"
                 android:value="/import" />
@@ -25,7 +27,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
-            android:targetPackage="@string/shortcut_package">
+            android:targetPackage="com.pickel.pickarecipe">
             <extra
                 android:name="com.pickel.pickarecipe.shortcuts.PATH"
                 android:value="/library" />
@@ -39,7 +41,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
-            android:targetPackage="@string/shortcut_package">
+            android:targetPackage="com.pickel.pickarecipe">
             <extra
                 android:name="com.pickel.pickarecipe.shortcuts.PATH"
                 android:value="/shopping" />
@@ -53,7 +55,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetClass="com.pickel.pickarecipe.shortcuts.ShortcutActivity"
-            android:targetPackage="@string/shortcut_package">
+            android:targetPackage="com.pickel.pickarecipe">
             <extra
                 android:name="com.pickel.pickarecipe.shortcuts.PATH"
                 android:value="/planner" />
