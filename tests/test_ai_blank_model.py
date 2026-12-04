@@ -102,6 +102,24 @@ class RuntimeFallbackTests(unittest.TestCase):
         write.assert_not_called()
         self.assertEqual(stored[0].model, '')
 
+    def test_the_extraction_override_is_the_model_in_use(self):
+        # A blank provider with no legacy stand-in still works when the
+        # override names the model, and the session reports that model.
+        record = _record(api_type='openai-compatible', base_url='https://api.groq.com/openai/v1')
+        with _settings([record], ai_extraction_model='llama-x'):
+            session = AiSession()
+        self.assertEqual(session.model, 'llama-x')
+
+    def test_transcription_gets_the_fallback_and_its_own_model(self):
+        with _settings(INCIDENT, transcription_mode='provider',
+                       transcription_provider='gemini'):
+            provider = ai_providers.transcription_provider(config)
+        self.assertEqual(provider.model, 'openai/gpt-4o-mini')
+        # Its own model satisfies the check even on a provider with none.
+        record = _record(api_type='openai-compatible', base_url='https://api.groq.com/openai/v1')
+        bare = ai_providers.AiProvider(**{k: v for k, v in record.items()})
+        self.assertEqual(AiSession(bare, model='whisper-1').model, 'whisper-1')
+
 
 class RequireModelsTests(unittest.TestCase):
     def test_drops_the_empty_template_row(self):
@@ -127,6 +145,18 @@ class HealthTests(unittest.TestCase):
         self.assertIn("'OpenRouter' has no model name set", result['detail'])
         self.assertIn("fallback model 'openai/gpt-4o-mini'", result['detail'])
         self.assertIn('Set a default model for OpenRouter', result['remediation'])
+
+    def test_reports_the_extraction_override_not_the_fallback(self):
+        import health
+        with _settings(INCIDENT, ai_extraction_model='anthropic/claude-x'), \
+                patch.object(config, 'reload'):
+            notice = ai_providers.blank_model_notice(config)
+            result = health.check_llm()
+        self.assertEqual(notice['override_model'], 'anthropic/claude-x')
+        self.assertIsNone(notice['fallback_model'])
+        self.assertFalse(result['ok'])
+        self.assertIn("override 'anthropic/claude-x'", result['detail'])
+        self.assertNotIn('gpt-4o-mini', result['detail'])
 
     def test_reports_a_blank_model_without_fallback(self):
         result = self._check([_record(api_type='anthropic')])
@@ -175,6 +205,21 @@ class SettingsSaveTests(unittest.TestCase):
         self.assertEqual(self._stored(), before)
         from database import load_config
         self.assertNotEqual(load_config().get('recipe_lang'), 'klingon')
+
+    def test_json_list_save_refuses_a_blank_model_and_saves_nothing(self):
+        before = self._stored()
+        response = self._client().post('/api/config', json={'ai_providers': INCIDENT})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()['code'], 'provider_model_required')
+        self.assertEqual(self._stored(), before)
+
+    def test_json_list_save_drops_the_template_row(self):
+        rows = [_record(id='ol', name='OL', api_type='openai', model='gpt-5-mini'),
+                {'id': '', 'name': '', 'api_type': 'openai', 'api_key': '',
+                 'base_url': '', 'model': ''}]
+        response = self._client().post('/api/config', json={'ai_providers': rows})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([p['id'] for p in json.loads(self._stored())], ['ol'])
 
     def test_json_save_drops_the_template_row(self):
         rows = [_record(id='oa', name='OA', api_type='openai', model='gpt-5-mini'),

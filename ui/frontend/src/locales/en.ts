@@ -662,6 +662,7 @@ const en = {
     modelRequired: 'Set a model for this provider, or remove it.',
     modelRequiredToast: 'A provider has no model. Set one or remove the provider, then save.',
     modelWarningFallback: '{{provider}} has no model set, so imports are using the fallback model {{model}}. Set a default model below and save.',
+    modelWarningOverride: '{{provider}} has no model set. Imports use the extraction model override {{model}}, but the provider needs its own default model: set one below and save.',
     modelWarningNone: '{{provider}} has no model set, so every import fails at the AI step. Set a default model below and save.',
   },
   deleteAccount: {

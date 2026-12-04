@@ -118,6 +118,15 @@ def check_llm(probe_network: bool = False) -> dict:
         )
 
     notice = blank_model_notice(config)
+    if notice and notice["override_model"]:
+        return _result(
+            "llm", False,
+            f"Provider {notice['provider']!r} has no model name set; imports "
+            f"use the extraction model override {notice['override_model']!r} "
+            f"(from ai_extraction_model).",
+            f"Set a default model for {notice['provider']} under Settings -> "
+            f"AI Providers.",
+        )
     if notice and notice["fallback_model"]:
         return _result(
             "llm", False,

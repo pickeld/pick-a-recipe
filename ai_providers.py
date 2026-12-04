@@ -345,10 +345,14 @@ def blank_model_notice(cfg=None) -> dict | None:
         return None
     if provider.model:
         return None
-    fallback = fallback_model(provider, cfg)
+    # The extraction override wins over the provider's model (model_choice), so
+    # when it is set that is the model imports actually use, not the fallback.
+    override = (cfg.AI_EXTRACTION_MODEL or "").strip()
+    fallback = None if override else fallback_model(provider, cfg)
     return {
         "provider_id": provider.id,
         "provider": provider.label,
+        "override_model": override or None,
         "fallback_model": fallback[1] if fallback else None,
         "fallback_key": fallback[0] if fallback else None,
     }
@@ -460,10 +464,13 @@ class AiSession:
             if not model:
                 model = chosen_model
         self.provider = provider
-        validate(self.provider, require_key=False)
         self.model = model or self.provider.model
+        # Check the model this session will call: an explicit model (the
+        # extraction override, a transcription model) stands in for a blank
+        # one on the provider record.
+        validate(replace(self.provider, model=self.model), require_key=False)
         self._client: Any = None
-        logger.info("[AI] Using %s", describe(self.provider))
+        logger.info("[AI] Using %s", describe(replace(self.provider, model=self.model)))
 
     # -- client ------------------------------------------------------------
     @property
@@ -1127,7 +1134,7 @@ def transcription_provider(cfg=None) -> AiProvider | None:
     wanted = (cfg.TRANSCRIPTION_PROVIDER or "").strip()
     for provider in load_providers(cfg):
         if provider.id == wanted:
-            return provider
+            return _with_fallback_model(provider, cfg)
     logger.warning(
         "[AI] Transcription provider %r is not configured; falling back to "
         "local Whisper.", wanted,

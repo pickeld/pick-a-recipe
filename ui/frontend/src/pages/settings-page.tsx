@@ -130,6 +130,7 @@ export function SettingsPage() {
     setSaving(true)
     try {
       await api.saveConfig(draft)
+      setShowModelErrors(false)
       toast.success('Settings saved')
       if (providers) {
         queryClient.setQueryData(

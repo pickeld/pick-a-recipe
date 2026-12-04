@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { mergeLiveValues, needsModel, pendingModelWarning, visibleFailureNotices } from './settings-form.ts'
+import {
+  mergeLiveValues,
+  modelWarningMessage,
+  needsModel,
+  pendingModelWarning,
+  visibleFailureNotices,
+} from './settings-form.ts'
 
 describe('mergeLiveValues', () => {
   it('keeps a key the draft missed when the input holds a new value', () => {
@@ -78,5 +84,27 @@ describe('pendingModelWarning', () => {
       null,
     )
     assert.equal(pendingModelWarning(null, []), null)
+  })
+})
+
+describe('modelWarningMessage', () => {
+  const base = { provider_id: 'gemini', provider: 'OpenRouter', fallback_key: null }
+
+  it('names the extraction override when one is set, not the fallback', () => {
+    assert.deepEqual(
+      modelWarningMessage({ ...base, override_model: 'anthropic/claude-x', fallback_model: null }),
+      { key: 'aiProviders.modelWarningOverride', params: { provider: 'OpenRouter', model: 'anthropic/claude-x' } },
+    )
+  })
+
+  it('names the fallback model, or says imports fail without one', () => {
+    assert.deepEqual(
+      modelWarningMessage({ ...base, fallback_model: 'openai/gpt-4o-mini' }),
+      { key: 'aiProviders.modelWarningFallback', params: { provider: 'OpenRouter', model: 'openai/gpt-4o-mini' } },
+    )
+    assert.deepEqual(
+      modelWarningMessage({ ...base, fallback_model: null }),
+      { key: 'aiProviders.modelWarningNone', params: { provider: 'OpenRouter' } },
+    )
   })
 })

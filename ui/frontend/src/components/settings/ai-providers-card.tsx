@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { PlusIcon, SearchIcon, ServerIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 
 import { api } from '@/lib/api'
-import { needsModel, pendingModelWarning } from '@/lib/settings-form'
+import { modelWarningMessage, needsModel, pendingModelWarning } from '@/lib/settings-form'
 import { cn } from '@/lib/utils'
 import { hostOf, useCatalogFor } from '@/components/settings/use-catalog-for'
 import { ExternalLink } from '@/components/external-link'
@@ -278,6 +278,7 @@ export function AiProvidersCard({
   const rows = providers ?? data?.providers ?? []
   const catalogFor = useCatalogFor()
   const warning = pendingModelWarning(data?.model_warning, providers)
+  const warningText = warning ? modelWarningMessage(warning) : null
 
   function update(index: number, patch: Partial<AiProvider>) {
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
@@ -324,19 +325,14 @@ export function AiProvidersCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {warning && (
+        {warningText && (
           <div
             role="alert"
             className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
           >
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
             <p>
-              {warning.fallback_model
-                ? t('aiProviders.modelWarningFallback', {
-                    provider: warning.provider,
-                    model: warning.fallback_model,
-                  })
-                : t('aiProviders.modelWarningNone', { provider: warning.provider })}
+              {t(warningText.key, warningText.params)}
             </p>
           </div>
         )}
