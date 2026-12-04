@@ -30,6 +30,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pickel.pickarecipe.BuildConfig
 import com.pickel.pickarecipe.R
+import com.pickel.pickarecipe.update.AppUpdateLink
 import com.pickel.pickarecipe.appGraph
 import com.pickel.pickarecipe.auth.BrowserSignInLauncher
 import com.pickel.pickarecipe.main.MainActivity
@@ -194,6 +195,10 @@ class LaunchActivity : AppCompatActivity() {
                             Text(stringResource(R.string.startup_open_play))
                         }
                         if (state.playFailed) Text(stringResource(R.string.startup_open_play_failed))
+                    }
+                    // P3-2: a server whose min_app_build is above this build. The Play listing, or the latest release.
+                    if (state.reason == BlockReason.UpdateApp) {
+                        Button({ AppUpdateLink.open(this@LaunchActivity) }) { Text(stringResource(R.string.startup_get_update)) }
                     }
                     OutlinedButton(viewModel::retry) { Text(stringResource(R.string.startup_retry)) }
                     if (state.reason.canChangeServer) {

@@ -22,6 +22,7 @@
     <string name="startup_not_recognized_body">The address didn\'t return a compatible Pick-a-Recipe response. Check the address and try again.</string>
     <string name="startup_update_app_title">Update the app</string>
     <string name="startup_update_app_body">This server requires a newer app or sent a response this version cannot read. Install the latest app, then try again.</string>
+    <string name="startup_get_update">Get the update</string>
     <string name="startup_update_server_title">Update the server</string>
     <string name="startup_update_server_body">This server version is incompatible with the app. Update the server or contact its administrator.</string>
     <string name="startup_unreachable_title">Could not check the server</string>
