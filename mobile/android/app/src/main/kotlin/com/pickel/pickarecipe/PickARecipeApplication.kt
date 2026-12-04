@@ -18,6 +18,7 @@ class PickARecipeApplication : Application() {
         AppearanceStore(this).applyStored() // below API 31 AppCompat forgets the night mode with the process
         // P2-9: FCM delivers to a process it starts, so the app exists before any message or new token.
         FirebaseSetup.ready(this)
+        graph.startSessionEnds() // before anything loads the stored session
         // Profiles a sign-out left behind, whatever stopped their deletion before. Not before the
         // stored session is loaded: a stale ledger must not doom the account about to be restored.
         MainScope().launch {
