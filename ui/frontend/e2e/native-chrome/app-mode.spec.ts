@@ -88,8 +88,9 @@ test.describe('at bridge 2', () => {
         { id: '5', label: 'Export JSON', section: 1 },
         { id: '7', label: 'Review with Sous Chef', section: 2 },
         { id: '8', label: 'Suggest tags', section: 2 },
-        { id: '9', label: 'Link ingredients to steps', section: 2 },
-        { id: '11', label: 'Delete', section: 3, destructive: true },
+        { id: '9', label: 'Translate to Hebrew', section: 2 },
+        { id: '10', label: 'Link ingredients to steps', section: 2 },
+        { id: '12', label: 'Delete', section: 3, destructive: true },
       ],
     }])
     await expect(page.getByRole('menu')).toHaveCount(0)
