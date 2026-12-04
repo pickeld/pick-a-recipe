@@ -35,25 +35,27 @@ function Task({ icon, title, description, children }: {
 }
 
 /** `children` gets the control's id, so the label names it. */
-function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string, label: string) => ReactNode }) {
   const id = useId()
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      {children(id)}
+      {children(id, label)}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
 }
 
-function Choice({ id, value, onChange, options }: {
+function Choice({ id, title, value, onChange, options }: {
   id: string
+  /** The field's label: the native picker's heading in the app. */
+  title: string
   value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]
 }) {
   return (
-    <NativeSelect id={id} value={value} onValueChange={onChange} className="w-full" options={options} />
+    <NativeSelect id={id} title={title} value={value} onValueChange={onChange} className="w-full" options={options} />
   )
 }
 
@@ -100,7 +102,8 @@ export function AiTasksCard({ providers, get, set }: {
             description={t('aiTasks.recipesHint')}
           >
             <Field label={t('aiProviders.provider')}>
-              {id => <Choice
+              {(id, label) => <Choice
+                title={label}
                 id={id}
                 value={extraction.id}
                 onChange={v => {
@@ -129,7 +132,8 @@ export function AiTasksCard({ providers, get, set }: {
             label={t('aiTasks.transcribeWith')}
             hint={transcriber ? t('aiTasks.fallbackHint') : undefined}
           >
-            {id => <Choice
+            {(id, label) => <Choice
+              title={label}
               id={id}
               value={speechValue}
               onChange={v => {
@@ -159,7 +163,8 @@ export function AiTasksCard({ providers, get, set }: {
           ) : speechValue === 'local' ? (
             <>
               <Field label={t('aiTasks.whisperModel')} hint={t('aiTasks.whisperHint')}>
-                {id => <Choice
+                {(id, label) => <Choice
+                  title={label}
                   id={id}
                   value={get('whisper_model') || 'small'}
                   onChange={v => set('whisper_model', v)}

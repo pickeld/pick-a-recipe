@@ -717,7 +717,7 @@ const he = {
       freeLower: 'חינם',
       perMinute: '{{price}} לדקה',
       inOut: 'קלט {{input}} · פלט {{output}}',
-      audio: '{{price}} של שמע',
+      audio: 'שמע: {{price}}',
       tokens: '{{price}} למיליון טוקנים',
       context: 'הקשר של {{size}}',
     },
