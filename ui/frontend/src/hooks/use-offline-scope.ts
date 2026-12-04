@@ -36,13 +36,14 @@ export const useOfflineScope = () => useContext(OfflineScopeContext)
 
 /** Tells the offline cache what /api/me says later on: another user, or a 401. Only for screens that need a session. */
 export function useOfflineSession() {
-  const { data, error } = useSession()
+  const { data, dataUpdatedAt, error } = useSession()
   const { signedIn, signedOut } = useContext(OfflineScopeContext)
   const user = data?.user
   const expired = error instanceof ApiError && error.status === 401
+  // Every fresh answer from the server, not only a new user: an earlier activation may have failed.
   useEffect(() => {
     if (user) signedIn(user)
-  }, [user, signedIn])
+  }, [user, dataUpdatedAt, signedIn])
   useEffect(() => {
     if (expired) signedOut()
   }, [expired, signedOut])

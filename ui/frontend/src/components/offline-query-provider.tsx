@@ -7,6 +7,8 @@ import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persi
 
 import { OfflineScopeContext } from '@/hooks/use-offline-scope'
 import { idbGet } from '@/lib/idb'
+import { on } from '@/lib/native/bridge'
+import { isPageVisible, subscribePageVisibility } from '@/lib/platform'
 import {
   PERSIST_MAX_AGE_MS, activateScope, hasLegacyShopping, isOutboxKey, lastGoodData, scopedKey, scopedStorage, shouldPersistKey,
   writeScoped, type ActiveScope,
@@ -77,17 +79,21 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
       if (remembered || (await hasLegacyShopping(idbStore))) await purgeOfflineData({ keep: isOutboxKey })
       return
     }
+    // Housekeeping that fails (storage full, a closed connection) must not keep the user's scope from activating.
     if (current?.user === identity.user) {
-      await adoptLegacy(current)
+      await adoptLegacy(current).catch(() => undefined)
       void announceScope(current)
       setVerified(true)
       return
     }
     if (current) drop()
-    if (remembered && remembered !== identity.user) await purgeOfflineData({ user: remembered, keep: isOutboxKey })
+    // A failed purge leaves the previous user's data under their own scope, which this one never reads.
+    if (remembered && remembered !== identity.user) {
+      await purgeOfflineData({ user: remembered, keep: isOutboxKey }).catch(() => undefined)
+    }
     rememberLastUser(identity.user)
     const next = await activateScope(idbStore, ORIGIN, identity.user)
-    await adoptLegacy(next)
+    await adoptLegacy(next).catch(() => undefined)
     void announceScope(next)
     activeRef.current = next
     setActive(next)
@@ -111,6 +117,19 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
       stop()
     }
   }, [check, purgedElsewhere])
+
+  // Until the server has confirmed a user, ask again whenever the page or the app comes back on screen.
+  useEffect(() => {
+    if (active && verified) return
+    const offVisibility = subscribePageVisibility(() => {
+      if (isPageVisible()) void check()
+    })
+    const offResumed = on('appResumed', () => void check())
+    return () => {
+      offVisibility()
+      offResumed()
+    }
+  }, [active, verified, check])
 
   useEffect(() => {
     if (!active) return
