@@ -27,9 +27,10 @@ MAX_JSON_BYTES = 2 * 1024 * 1024
 
 
 class KitchenError(Exception):
-    def __init__(self, message: str, status: int = 400):
+    def __init__(self, message: str, status: int = 400, *, retry_after: int | None = None):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
 
 
 def current_user() -> str:
@@ -122,7 +123,8 @@ def public_blueprint(name: str, import_name: str) -> Blueprint:
 def _register_errors(bp: Blueprint) -> None:
     @bp.errorhandler(KitchenError)
     def _kitchen_error(exc: KitchenError):
-        return jsonify({"error": str(exc)}), exc.status
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else {}
+        return jsonify({"error": str(exc)}), exc.status, headers
 
     @bp.errorhandler(RecipeNotFound)
     def _not_found(_exc):

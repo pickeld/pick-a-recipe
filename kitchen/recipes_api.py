@@ -16,7 +16,7 @@ from kitchen.web import (
 bp = protected_blueprint("kitchen_recipes", __name__)
 
 
-def _units() -> str:
+def units_arg() -> str:
     units = request.args.get("units") or "original"
     if units not in SYSTEMS:
         raise KitchenError("units must be original, metric or us")
@@ -86,7 +86,7 @@ def create_recipe():
 @bp.get("/recipes/<recipe_id>")
 def get_recipe(recipe_id: str):
     data = recipes.get_recipe(
-        recipe_id, username=current_user(), servings=arg_float("servings"), units=_units(),
+        recipe_id, username=current_user(), servings=arg_float("servings"), units=units_arg(),
     )
     data["share_links"] = tokens.share_count(data["id"])
     data["translations"] = translate.list_translations(data["id"])

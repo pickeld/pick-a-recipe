@@ -453,11 +453,16 @@ class AiSession:
         schema_name: str | None = None,
         json_schema: dict[str, Any] | None = None,
         schema_model: type | None = None,
+        max_tokens: int | None = None,
     ) -> str:
-        """A text prompt answered as JSON conforming to the given schema."""
+        """A text prompt answered as JSON conforming to the given schema.
+
+        ``max_tokens`` caps the answer (reasoning included, where the model
+        reasons); None leaves each dialect's default.
+        """
         return self._run(lambda model: _TEXT_CALLS[self.api_type](
             self, model, system_prompt, user_content,
-            schema_name, json_schema, schema_model,
+            schema_name, json_schema, schema_model, max_tokens,
         ))
 
     def complete_json_with_images(
@@ -529,7 +534,7 @@ class AiSession:
 # reads as one self-contained thing, and adding a fifth is a local change.
 
 def _openai_text(session, model, system_prompt, user_content,
-                 schema_name, json_schema, schema_model) -> str:
+                 schema_name, json_schema, schema_model, max_tokens=None) -> str:
     kwargs: dict[str, Any] = {
         "model": model,
         "input": [
@@ -537,6 +542,8 @@ def _openai_text(session, model, system_prompt, user_content,
             {"role": "user", "content": user_content},
         ],
     }
+    if max_tokens:
+        kwargs["max_output_tokens"] = max_tokens
     if json_schema is not None and schema_name:
         kwargs["text"] = {"format": {
             "type": "json_schema", "name": schema_name,
@@ -582,7 +589,7 @@ def _chat_messages(prompt, image_paths, detail, label_images) -> list[dict]:
 
 
 def _compatible_text(session, model, system_prompt, user_content,
-                     schema_name, json_schema, schema_model) -> str:
+                     schema_name, json_schema, schema_model, max_tokens=None) -> str:
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": [
@@ -590,6 +597,8 @@ def _compatible_text(session, model, system_prompt, user_content,
             {"role": "user", "content": user_content},
         ],
     }
+    if max_tokens:
+        kwargs["max_tokens"] = max_tokens
     if json_schema is not None and schema_name:
         kwargs["response_format"] = {"type": "json_schema", "json_schema": {
             "name": schema_name, "strict": True, "schema": json_schema,
@@ -612,7 +621,7 @@ def _compatible_images(session, model, prompt, image_paths, schema_name,
     return extract_json(resp.choices[0].message.content or "")
 
 
-def _gemini_config(schema_model):
+def _gemini_config(schema_model, max_tokens=None):
     from google.genai import types
 
     if schema_model is None:
@@ -620,16 +629,17 @@ def _gemini_config(schema_model):
     return types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=to_gemini_json_schema(schema_model),
+        **({"max_output_tokens": max_tokens} if max_tokens else {}),
     )
 
 
 def _gemini_text(session, model, system_prompt, user_content,
-                 schema_name, json_schema, schema_model) -> str:
+                 schema_name, json_schema, schema_model, max_tokens=None) -> str:
     kwargs: dict[str, Any] = {
         "model": model,
         "contents": f"{system_prompt}\n\n{user_content}",
     }
-    generate_config = _gemini_config(schema_model)
+    generate_config = _gemini_config(schema_model, max_tokens)
     if generate_config is not None:
         kwargs["config"] = generate_config
     resp = session.client.models.generate_content(**kwargs)
@@ -696,10 +706,10 @@ _ANTHROPIC_MAX_TOKENS = 8192
 
 
 def _anthropic_call(session, model, system_prompt, blocks,
-                    schema_name, json_schema) -> str:
+                    schema_name, json_schema, max_tokens=None) -> str:
     kwargs: dict[str, Any] = {
         "model": model,
-        "max_tokens": _ANTHROPIC_MAX_TOKENS,
+        "max_tokens": max_tokens or _ANTHROPIC_MAX_TOKENS,
         "messages": [{"role": "user", "content": blocks}],
     }
     if system_prompt:
@@ -722,11 +732,11 @@ def _anthropic_call(session, model, system_prompt, blocks,
 
 
 def _anthropic_text(session, model, system_prompt, user_content,
-                    schema_name, json_schema, schema_model) -> str:
+                    schema_name, json_schema, schema_model, max_tokens=None) -> str:
     return _anthropic_call(
         session, model, system_prompt,
         [{"type": "text", "text": user_content}],
-        schema_name, json_schema,
+        schema_name, json_schema, max_tokens,
     )
 
 

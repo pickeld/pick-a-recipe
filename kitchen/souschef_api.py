@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import threading
+import time
+from collections import deque
 from contextlib import contextmanager
 from typing import Any
 
 from flask import jsonify
 
-from kitchen import souschef, translate
+from kitchen import recipes_api, souschef, translate
 from kitchen.recipes import save_from_schema, update_recipe, get_recipe
-from kitchen.web import KitchenError, body, current_user, notify, protected_blueprint
+from kitchen.web import KitchenError, arg_float, body, current_user, notify, protected_blueprint
 
 bp = protected_blueprint("kitchen_souschef", __name__)
 
@@ -24,7 +27,7 @@ def _one_at_a_time():
     user = current_user()
     with _busy_lock:
         if user in _busy:
-            raise KitchenError("Sous Chef is still working on your last request", 429)
+            raise KitchenError("Sous Chef is still working on your last request", 429, retry_after=5)
         _busy.add(user)
     try:
         yield user
@@ -33,6 +36,41 @@ def _one_at_a_time():
     finally:
         with _busy_lock:
             _busy.discard(user)
+
+
+# Questions per user: (how many, per seconds). Each one that passes validation counts,
+# answered or not, since a failed call may still have cost a provider request.
+# In memory, like job_intake's import limit: one process, and a restart may forget.
+ASK_LIMITS = ((10, 60.0), (100, 86_400.0))
+_asked: dict[str, deque] = {}
+_asked_lock = threading.Lock()
+
+
+def _take_ask_slot(user: str) -> None:
+    """Count one question, or refuse it with 429 and Retry-After when a window is full."""
+    longest = max(window for _, window in ASK_LIMITS)
+    with _asked_lock:
+        now = time.monotonic()
+        for name, times in list(_asked.items()):
+            while times and now - times[0] >= longest:
+                times.popleft()
+            if not times:
+                del _asked[name]
+        times = _asked.setdefault(user, deque())
+        wait = 0.0
+        for limit, window in ASK_LIMITS:
+            recent = [t for t in times if now - t < window]
+            if len(recent) >= limit:
+                wait = max(wait, window - (now - recent[-limit]))
+        if wait:
+            raise KitchenError("Too many questions; try again later", 429, retry_after=max(1, math.ceil(wait)))
+        times.append(now)
+
+
+def _reset_ask_limits() -> None:
+    """Tests only."""
+    with _asked_lock:
+        _asked.clear()
 
 
 def _strings(value: Any, limit: int = 60) -> list[str]:
@@ -150,6 +188,36 @@ def apply_plan():
 def review(recipe_id: str):
     with _one_at_a_time():
         return jsonify(souschef.review_recipe(recipe_id))
+
+
+@bp.post("/recipes/<recipe_id>/ai/ask")
+def ask_step(recipe_id: str):
+    """{"step": 0-based index, "question": str, "lang": "en" | "he"} -> {"answer": str}.
+
+    Takes ?servings= and ?units= like GET /recipes/<id>, so amounts match what cook mode shows.
+    Neither the question nor the answer is logged.
+    """
+    data = body()
+    question = " ".join(str(data.get("question") or "").split())
+    if not question:
+        raise KitchenError("question required")
+    if len(question) > souschef.ASK_QUESTION_MAX:
+        raise KitchenError(f"question is longer than {souschef.ASK_QUESTION_MAX} characters")
+    step = data.get("step")
+    if isinstance(step, bool) or not isinstance(step, int):
+        raise KitchenError("step must be a number")
+    lang = str(data.get("lang") or "")
+    if lang not in ("en", "he"):
+        raise KitchenError("lang must be en or he")
+    user = current_user()
+    # The same read as GET /recipes/<id>: 404 when the caller can't see it.
+    recipe = get_recipe(recipe_id, username=user, servings=arg_float("servings"), units=recipes_api.units_arg())
+    if not 0 <= step < len(recipe["steps"]):
+        raise KitchenError("no such step")
+    _take_ask_slot(user)
+    with _one_at_a_time():
+        answer = souschef.ask_step(recipe, step, question, lang=lang)
+    return jsonify({"answer": answer}), 200, {"Cache-Control": "no-store"}
 
 
 @bp.post("/recipes/<recipe_id>/translations")

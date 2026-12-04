@@ -257,6 +257,25 @@ class DialectTests(unittest.TestCase):
         self.assertEqual(
             json.loads(session.complete_json("sys", "user")), {"ok": 2})
 
+    def test_max_tokens_reaches_each_text_dialect(self):
+        openai, compat, claude = Mock(), Mock(), Mock()
+        openai.responses.create.return_value = SimpleNamespace(output_text='{"ok": 1}')
+        compat.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": 1}'))])
+        claude.messages.create.return_value = SimpleNamespace(content=[
+            SimpleNamespace(type="tool_use", input={"ok": 1})])
+        sessions = [
+            (AiProvider(id="o", name="O", api_type=OPENAI, api_key="k", model="gpt-x"), openai),
+            (AiProvider(id="r", name="R", api_type=OPENAI_COMPATIBLE, api_key="k",
+                        base_url="https://example.test/v1", model="m"), compat),
+            (AiProvider(id="c", name="C", api_type=ANTHROPIC, api_key="k", model="claude-x"), claude),
+        ]
+        for provider, client in sessions:
+            self._session(provider, client).complete_json("sys", "user", max_tokens=300)
+        self.assertEqual(openai.responses.create.call_args.kwargs["max_output_tokens"], 300)
+        self.assertEqual(compat.chat.completions.create.call_args.kwargs["max_tokens"], 300)
+        self.assertEqual(claude.messages.create.call_args.kwargs["max_tokens"], 300)
+
     def test_only_gemini_can_be_handed_a_whole_video(self):
         gemini = AiSession(AiProvider(id="g", name="G", api_type=GEMINI,
                                       api_key="k", model="gemini-2.5-flash"))
