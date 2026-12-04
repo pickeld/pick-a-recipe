@@ -280,7 +280,8 @@ class VideoImporterTest {
         assertEquals(ShareOutcome.Busy(5_000, earlierTry = true), videoOutcomeOf(409, "5", err("busy")))
         assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS, earlierTry = true), videoOutcomeOf(409, null, err("busy")))
         assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS, earlierTry = true), videoOutcomeOf(409, null, ""))
-        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), videoOutcomeOf(413, null, err("too_large")))
+        // No max_bytes: a form field was too large, not the video.
+        assertEquals(ShareOutcome.Failed(FileProblem.Refused), videoOutcomeOf(413, null, err("too_large")))
         assertEquals(
             ShareOutcome.Failed(FileProblem.VideoTooLarge, 52_428_800),
             videoOutcomeOf(413, null, """{"error":"Too large","code":"too_large","max_bytes":52428800}"""),
@@ -509,15 +510,15 @@ class VideoImporterTest {
     }
 
     @Test
-    fun `the server's caps fill in a refusal that doesn't name them`() {
+    fun `the server's caps fill in a refusal that doesn't name them, and a field too large is no size refusal`() {
         files.bytes["c://v"] = MP4
         me = MockResponse(200, body = """{"max_bytes":99614720,"max_seconds":90}""")
         reply(422, """{"error":"Too long","code":"too_long"}""")
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLong, 90), upload(Shared.Video("c://v")))
         reply(413, """{"error":"Too large","code":"too_large","max_bytes":5000}""")
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, 5000), upload(Shared.Video("c://v")))
-        reply(413, """{"error":"Too large","code":"too_large"}""")
-        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, MAX_VIDEO_BYTES), upload(Shared.Video("c://v")))
+        reply(413, """{"error":"A form field is too large","code":"too_large"}""")
+        assertEquals(ShareOutcome.Failed(FileProblem.Refused), upload(Shared.Video("c://v")))
         reply(413, "<html>Request Entity Too Large</html>")
         assertEquals(ShareOutcome.Failed(FileProblem.ProxyTooLarge), upload(Shared.Video("c://v")))
         // An older server: no length cap known, so the fixed text stays.

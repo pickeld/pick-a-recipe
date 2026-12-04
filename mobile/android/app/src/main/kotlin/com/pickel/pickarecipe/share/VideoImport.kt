@@ -344,7 +344,10 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
     if (code == 200 || code == 201) return jobIdOf(body)?.let { ShareOutcome.Started(it) } ?: ShareOutcome.Failed(FileProblem.Refused)
     if (code == 401) return ShareOutcome.SignedOut
     return when (errorCodeOf(body)) {
-        "too_large" -> ShareOutcome.Failed(FileProblem.VideoTooLarge, positiveLong(body, "max_bytes"))
+        // The video cap names `max_bytes`. Without it, a text or form field was too large: the video
+        // already passed the local size check, so "must be under N MB" would be wrong.
+        "too_large" -> positiveLong(body, "max_bytes")?.let { ShareOutcome.Failed(FileProblem.VideoTooLarge, it) }
+            ?: ShareOutcome.Failed(FileProblem.Refused)
         "unsupported_type" -> ShareOutcome.Failed(FileProblem.VideoUnsupported)
         "unreadable" -> ShareOutcome.Failed(FileProblem.VideoUnreadable)
         "too_long" -> ShareOutcome.Failed(FileProblem.VideoTooLong)
