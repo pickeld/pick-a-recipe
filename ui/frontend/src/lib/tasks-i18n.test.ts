@@ -46,6 +46,12 @@ describe('tasks page strings', () => {
     }
   })
 
+  it('names two items the same way in the bulk delete title and its button', () => {
+    const tasks = he.tasks as unknown as Record<string, string>
+    assert.match(tasks.bulkDeleteTitle_two, /שני הפריטים/)
+    assert.match(tasks.deleteSelected_two, /שני הפריטים/)
+  })
+
   it('only references keys that exist in both locales', () => {
     const keys = new Set([page, ...parts.map(read)].flatMap((src) => [...src.matchAll(keyPattern)].map((m) => m[1])))
     assert.ok(keys.size > 20, 'expected the page to reference its strings by key')

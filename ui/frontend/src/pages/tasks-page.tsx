@@ -88,6 +88,8 @@ interface TaskRow {
 }
 
 const TERMINAL_STATUSES = new Set(['success', 'completed', 'failed', 'cancelled', 'expired'])
+/** Buckets of rows that stopped before finishing: they show no progress bar. */
+const STOPPED_BUCKETS = new Set<RowBucket>(['failed', 'cancelled'])
 
 const BUCKET_ORDER: Record<RowBucket, number> = {
   approval: 0,
@@ -554,10 +556,16 @@ function TaskRowItem({
 
   const displayTitle = resolvedTitle ?? row.title
 
+  // The target gets a line of its own: on a phone the row's text column is narrow, and in one truncated line with
+  // the age and host it was cut to "→ …". The host goes on the age line and is the part that truncates.
+  const target = row.bucket === 'done' && row.outputTarget
+    ? t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) })
+    : ''
   const metaBits: string[] = [formatServerAge(row.updatedAt || row.createdAt, i18n.language)]
-  if (row.bucket === 'done' && row.outputTarget) metaBits.push(t('tasks.rowTarget', { target: isolate(targetName(row.outputTarget, t)) }))
   const h = hostOf(row.url)
   if (h && row.bucket === 'done') metaBits.push(h)
+  // A cancelled, failed or expired job keeps the progress it reached; a bar stuck at 90% would read as still running.
+  const showProgress = isActive || (row.kind === 'job' && row.progress > 0 && !STOPPED_BUCKETS.has(row.bucket))
   const handleRowClick = useCallback((e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('input, button, [role="menuitem"], [role="menu"]')) return
     if (isSuccess) onViewRecipe(row.historyId!)
@@ -614,13 +622,19 @@ function TaskRowItem({
           />
         )}
 
-        {(isActive || (row.kind === 'job' && row.progress > 0)) && (
+        {showProgress && (
           <div className="flex items-center gap-2">
             <Progress value={row.progress} className="h-1.5 flex-1" aria-label={t('nav.jobProgress')} />
             <span className="font-mono text-xs tabular-nums text-muted-foreground shrink-0">
               {row.progress}%
             </span>
           </div>
+        )}
+
+        {target && (
+          <p className="text-xs text-muted-foreground line-clamp-3 break-words" title={target} data-testid="task-row-target">
+            {target}
+          </p>
         )}
 
         {metaBits.filter(Boolean).length > 0 && (
@@ -639,6 +653,8 @@ function TaskRowItem({
         )}
       </div>
 
+      {/* On a phone Retry and View are icon-only (the label stays for screen readers), so the text column keeps the
+          width the target and title need; the row itself and its menu also open the recipe. */}
       <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
         {isApproval && row.pendingUploadId && (
           <Button
@@ -662,7 +678,7 @@ function TaskRowItem({
             }}
           >
             <RotateCcwIcon />
-            {t('job.retry')}
+            <span className="max-sm:sr-only">{t('job.retry')}</span>
           </Button>
         )}
         {isSuccess && (
@@ -672,7 +688,7 @@ function TaskRowItem({
             onClick={() => onViewRecipe(row.historyId!)}
           >
             <EyeIcon />
-            {t('tasks.view')}
+            <span className="max-sm:sr-only">{t('tasks.view')}</span>
           </Button>
         )}
 
