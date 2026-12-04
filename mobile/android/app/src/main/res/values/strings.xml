@@ -161,4 +161,29 @@
     <string name="share_busy_body">It is handling other imports. Try again in a minute.</string>
     <string name="share_refused_title">Couldn\'t import this link</string>
     <string name="share_refused_body">Your server didn\'t accept this link.</string>
+    <!-- Shared photos and PDFs. -->
+    <plurals name="share_confirm_photos_title">
+        <item quantity="one">Import this photo?</item>
+        <item quantity="other">Import %1$d photos?</item>
+    </plurals>
+    <string name="share_confirm_photos_body">Pick-a-Recipe will read the recipe in these photos on your server, then let you review it.</string>
+    <plurals name="share_photos_first_only">
+        <item quantity="one">You shared %1$d photo. Pick-a-Recipe reads up to %2$d at a time, so only the first %2$d will be imported.</item>
+        <item quantity="other">You shared %1$d photos. Pick-a-Recipe reads up to %2$d at a time, so only the first %2$d will be imported.</item>
+    </plurals>
+    <string name="share_confirm_pdf_title">Import this PDF?</string>
+    <string name="share_confirm_pdf_body">Pick-a-Recipe will read the recipe in this PDF on your server, then let you review it.</string>
+    <string name="share_reading">Reading the recipe… This can take a minute.</string>
+    <string name="share_staged_title">Ready to review</string>
+    <string name="share_staged_body">Open Pick-a-Recipe to choose what to save.</string>
+    <string name="share_too_large_title">This file is too large</string>
+    <string name="share_too_large_body">Each photo must be under 15 MB, and a PDF under 200 MB.</string>
+    <string name="share_nothing_found_title">No recipe found</string>
+    <string name="share_nothing_found_body">Your server couldn\'t find a recipe in it. A scanned PDF imports better as photos.</string>
+    <string name="share_unsupported_title">Can\'t import this</string>
+    <string name="share_unsupported_body">Share a link, up to 8 photos (JPEG, PNG, WebP or GIF), or one PDF.</string>
+    <string name="share_unreadable_title">Couldn\'t read the shared file</string>
+    <string name="share_unreadable_body">The other app no longer lets Pick-a-Recipe read it. Share it again.</string>
+    <string name="share_refused_file_title">Couldn\'t import this file</string>
+    <string name="share_refused_file_body">Your server didn\'t accept this file.</string>
 </resources>
