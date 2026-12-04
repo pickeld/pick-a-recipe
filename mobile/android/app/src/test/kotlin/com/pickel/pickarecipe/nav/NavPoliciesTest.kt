@@ -78,4 +78,21 @@ class NavPoliciesTest {
         assertEquals(listOf("root"), covered(Child("root"), Child("job", removing = true)))
         assertEquals(emptyList<String>(), covered())
     }
+
+    @Test
+    fun aRootTabShowingOnePageHasNothingToReport() {
+        assertEquals(emptyList<String>(), stackOddities(pagesShown = 1, webViewsShown = 1, standbyInWindow = false, coverLeft = false))
+        assertEquals(emptyList<String>(), stackOddities(pagesShown = 0, webViewsShown = 0, standbyInWindow = false, coverLeft = false))
+    }
+
+    @Test
+    fun whatCanStackARootTabIsNamed() {
+        // QA bug D: a cold start on a root tab, nothing pushed.
+        assertEquals(listOf("1 untracked WebViews shown"), stackOddities(1, 2, standbyInWindow = false, coverLeft = false))
+        assertEquals(listOf("2 pages shown"), stackOddities(2, 2, standbyInWindow = false, coverLeft = false))
+        assertEquals(
+            listOf("standby in a window", "splash cover left after its release"),
+            stackOddities(1, 1, standbyInWindow = true, coverLeft = true),
+        )
+    }
 }

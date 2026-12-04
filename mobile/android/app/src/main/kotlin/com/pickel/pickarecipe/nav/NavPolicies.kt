@@ -78,3 +78,16 @@ class Retention<K>(private val cap: Int = 8) {
  */
 fun <T> coveredByPush(children: List<T>, hidden: (T) -> Boolean, removing: (T) -> Boolean): List<T> =
     children.filter { !hidden(it) && !removing(it) }
+
+/**
+ * QA bug D, diagnostics: what can make a root tab look like two pages, for
+ * the "Stack" log line; empty when the screen is as expected. [pagesShown]
+ * counts the app's pages outside a sheet, [webViewsShown] every WebView shown
+ * in the activity's window, so one the app does not track shows as a gap.
+ */
+fun stackOddities(pagesShown: Int, webViewsShown: Int, standbyInWindow: Boolean, coverLeft: Boolean): List<String> = buildList {
+    if (pagesShown > 1) add("$pagesShown pages shown")
+    if (webViewsShown > pagesShown) add("${webViewsShown - pagesShown} untracked WebViews shown")
+    if (standbyInWindow) add("standby in a window")
+    if (coverLeft) add("splash cover left after its release")
+}

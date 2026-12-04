@@ -85,6 +85,7 @@ import com.pickel.pickarecipe.nav.feel.reselectStep
 import com.pickel.pickarecipe.nav.feel.scrollTopScript
 import com.pickel.pickarecipe.nav.backOwner
 import com.pickel.pickarecipe.nav.popStep
+import com.pickel.pickarecipe.nav.stackOddities
 import com.pickel.pickarecipe.nav.feel.SplashCover
 import com.pickel.pickarecipe.nav.feel.wrapLongText
 import com.pickel.pickarecipe.nav.feel.NetworkState
@@ -451,16 +452,23 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
     private val stackCheck = Runnable { logStackedPages() }
 
     /**
-     * QA bug D, diagnostics only: more than one page on screen outside a sheet,
-     * or the standby in a window, goes to the app log with each tab's and
+     * QA bug D, diagnostics only. The fixes so far cover pushes; a root tab
+     * with nothing pushed has no known cause, so this records what it shows:
+     * pages and WebViews on screen outside a sheet, the standby in a window,
+     * or a splash cover left behind ([stackOddities]), with each tab's and
      * screen's hidden flag, view visibility and alpha. Paths without queries.
      */
     private fun logStackedPages() {
         if (!foreground || closing) return
         val inSheet = sheet()?.screen?.let { pages[it.screenId] }
         val shown = pages.values.count { it !== inSheet && it.view.isShown }
-        val standby = pool.standby?.view?.isAttachedToWindow == true
-        if (shown <= 1 && !standby) return
+        val oddities = stackOddities(
+            pagesShown = shown,
+            webViewsShown = webViewsShown(window.decorView),
+            standbyInWindow = pool.standby?.view?.isAttachedToWindow == true,
+            coverLeft = splash?.lingering == true,
+        )
+        if (oddities.isEmpty()) return
         val state = supportFragmentManager.fragments.filterIsInstance<TabFragment>().joinToString("; ") { tab ->
             val stack = tab.childFragmentManager.fragments.joinToString { f ->
                 val name = (f as? WebScreenFragment)?.let { pages[it.screenId]?.path?.substringBefore('?') } ?: f.javaClass.simpleName
@@ -468,7 +476,14 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             }
             "${tab.tabId} hidden=${tab.isHidden} v=${tab.view?.visibility} [$stack]"
         }
-        AppLog.w("Stack", "$shown pages shown, standby in a window=$standby: $state")
+        AppLog.w("Stack", "${oddities.joinToString()}: $state")
+    }
+
+    private fun webViewsShown(view: View): Int = when {
+        !view.isShown -> 0
+        view is WebView -> 1
+        view is ViewGroup -> (0 until view.childCount).sumOf { webViewsShown(view.getChildAt(it)) }
+        else -> 0
     }
 
     override fun rootFor(tab: String): Fragment {
@@ -749,6 +764,9 @@ class MainActivity : AppCompatActivity(), ShellHost, ScreenHost, PageHost, Refre
             "visitRendered" -> if (page !== pool.standby) {
                 handoffEnded(page, page.url, ok = true)
                 splash?.release() // P1-4
+                // QA bug D: a cold start that stays on its root tab is checked too, once the cover has faded.
+                tabBar.removeCallbacks(stackCheck)
+                tabBar.postDelayed(stackCheck, STACK_CHECK_MS)
                 if (page === visiblePage()) insets?.export(page, force = true) // P1-4 insets
                 if (!pool.enabled) pool.enable() else if (standbyBudget.allowed) pool.refill()
             }
