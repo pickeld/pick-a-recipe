@@ -726,7 +726,7 @@ def test_a_cut_off_upload_frees_its_idempotency_key():
 
 
 _STALL_SCRIPT = """
-    import http.client, json, os, socket, sys, threading, time
+    import http.client, json, logging, os, socket, sys, threading, time
     import database, mobile_auth, passwords, video_upload
     import app as app_module
     from app import app
@@ -746,8 +746,20 @@ _STALL_SCRIPT = """
 
     def spy(*a, **k):
         receiving.set()
-        return real_receive(*a, **k)
+        try:
+            return real_receive(*a, **k)
+        except video_upload.UploadRejected:
+            # The network comes back just as the server gives up: its drain
+            # of the unread body then finds bytes to read.
+            phone.sendall(b'\\x00' * 4096)
+            raise
     video_upload.receive = spy
+    logged = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            logged.append(self.format(record))
+    logging.getLogger('werkzeug').addHandler(Keep())
     # The production server: socketio.run in threading mode serves through
     # this same Werkzeug request handler, which puts werkzeug.socket in the environ.
     server = make_server('127.0.0.1', 0, app, threaded=True)
@@ -788,6 +800,7 @@ _STALL_SCRIPT = """
     out['starts'] = len(starts)
     out['parts_left'] = [n for n in os.listdir(uploads) if n.endswith('.part')]
     server.shutdown()
+    out['logged'] = logged
     emit(**out)
 """
 
@@ -810,7 +823,11 @@ def test_a_stalled_upload_on_a_real_connection_frees_its_key_for_the_retry():
     assert not res['stalled']['retry_after']
     assert res['starts'] == 1
     assert res['parts_left'] == []
-    assert 'Error on request' not in proc.stderr, proc.stderr
+    # Werkzeug drains the unread body after the 503; a read on the timed-out
+    # socket file there used to log an OSError traceback.
+    for marker in ('Traceback', 'OSError', 'Error on request'):
+        assert marker not in proc.stderr, proc.stderr
+        assert not [line for line in res['logged'] if marker in line], res['logged']
 
 
 @pytest.mark.parametrize('raw, expected', [
