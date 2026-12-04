@@ -79,19 +79,22 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
         .build()
 
     private val written = MutableStateFlow<Float?>(null)
+
+    /** The last counted length, by uri: a retry after busy or rate_limited needn't read the whole file again. */
+    private var measured: Pair<String, Long>? = null
     val progress: StateFlow<Float?> = written.asStateFlow()
 
     suspend fun upload(server: String, video: Shared.Video, key: String): ShareOutcome = withContext(Dispatchers.IO) {
         written.value = null
         val endpoint = "${server.trimEnd('/')}/api/jobs/upload".toHttpUrlOrNull() ?: return@withContext ShareOutcome.Refused
         try {
-            val known = files.size(video.uri)
+            val known = files.size(video.uri)?.takeIf { it > 0 }
             if (known != null && known > MAX_VIDEO_BYTES) return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge)
             if (!isSupportedVideo(headOf(files, video.uri))) return@withContext ShareOutcome.Failed(FileProblem.VideoUnsupported)
-            val size = known ?: measure(video.uri) ?: return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge)
-            val part = CappedStreamBody(files, video.uri, MAX_VIDEO_BYTES, VIDEO_TYPE, size) { done ->
+            val size = known ?: measuredOf(video.uri) ?: return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge)
+            val part = CappedStreamBody(files, video.uri, MAX_VIDEO_BYTES, VIDEO_TYPE, size, { done ->
                 written.value = if (size > 0) done.toFloat() / size else 1f
-            }
+            }, FileProblem.VideoTooLarge)
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             utf8Prefix(video.title, MAX_VIDEO_TITLE_BYTES)?.let { body.addFormDataPart("title", it) }
             utf8Prefix(video.text, MAX_VIDEO_TEXT_BYTES)?.let { body.addFormDataPart("text", it) }
@@ -111,6 +114,11 @@ class VideoImporter(client: OkHttpClient, private val files: SharedFiles) {
         } catch (e: IOException) {
             ShareOutcome.Unreachable
         }
+    }
+
+    private suspend fun measuredOf(uri: String): Long? {
+        measured?.takeIf { it.first == uri }?.let { return it.second }
+        return measure(uri)?.also { measured = uri to it }
     }
 
     /** The stream's length, read once in chunks; null past the cap. Closing the sheet stops it. */
@@ -151,7 +159,8 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
         "storage_full" -> ShareOutcome.Failed(FileProblem.ServerFull)
         "busy" -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS)
         "rate_limited" -> wait?.let { ShareOutcome.Busy(it) } ?: ShareOutcome.Unreachable
-        "timeout" -> ShareOutcome.Unreachable
+        // The server's 30-minute receive deadline: retrying on the same link would only time out again.
+        "timeout" -> ShareOutcome.Failed(FileProblem.VideoUploadTooSlow)
         "bad_request", "forbidden" -> ShareOutcome.Failed(FileProblem.Refused)
         else -> when (code) {
             413 -> ShareOutcome.Failed(FileProblem.VideoTooLarge)
@@ -159,7 +168,7 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
             422 -> ShareOutcome.Failed(FileProblem.VideoUnreadable)
             409 -> ShareOutcome.Busy(wait ?: DEFAULT_BUSY_MILLIS)
             429, 503 -> wait?.let { ShareOutcome.Busy(it) } ?: ShareOutcome.Unreachable
-            408 -> ShareOutcome.Unreachable
+            408 -> ShareOutcome.Failed(FileProblem.VideoUploadTooSlow)
             else -> if (code >= 500) ShareOutcome.Unreachable else ShareOutcome.Failed(FileProblem.Refused)
         }
     }

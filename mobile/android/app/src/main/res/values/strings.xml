@@ -196,6 +196,8 @@
     <string name="share_video_unsupported_body">Share an MP4, MOV, 3GP, WebM or MKV video.</string>
     <string name="share_video_unreadable_title">Couldn\'t read this video</string>
     <string name="share_video_unreadable_body">Your server couldn\'t find a playable video in this file.</string>
+    <string name="share_video_too_slow_title">The upload took too long</string>
+    <string name="share_video_too_slow_body">The upload took longer than your server allows (30 minutes). Try again on Wi-Fi.</string>
     <string name="share_too_many_uploads_title">Too many videos at once</string>
     <string name="share_too_many_uploads_body">You already have 3 videos importing; wait for one to finish, then share this one again.</string>
     <string name="share_server_full_title">Your server is out of space</string>

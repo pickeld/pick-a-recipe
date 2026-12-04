@@ -67,6 +67,9 @@ enum class FileProblem {
 
     /** 503 storage_full: the server has no room for another full-size upload. */
     ServerFull,
+
+    /** 408 timeout: the body took longer than the server's 30 minutes to arrive; the same link would time out again. */
+    VideoUploadTooSlow,
 }
 
 /** The shared files, as the share grant lets this activity read them. */
@@ -81,7 +84,8 @@ interface SharedFiles {
 class ResolverFiles(private val resolver: ContentResolver) : SharedFiles {
     override fun size(uri: String): Long? = try {
         resolver.query(uri.toUri(), arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it >= 0 } else null
+            // Some providers say 0 when they don't know: unknown, so the stream gets counted.
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it > 0 } else null
         }
     } catch (e: RuntimeException) {
         null
@@ -96,7 +100,8 @@ internal class FileProblemException(val problem: FileProblem) : ProtocolExceptio
 
 /**
  * A shared file as a request part: opened anew for every write (the 401 refresh resends it),
- * streamed in small chunks, and cut off past [cap] bytes whatever the provider said its size was.
+ * streamed in small chunks, and cut off past [cap] bytes whatever the provider said its size was,
+ * with [tooLarge] as the reason. A file longer than its declared [length] is [FileProblem.Unreadable] first.
  */
 internal class CappedStreamBody(
     private val files: SharedFiles,
@@ -105,6 +110,7 @@ internal class CappedStreamBody(
     private val type: MediaType,
     private val length: Long?,
     private val onWritten: ((Long) -> Unit)? = null,
+    private val tooLarge: FileProblem = FileProblem.TooLarge,
 ) : RequestBody() {
     override fun contentType() = type
 
@@ -119,9 +125,9 @@ internal class CappedStreamBody(
                 val read = source.read(sink.buffer, CHUNK)
                 if (read == -1L) break
                 total += read
-                if (total > cap) throw FileProblemException(FileProblem.TooLarge)
                 // Longer than the provider said: the file changed under the share.
                 if (length != null && total > length) throw FileProblemException(FileProblem.Unreadable)
+                if (total > cap) throw FileProblemException(tooLarge)
                 sink.emitCompleteSegments()
                 onWritten?.invoke(total)
             }

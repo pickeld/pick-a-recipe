@@ -20,7 +20,9 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -183,7 +185,8 @@ class VideoImporterTest {
         assertEquals(ShareOutcome.SignedOut, videoOutcomeOf(401, null, """{"error":"Authentication required"}"""))
         assertEquals(ShareOutcome.Failed(FileProblem.Refused), videoOutcomeOf(400, null, err("bad_request")))
         assertEquals(ShareOutcome.Failed(FileProblem.Refused), videoOutcomeOf(403, null, err("forbidden")))
-        assertEquals(ShareOutcome.Unreachable, videoOutcomeOf(408, null, err("timeout")))
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoUploadTooSlow), videoOutcomeOf(408, null, err("timeout")))
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoUploadTooSlow), videoOutcomeOf(408, null, "<html>Request Timeout</html>"))
         assertEquals(ShareOutcome.Busy(5_000), videoOutcomeOf(409, "5", err("busy")))
         assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS), videoOutcomeOf(409, null, err("busy")))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), videoOutcomeOf(413, null, err("too_large")))
@@ -208,6 +211,51 @@ class VideoImporterTest {
         assertEquals(FileProblem.entries.size, texts.toSet().size)
         assertEquals(R.string.share_too_many_uploads_title to R.string.share_too_many_uploads_body, problemText(FileProblem.TooManyUploads))
         assertEquals(R.string.share_too_large_title to R.string.share_video_too_large_body, problemText(FileProblem.VideoTooLarge))
+        assertEquals(R.string.share_video_too_slow_title to R.string.share_video_too_slow_body, problemText(FileProblem.VideoUploadTooSlow))
+    }
+
+    @Test
+    fun `only a video's upload holds the sheet open against stray taps and back`() {
+        assertTrue(holdsOpen(ShareState.Working(Shared.Video("c://v"))))
+        assertFalse(holdsOpen(ShareState.Working(Shared.Link("https://example.com/r"))))
+        assertFalse(holdsOpen(ShareState.Working(Shared.Pdf("c://p"))))
+        assertFalse(holdsOpen(ShareState.Confirm(Shared.Video("c://v"))))
+        assertFalse(holdsOpen(ShareState.Unreachable(Shared.Video("c://v"))))
+    }
+
+    @Test
+    fun `a provider size of 0 is unknown, so the stream is counted`() {
+        files.endless["c://zero"] = 200_000
+        files.sizes["c://zero"] = 0
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://zero")))
+        assertTrue(server.takeRequest().headers["Content-Length"]!!.toLong() > 200_000)
+    }
+
+    @Test
+    fun `a retry after busy reuses the counted length instead of reading the file again`() {
+        files.endless["c://nosize"] = 200_000
+        reply(409, """{"error":"busy","code":"busy"}""", retryAfter = "1")
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Busy(1_000), upload(Shared.Video("c://nosize")))
+        val first = files.opens
+        assertEquals(3, first) // head, count, body
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
+        assertEquals(first + 2, files.opens) // head, body
+    }
+
+    @Test
+    fun `a file growing past its declared length is unreadable even at the cap`() {
+        files.endless["c://grows"] = 40
+        fun write(length: Long?) = try {
+            CappedStreamBody(files, "c://grows", 20, "application/octet-stream".toMediaType(), length, tooLarge = FileProblem.VideoTooLarge)
+                .writeTo(Buffer())
+            null
+        } catch (e: FileProblemException) {
+            e.problem
+        }
+        assertEquals(FileProblem.Unreadable, write(20))
+        assertEquals(FileProblem.VideoTooLarge, write(null))
     }
 
     @Test

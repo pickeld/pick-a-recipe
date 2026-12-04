@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
@@ -151,6 +152,7 @@ private fun ShareSheet(
             progress = true,
             // Only a video's upload reports its bytes; past the last one the server is still checking it.
             fraction = progress?.takeIf { state.item is Shared.Video && it < 1f },
+            dismissible = !holdsOpen(state),
             onClose = onClose,
         ) {
             Action(R.string.auth_cancel, onClose)
@@ -229,7 +231,14 @@ internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) 
     FileProblem.VideoUnreadable -> R.string.share_video_unreadable_title to R.string.share_video_unreadable_body
     FileProblem.TooManyUploads -> R.string.share_too_many_uploads_title to R.string.share_too_many_uploads_body
     FileProblem.ServerFull -> R.string.share_server_full_title to R.string.share_server_full_body
+    FileProblem.VideoUploadTooSlow -> R.string.share_video_too_slow_title to R.string.share_video_too_slow_body
 }
+
+/**
+ * A video upload can run for many minutes, so a stray tap outside the sheet or a back press
+ * must not throw it away: only its Cancel button stops it.
+ */
+internal fun holdsOpen(state: ShareState): Boolean = state is ShareState.Working && state.item is Shared.Video
 
 @Composable
 private fun Sheet(
@@ -240,9 +249,9 @@ private fun Sheet(
     progress: Boolean = false,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
-) = Sheet(title?.let { stringResource(it) }, stringResource(body), url, server, null, progress, null, onClose, actions)
+) = Sheet(title?.let { stringResource(it) }, stringResource(body), url, server, null, progress, null, onClose = onClose, actions = actions)
 
-/** [fraction], when set, makes the [progress] bar show how far it has come. */
+/** [fraction], when set, makes the [progress] bar show how far it has come. Unless [dismissible], only an action closes it. */
 @Composable
 private fun Sheet(
     title: String?,
@@ -252,11 +261,13 @@ private fun Sheet(
     note: String? = null,
     progress: Boolean = false,
     fraction: Float? = null,
+    dismissible: Boolean = true,
     onClose: () -> Unit,
     actions: @Composable () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (dismissible) onClose() },
+        properties = DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible),
         title = title?.let { { Text(it) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

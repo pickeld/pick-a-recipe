@@ -186,6 +186,8 @@
     <string name="share_video_unsupported_body">אפשר לשתף סרטון MP4, MOV, 3GP, WebM או MKV.</string>
     <string name="share_video_unreadable_title">לא ניתן לקרוא את הסרטון</string>
     <string name="share_video_unreadable_body">השרת שלך לא מצא בקובץ הזה סרטון שאפשר לנגן.</string>
+    <string name="share_video_too_slow_title">ההעלאה נמשכה זמן רב מדי</string>
+    <string name="share_video_too_slow_body">ההעלאה נמשכה יותר מהזמן שהשרת שלך מאפשר (30 דקות). אפשר לנסות שוב ברשת Wi-Fi.</string>
     <string name="share_too_many_uploads_title">יותר מדי סרטונים בבת אחת</string>
     <string name="share_too_many_uploads_body">כבר יש 3 סרטונים בייבוא. יש לחכות שאחד מהם יסתיים, ואז לשתף את הסרטון הזה שוב.</string>
     <string name="share_server_full_title">אין מקום בשרת שלך</string>
