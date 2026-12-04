@@ -143,6 +143,8 @@ class WebPage(
     /** P3-1: [focusContent] waits for [routeRendered] to hand input focus to the WebView. */
     private var focusOnRender = false
     private val focusStep = Runnable { focusWhenSettled() }
+    /** Bumped when a poll chain starts, so a script answer from an earlier chain posts no second one. */
+    private var focusRun = 0
     /** When [focusWebSoon] started waiting for the web's focus to settle. */
     private var focusWaitStarted = 0L
     /** P3-1: a route that never counts as rendered still gets its hand-off after [RENDER_CAP_MS]. */
@@ -155,6 +157,8 @@ class WebPage(
     }
     /** P3-1: told true while the frame holds input focus for the web, false once that wait ends. */
     private var focusWaiting: ((Boolean) -> Unit)? = null
+    /** Whether [focusContent]'s `waiting` was told true and not yet false. */
+    val waitingForFocus: Boolean get() = focusWaiting != null
     /** However the hand-off goes (a hung renderer answers no script), Back comes back. */
     private val focusWaitCap = Runnable { endFocusWait() }
     /** P3-1: offline, a route that never renders (its lazy chunk can't load) shows the error view. */
@@ -269,6 +273,8 @@ class WebPage(
         if (shown == value) return
         shown = value
         if (value && revealAfter != null) return // P3-1: shown once the navigate renders
+        // P3-1 round 5: shown again with the frame still holding focus (the watch stopped while hidden).
+        if (value && routeRendered && !focusOnRender && view.isFocused && webView?.hasFocus() == false) pollFocus(0L)
         webView?.let { if (value) it.onResume() else it.onPause() }
     }
 
@@ -306,24 +312,45 @@ class WebPage(
     private fun focusWebSoon() {
         focusOnRender = false
         main.removeCallbacks(focusFallback)
-        main.removeCallbacks(focusStep)
         focusWaitStarted = SystemClock.uptimeMillis()
-        main.postDelayed(focusStep, FOCUS_POLL_MS)
+        // Round 5: a render after the fallback waits again, so Back stays hidden until this wait is over too.
+        if (focusWaiting != null) {
+            main.removeCallbacks(focusWaitCap)
+            main.postDelayed(focusWaitCap, FOCUS_CAP_MS + FOCUS_GRACE_MS)
+        }
+        pollFocus(FOCUS_POLL_MS)
+    }
+
+    private fun pollFocus(delay: Long) {
+        focusRun++
+        main.removeCallbacks(focusStep)
+        main.postDelayed(focusStep, delay)
     }
 
     private fun focusWhenSettled() {
         val web = webView ?: return endFocusWait()
         if (!view.isFocused || errors.failure != null) return endFocusWait()
+        if (!shown) return // setShown(true) asks again; the cap brings Back back meanwhile
         val timedOut = SystemClock.uptimeMillis() - focusWaitStarted >= FOCUS_CAP_MS
         val generation = document.generation
+        val run = focusRun
         web.evaluateJavascript(ROUTE_SETTLED_SCRIPT) { result ->
             if (webView !== web) return@evaluateJavascript endFocusWait()
-            // A new document since: its own visitRendered starts the wait again.
-            if (document.generation != generation) return@evaluateJavascript
+            if (run != focusRun) return@evaluateJavascript
+            // A new document since: the answer was the old one's, so ask the new one.
+            if (document.generation != generation) {
+                main.postDelayed(focusStep, FOCUS_POLL_MS)
+                return@evaluateJavascript
+            }
             when (focusHandoff(result, timedOut)) {
                 FocusHandoff.WAIT -> main.postDelayed(focusStep, FOCUS_POLL_MS)
                 FocusHandoff.FOCUS -> focusWeb()
-                FocusHandoff.SKIP -> endFocusWait()
+                FocusHandoff.SKIP -> {
+                    // Round 5: Back comes back, but while the frame keeps input focus, a later DOM focus (a late
+                    // h1, a dialog, a tapped control) still hands off: Chromium reports it only to a focused WebView.
+                    endFocusWait()
+                    main.postDelayed(focusStep, FOCUS_WATCH_MS)
+                }
             }
         }
     }
@@ -635,6 +662,10 @@ class WebPage(
         /** After visitRendered: how often to ask whether the web's focus settled, and how long at most (its cap is 3 s). */
         const val FOCUS_POLL_MS = 100L
         const val FOCUS_CAP_MS = 3_500L
+        /** Past [FOCUS_CAP_MS], time for the last script answer before Back comes back regardless. */
+        const val FOCUS_GRACE_MS = 1_000L
+        /** After a skip, how often to ask whether the web focused an element since. */
+        const val FOCUS_WATCH_MS = 500L
         /**
          * Two digits for [focusHandoff]: settled (route-focus.tsx marked this screen; with an older web,
          * its h1 has focus), then whether any element other than the body has focus.

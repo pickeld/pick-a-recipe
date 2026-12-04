@@ -123,7 +123,14 @@ class WebScreenFragment : Fragment() {
         val arriving = !shownOnce
         shownOnce = true
         // Round 4: until then TalkBack's own pick for the changed screen must not be Back; it reads the title.
-        if (!isRoot) content.post { if (this.page === page && !isHidden) page.focusContent(web = arriving, waiting = ::hideBack) }
+        // Round 5: hidden from here, not only from the post, so that pick can't land on it in between.
+        if (!isRoot) {
+            if (arriving) hideBack(true)
+            content.post {
+                if (this.page === page && !isHidden) page.focusContent(web = arriving, waiting = ::hideBack)
+                if (arriving && this.page?.waitingForFocus != true) hideBack(false)
+            }
+        }
         // A sheet's child gets its view only after the sheet's onViewCreated has
         // asked for visibility, when this page was not registered yet; ask again
         // now, or the page stays hidden (blank) until the app comes back to the
