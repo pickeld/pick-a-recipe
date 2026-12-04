@@ -43,6 +43,16 @@ class PipelineResult:
 
 
 @dataclass
+class LocalVideo:
+    """A video already on disk (an upload, see ui/video_upload.py) instead of a URL."""
+
+    path: str
+    vid_id: str
+    title: str
+    description: str
+
+
+@dataclass
 class PipelineStats:
     llm_tokens_estimate: int = 0
 
@@ -82,32 +92,46 @@ def run_extraction_pipeline(
     stats: PipelineStats | None = None,
     preview: PreviewWaiter | None = None,
     skip_upload: bool = False,
+    local_video: LocalVideo | None = None,
 ) -> PipelineResult:
-    """Run the full download → transcribe → recipe pipeline."""
+    """Run the full download → transcribe → recipe pipeline.
+
+    With ``local_video`` the download is skipped and ``url`` is ignored: the
+    file was uploaded and already checked (ui/video_upload.py).
+    """
     stats = stats or PipelineStats()
 
     try:
-        assert_public_http_url(url)
+        if local_video is None:
+            assert_public_http_url(url)
         config.reload()
 
         if reporter.is_cancelled():
             return PipelineResult(error="cancelled")
 
-        reporter.update("info", "Fetching video information...", 10)
-        downloader = VideoDownloader(url)
-        item = downloader._get_info()
-        description = item.get("description", "No description available.")
-        title = item.get("title", "Untitled")
-        creator = creator_from_info(item)
-        reporter.update("info", f"Video: {title}", 15, video_title=title)
+        if local_video is not None:
+            url = ""
+            description = local_video.description
+            title = local_video.title
+            reporter.update("info", f"Video: {title}", 15, video_title=title)
+            vid_id, video_path = local_video.vid_id, local_video.path
+            creator = None  # a shared file names no creator
+        else:
+            reporter.update("info", "Fetching video information...", 10)
+            downloader = VideoDownloader(url)
+            item = downloader._get_info()
+            description = item.get("description", "No description available.")
+            title = item.get("title", "Untitled")
+            creator = creator_from_info(item)
+            reporter.update("info", f"Video: {title}", 15, video_title=title)
 
-        if reporter.is_cancelled():
-            return PipelineResult(error="cancelled")
+            if reporter.is_cancelled():
+                return PipelineResult(error="cancelled")
 
-        reporter.update("download", "Downloading video...", 20)
-        vid_id, video_path = downloader._download_video()
-        if vid_id is None:
-            return PipelineResult(error="Failed to download video")
+            reporter.update("download", "Downloading video...", 20)
+            vid_id, video_path = downloader._download_video()
+            if vid_id is None:
+                return PipelineResult(error="Failed to download video")
 
         dish_dir = os.path.join(work_dir, vid_id)
         reporter.update("download", "Video downloaded successfully", 30)

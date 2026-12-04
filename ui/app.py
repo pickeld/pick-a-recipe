@@ -35,6 +35,7 @@ import app_login_codes
 import mobile_auth
 import passwords
 import job_intake
+import video_upload
 import login_throttle
 import push
 from helpers import apply_log_level, setup_logger
@@ -745,6 +746,7 @@ def _run_cleanup_scheduler() -> None:
                 app_login_codes.prune()
                 delete_expired_mobile_refresh_tokens()
                 prune_artifact_dirs()
+                video_upload.prune({j['url'] for j in get_active_jobs()})
             except Exception as exc:
                 print(f"[Cleanup] error: {exc}")
 
@@ -1819,10 +1821,23 @@ def create_job():
 
     # Duplicate and rate guards (job_intake). Checked after validation, so a
     # malformed request neither spends a key nor counts against the limit.
+    ticket, refusal = _intake_begin()
+    if refusal is not None:
+        return refusal
+    return jsonify(_intake_start(ticket, url))
+
+
+def _intake_begin():
+    """Duplicate and rate guards (job_intake) for a request that queues a job.
+
+    (ticket, None) to go ahead, then _intake_start or _intake_release;
+    (None, response) to answer now.
+    """
     user = _current_username() or ''
     key = request.headers.get('Idempotency-Key', '').strip()
     if key and not job_intake.valid_key(key):
-        return jsonify({'error': 'Idempotency-Key must be 8-128 letters, digits, - or _'}), 400
+        return None, (jsonify({'error': 'Idempotency-Key must be 8-128 letters, digits, - or _',
+                               'code': 'bad_request'}), 400)
     # Keys belong to the account, not the username: a username can be freed
     # by a deletion and taken by someone else.
     owner = ''
@@ -1833,25 +1848,37 @@ def create_job():
         if state == 'replay':
             response = jsonify(earlier)
             response.headers['Idempotent-Replayed'] = 'true'
-            return response
+            return None, response
         if state in ('busy', 'full'):
             message = ('A request with this Idempotency-Key is still running' if state == 'busy'
                        else 'The server is busy; try again shortly')
-            response = jsonify({'error': message})
+            response = jsonify({'error': message, 'code': 'busy'})
             response.headers['Retry-After'] = '5' if state == 'busy' else '60'
-            return response, 409 if state == 'busy' else 503
+            return None, (response, 409 if state == 'busy' else 503)
+    ticket = {'user': user, 'key': key, 'owner': owner}
     wait = job_intake.rate_retry_after(user)
     if wait:
-        if key:
-            job_intake.release(owner, key)
-        response = jsonify({'error': 'Too many imports at once; try again shortly'})
+        _intake_release(ticket)
+        response = jsonify({'error': 'Too many imports at once; try again shortly', 'code': 'rate_limited'})
         response.headers['Retry-After'] = str(int(wait + 0.999))
-        return response, 429
+        return None, (response, 429)
+    return ticket, None
+
+
+def _intake_release(ticket: dict) -> None:
+    """Forget the key of a request that queued nothing, so a retry may."""
+    if ticket['key']:
+        job_intake.release(ticket['owner'], ticket['key'])
+
+
+def _intake_start(ticket: dict, url: str) -> dict:
+    """Queue the job, count it against the rate limit and remember its key."""
+    key, owner = ticket['key'], ticket['owner']
     created: list[str] = []
 
     def on_created(job_id: str) -> None:
         created.append(job_id)
-        job_intake.record_start(user)
+        job_intake.record_start(ticket['user'])
 
     try:
         result = _start_job_for_url(url, on_created=on_created)
@@ -1866,6 +1893,61 @@ def create_job():
         raise
     if key:
         job_intake.finish(owner, key, result)
+    return result
+
+
+@app.route('/api/jobs/upload', methods=['POST'])
+@api_login_required
+def create_upload_job():
+    """Queue a video file for import (contracts/fixtures/job-upload.v1.json).
+
+    multipart/form-data with the file in ``video`` and optional ``title`` and
+    ``text`` (the caption shared with it). Same Idempotency-Key and rate
+    limit as POST /api/jobs; the checks are in video_upload.
+    """
+    def refuse(status: int, code: str, message: str, retry_after: int | None = None):
+        response = jsonify({'error': message, 'code': code})
+        if retry_after:
+            response.headers['Retry-After'] = str(retry_after)
+        return response, status
+
+    # A form on another site cannot post a file here with the user's cookie
+    # (SameSite=Lax covers cross-site; this covers sibling subdomains too).
+    if request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
+        return refuse(403, 'forbidden', 'Uploads must come from this site or the app')
+    try:
+        video_upload.check_capacity()
+    except video_upload.UploadRejected as exc:
+        return refuse(exc.status, exc.code, exc.message, exc.retry_after)
+    user_id = _current_username()
+    active = [j for j in get_active_jobs(user_id=user_id) if video_upload.is_upload_url(j.get('url'))]
+    if len(active) >= video_upload.ACTIVE_PER_USER:
+        return refuse(429, 'too_many_uploads', 'Wait for your other uploaded videos to finish', 60)
+    ticket, refusal = _intake_begin()
+    if refusal is not None:
+        return refusal
+    try:
+        received = video_upload.receive(request.stream, request.content_type, request.content_length)
+        try:
+            video_upload.probe(received.path, received.demuxer)
+            url = video_upload.store(received, user_id)
+        except BaseException:
+            if os.path.exists(received.path):
+                os.unlink(received.path)
+            raise
+    except video_upload.UploadRejected as exc:
+        _intake_release(ticket)
+        return refuse(exc.status, exc.code, exc.message, exc.retry_after)
+    except BaseException:
+        _intake_release(ticket)
+        raise
+    try:
+        result = _intake_start(ticket, url)
+    except BaseException:
+        # No job was queued for it (or it failed before its worker ran); the
+        # hourly prune would catch the file too.
+        video_upload.discard(url)
+        raise
     return jsonify(result)
 
 
@@ -3604,7 +3686,10 @@ def process_video_job(job_id, jm):
             is_cancelled=reporter.is_cancelled,
         )
 
-    result = run_url_pipeline(job['url'], reporter, stats=stats, preview=preview)
+    if video_upload.is_upload_url(job['url']):
+        result = video_upload.run_job(job, reporter, stats=stats, preview=preview)
+    else:
+        result = run_url_pipeline(job['url'], reporter, stats=stats, preview=preview)
 
     if result.awaiting_approval:
         # Slot-free approval: worker returns; the slot is now free and the
