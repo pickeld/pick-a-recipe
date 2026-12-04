@@ -1,6 +1,7 @@
 package com.pickel.pickarecipe.share
 
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -246,8 +247,8 @@ private fun ShareSheet(
             }
         }
         is ShareState.Failed -> {
-            val (title, body) = problemText(state.problem)
-            Sheet(title, body, onClose = onClose) { Action(R.string.share_done, onClose) }
+            val body = problemBody(LocalContext.current, state.problem, state.limit, BidiFormatter.getInstance(isRtl()))
+            Sheet(stringResource(problemText(state.problem).first), body, onClose = onClose) { Action(R.string.share_done, onClose) }
         }
         ShareState.NoLink -> Sheet(R.string.share_no_link_title, R.string.share_no_link_body, onClose = onClose) {
             Action(R.string.share_done, onClose)
@@ -313,6 +314,27 @@ internal fun problemText(problem: FileProblem): Pair<Int, Int> = when (problem) 
     FileProblem.ProxyTooLarge -> R.string.share_too_large_title to R.string.share_proxy_too_large_body
     FileProblem.VideoUploadOutlivedToken -> R.string.share_video_too_slow_title to R.string.share_video_outlived_token_body
     FileProblem.VideoUploadStopped -> R.string.share_upload_stopped_title to R.string.share_upload_stopped_body
+}
+
+/**
+ * [problem]'s body, with the server's [limit] in it where the text names one: the size cap (the
+ * default one when unknown) or the length cap (the old fixed text when unknown).
+ */
+internal fun problemBody(context: Context, problem: FileProblem, limit: Long?, bidi: BidiFormatter): String {
+    val res = context.resources
+    return when {
+        problem == FileProblem.VideoTooLarge -> {
+            // Not the short form: it would round 99.6 MB up to "100 MB", which a 99.8 MB file is under.
+            val size = Formatter.formatFileSize(context, limit ?: MAX_VIDEO_BYTES)
+            res.getString(R.string.share_video_too_large_body, bidi.unicodeWrap(size))
+        }
+        problem == FileProblem.VideoTooLong && limit != null && limit <= Int.MAX_VALUE -> if (limit % 60 == 0L) {
+            res.getQuantityString(R.plurals.share_video_too_long_minutes, (limit / 60).toInt(), (limit / 60).toInt())
+        } else {
+            res.getQuantityString(R.plurals.share_video_too_long_seconds, limit.toInt(), limit.toInt())
+        }
+        else -> res.getString(problemText(problem).second)
+    }
 }
 
 @Composable

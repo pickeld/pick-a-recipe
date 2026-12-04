@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -25,10 +26,19 @@ import okio.BufferedSink
 
 /**
  * The server's default cap on an uploaded video (video_upload.MAX_BYTES, 95 MiB, under
- * Cloudflare's 100 MB request limit). A server set higher with UPLOAD_MAX_BYTES still gets at
- * most this from the app; a lower one answers 413 `too_large`.
+ * Cloudflare's 100 MB request limit). Only used for a server too old to report its own
+ * with `GET /api/jobs/upload`; each server sets its cap with UPLOAD_MAX_BYTES.
  */
 internal const val MAX_VIDEO_BYTES = 99_614_720L
+
+/** The most UPLOAD_MAX_BYTES can be (video_upload clamps it to 1 MiB..2 GiB): a larger answer is not believed. */
+internal const val MAX_SERVER_VIDEO_BYTES = 2L * 1024 * 1024 * 1024
+
+/** A server's caps on an uploaded video: [maxSeconds] null when it didn't say. */
+internal data class UploadLimits(val maxBytes: Long, val maxSeconds: Long? = null)
+
+/** What a server too old for `GET /api/jobs/upload` is taken to accept. */
+internal val FALLBACK_LIMITS = UploadLimits(MAX_VIDEO_BYTES)
 
 /** The server's caps on the text fields, in UTF-8 bytes (video_upload.FIELD_MAX). */
 internal const val MAX_VIDEO_TITLE_BYTES = 1024
@@ -78,9 +88,14 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * written, null before the body starts.
  *
  * The bearer is only refreshed on a 401, and OkHttp would then send the whole body again. So a
- * cheap `GET /api/mobile/me` goes first and refreshes a stale token, and the body is one-shot:
+ * cheap `GET /api/jobs/upload` goes first: it refreshes a stale token and answers this server's
+ * caps, and a file past `max_bytes` is refused before any byte of it is sent. A server too old
+ * for it (404, or 405 from the POST-only route, which answers before the sign-in check) gets
+ * `GET /api/mobile/me` instead and [MAX_VIDEO_BYTES]. The body is one-shot:
  * a 401 to the upload itself is never replayed. It ends as [ShareOutcome.Unreachable], whose
  * Retry sends it again with the same key, or [ShareOutcome.SignedOut] once the sign-in ended.
+ * A file of unknown size is counted after the check, and the check runs again after a fresh
+ * count, so the token it lets through is checked just before the body goes out.
  * The preflight refreshes only a token already stale, so one still valid may have anywhere up to
  * its 15 minutes left. A 401 after an upload longer than [TOKEN_OUTLIVED_MILLIS], the token's
  * whole lifetime, while the session lives means even a fresh token expired while a buffering
@@ -112,19 +127,33 @@ class VideoImporter(
     suspend fun upload(server: String, video: Shared.Video, key: String): ShareOutcome = withContext(Dispatchers.IO) {
         written.value = null
         val endpoint = "${server.trimEnd('/')}/api/jobs/upload".toHttpUrlOrNull() ?: return@withContext ShareOutcome.Refused
+        var limits = FALLBACK_LIMITS
         try {
-            val known = files.size(video.uri)?.takeIf { it > 0 }
-            if (known != null && known > MAX_VIDEO_BYTES) return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge)
             if (!isSupportedVideo(headOf(files, video.uri))) return@withContext ShareOutcome.Failed(FileProblem.VideoUnsupported)
-            val size = known ?: measuredOf(video.uri) ?: return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge)
-            val part = CappedStreamBody(files, video.uri, MAX_VIDEO_BYTES, VIDEO_TYPE, size, { done ->
+            limits = when (val checked = preflight(server)) {
+                is Checked.Stop -> return@withContext checked.outcome
+                is Checked.Go -> checked.limits
+            }
+            val known = files.size(video.uri)?.takeIf { it > 0 }
+            val size = known ?: measured?.takeIf { it.first == video.uri }?.second ?: run {
+                val counted = measure(video.uri, limits.maxBytes)
+                    ?: return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge, limits.maxBytes)
+                measured = video.uri to counted
+                // Counting a cloud-backed file can outlast the token the check let through: check again.
+                limits = when (val checked = preflight(server)) {
+                    is Checked.Stop -> return@withContext checked.outcome
+                    is Checked.Go -> checked.limits
+                }
+                counted
+            }
+            if (size > limits.maxBytes) return@withContext ShareOutcome.Failed(FileProblem.VideoTooLarge, limits.maxBytes)
+            val part = CappedStreamBody(files, video.uri, limits.maxBytes, VIDEO_TYPE, size, { done ->
                 written.value = if (size > 0) done.toFloat() / size else 1f
             }, FileProblem.VideoTooLarge)
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             utf8Prefix(video.title, MAX_VIDEO_TITLE_BYTES)?.let { body.addFormDataPart("title", it) }
             utf8Prefix(video.text, MAX_VIDEO_TEXT_BYTES)?.let { body.addFormDataPart("text", it) }
             body.addFormDataPart("video", "video", part)
-            preflight(server)?.let { return@withContext it }
             val request = Request.Builder().url(endpoint)
                 .header("Accept", "application/json")
                 .header("Idempotency-Key", key)
@@ -132,18 +161,18 @@ class VideoImporter(
                 .build()
             val sent = clock()
             val outcome = executeCancellable(client.newCall(request)) { response ->
-                videoOutcomeOf(response.code, response.header("Retry-After"), response.body.string())
+                withLimits(videoOutcomeOf(response.code, response.header("Retry-After"), response.body.string()), limits)
             }
             val took = clock() - sent
             // The authenticator has refreshed or ended the session by now; only a check tells which.
             if (outcome != ShareOutcome.SignedOut) return@withContext outcome
-            preflight(server) ?: if (took > TOKEN_OUTLIVED_MILLIS) {
+            (preflight(server) as? Checked.Stop)?.outcome ?: if (took > TOKEN_OUTLIVED_MILLIS) {
                 ShareOutcome.Failed(FileProblem.VideoUploadOutlivedToken)
             } else {
                 ShareOutcome.Unreachable
             }
         } catch (e: FileProblemException) {
-            ShareOutcome.Failed(e.problem)
+            withLimits(ShareOutcome.Failed(e.problem), limits)
         } catch (e: SessionChangedException) {
             ShareOutcome.SignedOut
         } catch (e: IOException) {
@@ -151,45 +180,56 @@ class VideoImporter(
         }
     }
 
+    private sealed interface Checked {
+        data class Go(val limits: UploadLimits) : Checked
+
+        data class Stop(val outcome: ShareOutcome) : Checked
+    }
+
     /**
-     * Refreshes a stale bearer on a tiny request before a large one. Null when the upload may go:
-     * only a refused sign-in or a failing server stops it here.
+     * Refreshes a stale bearer on a tiny request before a large one, and learns the server's caps.
+     * Only a refused sign-in or a failing server stops the upload here.
      */
-    private suspend fun preflight(server: String): ShareOutcome? {
-        val url = "${server.trimEnd('/')}$ME_PATH".toHttpUrlOrNull() ?: return ShareOutcome.Refused
-        val request = Request.Builder().url(url).header("Accept", "application/json").build()
-        return executeCancellable(check.newCall(request)) { response ->
+    private suspend fun preflight(server: String): Checked {
+        var limits: UploadLimits? = null
+        for (path in listOf(LIMITS_PATH, ME_PATH)) {
+            val url = "${server.trimEnd('/')}$path".toHttpUrlOrNull() ?: return Checked.Stop(ShareOutcome.Refused)
+            val request = Request.Builder().url(url).header("Accept", "application/json").build()
+            val code = executeCancellable(check.newCall(request)) { response ->
+                if (path == LIMITS_PATH && response.code == 200) limits = uploadLimitsOf(response.body.string())
+                response.code
+            }
             when {
-                response.code == 401 -> ShareOutcome.SignedOut
-                response.code >= 500 -> ShareOutcome.Unreachable
-                else -> null
+                code == 401 -> return Checked.Stop(ShareOutcome.SignedOut)
+                code >= 500 -> return Checked.Stop(ShareOutcome.Unreachable)
+                // An older server: GET /api/mobile/me refreshes the token instead, and its cap is the default.
+                path == LIMITS_PATH && (code == 404 || code == 405) -> continue
+                else -> return Checked.Go(limits ?: FALLBACK_LIMITS)
             }
         }
+        return Checked.Go(FALLBACK_LIMITS)
     }
 
-    private suspend fun measuredOf(uri: String): Long? {
-        measured?.takeIf { it.first == uri }?.let { return it.second }
-        return measure(uri)?.also { measured = uri to it }
-    }
-
-    /** The stream's length, read once in chunks; null past the cap. Cancelling the upload stops it. */
-    private suspend fun measure(uri: String): Long? {
+    /** The stream's length, read once in chunks; null past [cap]. Cancelling the upload stops it. */
+    private suspend fun measure(uri: String, cap: Long): Long? {
         val buffer = ByteArray(64 * 1024)
         var total = 0L
         openOrProblem(files, uri).use { stream ->
             var read = 0
-            while (read >= 0 && total <= MAX_VIDEO_BYTES) {
+            while (read >= 0 && total <= cap) {
                 coroutineContext.ensureActive()
                 read = stream.read(buffer)
                 if (read > 0) total += read
             }
         }
-        return total.takeIf { it <= MAX_VIDEO_BYTES }
+        return total.takeIf { it <= cap }
     }
 
     internal companion object {
         /** Past this, a 401 means the 15-minute access token (ACCESS_TTL_SECONDS) ran out mid-upload. */
         const val TOKEN_OUTLIVED_MILLIS = 15 * 60_000L // ui/mobile_auth.py ACCESS_TTL_SECONDS
+
+        const val LIMITS_PATH = "/api/jobs/upload"
 
         private val VIDEO_TYPE = "application/octet-stream".toMediaType()
     }
@@ -216,7 +256,7 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
     if (code == 200 || code == 201) return jobIdOf(body)?.let { ShareOutcome.Started(it) } ?: ShareOutcome.Failed(FileProblem.Refused)
     if (code == 401) return ShareOutcome.SignedOut
     return when (errorCodeOf(body)) {
-        "too_large" -> ShareOutcome.Failed(FileProblem.VideoTooLarge)
+        "too_large" -> ShareOutcome.Failed(FileProblem.VideoTooLarge, positiveLong(body, "max_bytes"))
         "unsupported_type" -> ShareOutcome.Failed(FileProblem.VideoUnsupported)
         "unreadable" -> ShareOutcome.Failed(FileProblem.VideoUnreadable)
         "too_long" -> ShareOutcome.Failed(FileProblem.VideoTooLong)
@@ -238,6 +278,28 @@ internal fun videoOutcomeOf(code: Int, retryAfter: String?, body: String): Share
             else -> if (code >= 500) ShareOutcome.Unreachable else ShareOutcome.Failed(FileProblem.Refused)
         }
     }
+}
+
+/** [outcome] with the server's cap filled in where its text names one and the answer didn't say. */
+internal fun withLimits(outcome: ShareOutcome, limits: UploadLimits): ShareOutcome = when {
+    outcome !is ShareOutcome.Failed || outcome.limit != null -> outcome
+    outcome.problem == FileProblem.VideoTooLarge -> outcome.copy(limit = limits.maxBytes)
+    outcome.problem == FileProblem.VideoTooLong -> outcome.copy(limit = limits.maxSeconds)
+    else -> outcome
+}
+
+/** `GET /api/jobs/upload`'s `{max_bytes, max_seconds}`; null without a believable `max_bytes`. */
+internal fun uploadLimitsOf(body: String): UploadLimits? {
+    val bytes = positiveLong(body, "max_bytes")?.takeIf { it <= MAX_SERVER_VIDEO_BYTES } ?: return null
+    return UploadLimits(bytes, positiveLong(body, "max_seconds"))
+}
+
+/** The whole positive number at [key] of a JSON object body, or null. */
+internal fun positiveLong(body: String, key: String): Long? = try {
+    val value = (json.parseToJsonElement(body) as? JsonObject)?.get(key) as? JsonPrimitive
+    value?.takeIf { !it.isString }?.longOrNull?.takeIf { it > 0 }
+} catch (e: IllegalArgumentException) {
+    null
 }
 
 /** The `code` of an `{error, code}` body, or null. */

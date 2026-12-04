@@ -79,20 +79,19 @@ class VideoImporterTest {
     private val importer = VideoImporter(client, files)
     private val base get() = server.url("/recipes").toString()
 
-    /** The check before each upload answers [me]; every other request takes the next of [replies]. */
+    /** The checks before each upload (any GET) answer [me]; every POST takes the next of [replies]. */
     private val replies = ConcurrentLinkedQueue<MockResponse>()
     private val paths = CopyOnWriteArrayList<String>()
     private var me = MockResponse(200, body = "{}")
     private val meNext = ConcurrentLinkedQueue<MockResponse>()
-    private val uploads get() = paths.count { it != ME }
+    private val uploads get() = paths.count { it.startsWith("POST") }
 
     @Before
     fun setUp() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.url.encodedPath
-                paths += path
-                return if (path == ME) meNext.poll() ?: me else replies.poll() ?: MockResponse(599)
+                paths += "${request.method} ${request.url.encodedPath}"
+                return if (request.method == "GET") meNext.poll() ?: me else replies.poll() ?: MockResponse(599)
             }
         }
         server.start()
@@ -107,7 +106,7 @@ class VideoImporterTest {
 
     /** The next request that is not the check before an upload. */
     private fun takeUpload(): RecordedRequest {
-        while (true) server.takeRequest().takeIf { it.url.encodedPath != ME }?.let { return it }
+        while (true) server.takeRequest().takeIf { it.method != "GET" }?.let { return it }
     }
 
     private fun upload(video: Shared.Video, key: String = "key-12345") = runBlocking { importer.upload(base, video, key) }
@@ -145,12 +144,12 @@ class VideoImporterTest {
     }
 
     @Test
-    fun `a provider size over 300 MB is refused before anything is read or sent`() {
-        files.endless["c://big"] = 10
+    fun `a provider size over the server's cap is refused before any byte is sent`() {
+        files.endless["c://big"] = 100
         files.sizes["c://big"] = MAX_VIDEO_BYTES + 1
-        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), upload(Shared.Video("c://big")))
-        assertEquals(0, files.opens)
-        assertEquals(0, server.requestCount)
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, MAX_VIDEO_BYTES), upload(Shared.Video("c://big")))
+        assertEquals(1, files.opens) // the head only
+        assertEquals(0, uploads)
     }
 
     @Test
@@ -173,10 +172,29 @@ class VideoImporterTest {
     }
 
     @Test
+    fun `the check runs again after a fresh count, so a token that expired while counting is refreshed`() {
+        files.endless["c://nosize"] = 200_000
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
+        assertEquals(listOf("GET /recipes/api/jobs/upload", "GET /recipes/api/jobs/upload", "POST /recipes/api/jobs/upload"), paths)
+        // A cached count needs no second check.
+        paths.clear()
+        reply(200, QUEUED)
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://nosize")))
+        assertEquals(listOf("GET /recipes/api/jobs/upload", "POST /recipes/api/jobs/upload"), paths)
+        // The sign-in ended while counting: nothing is sent.
+        files.endless["c://other"] = 200_000
+        meNext.add(MockResponse(200, body = "{}"))
+        me = MockResponse(401)
+        assertEquals(ShareOutcome.SignedOut, upload(Shared.Video("c://other")))
+        assertEquals(1, uploads) // since the clear: the cached one
+    }
+
+    @Test
     fun `an unknown size past the cap is refused after counting, without sending`() {
         files.endless["c://huge"] = MAX_VIDEO_BYTES + 1
-        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), upload(Shared.Video("c://huge")))
-        assertEquals(0, server.requestCount)
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, MAX_VIDEO_BYTES), upload(Shared.Video("c://huge")))
+        assertEquals(0, uploads)
     }
 
     @Test
@@ -216,6 +234,10 @@ class VideoImporterTest {
         assertEquals(ShareOutcome.Busy(5_000), videoOutcomeOf(409, "5", err("busy")))
         assertEquals(ShareOutcome.Busy(DEFAULT_BUSY_MILLIS), videoOutcomeOf(409, null, err("busy")))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge), videoOutcomeOf(413, null, err("too_large")))
+        assertEquals(
+            ShareOutcome.Failed(FileProblem.VideoTooLarge, 52_428_800),
+            videoOutcomeOf(413, null, """{"error":"Too large","code":"too_large","max_bytes":52428800}"""),
+        )
         assertEquals(ShareOutcome.Failed(FileProblem.VideoUnsupported), videoOutcomeOf(415, null, err("unsupported_type")))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoUnreadable), videoOutcomeOf(422, null, err("unreadable")))
         assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLong), videoOutcomeOf(422, null, err("too_long")))
@@ -296,7 +318,7 @@ class VideoImporterTest {
         runBlocking { withTimeout(5_000) { while (files.opens < 2) Thread.sleep(5) } }
         job.cancel()
         runBlocking { withTimeout(5_000) { job.join() } }
-        assertEquals(0, server.requestCount)
+        assertEquals(0, uploads)
     }
 
     @Test
@@ -351,19 +373,109 @@ class VideoImporterTest {
     }
 
     @Test
-    fun `a video the provider says is too large is refused before the sheet asks`() {
-        val vm = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES + 1), SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
-        assertEquals(ShareState.Failed(FileProblem.VideoTooLarge), vm.state.value)
-        val ok = ShareViewModel(Shared.Video("c://v", size = MAX_VIDEO_BYTES), SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
-        assertEquals(ShareState.Confirm(Shared.Video("c://v", size = MAX_VIDEO_BYTES)), ok.state.value)
+    fun `the sheet leaves a video's size to the server's cap, and shows the cap it refused`() {
+        val big = Shared.Video("c://v", size = MAX_VIDEO_BYTES + 1)
+        val vm = ShareViewModel(big, SavedStateHandle(), { null }, { _, _, _, _ -> error("posted") })
+        assertEquals(ShareState.Confirm(big), vm.state.value)
+        val session = Session("https://r", TokenPair("SYNTHETIC-access", "SYNTHETIC-refresh", "SYNTHETIC-account"))
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        try {
+            val refused = ShareViewModel(big, SavedStateHandle(), { session }, { _, _, _, _ -> ShareOutcome.Failed(FileProblem.VideoTooLarge, 1_000) })
+            refused.confirm()
+            assertEquals(ShareState.Failed(FileProblem.VideoTooLarge, 1_000), refused.state.value)
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
     fun `a cheap authenticated check goes before the upload, on the same client`() {
         files.bytes["c://v"] = MP4
+        files.sizes["c://v"] = MP4.size.toLong()
         reply(200, QUEUED)
         assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
-        assertEquals(listOf(ME, "/recipes/api/jobs/upload"), paths)
+        assertEquals(listOf("GET /recipes/api/jobs/upload", "POST /recipes/api/jobs/upload"), paths)
+    }
+
+    @Test
+    fun `the limits are read from the check, and a believable max_bytes only`() {
+        assertEquals(UploadLimits(52_428_800, 600), uploadLimitsOf("""{"max_bytes":52428800,"max_seconds":600}"""))
+        assertEquals(UploadLimits(52_428_800), uploadLimitsOf("""{"max_bytes":52428800,"max_seconds":"600"}"""))
+        assertNull(uploadLimitsOf("""{"max_seconds":600}"""))
+        assertNull(uploadLimitsOf("""{"max_bytes":"52428800"}"""))
+        assertNull(uploadLimitsOf("""{"max_bytes":0}"""))
+        assertNull(uploadLimitsOf("""{"max_bytes":${MAX_SERVER_VIDEO_BYTES + 1}}"""))
+        assertNull(uploadLimitsOf("<html>"))
+    }
+
+    @Test
+    fun `a file past the server's own cap is refused locally, naming that cap`() {
+        files.bytes["c://v"] = MP4 + ByteArray(100)
+        files.sizes["c://v"] = MP4.size + 100L
+        me = MockResponse(200, body = """{"max_bytes":100,"max_seconds":60}""")
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, 100), upload(Shared.Video("c://v")))
+        files.sizes.remove("c://v")
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, 100), upload(Shared.Video("c://v")))
+        assertEquals(0, uploads)
+    }
+
+    @Test
+    fun `a server set higher than the default takes a larger file`() {
+        files.endless["c://v"] = MAX_VIDEO_BYTES + 1
+        files.sizes["c://v"] = MAX_VIDEO_BYTES + 1
+        me = MockResponse(200, body = """{"max_bytes":${MAX_VIDEO_BYTES * 2},"max_seconds":1200}""")
+        replies.add(MockResponse(200, body = QUEUED))
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
+        assertEquals(1, uploads)
+    }
+
+    @Test
+    fun `the server's caps fill in a refusal that doesn't name them`() {
+        files.bytes["c://v"] = MP4
+        me = MockResponse(200, body = """{"max_bytes":99614720,"max_seconds":90}""")
+        reply(422, """{"error":"Too long","code":"too_long"}""")
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLong, 90), upload(Shared.Video("c://v")))
+        reply(413, """{"error":"Too large","code":"too_large","max_bytes":5000}""")
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, 5000), upload(Shared.Video("c://v")))
+        reply(413, """{"error":"Too large","code":"too_large"}""")
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, MAX_VIDEO_BYTES), upload(Shared.Video("c://v")))
+        reply(413, "<html>Request Entity Too Large</html>")
+        assertEquals(ShareOutcome.Failed(FileProblem.ProxyTooLarge), upload(Shared.Video("c://v")))
+        // An older server: no length cap known, so the fixed text stays.
+        me = MockResponse(200, body = "{}")
+        reply(422, """{"error":"Too long","code":"too_long"}""")
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLong), upload(Shared.Video("c://v")))
+    }
+
+    @Test
+    fun `a server without the limits check gets the old check on mobile me and the default cap`() {
+        files.bytes["c://v"] = MP4
+        files.sizes["c://v"] = MP4.size.toLong()
+        for (old in listOf(404, 405)) {
+            paths.clear()
+            meNext.add(MockResponse(old))
+            reply(200, QUEUED)
+            assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v")))
+            assertEquals(listOf("GET /recipes/api/jobs/upload", "GET $ME", "POST /recipes/api/jobs/upload"), paths)
+        }
+        meNext.add(MockResponse(405))
+        meNext.add(MockResponse(401))
+        assertEquals(ShareOutcome.SignedOut, upload(Shared.Video("c://v")))
+        files.sizes["c://v"] = MAX_VIDEO_BYTES + 1
+        meNext.add(MockResponse(404))
+        assertEquals(ShareOutcome.Failed(FileProblem.VideoTooLarge, MAX_VIDEO_BYTES), upload(Shared.Video("c://v")))
+        assertEquals(1, uploads) // since the last clear: the 405 one
+    }
+
+    @Test
+    fun `a retry with the same key gets its job back as Started`() {
+        files.bytes["c://v"] = MP4
+        reply(502)
+        assertEquals(ShareOutcome.Unreachable, upload(Shared.Video("c://v"), "key-replayed"))
+        replies.add(MockResponse.Builder().code(200).body(QUEUED).addHeader("Idempotent-Replayed", "true").build())
+        assertEquals(ShareOutcome.Started("job-7"), upload(Shared.Video("c://v"), "key-replayed"))
+        assertEquals("key-replayed", takeUpload().headers["Idempotency-Key"])
+        assertEquals("key-replayed", takeUpload().headers["Idempotency-Key"])
     }
 
     @Test
@@ -444,12 +556,16 @@ class VideoImporterTest {
         )
         assertEquals(UploadNotice.Ended(R.string.share_busy_title, R.string.share_busy_body), noticeOf(ShareOutcome.Busy(0), "https://r"))
         assertEquals(
-            UploadNotice.Ended(R.string.share_too_large_title, R.string.share_proxy_too_large_body),
+            UploadNotice.Failed(FileProblem.ProxyTooLarge),
             noticeOf(ShareOutcome.Failed(FileProblem.ProxyTooLarge), "https://r"),
         )
         assertEquals(
-            UploadNotice.Ended(R.string.share_upload_stopped_title, R.string.share_upload_stopped_body),
+            UploadNotice.Failed(FileProblem.VideoUploadStopped),
             noticeOf(ShareOutcome.Failed(FileProblem.VideoUploadStopped), "https://r"),
+        )
+        assertEquals(
+            UploadNotice.Failed(FileProblem.VideoTooLarge, 5000),
+            noticeOf(ShareOutcome.Failed(FileProblem.VideoTooLarge, 5000), "https://r"),
         )
         assertEquals(
             UploadNotice.Ended(R.string.share_signed_out_title, R.string.share_signed_out_body),

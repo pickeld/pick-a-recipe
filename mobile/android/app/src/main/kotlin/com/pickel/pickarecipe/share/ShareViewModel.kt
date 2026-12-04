@@ -42,8 +42,8 @@ sealed interface ShareState {
 
     data object Refused : ShareState
 
-    /** Shared files that were not, or can't be, imported; final. */
-    data class Failed(val problem: FileProblem) : ShareState
+    /** Shared files that were not, or can't be, imported; final. [limit] as in [ShareOutcome.Failed]. */
+    data class Failed(val problem: FileProblem, val limit: Long? = null) : ShareState
 
     /** The saved server or sign-in could not be read. */
     data object StorageFailed : ShareState
@@ -70,6 +70,8 @@ sealed interface ShareState {
  * a longer one shows [ShareState.Busy], and Retry waits out what is left of it.
  * [now] is a monotonic clock in milliseconds.
  *
+ * A video's size is not checked here: only the server's `GET /api/jobs/upload` says its cap, and
+ * the upload asks it and refuses a larger file before sending any of it.
  * Shared files are never kept here, only read from the share's intent: a restored sheet that
  * lost its read grant shows [FileProblem.Unreadable] on the next tap instead of retrying. An
  * upload cut off by process death is never restarted by itself: the restored sheet asks again,
@@ -114,7 +116,6 @@ class ShareViewModel(
         when (shared) {
             Shared.None -> return ShareState.NoLink
             Shared.Unsupported -> return ShareState.Failed(FileProblem.Unsupported)
-            is Shared.Video -> if ((shared.size ?: 0) > MAX_VIDEO_BYTES) return ShareState.Failed(FileProblem.VideoTooLarge)
             else -> Unit
         }
         if (saved.get<Boolean>(KEY_STARTED) != true) return ShareState.Confirm(shared)
@@ -178,7 +179,7 @@ class ShareViewModel(
                     saved[KEY_STARTED] = true
                     return ShareState.Staged(current.server, outcome.token)
                 }
-                is ShareOutcome.Failed -> return ShareState.Failed(outcome.problem)
+                is ShareOutcome.Failed -> return ShareState.Failed(outcome.problem, outcome.limit)
                 is ShareOutcome.Busy -> {
                     val wait = outcome.retryAfterMillis
                     notBefore = now() + wait
