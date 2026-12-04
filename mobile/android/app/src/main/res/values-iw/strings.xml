@@ -20,6 +20,7 @@
     <string name="startup_not_recognized_body">לא התקבלה מהכתובת תשובה תואמת של Pick-a-Recipe. כדאי לבדוק את הכתובת ולנסות שוב.</string>
     <string name="startup_update_app_title">עדכון האפליקציה</string>
     <string name="startup_update_app_body">השרת דורש גרסה חדשה יותר של האפליקציה או החזיר תשובה שהגרסה הזו אינה יכולה לקרוא. יש להתקין את הגרסה העדכנית ולנסות שוב.</string>
+    <string name="startup_get_update">קבלת העדכון</string>
     <string name="startup_update_server_title">עדכון השרת</string>
     <string name="startup_update_server_body">גרסת השרת אינה תואמת לאפליקציה. יש לעדכן את השרת או לפנות למי שמנהל אותו.</string>
     <string name="startup_unreachable_title">לא ניתן לבדוק את השרת</string>

@@ -1,11 +1,7 @@
 package com.pickel.pickarecipe.update
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
-import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
@@ -13,7 +9,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.google.android.material.button.MaterialButton
@@ -78,30 +73,7 @@ class ResumeUpdates(
     }
 
     private fun openUpdate() {
-        UpdateSource.links(installer(), context.packageName).any { link ->
-            val intent = Intent(Intent.ACTION_VIEW, link.toUri())
-            if (link.startsWith("market:")) intent.setPackage(UpdateSource.PLAY_STORE)
-            try {
-                context.startActivity(intent)
-                true
-            } catch (e: ActivityNotFoundException) {
-                false
-            }
-        }
-    }
-
-    private fun installer(): String? = try {
-        val pm = context.packageManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            pm.getInstallSourceInfo(context.packageName).installingPackageName
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getInstallerPackageName(context.packageName)
-        }
-    } catch (e: PackageManager.NameNotFoundException) {
-        null
-    } catch (e: IllegalArgumentException) {
-        null
+        AppUpdateLink.open(context)
     }
 
     /** A thin bar like the offline banner: the message, its action and Dismiss, read out when it appears. */
