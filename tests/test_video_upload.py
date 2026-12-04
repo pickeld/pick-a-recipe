@@ -160,6 +160,126 @@ def test_truncated_body_and_non_multipart(data_dir):
     assert _uploads(data_dir) == []
 
 
+class _StreamedBody(io.RawIOBase):
+    """A multipart body of `size` file bytes, generated as it is read.
+
+    Every 64 KiB of the body ends in b"\\r\\n--", the start of a boundary
+    line, so the decoder has to hold those bytes back at each chunk edge.
+    The rest is seeded random bytes, which are full of lone CR and LF too.
+    """
+
+    def __init__(self, size, fields=(), boundary=BOUNDARY, seed=7):
+        import random
+        self._rng = random.Random(seed)
+        head = b''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                        for k, v in fields)
+        head += (f'--{boundary}\r\nContent-Disposition: form-data; name="video"; filename="big.mp4"\r\n'
+                 'Content-Type: video/mp4\r\n\r\n').encode() + MP4_HEAD
+        self._pending = bytearray(head)
+        self._left = size - len(MP4_HEAD)
+        self._offset = 0
+        self._seek_end = None
+        self._tail = f'\r\n--{boundary}--\r\n'.encode()
+        self.length = len(head) + self._left + len(self._tail)
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self._offset if self._seek_end is None else self._seek_end
+
+    def seek(self, pos, whence=0):
+        # Werkzeug's test client measures the stream with seek(0, 2) and
+        # seeks back; nothing else is supported.
+        if whence == 2 and pos == 0:
+            self._seek_end = self.length
+        elif whence == 0 and pos == self._offset:
+            self._seek_end = None
+        else:
+            raise io.UnsupportedOperation('seek')
+        return self.tell()
+
+    def _refill(self):
+        if self._left > 0:
+            edge = 65536 - (self._offset + len(self._pending)) % 65536
+            n = min(self._left, edge)
+            piece = self._rng.randbytes(n)
+            if n == edge and n >= 4:
+                piece = piece[:-4] + b'\r\n--'
+            self._pending += piece
+            self._left -= n
+        elif self._tail:
+            self._pending += self._tail
+            self._tail = b''
+
+    def read(self, n=-1):
+        n = self.length if n is None or n < 0 else n
+        while len(self._pending) < n and (self._left > 0 or self._tail):
+            self._refill()
+        out = bytes(self._pending[:n])
+        del self._pending[:n]
+        self._offset += len(out)
+        return out
+
+    def readinto(self, b):
+        data = self.read(len(b))
+        b[:len(data)] = data
+        return len(data)
+
+
+def _receive_streamed(body, length='auto'):
+    ctype = f'multipart/form-data; boundary={BOUNDARY}'
+    return video_upload.receive(body, ctype, body.length if length == 'auto' else length)
+
+
+@pytest.mark.parametrize('length', ['auto', None])
+def test_a_large_file_with_boundary_like_bytes_at_chunk_edges_is_received(data_dir, length):
+    size = 21 * 1024 * 1024
+    got = _receive_streamed(_StreamedBody(size, fields=[('title', 'Big cake')]), length)
+    assert (got.size, got.title, got.demuxer) == (size, 'Big cake', 'mov')
+    assert os.path.getsize(got.path) == size
+    with open(got.path, 'rb') as fh:
+        fh.seek(65536 * 3 - 200)
+        assert b'\r\n--' in fh.read(400)  # the held-back bytes were file data, kept
+
+
+def test_an_oversize_file_is_still_refused_as_too_large(data_dir, monkeypatch):
+    monkeypatch.setattr(video_upload, 'MAX_BYTES', 2 * 1024 * 1024)
+    for length in ('auto', None):
+        with pytest.raises(UploadRejected) as exc:
+            _receive_streamed(_StreamedBody(3 * 1024 * 1024), length)
+        assert (exc.value.status, exc.value.code, exc.value.message) == (
+            413, 'too_large', 'The video is larger than the upload limit')
+    assert _uploads(data_dir) == []
+
+
+@pytest.mark.parametrize('name,size,message', [
+    ('text', 200_000, 'text is too long'),
+    ('title', 5_000_000, 'title is too long'),
+    ('other', 5_000_000, 'A form field is too large'),  # a field nobody reads is capped too
+])
+def test_an_oversize_form_field_is_refused(data_dir, name, size, message):
+    body = _StreamedBody(1024 * 1024, fields=[(name, 'x' * size)])
+    with pytest.raises(UploadRejected) as exc:
+        _receive_streamed(body)
+    assert (exc.value.status, exc.value.code, exc.value.message) == (413, 'too_large', message)
+    assert _uploads(data_dir) == []
+
+
+def test_oversize_part_headers_and_boundaries_are_refused(data_dir):
+    junk = b'X-Junk: ' + b'a' * 300_000 + b'\r\n'
+    body = f'--{BOUNDARY}\r\n'.encode() + junk * 2 + b'\r\n' + b'\x00' * 100
+    with pytest.raises(UploadRejected) as exc:
+        _receive(body)
+    assert (exc.value.status, exc.value.code) == (413, 'too_large')
+    long = 'b' * 71  # RFC 2046 allows at most 70
+    with pytest.raises(UploadRejected) as exc:
+        body = _body([('video', MP4_HEAD, 'a.mp4', 'video/mp4')]).replace(BOUNDARY.encode(), long.encode())
+        video_upload.receive(io.BytesIO(body), f'multipart/form-data; boundary={long}', len(body))
+    assert (exc.value.status, exc.value.message) == (400, 'The multipart boundary is too long')
+    assert _uploads(data_dir) == []
+
+
 def test_concurrent_receives_are_bounded(data_dir, monkeypatch):
     sem = video_upload.threading.BoundedSemaphore(1)
     monkeypatch.setattr(video_upload, '_RECEIVING', sem)
@@ -381,6 +501,46 @@ def test_http_upload_contract():
     assert res['too_large']['body'] == {'error': res['too_large']['body']['error'], 'code': 'too_large', 'max_bytes': 50}
     assert res['files_at_end'] == 10
     assert res['parts_left'] == []
+
+
+_LARGE_SCRIPT = """
+    import os, sys
+    import database, mobile_auth, passwords, video_upload
+    import app as app_module
+    from app import app
+    sys.path.insert(0, os.path.join(os.getcwd(), 'tests'))
+    from test_video_upload import BOUNDARY, _StreamedBody
+
+    app.config['TESTING'] = True
+    database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
+    user = database.get_user('admin')
+    auth = {'Authorization': 'Bearer ' + mobile_auth.start_family('admin', user_id=user['id'])['access_token']}
+    app_module.get_job_manager().start_job = lambda job_id, *a, **k: None
+    video_upload.probe = lambda path, demuxer: video_upload.Probed(2.0, True)
+    client = app.test_client()
+
+    def up(key, size):
+        body = _StreamedBody(size, fields=[('title', 'Big cake')])
+        r = client.post('/api/jobs/upload', input_stream=body, content_length=body.length,
+                        content_type=f'multipart/form-data; boundary={BOUNDARY}',
+                        headers={**auth, 'Idempotency-Key': key})
+        return {'status': r.status_code, 'body': r.get_json()}
+
+    out = {'large': up('upload-large-000001', 22 * 1024 * 1024)}
+    video_upload.MAX_BYTES = 2 * 1024 * 1024
+    out['over'] = up('upload-large-000002', 3 * 1024 * 1024)
+    emit(**out)
+"""
+
+
+def test_http_upload_of_a_large_video_with_boundary_like_bytes():
+    _result, _run = _harness()
+    res = _result(_run(_LARGE_SCRIPT, **_ENV))
+    assert res['large']['status'] == 200, res['large']
+    assert res['large']['body']['status'] == 'queued'
+    assert res['over']['status'] == 413
+    assert res['over']['body'] == {'error': 'The video is larger than the upload limit', 'code': 'too_large',
+                                   'max_bytes': 2 * 1024 * 1024}
 
 
 @pytest.mark.parametrize('raw, expected', [
