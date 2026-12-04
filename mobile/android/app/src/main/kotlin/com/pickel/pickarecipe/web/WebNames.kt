@@ -51,6 +51,7 @@ private class NamedNodeProvider(private val original: AccessibilityNodeProvider)
 private fun restoreName(info: AccessibilityNodeInfo) {
     val fix = WebNames.fix(
         className = info.className?.toString(),
+        editable = info.isEditable,
         text = info.text?.toString(),
         contentDescription = info.contentDescription?.toString(),
         hint = info.hintText?.toString(),
@@ -74,6 +75,7 @@ internal object WebNames {
 
     fun fix(
         className: String?,
+        editable: Boolean = false,
         text: String?,
         contentDescription: String?,
         hint: String?,
@@ -83,13 +85,39 @@ internal object WebNames {
         val name = supplemental?.replace(spaces, " ")?.trim().orEmpty()
         if (name.isEmpty()) return null
         val key = normalize(name)
-        // Already spoken: a TalkBack that reads the field itself, or a name that equals the value or placeholder.
-        if (listOf(text, contentDescription, hint, tooltip).any { normalize(it).contains(key) }) return null
+        val textField = editable || className == EDIT_TEXT
+        // Already spoken: a TalkBack that reads the field itself, or a name that equals the placeholder or value.
+        // A text field's value is what the user typed, so only an exact match counts there ("search soup" in a
+        // field named "Search" still needs its name).
+        val typed = normalize(text)
+        if (if (textField) typed == key else hasWords(typed, key)) return null
+        if (listOf(contentDescription, hint, tooltip).any { hasWords(normalize(it), key) }) return null
         return when {
-            className == EDIT_TEXT -> if (tooltip.isNullOrBlank()) Fix(Field.Tooltip, name) else null
-            contentDescription.isNullOrBlank() -> Fix(Field.ContentDescription, name)
+            // Never a content description here: TalkBack would read it instead of what the user typed.
+            textField -> Fix(Field.Tooltip, join(name, tooltip))
+            // TalkBack reads a content description instead of the text, so keep the text (a picker's choice,
+            // a progress bar's value text) after the name.
+            contentDescription.isNullOrBlank() -> Fix(Field.ContentDescription, join(name, text))
             else -> null
         }
+    }
+
+    private fun join(name: String, rest: String?): String {
+        val tail = rest?.replace(spaces, " ")?.trim().orEmpty()
+        return if (tail.isEmpty()) name else "$name, $tail"
+    }
+
+    /** [key] appears in [value] as whole words: "name" is in "your name" but not in "rename". */
+    private fun hasWords(value: String, key: String): Boolean {
+        var from = value.indexOf(key)
+        while (from >= 0) {
+            val end = from + key.length
+            if ((from == 0 || !value[from - 1].isLetterOrDigit()) && (end == value.length || !value[end].isLetterOrDigit())) {
+                return true
+            }
+            from = value.indexOf(key, from + 1)
+        }
+        return false
     }
 
     private fun normalize(value: String?): String =

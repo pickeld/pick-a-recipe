@@ -11,12 +11,13 @@ class WebNamesTest {
 
     private fun fix(
         className: String? = edit,
+        editable: Boolean = false,
         text: String? = null,
         contentDescription: String? = null,
         hint: String? = null,
         tooltip: String? = null,
         supplemental: String? = "Title",
-    ) = WebNames.fix(className, text, contentDescription, hint, tooltip, supplemental)
+    ) = WebNames.fix(className, editable, text, contentDescription, hint, tooltip, supplemental)
 
     @Test
     fun aFilledTextFieldGetsItsLabelAsTooltip() {
@@ -48,7 +49,22 @@ class WebNamesTest {
     @Test
     fun aNameAlreadyInTheTextIsNotRepeated() {
         assertNull(fix(text = "Title", supplemental = "Title"))
-        assertNull(fix(text = "My title here", supplemental = "title"))
+        assertNull(fix(text = "  TITLE ", supplemental = "title"))
+    }
+
+    @Test
+    fun aTypedValueThatOnlyContainsTheNameStillGetsIt() {
+        assertEquals(Fix(Field.Tooltip, "Search"), fix(text = "search soup", supplemental = "Search"))
+        assertEquals(Fix(Field.Tooltip, "Title"), fix(text = "Title IX cake"))
+        assertEquals(Fix(Field.Tooltip, "שם"), fix(text = "גשם", supplemental = "שם"))
+    }
+
+    @Test
+    fun anEditableNodeOfAnotherClassIsATextField() {
+        assertEquals(
+            Fix(Field.Tooltip, "Unit"),
+            fix(className = "android.widget.Spinner", editable = true, text = "grams", supplemental = "Unit"),
+        )
     }
 
     @Test
@@ -69,8 +85,24 @@ class WebNamesTest {
     }
 
     @Test
-    fun aTextFieldThatAlreadyHasATooltipKeepsIt() {
-        assertNull(fix(text = "soup", tooltip = "Shown to everyone"))
+    fun aTextFieldThatAlreadyHasATooltipKeepsItAfterTheName() {
+        assertEquals(Fix(Field.Tooltip, "Title, Shown to everyone"), fix(text = "soup", tooltip = "Shown to everyone"))
+    }
+
+    @Test
+    fun aFixedNodeIsNotFixedAgain() {
+        assertNull(fix(text = "soup", tooltip = "Title, Shown to everyone"))
+        assertNull(fix(className = "android.widget.Button", text = "Metric", contentDescription = "Units, Metric", supplemental = "Units"))
+    }
+
+    @Test
+    fun theDuplicateCheckMatchesWholeWordsOnly() {
+        assertEquals(Fix(Field.Tooltip, "Name"), fix(hint = "Rename the event", supplemental = "Name"))
+        assertEquals(
+            Fix(Field.ContentDescription, "Title, Subtitle"),
+            fix(className = "android.widget.Button", text = "Subtitle", supplemental = "Title"),
+        )
+        assertNull(fix(className = "android.widget.Button", text = "Edit title", supplemental = "Title"))
     }
 
     @Test
@@ -88,14 +120,26 @@ class WebNamesTest {
     @Test
     fun aNodeThatIsNotATextFieldGetsAContentDescription() {
         assertEquals(
-            Fix(Field.ContentDescription, "Import progress"),
-            fix(className = "android.widget.ProgressBar", text = "40%", supplemental = "Import progress"),
+            Fix(Field.ContentDescription, "Import progress, Step 2 of 5"),
+            fix(className = "android.widget.ProgressBar", text = "Step 2 of 5", supplemental = "Import progress"),
         )
         assertEquals(
             Fix(Field.ContentDescription, "Keep screen on"),
             fix(className = "android.widget.ToggleButton", supplemental = "Keep screen on"),
         )
         assertEquals(Fix(Field.ContentDescription, "Title"), fix(className = null))
+    }
+
+    @Test
+    fun aPickerKeepsItsChoiceAfterItsName() {
+        assertEquals(
+            Fix(Field.ContentDescription, "Units, Metric"),
+            fix(className = "android.widget.Button", text = "Metric", supplemental = "Units"),
+        )
+        assertEquals(
+            Fix(Field.ContentDescription, "יחידות, מטרי"),
+            fix(className = "android.widget.Button", text = "מטרי", supplemental = "יחידות"),
+        )
     }
 
     @Test
