@@ -131,6 +131,16 @@ class VoiceRulesTest {
     }
 
     @Test
+    fun aFreshlyConnectedEngineIsGivenTimeToListItsOfflineVoices() {
+        assertTrue(VoiceRules.engineFresh(connectedAt = 1000L, now = 1200L)) // QA: unavailable 0.2 s after Connected
+        assertTrue(VoiceRules.engineFresh(connectedAt = 1000L, now = 1000L + VoiceRules.ENGINE_FRESH_MS - 1))
+        assertFalse(VoiceRules.engineFresh(connectedAt = 1000L, now = 1000L + VoiceRules.ENGINE_FRESH_MS))
+        assertFalse(VoiceRules.engineFresh(connectedAt = 0L, now = 500L)) // never connected
+        // It fits a status wait, so a settled device with no offline voice still answers in time.
+        assertTrue(VoiceRules.ENGINE_FRESH_MS < VoiceRules.STATUS_WAIT_MS)
+    }
+
+    @Test
     fun aBindThatFailsAtOnceIsRetriedOnlyWhileAPauseStillFitsTheWait() {
         val until = 1000L + VoiceRules.STATUS_WAIT_MS
         assertTrue(VoiceRules.retryBind(now = 1200L, until = until)) // QA: failed 0.2 s in, after a TTS force-stop

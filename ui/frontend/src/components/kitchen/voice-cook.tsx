@@ -14,7 +14,7 @@ export function VoiceToggle({ voice }: { voice: VoiceCook }) {
   const { t } = useTranslation()
   if (!voice.offered) return null
   return (
-    <Button variant="ghost" size="icon" onClick={voice.toggle} aria-pressed={voice.enabled} title={voice.enabled ? t('voice.on') : t('voice.off')}>
+    <Button variant="ghost" size="icon" onClick={voice.toggle} aria-pressed={voice.enabled} title={voice.enabled ? t(voice.status?.speak ? 'voice.on' : 'voice.onCommandsOnly') : t('voice.off')}>
       {voice.enabled ? <Volume2 /> : <VolumeX className="opacity-50" />}
     </Button>
   )

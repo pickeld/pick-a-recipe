@@ -41,6 +41,7 @@ class TtsEngine(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ready: CompletableDeferred<Boolean>? = null
     private var boundAt = 0L
+    private var connectedAt = 0L
     private val utterances = Utterances(SystemClock::uptimeMillis)
     private val tick = Runnable { check() }
 
@@ -65,6 +66,7 @@ class TtsEngine(private val context: Context) {
         // dropped from a post: waiters see false, and the next call binds again.
         tts = TextToSpeech(context.applicationContext) { status ->
             val ok = status == TextToSpeech.SUCCESS
+            if (ok) connectedAt = SystemClock.uptimeMillis()
             deferred.complete(ok)
             if (!ok) main.post { if (ready === deferred) drop() }
         }.apply {
@@ -111,7 +113,11 @@ class TtsEngine(private val context: Context) {
                     break
                 }
                 val voices = listed
-                if (voices.isNotEmpty()) return offlineVoice(engine, voices, lang)
+                // Right after onInit an engine can list voices before its offline ones are installed or
+                // flagged (QA: unavailable at 0.2 s, speak:true 50 ms later): keep looking while it's fresh.
+                val found = if (voices.isNotEmpty()) offlineVoice(engine, voices, lang) else null
+                if (found != null) return found
+                if (voices.isNotEmpty() && !VoiceRules.engineFresh(connectedAt, SystemClock.uptimeMillis())) return null
                 if (tts !== engine) break // dropped while polling: bind again within the wait
                 if (SystemClock.uptimeMillis() + VOICE_POLL_MS > until) return null
                 delay(VOICE_POLL_MS)

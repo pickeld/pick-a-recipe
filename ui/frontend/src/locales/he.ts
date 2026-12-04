@@ -319,6 +319,7 @@ const he = {
   },
   voice: {
     on: 'קול פעיל: השלבים מוקראים',
+    onCommandsOnly: 'קול פעיל: פקודות בלבד',
     off: 'קול כבוי',
     listen: 'האזנה לפקודה',
     stopListening: 'הפסקת ההאזנה',
