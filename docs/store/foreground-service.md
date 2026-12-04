@@ -38,18 +38,18 @@ The same subtype text is in the manifest as
 
 ## Demo video
 
-[`media/fgs-demo.mp4`](media/fgs-demo.mp4): 116 s, 1080x2400, recorded on
-2026-12-03 on an API 36 emulator with the signed release build v26.12.03-34
-and the exact alarm grant revoked. In order:
+[`media/fgs-demo.mp4`](media/fgs-demo.mp4): 87 s, 1080x2400, one take,
+recorded on 2026-12-04 on an API 36 emulator with the signed release build
+v26.12.03-39 and the exact alarm grant revoked. In order:
 
 | Time | Shown |
 |---|---|
-| 0-17 s | Settings > Apps > Pick-a-Recipe > Alarms & reminders: Not allowed |
-| 34.5 s | A 1-minute timer starts in cook mode |
-| 42-52 s | The ongoing countdown notification in the shade |
-| 54 s | Screen locked (recording continues, black) |
-| ~94.5 s | The timer rings, about 60 s after the start |
-| 96.5 s | Lock screen: "Time's up: 1 minute" |
+| 0-19 s | Settings > Apps > Pick-a-Recipe > Alarms & reminders: Not allowed |
+| 19 s | A 1-minute timer starts in cook mode |
+| 19-32 s | The ongoing countdown notification in the shade ("1 minute / Soft-boiled eggs") |
+| 32 s | Screen locked (recording continues, black) |
+| 79.4 s | The timer rings, 60 s after the start: the screen turns on by itself with the full-screen "Time's up: 1 minute" screen |
+| ~85 s | Stop: the ring, the service and the notification end |
 
 During the recording `dumpsys` showed `TimerService` with
 `isForeground=true types=0x40000000` (special use).
