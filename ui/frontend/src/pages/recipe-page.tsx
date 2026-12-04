@@ -14,6 +14,7 @@ import { RECIPE_EXPORTS, type RecipeExportFormat } from '@/lib/recipe-exports'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import type { KosherUserValue } from '@/lib/kosher'
 import { TRANSLATION_LANGUAGES, applyTranslation, type TranslationLanguage } from '@/lib/translation'
+import { documentTitle, claimDocumentTitle } from '@/lib/document-title'
 import { over } from '@/lib/modal-route'
 import { appGoBack, appNavigate, isOutside, proposeVisit } from '@/lib/native/navigation'
 import { isNativeApp } from '@/lib/native/app-mode'
@@ -209,6 +210,11 @@ export function RecipePage() {
     enabled: !!shownLang && !!recipeKey,
   })
   const [note, setNote] = useState<string | null>(null)
+
+  useEffect(() => {
+    // Named after its recipe, over the route's own "Library".
+    return claimDocumentTitle(documentTitle(recipe?.name || t('nav.library'), isNativeApp()))
+  }, [recipe?.name, t])
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ['kitchen', 'recipe', recipeId] })

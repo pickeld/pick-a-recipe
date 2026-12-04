@@ -420,7 +420,9 @@ export function AiProvidersCard({
                     </p>
                   )}
                 </div>
+                {/* Keyed by kind: a new field, not just a new placeholder, so TalkBack drops the old vendor's example. */}
                 <ModelField
+                  key={kind.value}
                   label={t('aiProviders.defaultModel')}
                   catalog={catalogFor(provider)}
                   value={provider.model}

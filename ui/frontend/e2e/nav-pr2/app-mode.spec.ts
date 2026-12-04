@@ -68,6 +68,10 @@ test.describe('a modal route in its sheet', () => {
     const name = page.getByLabel('Name', { exact: true })
     await expect(name).toHaveValue(RECIPE.name)
     await expect(page.getByRole('dialog')).toHaveCount(0)
+    // No autoFocus in the app: route focus reaches the sheet's h1 and no keyboard pops up.
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+    await expect(name).not.toBeFocused()
+    await expect(page.getByRole('textbox', { name: 'Tags' })).toBeVisible()
     await expect.poll(async () => (await sent(page, 'page', 'title')).map((m) => m.data.title)).toContain('Edit recipe')
     await name.fill('Tomato soup, roasted')
     await page.getByRole('button', { name: 'Save' }).click()

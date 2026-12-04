@@ -118,10 +118,10 @@ export function EmptyState({ icon, title, children }: { icon: ReactNode; title: 
   )
 }
 
-/** Type a word and press Enter (or comma) to add it as a chip. */
+/** Type a word and press Enter (or comma) to add it as a chip. `id` goes on the text field, for a <Label htmlFor>. */
 export function ChipsInput({
-  value, onChange, placeholder, className,
-}: { value: string[]; onChange: (v: string[]) => void; placeholder?: string; className?: string }) {
+  id, value, onChange, placeholder, className,
+}: { id?: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; className?: string }) {
   const [draft, setDraft] = useState('')
   const { t } = useTranslation()
   const commit = (text: string) => {
@@ -151,6 +151,7 @@ export function ChipsInput({
         </Badge>
       ))}
       <Input
+        id={id}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={onKey}

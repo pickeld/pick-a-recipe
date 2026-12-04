@@ -9,6 +9,7 @@ import {
   stepInputs, textToRows,
 } from '@/lib/section-text'
 import { stepsFrom } from '@/lib/step-sections'
+import { isNativeApp } from '@/lib/native/app-mode'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -185,7 +186,7 @@ export function RecipeEditorForm({ initial, submitLabel, onSubmit, onCancel }: {
     <form onSubmit={submit} className="grid gap-4">
       <div className="grid gap-1.5">
         <Label htmlFor="ed-name">{t('editor.name')}</Label>
-        <Input id="ed-name" dir="auto" value={values.name} onChange={(e) => set('name', e.target.value)} autoFocus />
+        <Input id="ed-name" dir="auto" value={values.name} onChange={(e) => set('name', e.target.value)} autoFocus={!isNativeApp()} />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="ed-desc">{t('editor.description')}</Label>
@@ -204,8 +205,8 @@ export function RecipeEditorForm({ initial, submitLabel, onSubmit, onCancel }: {
         ))}
       </div>
       <div className="grid gap-1.5">
-        <Label>{t('editor.tags')}</Label>
-        <ChipsInput value={values.tags} onChange={(v) => set('tags', v)} placeholder={t('editor.tagsHint')} />
+        <Label htmlFor="ed-tags">{t('editor.tags')}</Label>
+        <ChipsInput id="ed-tags" value={values.tags} onChange={(v) => set('tags', v)} placeholder={t('editor.tagsHint')} />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="ed-ing">{t('editor.ingredients')}</Label>

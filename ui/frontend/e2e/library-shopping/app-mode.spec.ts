@@ -30,8 +30,12 @@ test('the library search has a name and a card says its name first', async ({ pa
   expect(photo && name && photo.y < name.y).toBe(true)
 })
 
-test('the default shopping list and the toaster read in Hebrew', async ({ page }) => {
+test('the default shopping list reads in Hebrew and the empty toaster is no swipe stop', async ({ page }) => {
   await open(page, '/shopping')
   await expect(page.getByRole('combobox', { name: 'רשימה' })).toHaveText('רשימת קניות (3)')
-  await expect(page.locator('section[aria-label]').first()).toHaveAttribute('aria-label', 'התראות, Alt+T')
+  // Still a live region for sonner toasts, but unnamed (so no region) and not focusable.
+  const toaster = page.locator('section[aria-live="polite"][data-react-aria-top-layer]')
+  await expect(toaster).toHaveAttribute('aria-label', '')
+  await expect(toaster).not.toHaveAttribute('tabindex', /.*/)
+  await expect(page.getByRole('region', { name: /התראות/ })).toHaveCount(0)
 })

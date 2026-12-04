@@ -250,7 +250,7 @@ export function CookModePage() {
         </div>
         <VoiceToggle voice={voice} />
         {wake.supported && (
-          <Button variant="ghost" size="icon" onClick={wake.toggle} aria-pressed={wake.active} title={wake.active ? t('cook.awakeOn') : t('cook.awakeOff')}>
+          <Button variant="ghost" size="icon" onClick={wake.toggle} role="switch" aria-checked={wake.active} aria-label={t('cook.keepAwake')} title={isNativeApp() ? undefined : t(wake.active ? 'cook.awakeOn' : 'cook.awakeOff')}>
             {wake.active ? <Sun /> : <SunDim className="opacity-50" />}
           </Button>
         )}

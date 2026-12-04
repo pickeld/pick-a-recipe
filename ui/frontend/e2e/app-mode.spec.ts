@@ -353,19 +353,19 @@ test.describe('with wake-lock grants left to the test', () => {
     }, state)
 
     await expect.poll(leases).toEqual([[true, expect.any(String)]])
-    await expect(page.getByRole('button', { name: 'Screen may sleep' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByRole('switch', { name: 'Keep screen on' })).toHaveAttribute('aria-checked', 'false')
     await grant(0)
-    await expect(page.getByRole('button', { name: 'Screen stays on' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('switch', { name: 'Keep screen on' })).toHaveAttribute('aria-checked', 'true')
     const [[, first]] = await leases()
 
     await setVisibility('hidden')
     await expect.poll(leases).toEqual([[true, first], [false, first]])
-    await expect(page.getByRole('button', { name: 'Screen may sleep' })).toBeVisible()
+    await expect(page.getByRole('switch', { name: 'Keep screen on' })).toHaveAttribute('aria-checked', 'false')
 
     await setVisibility('visible')
     await expect.poll(async () => (await leases()).length).toBe(3)
     await grant(2)
-    await expect(page.getByRole('button', { name: 'Screen stays on' })).toBeVisible()
+    await expect(page.getByRole('switch', { name: 'Keep screen on' })).toHaveAttribute('aria-checked', 'true')
     const second = (await leases())[2][1]
     expect(second).not.toBe(first)
 
@@ -377,7 +377,7 @@ test.describe('with wake-lock grants left to the test', () => {
 test('the screen stays on as soon as the app grants the lease', async ({ page }) => {
   await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
   await page.goto('/library/a/cook')
-  await expect(page.getByRole('button', { name: 'Screen stays on' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('switch', { name: 'Keep screen on' })).toHaveAttribute('aria-checked', 'true')
   expect((await sent(page, 'wakeLock', 'set')).map((m) => m.data.enabled)).toEqual([true])
   await expect(page.getByRole('status')).toHaveCount(0)
 })
@@ -389,7 +389,7 @@ test.describe('with an app that refuses the wake lock', () => {
     await page.route(/\/api\/kitchen\/recipes\/a$/, (route) => route.fulfill({ json: recipe('a') }))
     await page.goto('/library/a/cook')
     await expect(page.getByRole('status').filter({ hasText: "The screen can't be kept on here." })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Screen may sleep' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByRole('switch', { name: 'Keep screen on' })).toHaveAttribute('aria-checked', 'false')
   })
 })
 

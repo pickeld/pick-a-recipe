@@ -81,6 +81,11 @@ describe('needsAnnouncement', () => {
   it('never announces an empty title', () => {
     assert.equal(needsAnnouncement('', null), false)
   })
+
+  it('in the app, skips any focused heading but still announces a screen without one', () => {
+    assert.equal(needsAnnouncement('Library', 'Pasta al limone', true), false)
+    assert.equal(needsAnnouncement('Library', null, true), true)
+  })
 })
 
 describe('announcementText', () => {

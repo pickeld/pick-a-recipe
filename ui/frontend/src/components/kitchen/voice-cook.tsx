@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react'
 
 import type { VoiceCook } from '@/hooks/use-voice-cook'
+import { isNativeApp } from '@/lib/native/app-mode'
 import { platform } from '@/lib/platform'
 import { hintView, voiceNote } from '@/lib/voice-cook-machine'
 import { cn } from '@/lib/utils'
@@ -10,11 +11,12 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
+/** An on/off switch with a stable name (TalkBack speaks a switch's state, not aria-pressed); the tooltip says more in the browser. */
 export function VoiceToggle({ voice }: { voice: VoiceCook }) {
   const { t } = useTranslation()
   if (!voice.offered) return null
   return (
-    <Button variant="ghost" size="icon" onClick={voice.toggle} aria-pressed={voice.enabled} title={voice.enabled ? t(voice.status?.speak ? 'voice.on' : 'voice.onCommandsOnly') : t('voice.off')}>
+    <Button variant="ghost" size="icon" onClick={voice.toggle} role="switch" aria-checked={voice.enabled} aria-label={t('voice.toggle')} title={isNativeApp() ? undefined : voice.enabled ? t(voice.status?.speak ? 'voice.on' : 'voice.onCommandsOnly') : t('voice.off')}>
       {voice.enabled ? <Volume2 /> : <VolumeX className="opacity-50" />}
     </Button>
   )
