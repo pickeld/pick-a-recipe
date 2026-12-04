@@ -686,7 +686,7 @@ const he = {
     modelWarningNone: 'לא הוגדר מודל עבור {{provider}}, ולכן כל ייבוא נכשל בשלב הבינה המלאכותית. הגדירו מודל ברירת מחדל למטה ושמרו.',
   },
   settingsPage: {
-    subtitle: 'הגדרת אפליקציית Pick-a-Recipe',
+    subtitle: 'הגדירו את אפליקציית Pick-a-Recipe',
     subtitleUser: 'הגדרות החילוץ מנוהלות על ידי מנהל המערכת.',
     loading: 'טוען הגדרות…',
   },
