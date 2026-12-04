@@ -1055,6 +1055,20 @@ export function TasksPage() {
 
   const approvalCount = counts['awaiting_approval'] ?? 0
 
+  // Radio-group keys: arrows (mirrored in RTL) move the selection and focus, Home and End jump to the ends.
+  const moveFilter = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl'
+    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }
+    const at = FILTER_OPTIONS.findIndex((o) => o.value === filter)
+    const last = FILTER_OPTIONS.length - 1
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? last : e.key in steps ? (at + steps[e.key] + last + 1) % (last + 1) : -1
+    if (next < 0) return
+    e.preventDefault()
+    const value = FILTER_OPTIONS[next].value
+    setFilter(value)
+    e.currentTarget.querySelector<HTMLElement>(`[data-filter="${value}"]`)?.focus()
+  }
+
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
       <div>
@@ -1068,6 +1082,7 @@ export function TasksPage() {
         <div className="relative flex-1 min-w-48">
           <SearchIcon className="absolute start-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           <Input
+            aria-label={t('tasks.searchLabel')}
             placeholder={t('tasks.search')}
             enterKeyHint="search"
             value={search}
@@ -1076,11 +1091,15 @@ export function TasksPage() {
           />
         </div>
 
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('tasks.filterLabel')} onKeyDown={moveFilter}>
           {FILTER_OPTIONS.map((opt) => (
             <Button
               key={opt.value}
               size="sm"
+              role="radio"
+              aria-checked={filter === opt.value}
+              tabIndex={filter === opt.value ? 0 : -1}
+              data-filter={opt.value}
               variant={filter === opt.value ? 'default' : 'outline'}
               onClick={() => setFilter(opt.value)}
               className="relative"

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Pause, Play, Plus, Timer, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { formatClock } from '@/lib/kitchen-format'
 import type { StepTimer } from '@/lib/kitchen'
 import { isPageVisible } from '@/lib/platform'
-import { addTime, beep, remaining, removeTimer, togglePause, useTimers, watchTimers } from '@/lib/timer-store'
+import { addTime, beep, remaining, removeTimer, togglePause, useTimers, watchTimers, type KitchenTimer } from '@/lib/timer-store'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { startStepTimer, useStepTimerLabel } from '@/components/kitchen/timer-label'
@@ -70,6 +70,14 @@ export function TimerAlerts() {
   return null
 }
 
+/** Where focus goes when the tray has no timer left to focus: the page's heading, else its main region. */
+function focusPage() {
+  const target = document.querySelector<HTMLElement>('main h1, main h2') ?? document.querySelector<HTMLElement>('main')
+  if (!target) return
+  if (!target.hasAttribute('tabindex')) target.tabIndex = -1
+  target.focus({ preventScroll: true })
+}
+
 /**
  * Running timers, pinned to the bottom of the screen on every page. `inline` puts them in the page flow
  * instead, for a page with its own bottom bar (cook mode), so they take room above it rather than cover it.
@@ -78,10 +86,36 @@ export function TimerTray({ inline = false }: { inline?: boolean }) {
   const { t } = useTranslation()
   const { timers } = useTimers()
   const run = useTimerCommand()
+  const tray = useRef<HTMLDivElement>(null)
+  // A dismissed timer leaves once its owner (maybe the app) says so; focus moves on when it has gone.
+  const refocus = useRef<{ gone: string; next: string | null } | null>(null)
+
+  useEffect(() => {
+    const want = refocus.current
+    if (!want || timers.some((x) => x.id === want.gone)) return
+    refocus.current = null
+    const next = want.next && tray.current?.querySelector<HTMLElement>(`[data-timer-id="${CSS.escape(want.next)}"] [data-dismiss]`)
+    if (next) next.focus()
+    else focusPage()
+  }, [timers])
+
+  const dismiss = (id: string) => {
+    const at = timers.findIndex((x) => x.id === id)
+    const next = timers[at + 1] ?? timers[at - 1]
+    refocus.current = { gone: id, next: next?.id ?? null }
+    run(() => removeTimer(id))
+  }
+
+  const spokenLeft = (timer: KitchenTimer) => {
+    if (timer.done) return t('timers.finished')
+    const left = remaining(timer)
+    return left < 60 ? t('timers.underMinute') : t('timers.minutesLeft', { count: Math.ceil(left / 60) })
+  }
 
   if (!timers.length) return null
   return (
     <div
+      ref={tray}
       data-timer-tray
       className={cn(
         'no-print flex flex-wrap justify-center gap-2',
@@ -93,13 +127,16 @@ export function TimerTray({ inline = false }: { inline?: boolean }) {
       {timers.map((timer) => (
         <div
           key={timer.id}
+          data-timer-id={timer.id}
           className={cn(
             'flex items-center gap-2 rounded-full border bg-popover py-1 ps-3 pe-1 shadow-lg',
             timer.done && 'animate-pulse border-primary bg-primary text-primary-foreground',
           )}
         >
           <span className="max-w-40 truncate text-sm" dir="auto">{timer.label}</span>
-          <span className="font-mono text-sm tabular-nums">{formatClock(remaining(timer))}</span>
+          {/* TalkBack reads a focused clock on every tick, so it hears a text that changes once a minute. */}
+          <span className="font-mono text-sm tabular-nums" aria-hidden="true">{formatClock(remaining(timer))}</span>
+          <span className="sr-only">{spokenLeft(timer)}</span>
           {!timer.done && (
             <Button size="icon-xs" variant="ghost" onClick={() => run(() => togglePause(timer.id))} aria-label={timer.pausedLeft === null ? t('timers.pause') : t('timers.resume')}>
               {timer.pausedLeft === null ? <Pause /> : <Play />}
@@ -108,7 +145,7 @@ export function TimerTray({ inline = false }: { inline?: boolean }) {
           <Button size="icon-xs" variant="ghost" onClick={() => run(() => addTime(timer.id, 60))} aria-label={t('timers.addMinute')}>
             <Plus />
           </Button>
-          <Button size="icon-xs" variant="ghost" onClick={() => run(() => removeTimer(timer.id))} aria-label={t('timers.dismiss')}>
+          <Button size="icon-xs" variant="ghost" onClick={() => dismiss(timer.id)} aria-label={t('timers.dismiss')} data-dismiss>
             <X />
           </Button>
         </div>

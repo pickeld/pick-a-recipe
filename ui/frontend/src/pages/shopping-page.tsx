@@ -308,7 +308,7 @@ export function ShoppingPage() {
       )}
 
       <form className="mb-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); quickAdd() }}>
-        <Input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={t('shopping.quickAdd')} enterKeyHint="done" />
+        <Input value={quick} onChange={(e) => setQuick(e.target.value)} aria-label={t('shopping.quickAddLabel')} placeholder={t('shopping.quickAdd')} enterKeyHint="done" />
         <Button type="submit" disabled={!quick.trim() || !q.ready}><Plus className="size-4" />{t('common.add')}</Button>
       </form>
 

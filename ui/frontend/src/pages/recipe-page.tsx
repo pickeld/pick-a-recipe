@@ -167,6 +167,7 @@ function StatTile({ icon, label, value, tone }: { icon: ReactNode; label: string
 
 export function RecipePage() {
   const NameHeading = isNativeApp() ? 'h1' : 'h2'
+  const SectionHeading = isNativeApp() ? 'h2' : 'h3'
   const { recipeId = '' } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
@@ -470,8 +471,7 @@ export function RecipePage() {
               variant="ghost"
               size="icon"
               className="no-print shrink-0"
-              aria-pressed={recipe.user.favorite}
-              aria-label={t('library.favorite')}
+              aria-label={t(recipe.user.favorite ? 'recipe.unfavorite' : 'recipe.addFavorite')}
               onClick={() => meta.mutate({ favorite: !recipe.user.favorite })}
             >
               <Heart className={cn('size-5', recipe.user.favorite && 'fill-rose-500 text-rose-500')} />
@@ -552,6 +552,7 @@ export function RecipePage() {
           <Textarea
             className="no-print"
             rows={2}
+            aria-label={t('recipe.noteLabel')}
             placeholder={t('recipe.notePlaceholder')}
             value={note ?? recipe.user.note}
             onChange={(e) => setNote(e.target.value)}
@@ -568,7 +569,7 @@ export function RecipePage() {
           className="h-fit @2xl:tall:sticky @2xl:tall:top-4 @2xl:tall:max-h-[calc(100svh-6rem)] @2xl:tall:overflow-y-auto"
         >
           <CardHeader className="gap-3">
-            <CardTitle>{t('recipe.ingredients')}</CardTitle>
+            <CardTitle><SectionHeading>{t('recipe.ingredients')}</SectionHeading></CardTitle>
             <div className="no-print flex flex-wrap items-center gap-2">
               <ServingsStepper value={target} onChange={setServings} />
               <span className="text-sm text-muted-foreground">{t('recipe.servingsLabel', { count: target })}</span>
@@ -603,13 +604,13 @@ export function RecipePage() {
 
         <div className="grid content-start gap-6">
           <Card>
-            <CardHeader><CardTitle>{t('recipe.steps')}</CardTitle></CardHeader>
+            <CardHeader><CardTitle><SectionHeading>{t('recipe.steps')}</SectionHeading></CardTitle></CardHeader>
             <CardContent>
               {recipe.steps.length ? <StepList steps={shown.steps} recipeName={shown.name} dir={contentDir} sourceUrl={recipe.source_url} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
             </CardContent>
           </Card>
           <Card>
-            <CardHeader><CardTitle>{t('nutrition.title')}</CardTitle></CardHeader>
+            <CardHeader><CardTitle><SectionHeading>{t('nutrition.title')}</SectionHeading></CardTitle></CardHeader>
             <CardContent>
               <NutritionPanel
                 nutrition={recipe.nutrition}
