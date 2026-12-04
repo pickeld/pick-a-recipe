@@ -90,6 +90,7 @@
             <p class="section-description">Ingredients are costed from a built-in table first. Anything it does not recognise can be looked up live in <a href="https://world.openfoodfacts.org/" target="_blank" rel="noreferrer">Open Food Facts</a>, an open food database with worldwide coverage. No API key or account is needed.</p>
             <div class="form-group checkbox-group">
                 <label class="checkbox-label" for="nutrition_lookup_enabled">
+                    <input type="hidden" name="nutrition_lookup_enabled" value="false">
                     <input type="checkbox" id="nutrition_lookup_enabled" name="nutrition_lookup_enabled"
                            {% if config.nutrition_lookup_enabled != 'false' %}checked{% endif %}>
                     <span class="checkbox-text">Look unknown ingredients up in Open Food Facts</span>
@@ -133,6 +134,7 @@
                             <small class="export-target-status" data-target-status>Enabled</small>
                         </div>
                         <label class="switch" aria-label="Enable Mealie export">
+                            <input type="hidden" name="mealie_enabled" value="false">
                             <input type="checkbox" class="switch-input" id="mealie_enabled"
                                    name="mealie_enabled" data-target-toggle
                                    {% if config.mealie_enabled == 'true' %}checked{% endif %}>
@@ -164,6 +166,7 @@
                             <small class="export-target-status" data-target-status>Enabled</small>
                         </div>
                         <label class="switch" aria-label="Enable Tandoor export">
+                            <input type="hidden" name="tandoor_enabled" value="false">
                             <input type="checkbox" class="switch-input" id="tandoor_enabled"
                                    name="tandoor_enabled" data-target-toggle
                                    {% if config.tandoor_enabled == 'true' %}checked{% endif %}>
@@ -194,6 +197,7 @@
 
             <div class="form-group checkbox-group">
                 <label class="checkbox-label" for="confirm_before_upload">
+                    <input type="hidden" name="confirm_before_upload" value="false">
                     <input type="checkbox" id="confirm_before_upload" name="confirm_before_upload"
                            {% if config.confirm_before_upload == 'true' %}checked{% endif %}>
                     <span class="checkbox-text">Ask me before uploading</span>

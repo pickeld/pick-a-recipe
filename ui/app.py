@@ -1728,6 +1728,18 @@ def api_model_catalog():
         return jsonify({'models': [], 'error': 'Model suggestions are unavailable.'})
 
 
+def _form_checkbox(form, key: str) -> str | None:
+    """'true' or 'false' for a checkbox the form sent, None when it sent no value.
+
+    A checked box arrives after its hidden "false", so any other value wins.
+    """
+    values = form.getlist(key)
+    if not values:
+        return None
+    unchecked = {'', 'false', '0', 'off'}
+    return 'true' if any(v.strip().lower() not in unchecked for v in values) else 'false'
+
+
 @app.route('/settings', methods=['GET', 'POST'])
 @login_required
 def settings():
@@ -1782,13 +1794,14 @@ def settings():
         ):
             if key in request.form:
                 config[key] = request.form.get(key) or ''
-        # Checkbox: present in form data only when checked
-        config['tandoor_enabled'] = 'true' if request.form.get('tandoor_enabled') else 'false'
-        config['mealie_enabled'] = 'true' if request.form.get('mealie_enabled') else 'false'
-        config['nutrition_lookup_enabled'] = 'true' if request.form.get(
-            'nutrition_lookup_enabled') else 'false'
-        config['confirm_before_upload'] = 'true' if request.form.get(
-            'confirm_before_upload') else 'false'
+        # Checkboxes update only when the form sent them, like the text fields:
+        # a partial POST must not switch integrations off. The template puts a
+        # hidden "false" before each checkbox, so an unchecked box still arrives.
+        for key in ('tandoor_enabled', 'mealie_enabled',
+                    'nutrition_lookup_enabled', 'confirm_before_upload'):
+            checked = _form_checkbox(request.form, key)
+            if checked is not None:
+                config[key] = checked
 
         _persist_config(config)
         get_job_manager().refresh_concurrency()
