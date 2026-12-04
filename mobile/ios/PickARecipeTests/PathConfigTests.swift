@@ -18,12 +18,14 @@ final class PathConfigTests: XCTestCase {
         golden = try PathConfig(data: resource("path-config", "json"))
     }
 
-    func testTheGoldenDocumentHasTheTabsInOrderAndMoreIsNative() {
+    func testTheGoldenDocumentHasTheTabsInOrderAndMoreIsNative() throws {
         XCTAssertEqual(golden.tabs.map(\.id), ["extract", "library", "planner", "shopping", "more"])
         XCTAssertEqual(golden.tabs.map(\.root), ["/", "/library", "/planner", "/shopping", nil])
         XCTAssertEqual(golden.root(of: "library"), "/library")
         XCTAssertNil(golden.root(of: "more"))
-        XCTAssertEqual(golden.bridge, 3)
+        // The golden document is compiled at the contract's current level, which rises over time.
+        let contract = try JSONSerialization.jsonObject(with: resource("bridge-contract", "json")) as? [String: Any]
+        XCTAssertEqual(golden.bridge, try XCTUnwrap(contract?["api_level"] as? Int))
         XCTAssertNotNil(golden.version)
     }
 
