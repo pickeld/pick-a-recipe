@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, ChevronLeft, ChevronRight, List, Sun, SunDim, X } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { AskStep } from '@/components/kitchen/ask-step'
 import { StepVideoLink } from '@/components/kitchen/step-video-link'
 import { useDirection } from '@/i18n'
 import { usePageTitle } from '@/hooks/use-page-title'
@@ -75,6 +76,13 @@ function useWakeLock(): { supported: boolean; active: boolean; unavailable: bool
   }, [supported, wanted])
 
   return { supported, active, unavailable: !supported || (wanted && failed), toggle: () => setWanted((w) => !w) }
+}
+
+const TEXT_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'number', 'password'])
+
+function isTextEntry(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) return TEXT_INPUTS.has(target.type)
+  return target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
 }
 
 // The script twin of the cook-wide variant in index.css: ingredients beside the step, no sheet.
@@ -175,6 +183,8 @@ export function CookModePage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isPageShortcut(e)) return
+      // Typing a question: arrows and Space edit the text instead of turning the page.
+      if (isTextEntry(e.target)) return
       // Space toggles a focused ingredient's checkbox in the panel instead of turning the page.
       if (e.key === ' ' && e.target instanceof Element && e.target.closest('[data-cook-ingredients]')) return
       const forward = dir === 'rtl' ? 'ArrowLeft' : 'ArrowRight'
@@ -262,9 +272,10 @@ export function CookModePage() {
             <IngredientList ingredients={recipe.ingredients} dir={contentDir} checked={checked} highlight={step.ingredient_refs} onToggle={toggle} />
           </aside>
         )}
-        <main className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
+        {/* my-auto, not justify-center: a step taller than the screen (the keyboard is up) still scrolls to its top. */}
+        <main className="flex min-w-0 flex-1 flex-col items-center overflow-y-auto px-6 py-8">
           {finished ? (
-            <div className="flex flex-col items-center gap-4 text-center">
+            <div className="my-auto flex flex-col items-center gap-4 text-center">
               <CheckCircle2 className="size-14 text-primary" />
               <p className="text-2xl font-semibold">{t('cook.enjoy')}</p>
               <div className="flex gap-2">
@@ -273,7 +284,7 @@ export function CookModePage() {
               </div>
             </div>
           ) : step ? (
-            <div className="grid w-full max-w-3xl gap-6">
+            <div className="my-auto grid w-full max-w-3xl gap-6">
               {step.section && <p className="text-sm font-semibold tracking-wide text-muted-foreground uppercase" dir={contentDir ?? 'auto'}>{step.section}</p>}
               <p className="selectable text-2xl leading-relaxed md:text-3xl" dir={contentDir ?? 'auto'}>{step.text}</p>
               {step.timers.length > 0 && (
@@ -282,6 +293,7 @@ export function CookModePage() {
                 </div>
               )}
               <StepVideoLink sourceUrl={recipe.source_url} startS={step.start_s} className="text-base" />
+              <AskStep key={index} recipeId={recipe.id} step={index} servings={servings} units={units} />
               {used.length > 0 && (
                 <div className="rounded-xl border bg-muted/30 p-4 cook-wide:hidden">
                   <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('cook.forThisStep')}</p>
@@ -290,7 +302,7 @@ export function CookModePage() {
               )}
             </div>
           ) : (
-            <p className="text-muted-foreground">{t('recipe.noSteps')}</p>
+            <p className="my-auto text-muted-foreground">{t('recipe.noSteps')}</p>
           )}
         </main>
       </div>
