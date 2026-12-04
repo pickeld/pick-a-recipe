@@ -190,7 +190,7 @@
     <string name="share_confirm_video_body">Pick-a-Recipe will upload this video to your server and extract the recipe from it.</string>
     <string name="share_confirm_video_body_size">Pick-a-Recipe will upload this video (%1$s) to your server and extract the recipe from it.</string>
     <string name="share_uploading">Uploading the video… Keep this open until it finishes.</string>
-    <string name="share_video_too_large_body">A video must be under 300 MB.</string>
+    <string name="share_video_too_large_body">A video must be under 95 MB.</string>
     <string name="share_video_too_long_title">This video is too long</string>
     <string name="share_video_too_long_body">A video can be up to 20 minutes long.</string>
     <string name="share_video_unsupported_body">Share an MP4, MOV, 3GP, WebM or MKV video.</string>

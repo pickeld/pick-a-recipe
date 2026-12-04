@@ -23,8 +23,12 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
 
-/** The server's cap on an uploaded video (video_upload.MAX_BYTES, 300 MiB). */
-internal const val MAX_VIDEO_BYTES = 314_572_800L
+/**
+ * The server's default cap on an uploaded video (video_upload.MAX_BYTES, 95 MiB, under
+ * Cloudflare's 100 MB request limit). A server set higher with UPLOAD_MAX_BYTES still gets at
+ * most this from the app; a lower one answers 413 `too_large`.
+ */
+internal const val MAX_VIDEO_BYTES = 99_614_720L
 
 /** The server's caps on the text fields, in UTF-8 bytes (video_upload.FIELD_MAX). */
 internal const val MAX_VIDEO_TITLE_BYTES = 1024
@@ -68,7 +72,7 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * when the provider gives none, the size counted by one read of the stream first (a local
  * read, much faster than the upload; refusing would turn away every app that hides the size).
  * The part is streamed in 64 KiB chunks and cut off past the cap or when the file no longer
- * matches that size. No call timeout: a 300 MB upload on a slow link takes long, so only a
+ * matches that size. No call timeout: a 95 MB upload on a slow link takes long, so only a
  * stalled write or a silent server ends it. [key] is the share's `Idempotency-Key`, so a
  * retry after a lost answer gets the first job back. [progress] is the share of the file
  * written, null before the body starts.
@@ -77,9 +81,12 @@ internal fun utf8Prefix(text: String?, max: Int): String? {
  * cheap `GET /api/mobile/me` goes first and refreshes a stale token, and the body is one-shot:
  * a 401 to the upload itself is never replayed. It ends as [ShareOutcome.Unreachable], whose
  * Retry sends it again with the same key, or [ShareOutcome.SignedOut] once the sign-in ended.
- * A 401 after an upload longer than [TOKEN_OUTLIVED_MILLIS] while the session lives means the
- * access token (15 minutes) expired while a buffering proxy held the body: the same link would
- * fail the same way, so it ends as [FileProblem.VideoUploadOutlivedToken]. [clock] is in ms.
+ * The preflight refreshes only a token already stale, so one still valid may have anywhere up to
+ * its 15 minutes left. A 401 after an upload longer than [TOKEN_OUTLIVED_MILLIS], the token's
+ * whole lifetime, while the session lives means even a fresh token expired while a buffering
+ * proxy held the body: the same link would fail the same way, so it ends as
+ * [FileProblem.VideoUploadOutlivedToken]. A shorter one may have started on an old token, and
+ * the 401 has refreshed it, so Retry can work. [clock] is in ms.
  */
 class VideoImporter(
     client: OkHttpClient,
@@ -182,7 +189,7 @@ class VideoImporter(
 
     internal companion object {
         /** Past this, a 401 means the 15-minute access token (ACCESS_TTL_SECONDS) ran out mid-upload. */
-        const val TOKEN_OUTLIVED_MILLIS = 13 * 60_000L
+        const val TOKEN_OUTLIVED_MILLIS = 15 * 60_000L // ui/mobile_auth.py ACCESS_TTL_SECONDS
 
         private val VIDEO_TYPE = "application/octet-stream".toMediaType()
     }

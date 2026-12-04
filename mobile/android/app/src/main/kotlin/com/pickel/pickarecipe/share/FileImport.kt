@@ -50,7 +50,7 @@ enum class FileProblem {
     /** The server answered and will not import it. */
     Refused,
 
-    /** A video past the server's 300 MB cap. */
+    /** A video past the server's default cap (95 MiB). */
     VideoTooLarge,
 
     /** A video longer than the server's 20 minutes. */

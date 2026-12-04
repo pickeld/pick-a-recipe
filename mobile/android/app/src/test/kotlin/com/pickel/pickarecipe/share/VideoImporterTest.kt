@@ -456,9 +456,12 @@ class VideoImporterTest {
             end(ShareState.Started(video)),
         )
         assertEquals(
-            UploadEnd.Notify(UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body)),
+            UploadEnd.Notify(UploadNotice.Ended(R.string.share_unreachable_title, R.string.share_unreachable_body), keepListed = true),
             end(ShareState.Unreachable(video)),
         )
+        // The sheet's Retry stays reachable from Recents; the notice's tap opens only the app.
+        assertEquals(true, (end(ShareState.Busy(video)) as UploadEnd.Notify).keepListed)
+        assertEquals(false, (end(ShareState.Failed(FileProblem.VideoUnreadable)) as UploadEnd.Notify).keepListed)
         assertEquals(
             UploadEnd.Notify(UploadNotice.Ended(R.string.share_too_large_title, R.string.share_proxy_too_large_body)),
             end(ShareState.Failed(FileProblem.ProxyTooLarge)),

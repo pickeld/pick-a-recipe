@@ -180,7 +180,7 @@
     <string name="share_confirm_video_body">Pick-a-Recipe יעלה את הסרטון לשרת שלך ויחלץ ממנו את המתכון.</string>
     <string name="share_confirm_video_body_size">Pick-a-Recipe יעלה את הסרטון (%1$s) לשרת שלך ויחלץ ממנו את המתכון.</string>
     <string name="share_uploading">הסרטון עולה… יש להשאיר את החלון פתוח עד שההעלאה תסתיים.</string>
-    <string name="share_video_too_large_body">סרטון צריך להיות קטן מ-300MB.</string>
+    <string name="share_video_too_large_body">סרטון צריך להיות קטן מ-95MB.</string>
     <string name="share_video_too_long_title">הסרטון ארוך מדי</string>
     <string name="share_video_too_long_body">אורך סרטון יכול להיות עד 20 דקות.</string>
     <string name="share_video_unsupported_body">אפשר לשתף סרטון MP4, MOV, 3GP, WebM או MKV.</string>

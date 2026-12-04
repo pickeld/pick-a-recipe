@@ -47,6 +47,8 @@ import com.pickel.pickarecipe.timers.TimerTap
 import com.pickel.pickarecipe.ui.theme.PickARecipeTheme
 import kotlinx.coroutines.launch
 
+private const val STATE_LISTED = "com.pickel.pickarecipe.share.LISTED"
+
 /**
  * P2-5: the `ACTION_SEND` target. A translucent sheet over the sharing app
  * that shows the link and, once the user taps Import, starts the import in
@@ -85,6 +87,7 @@ class ShareActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        listed = savedInstanceState?.getBoolean(STATE_LISTED) ?: false
         watchUpload()
         setContent {
             PickARecipeTheme {
@@ -103,16 +106,21 @@ class ShareActivity : AppCompatActivity() {
         }
     }
 
-    /** The upload ended out of sight with no notice to say so: the task stays in Recents until the sheet is seen. */
-    private var hideWhenSeen = false
+    /**
+     * This sheet listed its task in Recents. The flag lives on the system's task record, past this
+     * process, so it is saved: once no upload runs, the sheet being seen lists it no longer.
+     */
+    private var listed = false
 
     override fun onStart() {
         super.onStart()
         viewModel.shareKey?.let { UploadNotices.cancel(this, it) }
-        if (hideWhenSeen) {
-            hideWhenSeen = false
-            showInRecents(false)
-        }
+        if (listed && !holdsOpen(viewModel.state.value)) showInRecents(false)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_LISTED, listed)
     }
 
     /**
@@ -135,9 +143,9 @@ class ShareActivity : AppCompatActivity() {
             when (val end = uploadEnd(was, now, visible, key != null && UploadNotices.canShow(this@ShareActivity))) {
                 is UploadEnd.Notify -> {
                     UploadNotices.show(this@ShareActivity, key ?: return@collect, end.notice)
-                    showInRecents(false)
+                    if (!end.keepListed) showInRecents(false)
                 }
-                UploadEnd.KeepListed -> hideWhenSeen = true
+                UploadEnd.KeepListed -> Unit // listed until onStart sees the sheet
                 null -> showInRecents(false)
             }
         }
@@ -148,7 +156,10 @@ class ShareActivity : AppCompatActivity() {
         try {
             getSystemService(ActivityManager::class.java).appTasks
                 .firstOrNull { it.taskInfo?.taskId == taskId && it.taskInfo?.baseActivity?.className == ShareActivity::class.java.name }
-                ?.setExcludeFromRecents(!show)
+                ?.let {
+                    it.setExcludeFromRecents(!show)
+                    listed = show
+                }
         } catch (e: IllegalArgumentException) {
             // The task is already gone.
         }

@@ -26,8 +26,11 @@ internal sealed interface UploadNotice {
 
 /** What happens when a video upload ends out of sight. */
 internal sealed interface UploadEnd {
-    /** Post [notice]; the task leaves Recents again. */
-    data class Notify(val notice: UploadNotice) : UploadEnd
+    /**
+     * Post [notice]. The task leaves Recents again, unless [keepListed]: an outcome the sheet can
+     * retry keeps it listed until the sheet is seen, since the notice's tap opens only the app.
+     */
+    data class Notify(val notice: UploadNotice, val keepListed: Boolean = false) : UploadEnd
 
     /** No notice can say it (none may be shown, or the sheet must ask again): Recents keeps the task until the sheet is seen. */
     data object KeepListed : UploadEnd
@@ -37,7 +40,8 @@ internal sealed interface UploadEnd {
 internal fun uploadEnd(before: ShareState, now: ShareState, visible: Boolean, canNotify: Boolean): UploadEnd? {
     if (visible || !holdsOpen(before) || holdsOpen(now)) return null
     val notice = uploadNotice(now)
-    return if (notice != null && canNotify) UploadEnd.Notify(notice) else UploadEnd.KeepListed
+    if (notice == null || !canNotify) return UploadEnd.KeepListed
+    return UploadEnd.Notify(notice, keepListed = now is ShareState.Unreachable || now is ShareState.Busy)
 }
 
 /** The notice for [now], with the strings the sheet shows for it; null when only the sheet can go on (it asks again). */
