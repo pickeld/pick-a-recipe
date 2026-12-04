@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
 
+import { StepVideoLink } from '@/components/kitchen/step-video-link'
 import { NUTRIENT_KEYS, type Creator, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
 import { ingredientText, stepServings } from '@/lib/kitchen-format'
 import { cn } from '@/lib/utils'
@@ -128,7 +129,8 @@ export function IngredientList({
   )
 }
 
-export function StepList({ steps, recipeName, dir }: { steps: Step[]; recipeName: string; dir?: 'rtl' | 'ltr' }) {
+/** `sourceUrl` turns on "watch this step" for steps with a start time (StepVideoLink). */
+export function StepList({ steps, recipeName, dir, sourceUrl }: { steps: Step[]; recipeName: string; dir?: 'rtl' | 'ltr'; sourceUrl?: string }) {
   let section = ''
   return (
     <ol className="selectable grid gap-4" dir={dir}>
@@ -147,6 +149,7 @@ export function StepList({ steps, recipeName, dir }: { steps: Step[]; recipeName
                     {s.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipeName} />)}
                   </div>
                 )}
+                <StepVideoLink sourceUrl={sourceUrl} startS={s.start_s} className="mt-1.5" />
               </div>
             </div>
           </li>

@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, ChevronLeft, ChevronRight, List, Sun, SunDim, X } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { StepVideoLink } from '@/components/kitchen/step-video-link'
 import { useDirection } from '@/i18n'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useVoiceCook } from '@/hooks/use-voice-cook'
@@ -280,6 +281,7 @@ export function CookModePage() {
                   {step.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipe.name} className="px-3 py-1.5 text-base" />)}
                 </div>
               )}
+              <StepVideoLink sourceUrl={recipe.source_url} startS={step.start_s} className="text-base" />
               {used.length > 0 && (
                 <div className="rounded-xl border bg-muted/30 p-4 cook-wide:hidden">
                   <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('cook.forThisStep')}</p>

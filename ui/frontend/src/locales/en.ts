@@ -129,6 +129,7 @@ const en = {
     ingredients: 'Ingredients',
     steps: 'Steps',
     noSteps: 'No steps yet',
+    watchStep: 'Watch this step in the video ({{time}})',
     servings: 'Servings',
     ...pl('servingsLabel', '{{count}} serving', '{{count}} servings'),
     ...pl('scaledFrom', 'Scaled from {{count}} serving.', 'Scaled from {{count}} servings.'),
