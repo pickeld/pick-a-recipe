@@ -38,8 +38,7 @@ native view with ids: `tab_extract`, `tab_library`, `tab_planner`,
 ids in `MainActivity`; the selected tab reports `selected: true`.
 
 Text selectors are regular expressions matched against the whole text, so
-`strings.js` escapes `.`, `?` and `()`. The Extract page (`home-page.tsx`) is
-not translated yet, so its placeholder is English in both.
+`strings.js` escapes `.`, `?` and `()`.
 
 ## English and Hebrew
 
