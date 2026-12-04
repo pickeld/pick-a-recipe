@@ -1776,6 +1776,10 @@ def settings():
 
     if not _current_user_is_admin():
         abort(403)
+    # A plain form on a sibling subdomain can reach this with the admin's
+    # cookie (SameSite=Lax); refuse a POST that is not from this site.
+    if request.method == 'POST' and _from_another_site():
+        abort(403)
 
     config = load_config()
 

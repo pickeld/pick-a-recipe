@@ -64,7 +64,8 @@ _PRELUDE = """
         # The admin-only writes that matter: settings over the API and the form.
         return [client.post('/api/config', json={'transcription_mode': 'off'}).status_code,
                 client.get('/api/config').status_code,
-                client.post('/settings', data={'transcription_mode': 'off'}).status_code]
+                client.post('/settings', data={'transcription_mode': 'off'},
+                            headers={'Origin': 'http://localhost'}).status_code]
 
     def age(username, seconds):
         # As if `seconds` had passed since the provider last confirmed the role.

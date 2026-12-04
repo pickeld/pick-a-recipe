@@ -75,6 +75,8 @@ class SettingsPartialPostTests(unittest.TestCase):
 
     def _client(self, username='settings-admin'):
         client = self.app.test_client()
+        # A browser posts the form with this server's Origin (_from_another_site).
+        client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
         with client.session_transaction() as session:
             session['user'] = username
         return client
@@ -143,6 +145,30 @@ class SettingsPartialPostTests(unittest.TestCase):
         response = self._client().post('/api/config', json={'recipe_lang': 'en'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._stored(), {key: 'true' for key in CHECKBOXES})
+
+    # POST /settings refuses a form another site could send with the cookie.
+
+    def _admin(self, **headers):
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session['user'] = 'settings-admin'
+            session['is_admin'] = True
+        return client.post('/settings', data={'recipe_lang': 'he'}, headers=headers)
+
+    def test_a_post_from_another_site_is_refused(self):
+        for headers in ({'Sec-Fetch-Site': 'same-site'},
+                        {'Sec-Fetch-Site': 'cross-site'},
+                        {},
+                        {'Origin': 'null'},
+                        {'Origin': 'http://evil.localhost'}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self._admin(**headers).status_code, 403)
+
+    def test_a_post_from_this_site_is_accepted(self):
+        for headers in ({'Sec-Fetch-Site': 'same-origin'},
+                        {'Origin': 'http://localhost'}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self._admin(**headers).status_code, 302)
 
 
 if __name__ == '__main__':

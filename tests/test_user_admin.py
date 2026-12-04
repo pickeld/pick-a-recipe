@@ -31,6 +31,8 @@ _PRELUDE = f"""
 
     def sign_in(username, password=PASSWORD):
         client = app.test_client()
+        # A browser sends this server's Origin with its POSTs (_from_another_site).
+        client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
         resp = client.post('/auth/local/login',
                            json={{'username': username, 'password': password}})
         assert resp.status_code == 200, (username, resp.status_code, resp.data)

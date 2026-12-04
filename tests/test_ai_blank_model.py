@@ -190,6 +190,8 @@ class SettingsSaveTests(unittest.TestCase):
 
     def _client(self):
         client = self.app.test_client()
+        # A browser posts the form with this server's Origin (_from_another_site).
+        client.environ_base['HTTP_ORIGIN'] = 'http://localhost'
         with client.session_transaction() as session:
             session['user'] = 'blank-tester'
         return client
