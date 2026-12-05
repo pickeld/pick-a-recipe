@@ -699,5 +699,64 @@ class TestSignInLogging(PkceTestCase):
             self.assertNotIn(secret, captured)
 
 
+class TestOidcProviderCompat(MobileAuthTestCase):
+    """Providers that keep claims out of the ID token, and that accept only
+    client_secret_basic (Authelia's defaults)."""
+
+    def _web_callback(self, token, userinfo_response):
+        get = mock.Mock(side_effect=userinfo_response) if isinstance(userinfo_response, Exception) \
+            else mock.Mock(return_value=userinfo_response)
+        client = self._client()
+        with mock.patch.object(self.app_module.oidc_client, 'load_server_metadata', return_value=_META), \
+             mock.patch.object(self.app_module.oidc_client, 'authorize_access_token', return_value=token), \
+             mock.patch.object(self.app_module.requests, 'get', get):
+            return client.get('/auth/callback?code=c&state=not-a-nonce'), get
+
+    def test_web_sign_in_reads_groups_from_userinfo(self):
+        from database import get_user
+        token = {'access_token': 'idp-access', 'userinfo': {'sub': 'thin-id-token-sub'}}
+        resp, get = self._web_callback(token, _FakeResponse({
+            'sub': 'thin-id-token-sub', 'preferred_username': 'thin_user',
+            'groups': ['pick-a-recipe-users']}))
+        self.assertEqual(resp.status_code, 302)
+        self.assertNotIn('/login', resp.headers['Location'])
+        self.assertEqual(get.call_args.kwargs['headers'], {'Authorization': 'Bearer idp-access'})
+        self.assertIsNotNone(get_user('thin_user'))
+
+    def test_web_sign_in_refuses_a_different_userinfo_subject(self):
+        from database import get_user
+        token = {'access_token': 'idp-access', 'userinfo': {'sub': 'real-sub'}}
+        resp, _ = self._web_callback(token, _FakeResponse({
+            'sub': 'someone-else', 'preferred_username': 'impostor',
+            'groups': ['pick-a-recipe-users']}))
+        self.assertIn('/login', resp.headers['Location'])
+        self.assertIsNone(get_user('impostor'))
+
+    def test_web_sign_in_keeps_id_token_claims_when_userinfo_fails(self):
+        token = {'access_token': 'idp-access', 'userinfo': {
+            'sub': 'full-sub', 'preferred_username': 'full_user',
+            'groups': ['pick-a-recipe-users']}}
+        resp, _ = self._web_callback(token, RuntimeError('userinfo down'))
+        self.assertEqual(resp.status_code, 302)
+        self.assertNotIn('/login', resp.headers['Location'])
+
+    def test_app_token_request_uses_client_secret_basic(self):
+        post = mock.Mock(return_value=_FakeResponse({'access_token': 'idp-access'}))
+        with mock.patch.object(self.app_module.oidc_client, 'load_server_metadata', return_value=_META), \
+             mock.patch.object(self.app_module.requests, 'post', post), \
+             mock.patch.object(self.app_module.requests, 'get', return_value=_FakeResponse(_USERINFO)):
+            resp = self._client().get(f'/auth/callback?code=c&state={_save_nonce()}')
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(post.call_args.kwargs['auth'], ('test-client-id', 'test-client-secret'))
+        self.assertNotIn('client_secret', post.call_args.kwargs['data'])
+        self.assertNotIn('client_id', post.call_args.kwargs['data'])
+
+    def test_client_credentials_are_form_encoded(self):
+        with mock.patch.object(self.app_module, 'OIDC_CLIENT_ID', 'id:with space'), \
+             mock.patch.object(self.app_module, 'OIDC_CLIENT_SECRET', 's3cr+t/='):
+            self.assertEqual(self.app_module._oidc_client_auth(),
+                             ('id%3Awith%20space', 's3cr%2Bt%2F%3D'))
+
+
 if __name__ == '__main__':
     unittest.main()
