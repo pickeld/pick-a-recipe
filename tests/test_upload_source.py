@@ -84,6 +84,7 @@ def test_the_pipeline_marks_an_upload(tmp_path, monkeypatch):
             return {'name': 'Eggs', 'url': '', 'recipeIngredients': ['2 eggs']}
 
     monkeypatch.setattr(pipeline, 'config', SimpleNamespace(
+        CREATOR_COMMENTS_ENABLED=False,
         reload=lambda: None, TARGET_LANGUAGE='', TRANSCRIPTION_MODE='local', CONFIRM_BEFORE_UPLOAD=False))
     monkeypatch.setattr(pipeline, 'Transcriber', Transcriber)
     monkeypatch.setattr(pipeline, 'extract_dish_image_candidates', lambda path: {})

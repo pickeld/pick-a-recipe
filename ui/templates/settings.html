@@ -99,6 +99,21 @@
             </div>
         </div>
 
+        <!-- Creator comments -->
+        <div class="settings-section">
+            <h2><i class="fas fa-comment-dots"></i> Creator comments</h2>
+            <p class="section-description">Creators often put the written recipe in a pinned comment under the video.</p>
+            <div class="form-group checkbox-group">
+                <label class="checkbox-label" for="creator_comments_enabled">
+                    <input type="hidden" name="creator_comments_enabled" value="false">
+                    <input type="checkbox" id="creator_comments_enabled" name="creator_comments_enabled"
+                           {% if config.creator_comments_enabled != 'false' %}checked{% endif %}>
+                    <span class="checkbox-text">Read the creator's own comments</span>
+                </label>
+                <small class="form-hint">Only the creator's comments are used, never other people's. Works for YouTube and Instagram (Instagram may need a cookies file); TikTok does not provide comments.</small>
+            </div>
+        </div>
+
         <!-- Recipe Language -->
         <div class="settings-section">
             <h2><i class="fas fa-language"></i> Recipe Language</h2>

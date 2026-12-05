@@ -177,8 +177,13 @@ class VideoDownloader:
                 raise DownloadError(format_download_error(exc, self.url)) from exc
         raise DownloadError(format_download_error(last_exc, self.url)) from last_exc
 
-    def _get_info(self):
-        """Fetch metadata (description, title, etc.) without downloading the video."""
+    def _get_info(self, with_comments: bool = False):
+        """Fetch metadata (description, title, etc.) without downloading the video.
+
+        ``with_comments`` also asks yt-dlp for comments (see creator_comments).
+        They are a bonus: when fetching them fails, the info is fetched again
+        without them.
+        """
         logger.debug(f"Fetching video info for: {self.url}")
         self._pin_source_url()
         ydl_opts = {
@@ -186,12 +191,20 @@ class VideoDownloader:
             "skip_download": True,
         }
 
-        def _extract():
+        def _extract(opts):
             ydl_mod = self._require_ydl()
-            with ydl_mod.YoutubeDL(ydl_opts) as ydl:
+            with ydl_mod.YoutubeDL(opts) as ydl:
                 return ydl.extract_info(self.url, download=False)
 
-        info = self._run_with_retries(_extract, action="Info extract")
+        info = None
+        if with_comments:
+            try:
+                info = self._run_with_retries(
+                    lambda: _extract({**ydl_opts, **_COMMENT_OPTS}), action="Info extract")
+            except DownloadError as exc:
+                logger.info(f"Comments unavailable, fetching info without them: {exc}")
+        if info is None:
+            info = self._run_with_retries(lambda: _extract(ydl_opts), action="Info extract")
         self.video_id = info.get("id")
         logger.debug(f"Video ID extracted: {self.video_id}")
         return info
@@ -234,6 +247,62 @@ def _clean_text(value, limit: int) -> str:
         return ""
     text = "".join(ch for ch in value if ch.isprintable())
     return " ".join(text.split())[:limit]
+
+
+# Top comments only, and few: the creator's pinned comment sits near the top.
+# YouTube would otherwise page through every comment. Other sites ignore it.
+_COMMENT_OPTS = {
+    "getcomments": True,
+    "extractor_args": {"youtube": {"max_comments": ["30", "30", "0"],
+                                   "comment_sort": ["top"]}},
+}
+_COMMENTS_MAX = 3
+# Room for two full versions of a recipe: creators often pin one in grams and one in cups.
+_COMMENTS_CHARS_MAX = 4000
+
+
+def creator_comments(info: dict | None) -> list[str]:
+    """The creator's own comments under the video, pinned ones first.
+
+    Creators often put the written recipe in a pinned comment. Only comments
+    by the uploader are kept (YouTube's ``author_is_uploader``, or the
+    author's id or name matching the uploader's, which is how Instagram can
+    be read), plus YouTube's pinned comment. Replies and comments repeating
+    the description are dropped. Line breaks survive: ingredient lists need
+    them. At most _COMMENTS_MAX comments and _COMMENTS_CHARS_MAX characters.
+    """
+    if not isinstance(info, dict) or not isinstance(info.get("comments"), list):
+        return []
+    creator_ids = {str(info[k]).strip().lstrip("@").lower()
+                   for k in ("uploader_id", "uploader", "channel_id", "channel")
+                   if info.get(k)}
+    description = " ".join(str(info.get("description") or "").split())
+    picked: list[tuple[bool, str]] = []
+    for comment in info["comments"]:
+        if not isinstance(comment, dict) or comment.get("parent", "root") != "root":
+            continue
+        author = {str(comment[k]).strip().lstrip("@").lower()
+                  for k in ("author_id", "author") if comment.get(k)}
+        pinned = bool(comment.get("is_pinned"))
+        if not (pinned or comment.get("author_is_uploader") or author & creator_ids):
+            continue
+        raw = comment.get("text")
+        if not isinstance(raw, str):
+            continue
+        lines = (" ".join("".join(ch for ch in line if ch.isprintable()).split())
+                 for line in raw.splitlines())
+        text = "\n".join(line for line in lines if line)
+        if text and " ".join(text.split()) != description:
+            picked.append((pinned, text))
+    picked.sort(key=lambda item: not item[0])  # stable: pinned first, else site order
+    out: list[str] = []
+    budget = _COMMENTS_CHARS_MAX
+    for _, text in picked[:_COMMENTS_MAX]:
+        if budget <= 0:
+            break
+        out.append(text[:budget])
+        budget -= len(out[-1])
+    return out
 
 
 def _clean_http_url(value) -> str:

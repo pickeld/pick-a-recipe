@@ -15,8 +15,8 @@ sys.path.insert(0, os.path.join(ROOT, 'ui'))
 
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp())
 
-CHECKBOXES = ('tandoor_enabled', 'mealie_enabled',
-              'nutrition_lookup_enabled', 'confirm_before_upload')
+CHECKBOXES = ('tandoor_enabled', 'mealie_enabled', 'nutrition_lookup_enabled',
+              'creator_comments_enabled', 'confirm_before_upload')
 
 
 class _Inputs(HTMLParser):

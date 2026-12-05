@@ -134,6 +134,7 @@ DEFAULT_CONFIG = {
     "confirm_before_upload": "true",
     "hf_token": "",
     "nutrition_lookup_enabled": "true",
+    "creator_comments_enabled": "true",
     "yt_dlp_cookies_file": "",
     "max_concurrent_jobs": "3",
     # Web Push signing pair. Never edited in Settings and never committed:
@@ -361,6 +362,16 @@ class Config:
         """
         return _truthy(self._get('nutrition_lookup_enabled',
                                  DEFAULT_CONFIG['nutrition_lookup_enabled']))
+
+    @property
+    def CREATOR_COMMENTS_ENABLED(self) -> bool:
+        """Whether to read the creator's own comments under a video.
+
+        On by default: only the uploader's comments are kept, and a site that
+        refuses comments falls back to the video's info without them.
+        """
+        return _truthy(self._get('creator_comments_enabled',
+                                 DEFAULT_CONFIG['creator_comments_enabled']))
 
     @property
     def YT_DLP_COOKIES_FILE(self) -> str:
