@@ -257,7 +257,8 @@ _COMMENT_OPTS = {
                                    "comment_sort": ["top"]}},
 }
 _COMMENTS_MAX = 3
-_COMMENTS_CHARS_MAX = 2000
+# Room for two full versions of a recipe: creators often pin one in grams and one in cups.
+_COMMENTS_CHARS_MAX = 4000
 
 
 def creator_comments(info: dict | None) -> list[str]:

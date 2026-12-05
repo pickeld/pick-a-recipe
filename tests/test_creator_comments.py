@@ -50,10 +50,10 @@ def test_drops_replies_repeats_of_the_description_and_non_text():
 
 
 def test_caps_count_and_length_and_strips_control_characters():
-    long = "x" * 1500
+    long = "x" * 1800
     info = _info([{"text": f"{long}\x07", "author_is_uploader": True} for _ in range(5)])
     out = creator_comments(info)
-    assert len(out) == 2 and len(out[0]) == 1500 and len(out[1]) == 500
+    assert [len(t) for t in out] == [1800, 1800, 400]
     assert "\x07" not in out[0]
 
 
