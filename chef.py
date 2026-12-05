@@ -83,6 +83,7 @@ def build_recipe_user_payload(
     visual_text: str = "",
     previous_attempt_error: str | None = None,
     linked_recipe: dict | None = None,
+    creator_comments: list[str] | None = None,
 ) -> dict[str, Any]:
     """Packet Chef sends the model. On-screen text outranks audio on conflict.
 
@@ -109,6 +110,15 @@ def build_recipe_user_payload(
             "keep the steps in source order and never invent headings."
         ),
     }
+    if creator_comments:
+        # Only when there are any, so a run without comments sends the same
+        # packet as before.
+        payload["creator_comments"] = list(creator_comments)
+        payload["comments_rule"] = (
+            "creator_comments are the creator's own comments under the video, often a "
+            "pinned written recipe. Treat them like description: as a source of ingredients, "
+            "amounts and section headings, preferred over audio_transcript."
+        )
     if linked_recipe:
         payload["linked_written_recipe"] = linked_recipe
         payload["quantity_rule"] = (
@@ -312,6 +322,7 @@ class Chef:
         visual_text: str = "",
         model: str | None = None,
         linked_recipe: dict | None = None,
+        creator_comments: list[str] | None = None,
         segments: list[dict] | None = None,
         duration_s: float | None = None,
     ):
@@ -328,6 +339,7 @@ class Chef:
         self.transcription = transcription
         self.visual_text = visual_text or ""
         self.linked_recipe = linked_recipe
+        self.creator_comments = creator_comments or []
         self.timed_transcript = timed_transcript(segments)
         self.duration_s = duration_s
         logger.info(
@@ -368,6 +380,7 @@ class Chef:
             audio_transcript=self.timed_transcript or self.transcription,
             visual_text=self.visual_text,
             linked_recipe=self.linked_recipe,
+            creator_comments=self.creator_comments,
         )
 
         extraction = self._extract_recipe(

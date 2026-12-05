@@ -338,6 +338,7 @@ export interface AppConfig {
   confirm_before_upload: string
   hf_token: string
   nutrition_lookup_enabled: string
+  creator_comments_enabled: string
   yt_dlp_cookies_file: string
   max_concurrent_jobs: string
   [key: string]: string

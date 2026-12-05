@@ -1823,7 +1823,8 @@ def settings():
         # a partial POST must not switch integrations off. The template puts a
         # hidden "false" before each checkbox, so an unchecked box still arrives.
         for key in ('tandoor_enabled', 'mealie_enabled',
-                    'nutrition_lookup_enabled', 'confirm_before_upload'):
+                    'nutrition_lookup_enabled', 'creator_comments_enabled',
+                    'confirm_before_upload'):
             checked = _form_checkbox(request.form, key)
             if checked is not None:
                 config[key] = checked

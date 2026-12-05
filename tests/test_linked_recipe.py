@@ -185,7 +185,7 @@ def test_pipeline_passes_the_page_to_chef_and_keeps_the_video_as_source(tmp_path
         def __init__(self, url):
             pass
 
-        def _get_info(self):
+        def _get_info(self, with_comments=False):
             return {"description": description, "title": "Smash"}
 
         def _download_video(self):
@@ -210,6 +210,7 @@ def test_pipeline_passes_the_page_to_chef_and_keeps_the_video_as_source(tmp_path
 
     monkeypatch.setattr(pipeline, "assert_public_http_url", lambda url: url)
     monkeypatch.setattr(pipeline, "config", SimpleNamespace(
+        CREATOR_COMMENTS_ENABLED=False,
         reload=lambda: None, TARGET_LANGUAGE="", TRANSCRIPTION_MODE="off", CONFIRM_BEFORE_UPLOAD=False))
     monkeypatch.setattr(pipeline, "VideoDownloader", Downloader)
     monkeypatch.setattr(pipeline, "Transcriber", Transcriber)

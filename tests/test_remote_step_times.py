@@ -234,7 +234,7 @@ def test_pipeline_gets_segments_from_a_remote_run(tmp_path, monkeypatch, audio):
         def __init__(self, url):
             pass
 
-        def _get_info(self):
+        def _get_info(self, with_comments=False):
             return {'description': '', 'title': 'Pasta'}
 
         def _download_video(self):
@@ -251,6 +251,7 @@ def test_pipeline_gets_segments_from_a_remote_run(tmp_path, monkeypatch, audio):
     monkeypatch.setattr(Transcriber, 'extract_visual_text', lambda self: '')
     monkeypatch.setattr(pipeline, 'assert_public_http_url', lambda url: url)
     monkeypatch.setattr(pipeline, 'config', SimpleNamespace(
+        CREATOR_COMMENTS_ENABLED=False,
         reload=lambda: None, TARGET_LANGUAGE='', TRANSCRIPTION_MODE='provider', CONFIRM_BEFORE_UPLOAD=False))
     monkeypatch.setattr(pipeline, 'VideoDownloader', Downloader)
     monkeypatch.setattr(pipeline, 'extract_dish_image_candidates', lambda path: {})

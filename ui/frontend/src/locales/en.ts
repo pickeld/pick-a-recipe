@@ -973,6 +973,12 @@ const en = {
       toggle: 'Look unknown ingredients up in Open Food Facts',
       hint: 'An <db>open food database</db> with worldwide coverage. No API key or account needed. Turn this off for a fully offline instance; the built-in table keeps working either way.',
     },
+    creatorComments: {
+      title: 'Creator comments',
+      description: 'Creators often put the written recipe in a pinned comment under the video.',
+      toggle: "Read the creator's own comments",
+      hint: "Only the creator's comments are used, never other people's. Works for YouTube and Instagram (Instagram may need a cookies file); TikTok does not provide comments.",
+    },
     language: {
       title: 'Recipe Language',
       hint: 'Language the final recipe is written in. Leave empty to keep each recipe in its own language.',
