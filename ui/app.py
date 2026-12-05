@@ -1415,7 +1415,8 @@ def _merge_userinfo(id_claims: dict, token: dict) -> dict | None:
     and serve them only from UserInfo (Authelia 4.39+ does by default). Without
     this the group check refused everyone. UserInfo wins where both have a claim;
     a different `sub` there means the answer is not about this user (OIDC Core
-    5.3.2), so None. An unreachable endpoint keeps the ID token's claims.
+    5.3.2), so None. A 200 body with no `sub` is not a userinfo document, so
+    the ID token's claims are kept, as they are when the endpoint is unreachable.
     """
     claims = dict(id_claims or {})
     access_token = (token or {}).get('access_token')
@@ -1431,7 +1432,11 @@ def _merge_userinfo(id_claims: dict, token: dict) -> dict | None:
     except Exception as exc:
         print(f'[Auth] UserInfo request failed, using ID token claims only: {exc}')
         return claims
-    if extra.get('sub') != claims.get('sub'):
+    extra_sub = extra.get('sub') if isinstance(extra, dict) else None
+    if not extra_sub:
+        print('[Auth] UserInfo response has no subject; using ID token claims only')
+        return claims
+    if extra_sub != claims.get('sub'):
         print('[Auth] UserInfo subject does not match the ID token; refusing sign-in')
         return None
     return {**claims, **extra}

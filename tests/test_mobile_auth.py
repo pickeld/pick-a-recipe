@@ -740,6 +740,20 @@ class TestOidcProviderCompat(MobileAuthTestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertNotIn('/login', resp.headers['Location'])
 
+    def test_web_sign_in_keeps_id_token_when_userinfo_omits_subject(self):
+        from database import get_user
+        token = {'access_token': 'idp-access', 'userinfo': {
+            'sub': 'kept-sub', 'preferred_username': 'kept_user',
+            'groups': ['pick-a-recipe-users']}}
+        resp, _ = self._web_callback(token, _FakeResponse({
+            'preferred_username': 'injected', 'groups': ['admins']}))
+        self.assertEqual(resp.status_code, 302)
+        self.assertNotIn('/login', resp.headers['Location'])
+        user = get_user('kept_user')
+        self.assertIsNotNone(user)
+        self.assertEqual(user['is_admin'], 0)
+        self.assertIsNone(get_user('injected'))
+
     def test_app_token_request_uses_client_secret_basic(self):
         post = mock.Mock(return_value=_FakeResponse({'access_token': 'idp-access'}))
         with mock.patch.object(self.app_module.oidc_client, 'load_server_metadata', return_value=_META), \

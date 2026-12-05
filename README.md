@@ -293,7 +293,7 @@ Behind a reverse proxy, set `PUBLIC_URL` (or `OIDC_REDIRECT_URI`) so the OIDC
 callback URL matches what you registered with the provider, and set
 `SESSION_COOKIE_SECURE=true` when serving over HTTPS.
 
-*Authelia* (4.38 or later) is a client entry in its `configuration.yml`:
+*Authelia* (4.39 or later) is a client entry in its `configuration.yml`:
 
 ```yaml
 identity_providers:
