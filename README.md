@@ -293,6 +293,28 @@ Behind a reverse proxy, set `PUBLIC_URL` (or `OIDC_REDIRECT_URI`) so the OIDC
 callback URL matches what you registered with the provider, and set
 `SESSION_COOKIE_SECURE=true` when serving over HTTPS.
 
+*Authelia* (4.39 or later) is a client entry in its `configuration.yml`:
+
+```yaml
+identity_providers:
+  oidc:
+    clients:
+      - client_id: pick-a-recipe
+        client_name: Pick-a-Recipe
+        client_secret: '$pbkdf2-sha512$...'  # authelia crypto hash generate
+        authorization_policy: two_factor
+        redirect_uris:
+          - https://recipes.example.com/auth/callback
+        scopes: [openid, email, profile, groups]
+        token_endpoint_auth_method: client_secret_basic
+```
+
+with `OIDC_ISSUER_URL=https://auth.example.com` (Authelia's own URL) and
+`OIDC_PROVIDER_NAME=Authelia`. Authelia serves groups and the username from its
+UserInfo endpoint rather than the ID token; the app reads both. Do not also put
+the app behind Authelia's forward-auth middleware: the native apps sign in with
+bearer tokens, which forward-auth cannot see.
+
 Password sign-in is refused outright in this mode, so an account that happens to
 carry a password cannot be used to go around single sign-on.
 

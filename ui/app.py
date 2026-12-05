@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 from typing import Callable
 
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import requests
 from dotenv import load_dotenv
@@ -1408,6 +1408,51 @@ def _is_allowed_deep_link(uri: str) -> bool:
     return any(uri == f'{scheme}://auth/callback' for scheme in _mobile_deep_link_schemes())
 
 
+def _merge_userinfo(id_claims: dict, token: dict) -> dict | None:
+    """The ID token's claims, completed from the UserInfo endpoint.
+
+    Providers may keep groups, email and preferred_username out of the ID token
+    and serve them only from UserInfo (Authelia 4.39+ does by default). Without
+    this the group check refused everyone. UserInfo wins where both have a claim;
+    a different `sub` there means the answer is not about this user (OIDC Core
+    5.3.2), so None. A 200 body with no `sub` is not a userinfo document, so
+    the ID token's claims are kept, as they are when the endpoint is unreachable.
+    """
+    claims = dict(id_claims or {})
+    access_token = (token or {}).get('access_token')
+    if not access_token:
+        return claims
+    try:
+        _, userinfo_endpoint = _oidc_token_endpoints()
+        resp = requests.get(userinfo_endpoint,
+                            headers={'Authorization': f'Bearer {access_token}'},
+                            timeout=15)
+        resp.raise_for_status()
+        extra = resp.json() or {}
+    except Exception as exc:
+        print(f'[Auth] UserInfo request failed, using ID token claims only: {exc}')
+        return claims
+    extra_sub = extra.get('sub') if isinstance(extra, dict) else None
+    if not extra_sub:
+        print('[Auth] UserInfo response has no subject; using ID token claims only')
+        return claims
+    if extra_sub != claims.get('sub'):
+        print('[Auth] UserInfo subject does not match the ID token; refusing sign-in')
+        return None
+    return {**claims, **extra}
+
+
+def _oidc_client_auth() -> tuple[str, str]:
+    """HTTP Basic credentials for the token endpoint (client_secret_basic).
+
+    Every provider must accept them (RFC 6749 2.3.1), and it is what authlib
+    sends for the web flow, so one client registration serves both flows.
+    Authelia accepts only the method a client is registered with. Both parts
+    are form-encoded first, as 2.3.1 requires.
+    """
+    return quote(OIDC_CLIENT_ID, safe=''), quote(OIDC_CLIENT_SECRET, safe='')
+
+
 def _oidc_token_endpoints() -> tuple[str, str]:
     """(token_endpoint, userinfo_endpoint), from discovery unless overridden.
 
@@ -1488,9 +1533,8 @@ def _mobile_oidc_callback(code: str | None, nonce_row: dict, *, state: str):
                 'grant_type': 'authorization_code',
                 'code': code,
                 'redirect_uri': _oidc_redirect_uri(),
-                'client_id': OIDC_CLIENT_ID,
-                'client_secret': OIDC_CLIENT_SECRET,
             },
+            auth=_oidc_client_auth(),
             timeout=15,
         )
         token_resp.raise_for_status()
@@ -1588,7 +1632,11 @@ def auth_callback():
         flash('Sign-in failed. Please try again.', 'error')
         return redirect(url_for('login'))
 
-    userinfo = token.get('userinfo') or oidc_client.parse_id_token(token)
+    userinfo = _merge_userinfo(token.get('userinfo') or oidc_client.parse_id_token(token), token)
+    if userinfo is None:
+        flash('Sign-in failed: the identity provider returned a different subject '
+              'from its UserInfo endpoint.', 'error')
+        return redirect(url_for('login'))
     sub, username, is_admin = _resolve_oidc_identity(userinfo)
     if not sub:
         flash('Sign-in failed: identity provider did not provide a subject claim.', 'error')
