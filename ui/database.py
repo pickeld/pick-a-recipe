@@ -1860,6 +1860,42 @@ def update_pending_upload_recipe(upload_id: str, recipe_data: Dict) -> bool:
         return cursor.rowcount > 0
 
 
+MAX_IMAGE_CANDIDATES = 24
+
+
+def add_pending_upload_candidate(upload_id: str, path: str) -> Optional[int]:
+    """Append an image to a still-pending upload's choices; its index, or None.
+
+    None when the upload is no longer pending or already holds
+    MAX_IMAGE_CANDIDATES images. An upload with a single image and no
+    candidate list (a web page import) gets that image as choice 0 first, so
+    the index the review dialog already shows for it stays valid.
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('BEGIN IMMEDIATE')
+        row = cursor.execute(
+            "SELECT image_path, image_candidates FROM pending_uploads "
+            "WHERE id = ? AND status = 'pending'", (upload_id,)).fetchone()
+        if row is None:
+            conn.rollback()
+            return None
+        try:
+            candidates = json.loads(row['image_candidates'] or '[]') or []
+        except (TypeError, ValueError):
+            candidates = []
+        if not candidates and row['image_path']:
+            candidates = [row['image_path']]
+        if len(candidates) >= MAX_IMAGE_CANDIDATES:
+            conn.rollback()
+            return None
+        candidates.append(path)
+        cursor.execute("UPDATE pending_uploads SET image_candidates = ? WHERE id = ?",
+                       (json.dumps(candidates), upload_id))
+        conn.commit()
+        return len(candidates) - 1
+
+
 def confirm_pending_upload(upload_id: str, selected_image_index: Optional[int] = None) -> bool:
     """Mark a pending upload as confirmed."""
     with get_db() as conn:

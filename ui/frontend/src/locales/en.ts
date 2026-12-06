@@ -862,6 +862,8 @@ const en = {
     pickPhoto: 'Select the best photo for your recipe',
     aiPick: 'AI pick',
     photoAlt: 'Photo {{n}}',
+    ownPhoto: 'Your own photo',
+    ownPhotoFailed: 'Photo upload failed',
     photoAiPick: 'Photo {{n}}, AI pick',
     groups: { approval: 'Needs you', active: 'In flight', settled: 'Settled' },
     status: {

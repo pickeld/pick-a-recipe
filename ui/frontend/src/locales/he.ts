@@ -862,6 +862,8 @@ const he = {
     pickPhoto: 'בחרו את התמונה הטובה ביותר למתכון',
     aiPick: 'בחירת ה-AI',
     photoAlt: 'תמונה {{n}}',
+    ownPhoto: 'תמונה משלכם',
+    ownPhotoFailed: 'העלאת התמונה נכשלה',
     photoAiPick: 'תמונה {{n}}, בחירת ה-AI',
     groups: { approval: 'ממתין לכם', active: 'בתהליך', settled: 'הסתיימו' },
     status: {

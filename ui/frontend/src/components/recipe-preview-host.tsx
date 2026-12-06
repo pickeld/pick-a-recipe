@@ -148,17 +148,30 @@ export function RecipePreviewHost() {
 
         {preview && (
           <div className="space-y-4">
-            {(preview.pendingUpload.candidate_images ?? []).length > 0 && (
-              <ImagePicker
-                images={preview.pendingUpload.candidate_images}
-                value={preview.selectedImageIndex}
-                onChange={(index) =>
-                  setPreview((current) =>
-                    current ? { ...current, selectedImageIndex: index } : current,
-                  )
-                }
-              />
-            )}
+            <ImagePicker
+              images={preview.pendingUpload.candidate_images ?? []}
+              value={preview.selectedImageIndex}
+              onChange={(index) =>
+                setPreview((current) =>
+                  current ? { ...current, selectedImageIndex: index } : current,
+                )
+              }
+              onUpload={async (file) => {
+                const photo = await api.addPendingUploadImage(preview.uploadId, file)
+                setPreview((current) =>
+                  current && current.uploadId === preview.uploadId
+                    ? {
+                        ...current,
+                        pendingUpload: {
+                          ...current.pendingUpload,
+                          candidate_images: [...(current.pendingUpload.candidate_images ?? []), photo],
+                        },
+                        selectedImageIndex: photo.index,
+                      }
+                    : current,
+                )
+              }}
+            />
             <RecipeEditForm
               key={preview.uploadId}
               recipe={preview.recipe}

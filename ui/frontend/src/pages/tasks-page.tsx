@@ -257,6 +257,17 @@ interface ApprovalGalleryProps {
   onSelectIndex: (i: number) => void
 }
 
+/** Upload the user's own photo to a pending upload, refresh its choices, select it. */
+function useOwnPhotoUpload(uploadId: string | null, select: (index: number) => void) {
+  const queryClient = useQueryClient()
+  return async (file: File) => {
+    if (!uploadId) return
+    const photo = await api.addPendingUploadImage(uploadId, file)
+    await queryClient.invalidateQueries({ queryKey: ['pending-upload', uploadId] })
+    select(photo.index)
+  }
+}
+
 function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectIndex }: ApprovalGalleryProps) {
   const { t } = useTranslation()
   const { data } = useQuery<PendingUpload>({
@@ -277,6 +288,7 @@ function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectInd
     }
     return list
   }, [data])
+  const uploadOwnPhoto = useOwnPhotoUpload(uploadId, onSelectIndex)
 
   const summaryBits: string[] = []
   if (data?.recipe) {
@@ -291,9 +303,7 @@ function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectInd
       {summaryBits.length > 0 && (
         <p className="text-xs text-muted-foreground">{summaryBits.join(' · ')}</p>
       )}
-      {candidates.length > 0 && (
-        <ImagePicker images={candidates} value={selectedIndex} onChange={onSelectIndex} />
-      )}
+      <ImagePicker images={candidates} value={selectedIndex} onChange={onSelectIndex} onUpload={uploadOwnPhoto} />
     </div>
   )
 }
@@ -466,6 +476,8 @@ function ApprovalReviewDialog({
     return list
   }, [data])
 
+  const uploadOwnPhoto = useOwnPhotoUpload(uploadId, setSelectedIndex)
+
   const handleConfirm = useCallback(async () => {
     if (!uploadId || !recipe) return
     setSaving(true)
@@ -502,13 +514,12 @@ function ApprovalReviewDialog({
         )}
         {!isLoading && recipe && (
           <div className="space-y-4">
-            {candidates.length > 0 && (
-              <ImagePicker
-                images={candidates}
-                value={selectedIndex}
-                onChange={setSelectedIndex}
-              />
-            )}
+            <ImagePicker
+              images={candidates}
+              value={selectedIndex}
+              onChange={setSelectedIndex}
+              onUpload={uploadOwnPhoto}
+            />
             <RecipeEditForm recipe={recipe} onChange={setRecipe} />
           </div>
         )}

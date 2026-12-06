@@ -61,15 +61,20 @@ def _reencode(data: bytes) -> bytes:
         raise ImageError(f"Not a readable image: {type(exc).__name__}") from exc
 
 
-def store_image_bytes(data: bytes) -> str:
-    """Validate, re-encode and store. Returns the stored filename."""
+def prepare_image_bytes(data: bytes) -> bytes:
+    """Validate and re-encode an uploaded image to a bounded JPEG."""
     if not data:
         raise ImageError("Empty image")
     if len(data) > MAX_IMAGE_BYTES:
         raise ImageError("Image is larger than 15 MB")
     if sniff(data) is None:
         raise ImageError("Unsupported image type")
-    encoded = _reencode(data)
+    return _reencode(data)
+
+
+def store_image_bytes(data: bytes) -> str:
+    """Validate, re-encode and store. Returns the stored filename."""
+    encoded = prepare_image_bytes(data)
     os.makedirs(IMAGES_DIR, exist_ok=True)
     filename = f"{uuid.uuid4().hex}.jpg"
     with open(os.path.join(IMAGES_DIR, filename), "wb") as fh:

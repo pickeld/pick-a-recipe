@@ -245,6 +245,15 @@ export const api = {
     )
   },
 
+  addPendingUploadImage: (uploadId: string, file: File) => {
+    const form = new FormData()
+    form.append('image', file)
+    return request<import('@/types').CandidateImage>(
+      `/api/pending-uploads/${encodeURIComponent(uploadId)}/image`,
+      { method: 'POST', body: form },
+    )
+  },
+
   cancelPendingUpload: (uploadId: string) =>
     request<{ status: string; upload_id: string; job_id: string }>(
       `/api/pending-uploads/${encodeURIComponent(uploadId)}/cancel`,
