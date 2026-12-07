@@ -255,6 +255,7 @@ interface ApprovalGalleryProps {
   onTitleResolved: (title: string) => void
   selectedIndex: number
   onSelectIndex: (i: number) => void
+  onUploadingChange: (busy: boolean) => void
 }
 
 /** Upload the user's own photo to a pending upload, refresh its choices, select it. */
@@ -268,7 +269,7 @@ function useOwnPhotoUpload(uploadId: string | null, select: (index: number) => v
   }
 }
 
-function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectIndex }: ApprovalGalleryProps) {
+function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectIndex, onUploadingChange }: ApprovalGalleryProps) {
   const { t } = useTranslation()
   const { data } = useQuery<PendingUpload>({
     queryKey: ['pending-upload', uploadId],
@@ -303,7 +304,13 @@ function ApprovalGallery({ uploadId, onTitleResolved, selectedIndex, onSelectInd
       {summaryBits.length > 0 && (
         <p className="text-xs text-muted-foreground">{summaryBits.join(' · ')}</p>
       )}
-      <ImagePicker images={candidates} value={selectedIndex} onChange={onSelectIndex} onUpload={uploadOwnPhoto} />
+      <ImagePicker
+        images={candidates}
+        value={selectedIndex}
+        onChange={onSelectIndex}
+        onUpload={uploadOwnPhoto}
+        onUploadingChange={onUploadingChange}
+      />
     </div>
   )
 }
@@ -455,6 +462,8 @@ function ApprovalReviewDialog({
   const [selectedIndex, setSelectedIndex] = useState(initialImageIndex)
   const [recipe, setRecipe] = useState<RecipeData | null>(null)
   const [saving, setSaving] = useState(false)
+  // Confirm waits for an own photo still uploading, or it would publish the old choice.
+  const [photoUploading, setPhotoUploading] = useState(false)
 
   useEffect(() => {
     setSelectedIndex(initialImageIndex)
@@ -479,7 +488,7 @@ function ApprovalReviewDialog({
   const uploadOwnPhoto = useOwnPhotoUpload(uploadId, setSelectedIndex)
 
   const handleConfirm = useCallback(async () => {
-    if (!uploadId || !recipe) return
+    if (!uploadId || !recipe || photoUploading) return
     setSaving(true)
     try {
       await api.confirmPendingUpload(uploadId, {
@@ -493,7 +502,7 @@ function ApprovalReviewDialog({
     } finally {
       setSaving(false)
     }
-  }, [uploadId, recipe, selectedIndex, onConfirmed, t])
+  }, [uploadId, recipe, selectedIndex, photoUploading, onConfirmed, t])
 
   return (
     <Dialog open={uploadId !== null} onOpenChange={(open) => { if (!open) onClose() }}>
@@ -519,6 +528,7 @@ function ApprovalReviewDialog({
               value={selectedIndex}
               onChange={setSelectedIndex}
               onUpload={uploadOwnPhoto}
+              onUploadingChange={setPhotoUploading}
             />
             <RecipeEditForm recipe={recipe} onChange={setRecipe} />
           </div>
@@ -527,7 +537,7 @@ function ApprovalReviewDialog({
           <Button variant="outline" onClick={onClose} disabled={saving}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={() => void handleConfirm()} disabled={saving || !recipe}>
+          <Button onClick={() => void handleConfirm()} disabled={saving || !recipe || photoUploading}>
             {t('tasks.confirmUpload')}
           </Button>
         </DialogFooter>
@@ -577,6 +587,7 @@ function TaskRowItem({
   const canManage = row.canManage
 
   const [selectedImageIndex, setSelectedImageIndex] = useState(0)
+  const [photoUploading, setPhotoUploading] = useState(false)
   const [resolvedTitle, setResolvedTitle] = useState<string | null>(null)
 
   const displayTitle = resolvedTitle ?? row.title
@@ -644,6 +655,7 @@ function TaskRowItem({
             onTitleResolved={setResolvedTitle}
             selectedIndex={selectedImageIndex}
             onSelectIndex={setSelectedImageIndex}
+            onUploadingChange={setPhotoUploading}
           />
         )}
 
@@ -687,6 +699,7 @@ function TaskRowItem({
         {isApproval && row.pendingUploadId && (
           <Button
             size="sm"
+            disabled={photoUploading}
             onClick={() => onReview(row.pendingUploadId!, selectedImageIndex)}
           >
             <CheckIcon />

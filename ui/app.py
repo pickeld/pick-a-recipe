@@ -3734,14 +3734,15 @@ def add_pending_upload_image_api(upload_id):
     user_id, is_admin = _scope()
     upload = get_pending_upload(upload_id, user_id=user_id, is_admin=is_admin)
     if not upload or upload['status'] != 'pending':
-        return jsonify({'error': 'Pending upload not found or already processed'}), 404
+        return jsonify({'error': 'Pending upload not found or already processed',
+                        'code': 'upload_not_pending'}), 404
     file = request.files.get('image')
     if file is None:
-        return jsonify({'error': "Attach an image in the 'image' field"}), 400
+        return jsonify({'error': "Attach an image in the 'image' field", 'code': 'no_image'}), 400
     try:
         data = kitchen_images.prepare_image_bytes(file.read(kitchen_images.MAX_IMAGE_BYTES + 1))
     except kitchen_images.ImageError as exc:
-        return jsonify({'error': str(exc)}), 400
+        return jsonify({'error': str(exc), 'code': 'invalid_image'}), 400
     # Beside the video frames in the job's artifact dir: it survives a restart
     # and is pruned with the job (job_manager.prune_artifact_dirs).
     from config import DATA_DIR
@@ -3753,7 +3754,13 @@ def add_pending_upload_image_api(upload_id):
     index = add_pending_upload_candidate(upload_id, path)
     if index is None:
         os.remove(path)
-        return jsonify({'error': 'This recipe cannot take more photos'}), 409
+        # Approved or cancelled since the check above, or already full.
+        current = get_pending_upload(upload_id, user_id=user_id, is_admin=is_admin)
+        if not current or current['status'] != 'pending':
+            return jsonify({'error': 'Pending upload not found or already processed',
+                            'code': 'upload_not_pending'}), 404
+        return jsonify({'error': 'This recipe cannot take more photos',
+                        'code': 'too_many_photos'}), 409
     return jsonify({'index': index, 'data': base64.b64encode(data).decode('utf-8'),
                     'path': path, 'is_best': False}), 201
 

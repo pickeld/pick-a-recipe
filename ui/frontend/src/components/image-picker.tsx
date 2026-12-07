@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ImagePlusIcon, Loader2Icon, StarIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { ownPhotoErrorKey } from '@/lib/own-photo'
 import { cn } from '@/lib/utils'
 import type { CandidateImage } from '@/types'
 
@@ -11,9 +12,11 @@ interface ImagePickerProps {
   onChange: (index: number) => void
   /** Adds the user's own photo as a choice; the tile is shown only with it. */
   onUpload?: (file: File) => Promise<void>
+  /** Told when an upload starts and ends, so the parent can hold Confirm until the photo is in. */
+  onUploadingChange?: (busy: boolean) => void
 }
 
-export function ImagePicker({ images, value, onChange, onUpload }: ImagePickerProps) {
+export function ImagePicker({ images, value, onChange, onUpload, onUploadingChange }: ImagePickerProps) {
   const { t } = useTranslation()
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -84,12 +87,14 @@ export function ImagePicker({ images, value, onChange, onUpload }: ImagePickerPr
             e.target.value = ''
             if (!file) return
             setUploading(true)
+            onUploadingChange?.(true)
             try {
               await onUpload(file)
             } catch (err) {
-              toast.error(err instanceof Error ? err.message : t('tasks.ownPhotoFailed'))
+              toast.error(t(ownPhotoErrorKey(err)))
             } finally {
               setUploading(false)
+              onUploadingChange?.(false)
             }
           }}
         />

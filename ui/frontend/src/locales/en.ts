@@ -864,6 +864,10 @@ const en = {
     photoAlt: 'Photo {{n}}',
     ownPhoto: 'Your own photo',
     ownPhotoFailed: 'Photo upload failed',
+    ownPhotoTooMany: 'This recipe can’t take more photos',
+    ownPhotoNotPending: 'This recipe was already approved or cancelled',
+    ownPhotoMissing: 'Choose a photo to upload',
+    ownPhotoInvalid: 'That file isn’t a photo we can use (up to 15 MB)',
     photoAiPick: 'Photo {{n}}, AI pick',
     groups: { approval: 'Needs you', active: 'In flight', settled: 'Settled' },
     status: {

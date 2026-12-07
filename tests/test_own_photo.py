@@ -106,12 +106,14 @@ class OwnPhotoTests(unittest.TestCase):
             unknown = send(owner, 'no-such-upload', png())
             emit(not_image=not_image.status_code, missing=missing.status_code,
                  foreign=foreign.status_code, unknown=unknown.status_code,
+                 codes=[r.get_json().get('code') for r in (not_image, missing, foreign, unknown)],
                  count=len(get_pending_upload(upload_id)['image_candidates']))
         """)))
         self.assertEqual(out['not_image'], 400, out)
         self.assertEqual(out['missing'], 400, out)
         self.assertEqual(out['foreign'], 404, out)
         self.assertEqual(out['unknown'], 404, out)
+        self.assertEqual(out['codes'], ['invalid_image', 'no_image', 'upload_not_pending', 'upload_not_pending'])
         self.assertEqual(out['count'], 1, 'nothing was added')
 
     def test_no_photos_after_approval_or_past_the_cap(self):
@@ -125,11 +127,34 @@ class OwnPhotoTests(unittest.TestCase):
             owner.post(f'/api/pending-uploads/{done}/confirm', json={})
             after_confirm = send(owner, done, png())
             emit(over_cap=over_cap.status_code, after_confirm=after_confirm.status_code,
+                 codes=[over_cap.get_json()['code'], after_confirm.get_json()['code']],
                  direct=add_pending_upload_candidate(done, '/tmp/x.jpg'))
         """)))
         self.assertEqual(out['over_cap'], 409, out)
         self.assertEqual(out['after_confirm'], 404, out)
+        self.assertEqual(out['codes'], ['too_many_photos', 'upload_not_pending'])
         self.assertIsNone(out['direct'])
+
+    def test_a_confirm_between_the_check_and_the_insert_answers_not_pending(self):
+        out = _result(_run(_SETUP + textwrap.dedent("""
+            import app as app_module
+            import database
+            owner = client_for('owner')
+            upload_id = pending('owner', candidates=[frame()])
+            real = app_module.add_pending_upload_candidate
+            def confirm_first(uid, path):
+                database.confirm_pending_upload(uid)
+                return real(uid, path)
+            app_module.add_pending_upload_candidate = confirm_first
+            resp = send(owner, upload_id, png())
+            from config import DATA_DIR
+            job_dir = os.path.join(DATA_DIR, 'artifacts', get_pending_upload(upload_id)['job_id'])
+            left = [n for n in os.listdir(job_dir) if n.startswith('own-')] if os.path.isdir(job_dir) else []
+            emit(status=resp.status_code, code=resp.get_json()['code'], left=left)
+        """)))
+        self.assertEqual(out['status'], 404, out)
+        self.assertEqual(out['code'], 'upload_not_pending')
+        self.assertEqual(out['left'], [], 'the unused photo is removed')
 
 
 if __name__ == '__main__':
