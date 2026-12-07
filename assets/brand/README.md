@@ -17,8 +17,11 @@ run the script again.
 - `mobile/android/app/src/main/res/mipmap-*/ic_launcher_foreground.png`: the
   adaptive icon's foreground (108 dp per density) on the white
   `ic_launcher_background`. The icon itself is `mipmap-anydpi/ic_launcher.xml`
-  (minSdk 29: every device uses it). There is no themed (monochrome) layer:
-  the raster art has no one-colour form, so Android 13+ shows it in colour;
+  (minSdk 29: every device uses it);
+- `mipmap-*/ic_launcher_monochrome.png`: the Android 13+ themed-icon layer,
+  the art as one-colour line work (dark outlines solid, light fills faded). The
+  launcher tints it, so only its alpha matters. Lint requires it
+  (`MonochromeLauncherIcon`);
 - `mipmap-*/ic_launcher.png` and `ic_launcher_round.png`: 48 dp legacy icons,
   a fallback only;
 - `docs/store/play-icon-512.png`: the Play hi-res icon, 512 px, 32-bit, full

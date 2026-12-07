@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import os
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCE = os.path.join(ROOT, "ui", "static", "icons", "icon-512x512.png")
@@ -72,6 +72,15 @@ def render(art, circle, size, radius_frac, background=None, mask=None):
     return img
 
 
+def monochrome(art):
+    """The themed-icon layer (Android 13+): the art as one-colour line work. The launcher tints it,
+    so only alpha matters: dark outlines stay solid, light fills such as the white hat fade out."""
+    ink = art.convert("L").point(lambda v: max(0, min(255, round((225 - v) * 255 / 120))))
+    out = Image.new("RGBA", art.size, (0, 0, 0, 0))
+    out.putalpha(ImageChops.multiply(ink, art.getchannel("A")))
+    return out
+
+
 def remove(path):
     if os.path.exists(path):
         os.remove(path)
@@ -79,6 +88,7 @@ def remove(path):
 
 def main() -> None:
     art, circle = subject()
+    mono = monochrome(art)
 
     # Masters, shared with iOS and Play.
     render(art, circle, 1024, FIT_RADIUS / CANVAS).save(os.path.join(BRAND, "icon-foreground-1024.png"), optimize=True)
@@ -86,12 +96,14 @@ def main() -> None:
     # Play asks for a 32-bit PNG: RGBA, fully opaque.
     render(art, circle, 512, OPAQUE_FIT, BACKGROUND).save(os.path.join(STORE, "play-icon-512.png"), optimize=True)
 
-    # Android: the adaptive foreground per density (108 dp), and the legacy 48 dp PNGs.
+    # Android: the adaptive foreground and themed layer per density (108 dp), and the legacy 48 dp PNGs.
     for name, density in DENSITIES.items():
         folder = os.path.join(RES, f"mipmap-{name}")
         os.makedirs(folder, exist_ok=True)
         render(art, circle, round(CANVAS * density), FIT_RADIUS / CANVAS).save(
             os.path.join(folder, "ic_launcher_foreground.png"), optimize=True)
+        render(mono, circle, round(CANVAS * density), FIT_RADIUS / CANVAS).save(
+            os.path.join(folder, "ic_launcher_monochrome.png"), optimize=True)
         size = round(48 * density)
         render(art, circle, size, OPAQUE_FIT, BACKGROUND, "rounded").save(os.path.join(folder, "ic_launcher.png"), optimize=True)
         render(art, circle, size, OPAQUE_FIT, BACKGROUND, "circle").save(os.path.join(folder, "ic_launcher_round.png"), optimize=True)
