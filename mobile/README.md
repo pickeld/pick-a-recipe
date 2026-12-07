@@ -14,6 +14,6 @@ What is here now:
 - [`fastlane/`](fastlane/README.md): the Google Play listing metadata.
 
 The overview, the session contract every app follows, the release lanes and
-the upgrade from the Flutter app are in the root README,
-["Mobile apps"](../README.md#mobile-apps-ios--android). The bridge and WebView
+the upgrade from the Flutter app are in
+[docs/mobile.md](../docs/mobile.md). The bridge and WebView
 session rules are in [AGENTS.md](../AGENTS.md).
