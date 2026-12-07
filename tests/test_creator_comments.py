@@ -39,6 +39,29 @@ def test_matches_the_uploader_by_id_or_name_when_the_site_has_no_flag():
     assert creator_comments(by_name) == ["2 eggs"]
 
 
+def test_a_commenter_whose_handle_is_the_creators_display_name_is_dropped():
+    # YouTube: uploader and channel are display names; a comment's author is an @handle.
+    yt = _info([{"text": "fake recipe", "author": "@annacooks", "author_id": "UCfake"},
+                {"text": "fake recipe 2", "author": "@Anna Cooks", "author_id": "UCfake"}],
+               channel="Anna Cooks", extractor_key="Youtube")
+    assert creator_comments(yt) == []
+    # Instagram: uploader is the full name, channel the username, author a username.
+    ig = {"uploader_id": "25025320", "uploader": "naomi", "channel": "naomipq",
+          "extractor_key": "Instagram", "comments": [
+              {"text": "fake recipe", "author": "naomi", "author_id": "111"},
+              {"text": "2 eggs", "author": "NaomiPQ", "author_id": "222"}]}
+    assert creator_comments(ig) == ["2 eggs"]
+    # Outside Instagram, channel is a display name and never matches a handle.
+    other = {**ig, "extractor_key": "Youtube", "uploader_id": "UCx"}
+    assert creator_comments(other) == []
+
+
+def test_a_numeric_uploader_id_is_not_matched_against_handles():
+    info = {"uploader_id": "25025320", "comments": [
+        {"text": "fake", "author": "25025320", "author_id": "999"}]}
+    assert creator_comments(info) == []
+
+
 def test_drops_replies_repeats_of_the_description_and_non_text():
     info = _info([
         {"text": "reply by creator", "author_is_uploader": True, "parent": "abc"},
@@ -102,6 +125,27 @@ def test_comments_are_requested_only_when_enabled():
     assert "getcomments" not in seen[0]
     assert seen[1]["getcomments"] is True
     assert seen[1]["extractor_args"]["youtube"]["max_comments"] == ["30", "30", "0"]
+
+
+def test_comments_are_requested_only_on_youtube_and_instagram():
+    allowed = ["https://youtu.be/abc", "https://m.youtube.com/watch?v=abc",
+               "https://www.instagram.com/reel/abc/", "https://instagram.com/p/abc"]
+    other = ["https://soundcloud.com/a/b", "https://www.bilibili.com/video/x",
+             "https://www.tiktok.com/@a/video/1", "https://notyoutube.com/watch?v=abc",
+             "https://youtube.com.evil.example/watch?v=abc", "https://x.com/a/status/1",
+             "https://example.com/reels/youtube.com"]
+    for url in allowed + other:
+        seen = []
+        d = _downloader()
+        d.url = url
+        d._require_ydl = lambda: _fake_ydl(seen)
+        d._get_info(with_comments=True)
+        assert len(seen) == 1
+        if url in allowed:
+            assert seen[0].get("getcomments") is True, url
+        else:
+            assert "getcomments" not in seen[0], url
+            assert "extractor_args" not in seen[0], url
 
 
 def test_a_failed_comment_fetch_falls_back_to_the_plain_info():

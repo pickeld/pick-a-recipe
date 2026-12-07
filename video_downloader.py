@@ -197,7 +197,7 @@ class VideoDownloader:
                 return ydl.extract_info(self.url, download=False)
 
         info = None
-        if with_comments:
+        if with_comments and _comments_supported(self.url):
             try:
                 info = self._run_with_retries(
                     lambda: _extract({**ydl_opts, **_COMMENT_OPTS}), action="Info extract")
@@ -250,7 +250,7 @@ def _clean_text(value, limit: int) -> str:
 
 
 # Top comments only, and few: the creator's pinned comment sits near the top.
-# YouTube would otherwise page through every comment. Other sites ignore it.
+# YouTube would otherwise page through every comment.
 _COMMENT_OPTS = {
     "getcomments": True,
     "extractor_args": {"youtube": {"max_comments": ["30", "30", "0"],
@@ -261,30 +261,59 @@ _COMMENTS_MAX = 3
 _COMMENTS_CHARS_MAX = 4000
 
 
+# Only these sites get comments: others (SoundCloud, Bilibili, embeds reached
+# through the generic extractor) page through every comment with no cap.
+_COMMENT_HOSTS = ("youtube.com", "youtu.be", "instagram.com")
+
+
+def _comments_supported(url) -> bool:
+    """True when the URL's host is one of _COMMENT_HOSTS or a subdomain of one."""
+    from urllib.parse import urlparse
+
+    try:
+        host = (urlparse(str(url)).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return any(host == h or host.endswith("." + h) for h in _COMMENT_HOSTS)
+
+
+def _handle(value) -> str:
+    return str(value).strip().lstrip("@").lower() if value else ""
+
+
 def creator_comments(info: dict | None) -> list[str]:
     """The creator's own comments under the video, pinned ones first.
 
     Creators often put the written recipe in a pinned comment. Only comments
     by the uploader are kept (YouTube's ``author_is_uploader``, or the
-    author's id or name matching the uploader's, which is how Instagram can
-    be read), plus YouTube's pinned comment. Replies and comments repeating
+    author's id or handle matching the uploader's, which is how Instagram can
+    be read), plus YouTube's pinned comment. Ids are compared only with ids
+    and handles only with handles: display names (``uploader``, YouTube's
+    ``channel``) never count, since any commenter can pick a handle equal to
+    the creator's display name. Replies and comments repeating
     the description are dropped. Line breaks survive: ingredient lists need
     them. At most _COMMENTS_MAX comments and _COMMENTS_CHARS_MAX characters.
     """
     if not isinstance(info, dict) or not isinstance(info.get("comments"), list):
         return []
-    creator_ids = {str(info[k]).strip().lstrip("@").lower()
-                   for k in ("uploader_id", "uploader", "channel_id", "channel")
-                   if info.get(k)}
+    creator_ids = {_handle(info.get(k)) for k in ("uploader_id", "channel_id")} - {""}
+    # Handles: a non-numeric uploader_id (YouTube's @handle, sometimes
+    # Instagram's username), and Instagram's channel, which is the username.
+    creator_handles = {h for h in (_handle(info.get("uploader_id")),) if h and not h.isdigit()}
+    if str(info.get("extractor_key") or "").startswith("Instagram"):
+        creator_handles.add(_handle(info.get("channel")))
+    creator_handles.discard("")
     description = " ".join(str(info.get("description") or "").split())
     picked: list[tuple[bool, str]] = []
     for comment in info["comments"]:
         if not isinstance(comment, dict) or comment.get("parent", "root") != "root":
             continue
-        author = {str(comment[k]).strip().lstrip("@").lower()
-                  for k in ("author_id", "author") if comment.get(k)}
+        author_id = _handle(comment.get("author_id"))
+        author = _handle(comment.get("author"))
+        by_creator = ((author_id and author_id in creator_ids)
+                      or (author and author in creator_handles))
         pinned = bool(comment.get("is_pinned"))
-        if not (pinned or comment.get("author_is_uploader") or author & creator_ids):
+        if not (pinned or comment.get("author_is_uploader") or by_creator):
             continue
         raw = comment.get("text")
         if not isinstance(raw, str):
