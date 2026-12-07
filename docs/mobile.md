@@ -12,8 +12,8 @@ sign-in that server has (see "Mobile app sign-in" under
 
 | App | Where | Status |
 |-----|-------|--------|
-| Android | [`mobile/android`](../mobile/android/README.md), Kotlin | Android 10 (API 29) and later. Built on every release. |
-| iOS | [`mobile/ios`](../mobile/ios/README.md), Swift | iPhone, iOS 18 and later. Unsigned, simulator only; parked until Android ships. |
+| Android | [`mobile/android`](../mobile/android/README.md), Kotlin | Android 10 (API 29) and later. An APK is attached to every GitHub release, and every release also builds a bundle for Google Play's internal track. |
+| iOS | [`mobile/ios`](../mobile/ios/README.md), Swift | iPhone, iOS 18 and later. In development alongside Android (Android ships first). Unsigned and simulator-only for now: CI builds and tests it, and there is no release workflow yet. |
 
 [`mobile/maestro`](../mobile/maestro/README.md) holds the Android smoke flows and `mobile/fastlane` the Play
 listing metadata.
@@ -47,7 +47,8 @@ after 90 days however often it is refreshed.
 - **Sign out on the server first.** Send `{"refresh_token": …}` to
   `POST /api/mobile/auth/logout` (no bearer header, short timeout, never
   retried on 401) before clearing local state or switching servers, and send
-  it to the server that issued the token. It answers 204 either way. Offline, a
+  it to the server that issued the token. It answers 204 whether or not the
+  token was still live (400 if none is sent, 503 without `JWT_SECRET_KEY`). Offline, a
   sign-out only clears the device; the server-side session runs out on its own.
 - **A password change signs out the account's other devices.** The device that
   changed it stays signed in; an admin reset signs out all of them.

@@ -23,20 +23,26 @@ docker run -d --name pick-a-recipe -p 5006:5006 \
   pickeld/pick-a-recipe:latest
 ```
 
-The setup page is reachable only while the instance has no account, and closes
-permanently once one exists — so nobody can use it to add a second admin or
-reset your password. If your instance is already reachable from the internet
+The setup page is reachable only while no account has a password, and closes
+permanently once one does — so nobody can use it to add a second admin or
+reset your password. (Accounts without a password, such as ones left over from
+`AUTH_MODE=none` or from an earlier OIDC setup, leave it open; under `oidc` it
+never appears.) If your instance is already reachable from the internet
 when you first start it, create the account promptly: until you do, whoever
 loads that page first gets it. `AUTH_LOCAL_USERNAME` prefills the username
-field, nothing more.
+field, nothing more. Usernames are at most 64 characters, with no spaces or
+control characters.
 
-Passwords must be at least 10 characters, with no composition rules: length is
+Passwords must be 10 to 1024 characters, with no composition rules: length is
 what makes a password hard to guess, while forced symbols mostly produce
 predictable substitutions. They are stored as Argon2id hashes with a per-account
 salt, and rehashed automatically if the cost parameters are ever raised.
 
 Repeated failures are slowed progressively rather than locking the account,
-which would let anyone who knows your username lock you out at will. Wrong
+which would let anyone who knows your username lock you out at will: three
+free attempts, then a delay that starts at 2 seconds and doubles up to a
+minute, counted per address and username and forgotten after 15 minutes (and
+on restart). The same throttle guards password changes and account deletion. Wrong
 password and no-such-user return the same message and take comparable time, so
 the login form cannot be used to discover which accounts exist.
 
@@ -77,7 +83,9 @@ before this existed, whose owner could not be worked out from their job, are
 visible to everyone but only an admin can delete, retry or re-upload them.
 
 Changing your own password requires your current one, so a borrowed session
-cannot be used to lock you out of your own account.
+cannot be used to lock you out of your own account. A password change, yours
+or an admin reset, ends app sign-ins (see below) but leaves browser sessions
+signed in. A browser session lasts 30 days.
 
 In `oidc` mode the rest of this section does not apply: accounts, passwords and
 group membership live in the identity provider, and the settings page says so
@@ -117,8 +125,8 @@ OIDC_PROVIDER_NAME=Authentik   # optional, names the sign-in button
 the provider. Everything else is discovered from there.
 
 Access is gated on group membership: users need `OIDC_USER_GROUP` (default
-`pick-a-recipe-users`), and admins additionally need `OIDC_ADMIN_GROUP`
-(default `admins`). **Set `OIDC_USER_GROUP=` (empty) to let every authenticated
+`pick-a-recipe-users`), and members of `OIDC_ADMIN_GROUP` (default `admins`)
+are let in as admins whether or not they are in the user group. **Set `OIDC_USER_GROUP=` (empty) to let every authenticated
 user in**, which is what you want from a provider that does not publish groups.
 
 Each sign-in records on the account whether the groups made it an admin, and
@@ -130,7 +138,8 @@ needs them again opens `/auth/login`, or signs out and in. So removing someone
 from `OIDC_ADMIN_GROUP` takes effect at their next sign-in, and within 24 hours
 at most. A sign-in the provider's groups refuse drops the role at once. Being
 removed from `OIDC_USER_GROUP` does not end sessions that are already open;
-delete the account under Users for that.
+delete the account with `DELETE /api/users/<username>` for that, or end its
+app sign-ins in the **App devices** card.
 
 Groups are read from the claim named by `OIDC_GROUPS_CLAIM` (default `groups`),
 accepting a list of names, a space- or comma-separated string, or a list of
@@ -139,9 +148,19 @@ ignored, so configure the plain name. Publishing that claim is provider-specific
 Authentik needs the *authentik read groups* scope mapping on the provider,
 Keycloak a group membership mapper, Authelia the `groups` scope.
 
+The username is taken from `preferred_username`, then the part of `email`
+before `@`, then `sub`. `OIDC_SCOPES` (default `openid email profile groups`)
+sets the scopes requested, and `OIDC_TOKEN_ENDPOINT` / `OIDC_USERINFO_ENDPOINT`
+override discovery for a provider that does not publish those endpoints.
+Signing out of the app also signs you out at the provider when it offers an
+`end_session_endpoint`.
+
 Behind a reverse proxy, set `PUBLIC_URL` (or `OIDC_REDIRECT_URI`) so the OIDC
 callback URL matches what you registered with the provider, and set
-`SESSION_COOKIE_SECURE=true` when serving over HTTPS.
+`SESSION_COOKIE_SECURE=true` when serving over HTTPS. The callback is
+`OIDC_REDIRECT_URI`, else `<PUBLIC_URL>/auth/callback`, else derived from the
+request. `TRUST_PROXY` (on by default) makes the app honour the proxy's
+`X-Forwarded-*` headers; turn it off when nothing sits in front of the app.
 
 *Authelia* (4.39 or later) is a client entry in its `configuration.yml`:
 
@@ -185,8 +204,10 @@ Set a signing key to enable them:
 JWT_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
 ```
 
-With `JWT_SECRET_KEY` unset the whole mobile surface stays disabled and those
-endpoints return 503.
+Keep the value stable across restarts: a new one signs every app out. With
+`JWT_SECRET_KEY` unset the whole mobile surface stays disabled: the
+`/api/mobile/*` endpoints return 503 and the handshake reports
+`mobile_auth: false`.
 
 The app asks for your server's address on first launch — nothing is compiled in,
 since everyone runs their own instance — then reads `/api/auth/status` and offers
@@ -221,4 +242,14 @@ group changes are not re-checked until the next sign-in, at most 90 days later.
 Clients follow the [session contract](mobile.md#session-contract).
 
 Bearer tokens are accepted on the existing API endpoints alongside cookie
-sessions; cookies take precedence when both are present.
+sessions; cookies take precedence when both are present. The app's WebView
+gets an ordinary cookie session from a one-time code
+(`POST /api/mobile/web-session`, then `/auth/app-session`); [AGENTS.md](../AGENTS.md)
+("WebView session") has the rules.
+
+## App devices
+
+With `JWT_SECRET_KEY` set, admins get an **App devices** card in Settings, in
+both auth modes. It lists each account's app sign-ins (device name, platform,
+when it signed in and was last active) and can end one; that device is signed
+out on its next request.

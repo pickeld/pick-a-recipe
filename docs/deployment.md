@@ -10,11 +10,12 @@ The official image is available on Docker Hub: [`pickeld/pick-a-recipe`](https:/
 # Pull the latest image
 docker pull pickeld/pick-a-recipe:latest
 
-# Or pin an exact build: every push to main is also tagged with its commit SHA
+# Or pin an exact build by its full commit SHA
 docker pull pickeld/pick-a-recipe:<commit-sha>
 ```
 
-Published for `linux/amd64` and `linux/arm64`, so the same tag works on
+Those are the only tags: `:latest` and one per published commit; release
+versions (`vYY.MM.DD`) are not image tags. Published for `linux/amd64` and `linux/arm64`, so the same tag works on
 Intel/AMD machines, a Raspberry Pi 4 or 5 running a 64-bit OS, Apple Silicon
 and ARM cloud servers. 32-bit ARM (`linux/arm/v7`, e.g. 32-bit Raspberry Pi OS)
 is not supported: faster-whisper's CTranslate2 backend and deno ship no builds
@@ -22,9 +23,13 @@ for it.
 
 ## Building and Publishing to Docker Hub
 
-CI publishes the multi-arch image (`linux/amd64`, `linux/arm64`) on every push
-to main — see [`deploy.yml`](../.github/workflows/deploy.yml) — and will not move `:latest`
-unless both architectures built. To push one by hand:
+CI publishes the multi-arch image (`linux/amd64`, `linux/arm64`) after CI
+passes on a push to main — see [`deploy.yml`](../.github/workflows/deploy.yml) —
+and will not move `:latest` unless both architectures built. Commits that
+cannot change the image (docs, the mobile apps, release workflows; see
+`scripts/deploy-needed.sh`) are skipped, so not every commit gets a SHA tag. A
+manual run of the workflow always builds, and can redeploy an older main
+commit as a rollback. To push one by hand:
 
 ```bash
 docker logout && docker login -u pickeld   # or pickeld@gmail.com
@@ -39,7 +44,7 @@ Published as [`pickeld/pick-a-recipe`](https://hub.docker.com/r/pickeld/pick-a-r
 with a known version. Don't bump it by hand:
 `.github/workflows/yt-dlp-update.yml` checks PyPI once a day, and when a new
 stable `yt-dlp` is out it commits `fix: update yt-dlp to X` on a
-`bot/yt-dlp-X` branch, runs CI there, pushes that commit to main once CI
+`bot/yt-dlp-X` branch, runs CI and the Mobile impact check there, pushes that commit to main once CI
 passes, and then dispatches a release and a deploy. Nightly builds are ignored.
 
 - **Run it by hand** from Actions → *Update yt-dlp* → *Run workflow*. `dry_run`
@@ -59,7 +64,8 @@ Production on srv2 is managed by **Portainer**. Add credentials to `portainer/st
 ```bash
 cd /opt/pick-a-recipe
 cp portainer/stack.env portainer/stack.env.local
-# Edit stack.env.local: FLASK_SECRET_KEY, PORTAINER_URL, PORTAINER_USER, PORTAINER_PASSWORD
+# Edit stack.env.local: FLASK_SECRET_KEY, PORTAINER_URL and PORTAINER_API_KEY
+# (PORTAINER_USER / PORTAINER_PASSWORD still work as a fallback)
 
 ./scripts/portainer-migrate.sh
 ```

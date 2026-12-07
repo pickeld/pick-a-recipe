@@ -43,10 +43,10 @@ steps, a dish photo and nutrition. Then it helps you plan the week and shop for 
 - ⚖️ **Scale servings** and switch between metric and US units.
 - 🥗 **Nutrition** per serving, computed from the ingredients against a built-in food table and [Open Food Facts](https://world.openfoodfacts.org/), not guessed by the model.
 - 🗓️ **Meal planner** with week and month views, drag and drop, leftovers, and a private calendar (ICS) feed.
-- 🛒 **Shopping list** built from a recipe or the whole week, merged, grouped by aisle, aware of your pantry, synced live, and usable offline.
+- 🛒 **Shopping list** built from a recipe or the whole week, merged, grouped by aisle (it learns where you put things), synced live, and usable offline.
 - 🍽️ **Event menus** for a holiday or a dinner party, scaled to the guest count.
 - 👨‍🍳 **Cook mode**: full screen, screen kept awake, step by step with tap-to-start timers.
-- 🤖 **Sous Chef**: cook from what you have, find substitutions, use up food before it expires, plan the week.
+- 🤖 **Sous Chef**: find recipes for the ingredients you have, invent new ones, suggest substitutions, and plan the week.
 
 ### Yours to run
 
@@ -157,7 +157,7 @@ Without `JWT_SECRET_KEY` the web app works, but the handshake reports
 
 ## 📱 On your phone
 
-- **Android**: install the native app from the [latest release](https://github.com/pickeld/pick-a-recipe/releases/latest) (Android 10 and later). It asks for your server's address on first launch. See [docs/mobile.md](docs/mobile.md).
+- **Android**: install the native app from the APK on the [latest release](https://github.com/pickeld/pick-a-recipe/releases/latest) (Android 10 and later); a Google Play listing is on the way. It asks for your server's address on first launch. See [docs/mobile.md](docs/mobile.md).
 - **Any phone, as a PWA**: open your server in Chrome (Android) or Safari (iOS), then choose **Add to Home Screen**. Now **Share → Pick-a-Recipe** works straight from TikTok, Instagram or YouTube.
 
 PWA install and push notifications need HTTPS; `localhost` is the only exception.
@@ -203,7 +203,7 @@ pick-a-recipe/
 ├── frame_selector.py        # Picks the dish photo
 ├── web_recipe_fetcher.py    # Recipe pages (Schema.org first)
 ├── nutrition.py, units.py   # Nutrition and unit handling
-├── kitchen/                 # Library, planner, shopping, pantry, events, Sous Chef
+├── kitchen/                 # Library, planner, shopping, events, Sous Chef
 ├── mealie.py, tandoor.py    # Optional recipe manager uploads
 ├── ui/                      # Flask app, API and auth
 │   └── frontend/            # React PWA

@@ -2,27 +2,33 @@
 
 [← Back to README](../README.md)
 
-All configuration is managed through the web UI settings page (`/settings`).
-Instance configuration is admin-only: under OIDC, an operator must be in
-`OIDC_ADMIN_GROUP` (default `admins`) to change settings.
+Almost everything is configured on the settings page (`/settings`); the
+environment variables below cover what has to be known before the app starts.
+Instance settings are admin-only, since they hold API keys. Everyone else sees
+only Notifications, their account and **Delete my account**. Under OIDC, admins
+are the members of `OIDC_ADMIN_GROUP` (default `admins`).
 
 ## Settings
 
 | Setting | Description |
 |---------|-------------|
 | **AI Providers** | The models this instance can reach — see [AI providers](#ai-providers) |
-| **AI Extraction** | Which provider turns video and page content into a recipe |
-| **Speech to Text** | Whisper on this server, or a provider with an audio endpoint |
-| **Recipe Language** | Target language for recipe output (e.g., `hebrew`, `english`) |
-| **Target Language Code** | ISO language code for transcription (e.g., `he`, `en`) |
-| **Whisper Model** | Whisper model size (`tiny`, `small`, `medium`, `large`) |
-| **Output Target** | Recipe manager: `tandoor` or `mealie` |
-| **Tandoor Host** | URL of your Tandoor instance |
-| **Tandoor API Key** | API token from Tandoor |
-| **Mealie Host** | URL of your Mealie instance |
-| **Mealie API Key** | API token from Mealie |
-| **Confirm Before Upload** | Show recipe preview before uploading |
+| **AI Tasks → Recipes & Sous Chef** | Which provider (and optionally which model) turns video and page content into a recipe, runs imports and the Sous Chef |
+| **AI Tasks → Speech to text** | Whisper on this server, a provider with an audio endpoint, or **Off** (on-screen text only). Holds the Whisper model (`tiny`, `base`, `small` (default), `medium`, `large-v3`) and an optional HuggingFace token |
+| **Recipe language** | Language recipes are written in. Empty (the default) keeps each recipe in its source language |
+| **Transcription code** | ISO code of the language recipes are translated into (e.g. `he`, `en`). Speech itself is always auto-detected |
+| **Recipe Export** | Where saved recipes go: the built-in library (on by default), [Mealie](https://mealie.io/) and/or [Tandoor](https://tandoor.dev/), each with its host and API key. Every enabled destination gets every recipe |
+| **Confirm Before Upload** | Hold each recipe for your review before it is saved (on by default) |
 | **Nutrition lookup** | Look ingredients the built-in table does not know up in Open Food Facts (on by default; no API key needed) |
+| **Video Downloads** | Upload a `cookies.txt` so yt-dlp can fetch private or login-only posts ([troubleshooting](troubleshooting.md#instagram)) |
+| **Queue** | How many extractions run at once (1–16, default 3); `MAX_CONCURRENT_JOBS` overrides it |
+| **Notifications** | Push notifications for this browser ([details](#notifications)) |
+| **Users / Your account** | Accounts and passwords under local sign-in ([details](authentication.md#accounts-and-admins)) |
+| **App devices** | App sign-ins per account, when mobile sign-in is on ([details](authentication.md#app-devices)) |
+| **Backup Settings** | Export or import all settings as JSON. The export includes API keys, so keep it safe |
+
+Settings saved by older versions (`output_target`, `export_to_both`) are
+migrated to the Recipe Export switches automatically.
 
 ### Nutrition
 
@@ -34,8 +40,8 @@ and Hebrew.
 Anything the table does not recognise is looked up in
 [Open Food Facts](https://world.openfoodfacts.org/) — an open, collaborative food
 database with worldwide coverage, which needs no API key or account. Because its
-entries are individual branded products, the median of several popular matches is
-used rather than the first hit. Results are cached, outbound searches are capped
+entries are individual branded products, the median of the top few relevant
+matches is used rather than the first hit. Results are cached, outbound searches are capped
 at ten a minute to stay within what Open Food Facts asks of clients, and a failed
 lookup is simply skipped: nutrition is an extra, and never fails an extraction.
 
@@ -48,36 +54,42 @@ Open Food Facts data is published under the
 ### AI providers
 
 Nothing is hardcoded to a vendor. Under **Settings -> AI Providers** you add as
-many providers as you like, each one a name plus four things:
+many providers as you like. The form offers OpenAI, Google Gemini, Anthropic,
+OpenRouter (a preset with the base URL filled in) and "Other OpenAI-compatible";
+behind them each provider is a name plus four things:
 
 | Field | What it is |
 |-------|------------|
 | **API type** | The dialect the endpoint speaks: OpenAI (Responses API), OpenAI-compatible (Chat Completions), Google Gemini, or Anthropic (Claude) |
 | **API key** | The provider's key. A local server (Ollama, LM Studio, vLLM) needs none |
-| **Model** | Free text, always. Suggestions come from [models.dev](https://models.dev), but a model it has never heard of works just the same |
+| **Model** | Required, and free text. Suggestions with prices come from [models.dev](https://models.dev) (and from OpenRouter's own catalogue for OpenRouter), but a model they have never heard of works just the same |
 | **Base URL** | Only for OpenAI-compatible endpoints — `https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`, `http://localhost:11434/v1`, whatever you run |
 
-So OpenRouter is no longer a special case in the code: it is one
-OpenAI-compatible endpoint among many, distinguished only by its base URL. The
-same field reaches Groq, Together, DeepSeek, Mistral, xAI, LiteLLM, a
-self-hosted vLLM or an Ollama on your LAN.
+OpenRouter is an OpenAI-compatible endpoint like any other, with a preset and
+its own model list for convenience. The same base URL field reaches Groq,
+Together, DeepSeek, Mistral, xAI, LiteLLM, a self-hosted vLLM or an Ollama on
+your LAN.
 
 The sections below then *choose* from those providers rather than carrying keys
 of their own:
 
-- **AI Extraction** turns video and page content into a structured recipe. It
-  also reads on-screen text and picks the dish photo, so it needs a model that
-  can see images.
-- **Speech to Text** either runs Whisper on this server — no API, no network —
-  or posts the audio to a provider with an OpenAI-compatible
-  `/audio/transcriptions` endpoint. A provider that fails falls back to local
-  Whisper rather than losing the audio.
+- **Recipes & Sous Chef** turns video and page content into a structured
+  recipe, and also runs imports and the Sous Chef. It reads on-screen text and
+  picks the dish photo, so it needs a model that can see images. An optional
+  model override here takes precedence over the provider's own model.
+- **Speech to text** either runs Whisper on this server — no API, no network —
+  or posts the audio to an OpenAI or OpenAI-compatible provider's
+  `/audio/transcriptions` endpoint (model `whisper-1` by default), or is
+  **Off**, which never loads Whisper and relies on on-screen text alone. A
+  provider that fails falls back to local Whisper rather than losing the audio.
 
 The HuggingFace token under Speech to Text is not an AI provider key: it only
 makes the Whisper weights download faster and at a higher rate limit.
 
-If a model is retired, the app fails over to the next known-good model for that
-dialect and writes the working one back to that provider. OpenAI-compatible
+If a model is retired, or stays overloaded after three retries, the app fails
+over to the next known-good model for that dialect (OpenAI, Gemini or
+Anthropic) and writes the working one back to the setting it came from.
+Billing errors never fail over. OpenAI-compatible
 providers have no such chain — a model name that works on Groq is a 404 on
 OpenRouter — so there you get a clear error naming the provider instead.
 
@@ -92,7 +104,11 @@ selected.
 |----------|-------------|---------|
 | `HOST` | Host to bind to | `0.0.0.0` |
 | `PORT` | Port to listen on | `5006` |
-| `FLASK_SECRET_KEY` | Secret key for session cookies | Auto-generated |
+| `FLASK_SECRET_KEY` | Secret key for session cookies. When unset, one is generated into `ui/.flask_secret_key`, which a new container does not keep, signing everyone out; set it explicitly in Docker | Auto-generated |
+| `LOG_LEVEL` | `warning`, `info` or `debug` (restart after changing it) | `info` |
+| `DATA_DIR` | Where the SQLite database and `cookies.txt` live | `/app/data` in Docker |
+| `PUBLIC_URL` | The address users reach the app at, e.g. `https://recipes.example.com`. Used for the OIDC callback, share links and the same-origin check | derived from the request |
+| `TRUST_PROXY` | Honour `X-Forwarded-*` headers from a reverse proxy | `true` |
 | `FLASK_DEBUG` | Enable debug mode | `false` |
 | `MAX_CONCURRENT_JOBS` | Parallel extraction workers (1–16) | `3` (or Settings value) |
 | `AUTH_MODE` | `local` for accounts stored by this app, or `oidc` for SSO ([details](authentication.md)) | `local` |
@@ -106,7 +122,8 @@ selected.
 | `OIDC_SCOPES` | Scopes requested at the provider | `openid email profile groups` |
 | `OIDC_PROVIDER_NAME` | Name shown on the sign-in button | `SSO` |
 | `OIDC_REDIRECT_URI` | Callback URL, when `PUBLIC_URL` is not enough | derived |
-| `AUTHENTIK_*` | Deprecated aliases for the `OIDC_*` variables above | — |
+| `OIDC_TOKEN_ENDPOINT` / `OIDC_USERINFO_ENDPOINT` | Override the endpoints discovery would find | discovered |
+| `AUTHENTIK_*` | Deprecated aliases for `OIDC_ISSUER_URL`, `_CLIENT_ID`, `_CLIENT_SECRET`, `_USER_GROUP`, `_ADMIN_GROUP`, `_REDIRECT_URI`, `_TOKEN_ENDPOINT` and `_USERINFO_ENDPOINT` | — |
 | `JWT_SECRET_KEY` | Signing key for mobile app tokens; unset disables mobile auth | — |
 | `MOBILE_DEEP_LINK_SCHEMES` | Comma-separated URL schemes the app's sign-in callback (`<scheme>://auth/callback`) may use | `par` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Web Push signing pair ([details](#notifications)) | Generated on first use |
@@ -115,6 +132,7 @@ selected.
 | `PUSH_UNIFIEDPUSH` | Allow the UnifiedPush servers in `UNIFIEDPUSH_ORIGINS` | `false` |
 | `UNIFIEDPUSH_ORIGINS` | Comma-separated HTTPS origins of UnifiedPush servers | none |
 | `SESSION_COOKIE_SECURE` | Set secure cookie flag (use with HTTPS) | `false` |
+| `KITCHEN_BACKFILL` | Copy recipes from extraction history into the library at startup; `false` skips it | `true` |
 | `UPLOAD_MAX_BYTES` | Largest video file `POST /api/jobs/upload` accepts, in bytes (clamped to 1 MiB–2 GiB). The default stays under Cloudflare's 100 MB request limit; raise it only when no proxy in front caps bodies lower | `99614720` (95 MiB) |
 
 ## Notifications
@@ -178,4 +196,5 @@ Invalid list entries are ignored with a warning in the log. A subscription
 whose host is no longer allowed is skipped and logged, never deleted, so a
 config change can be undone. Rows are deleted only when the push service
 answers `404` or `410`. Each notification is at most 2,048 bytes of JSON: long
-recipe names and errors are cut short with "…".
+recipe names and errors are cut short with "…". A device that is offline gets
+the notification if it comes back within 6 hours.
