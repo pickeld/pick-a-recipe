@@ -25,7 +25,7 @@ from uploaders import (
     upload_recipe_to_targets,
 )
 from url_safety import UnsafeURLError, assert_public_http_url
-from video_downloader import VideoDownloader, apply_creator, creator_from_info
+from video_downloader import VideoDownloader, apply_creator, creator_comments, creator_from_info
 from web_recipe_fetcher import is_video_url, fetch_web_recipe, download_image
 
 logger = setup_logger(__name__)
@@ -143,13 +143,17 @@ def run_extraction_pipeline(
             reporter.update("info", f"Video: {title}", 15, video_title=title)
             vid_id, video_path = local_video.vid_id, local_video.path
             creator = None  # a shared file names no creator
+            comments: list[str] = []
         else:
             reporter.update("info", "Fetching video information...", 10)
             downloader = VideoDownloader(url)
-            item = downloader._get_info()
+            item = downloader._get_info(with_comments=config.CREATOR_COMMENTS_ENABLED)
             description = item.get("description", "No description available.")
             title = item.get("title", "Untitled")
             creator = creator_from_info(item)
+            comments = creator_comments(item)
+            if comments:
+                stats.add_text("\n".join(comments))
             reporter.update("info", f"Video: {title}", 15, video_title=title)
 
             if reporter.is_cancelled():
@@ -278,7 +282,9 @@ def run_extraction_pipeline(
         # The creator's written recipe, when the description links one: its
         # ingredient amounts win over the transcript's (linked_recipe.py).
         reporter.update("evaluate", "Looking for the creator's written recipe...", 82)
-        linked = find_linked_recipe(description)
+        # A pinned comment links the recipe as often as the description does.
+        linked = next(filter(None, (find_linked_recipe(text)
+                                    for text in [description, *comments])), None)
         if linked:
             stats.add_text(" ".join(linked["recipeIngredient"] + linked["recipeInstructions"]))
 
@@ -294,6 +300,7 @@ def run_extraction_pipeline(
             transcription=transcription,
             visual_text=visual_text,
             linked_recipe=linked,
+            creator_comments=comments,
             segments=segments,
             duration_s=_video_seconds(transcriber) if segments else None,
         )

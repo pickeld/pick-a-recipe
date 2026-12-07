@@ -14,6 +14,7 @@ import {
   DownloadIcon,
   UsersIcon,
   UtensilsIcon,
+  MessageSquareTextIcon,
 } from 'lucide-react'
 
 import { ApiError, api } from '@/lib/api'
@@ -233,6 +234,7 @@ export function SettingsPage() {
   const confirmBeforeUpload = get('confirm_before_upload') === 'true'
   // Default on: the lookup needs no key, so only an explicit 'false' means off.
   const nutritionLookupEnabled = get('nutrition_lookup_enabled') !== 'false'
+  const creatorCommentsEnabled = get('creator_comments_enabled') !== 'false'
   const hasCookiesFile = Boolean(loaded?.yt_dlp_cookies_file)
 
   // Every state opens with the same heading block, so React keeps its h1 from loading to loaded: route focus
@@ -302,6 +304,32 @@ export function SettingsPage() {
                   }}
                 />
               </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Creator comments */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <MessageSquareTextIcon className="size-4" />
+            {t('settings.creatorComments.title')}
+          </CardTitle>
+          <CardDescription>{t('settings.creatorComments.description')}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center gap-3">
+            <Switch
+              id="creator_comments_enabled"
+              checked={creatorCommentsEnabled}
+              onCheckedChange={checked =>
+                set('creator_comments_enabled', checked ? 'true' : 'false')
+              }
+            />
+            <div>
+              <Label htmlFor="creator_comments_enabled">{t('settings.creatorComments.toggle')}</Label>
+              <p className="text-xs text-muted-foreground">{t('settings.creatorComments.hint')}</p>
             </div>
           </div>
         </CardContent>
