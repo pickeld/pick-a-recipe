@@ -106,7 +106,7 @@ both auth modes. It lists each account's app sign-ins and can end one; that
 device is signed out on its next request. Resetting a password ends all of the
 account's app sign-ins but leaves its browser sessions signed in.
 
-See the [root README](../README.md#authentication) for the full setup.
+See the [authentication guide](../docs/authentication.md) for the full setup.
 
 ## Configuration
 
