@@ -1,5 +1,8 @@
-import { StarIcon } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ImagePlusIcon, Loader2Icon, StarIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { ownPhotoErrorKey } from '@/lib/own-photo'
 import { cn } from '@/lib/utils'
 import type { CandidateImage } from '@/types'
 
@@ -7,11 +10,17 @@ interface ImagePickerProps {
   images: CandidateImage[]
   value: number
   onChange: (index: number) => void
+  /** Adds the user's own photo as a choice; the tile is shown only with it. */
+  onUpload?: (file: File) => Promise<void>
+  /** Told when an upload starts and ends, so the parent can hold Confirm until the photo is in. */
+  onUploadingChange?: (busy: boolean) => void
 }
 
-export function ImagePicker({ images, value, onChange }: ImagePickerProps) {
+export function ImagePicker({ images, value, onChange, onUpload, onUploadingChange }: ImagePickerProps) {
   const { t } = useTranslation()
-  if (images.length === 0) return null
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  if (images.length === 0 && !onUpload) return null
 
   return (
     <div className="space-y-2">
@@ -52,7 +61,44 @@ export function ImagePicker({ images, value, onChange }: ImagePickerProps) {
             )}
           </button>
         ))}
+        {onUpload && (
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            aria-label={t('tasks.ownPhoto')}
+            className="flex aspect-square flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed border-muted-foreground/40 text-xs text-muted-foreground hover:border-muted-foreground/70 disabled:opacity-60"
+          >
+            {uploading
+              ? <Loader2Icon className="size-5 animate-spin" aria-hidden="true" />
+              : <ImagePlusIcon className="size-5" aria-hidden="true" />}
+            <span>{t('tasks.ownPhoto')}</span>
+          </button>
+        )}
       </div>
+      {onUpload && (
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            setUploading(true)
+            onUploadingChange?.(true)
+            try {
+              await onUpload(file)
+            } catch (err) {
+              toast.error(t(ownPhotoErrorKey(err)))
+            } finally {
+              setUploading(false)
+              onUploadingChange?.(false)
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

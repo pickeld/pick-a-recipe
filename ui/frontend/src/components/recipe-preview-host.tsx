@@ -98,6 +98,9 @@ export function RecipePreviewHost() {
     ),
   )
 
+  // Confirm and Cancel wait for an own photo still uploading, or the old choice would be published.
+  const [photoUploading, setPhotoUploading] = useState(false)
+
   const confirmUpload = useMutation({
     mutationFn: (state: PreviewState) =>
       api.confirmPendingUpload(state.uploadId, {
@@ -148,17 +151,31 @@ export function RecipePreviewHost() {
 
         {preview && (
           <div className="space-y-4">
-            {(preview.pendingUpload.candidate_images ?? []).length > 0 && (
-              <ImagePicker
-                images={preview.pendingUpload.candidate_images}
-                value={preview.selectedImageIndex}
-                onChange={(index) =>
-                  setPreview((current) =>
-                    current ? { ...current, selectedImageIndex: index } : current,
-                  )
-                }
-              />
-            )}
+            <ImagePicker
+              images={preview.pendingUpload.candidate_images ?? []}
+              value={preview.selectedImageIndex}
+              onChange={(index) =>
+                setPreview((current) =>
+                  current ? { ...current, selectedImageIndex: index } : current,
+                )
+              }
+              onUpload={async (file) => {
+                const photo = await api.addPendingUploadImage(preview.uploadId, file)
+                setPreview((current) =>
+                  current && current.uploadId === preview.uploadId
+                    ? {
+                        ...current,
+                        pendingUpload: {
+                          ...current.pendingUpload,
+                          candidate_images: [...(current.pendingUpload.candidate_images ?? []), photo],
+                        },
+                        selectedImageIndex: photo.index,
+                      }
+                    : current,
+                )
+              }}
+              onUploadingChange={setPhotoUploading}
+            />
             <RecipeEditForm
               key={preview.uploadId}
               recipe={preview.recipe}
@@ -175,7 +192,7 @@ export function RecipePreviewHost() {
             onClick={() => {
               if (preview) cancelUpload.mutate(preview.uploadId)
             }}
-            disabled={cancelUpload.isPending}
+            disabled={cancelUpload.isPending || photoUploading}
           >
             {t('common.cancel')}
           </Button>
@@ -183,7 +200,7 @@ export function RecipePreviewHost() {
             onClick={() => {
               if (preview) confirmUpload.mutate(preview)
             }}
-            disabled={confirmUpload.isPending}
+            disabled={confirmUpload.isPending || photoUploading}
           >
             {t('tasks.confirmUpload')}
           </Button>

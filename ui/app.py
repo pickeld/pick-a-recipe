@@ -56,6 +56,7 @@ from database import (
     get_job, get_active_jobs,
     list_jobs_by_states, count_jobs_by_states, update_job_priority,
     get_pending_upload, get_pending_upload_by_job, get_pending_uploads,
+    add_pending_upload_candidate,
     cleanup_expired_pending_uploads, cleanup_old_jobs,
     save_push_subscription, get_push_subscriptions, delete_push_subscription,
     set_push_subscription_language, FamilyEnded,
@@ -3717,6 +3718,51 @@ def confirm_pending_upload_api(upload_id):
         return jsonify({'error': result.get('error', 'Already processed')}), status
     return jsonify({'status': 'confirmed', 'upload_id': upload_id,
                     'job_id': result.get('job_id')})
+
+
+@app.route('/api/pending-uploads/<upload_id>/image', methods=['POST'])
+@api_login_required
+def add_pending_upload_image_api(upload_id):
+    """Add the user's own photo to a pending upload's image choices.
+
+    The photo is validated and re-encoded like a library photo, then offered
+    beside the video frames; confirming with its index uploads it everywhere.
+    Answers the new choice in the candidate_images shape.
+    """
+    from kitchen import images as kitchen_images
+
+    user_id, is_admin = _scope()
+    upload = get_pending_upload(upload_id, user_id=user_id, is_admin=is_admin)
+    if not upload or upload['status'] != 'pending':
+        return jsonify({'error': 'Pending upload not found or already processed',
+                        'code': 'upload_not_pending'}), 404
+    file = request.files.get('image')
+    if file is None:
+        return jsonify({'error': "Attach an image in the 'image' field", 'code': 'no_image'}), 400
+    try:
+        data = kitchen_images.prepare_image_bytes(file.read(kitchen_images.MAX_IMAGE_BYTES + 1))
+    except kitchen_images.ImageError as exc:
+        return jsonify({'error': str(exc), 'code': 'invalid_image'}), 400
+    # Beside the video frames in the job's artifact dir: it survives a restart
+    # and is pruned with the job (job_manager.prune_artifact_dirs).
+    from config import DATA_DIR
+    photo_dir = os.path.join(DATA_DIR, 'artifacts', upload['job_id'])
+    os.makedirs(photo_dir, exist_ok=True)
+    path = os.path.join(photo_dir, f'own-{secrets.token_hex(8)}.jpg')
+    with open(path, 'wb') as f:
+        f.write(data)
+    index = add_pending_upload_candidate(upload_id, path)
+    if index is None:
+        os.remove(path)
+        # Approved or cancelled since the check above, or already full.
+        current = get_pending_upload(upload_id, user_id=user_id, is_admin=is_admin)
+        if not current or current['status'] != 'pending':
+            return jsonify({'error': 'Pending upload not found or already processed',
+                            'code': 'upload_not_pending'}), 404
+        return jsonify({'error': 'This recipe cannot take more photos',
+                        'code': 'too_many_photos'}), 409
+    return jsonify({'index': index, 'data': base64.b64encode(data).decode('utf-8'),
+                    'path': path, 'is_best': False}), 201
 
 
 @app.route('/api/pending-uploads/<upload_id>/cancel', methods=['POST'])
