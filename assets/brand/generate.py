@@ -6,10 +6,8 @@ Run from the repository root (needs Pillow):
 
 The source is the PWA icon art, ui/static/icons/icon-512x512.png (the same picture as
 icon-192x192.png, at the largest size we have): a chef hat with a robot eye and arm, video
-cards and a Tandoor / Mealie box, on a transparent background. platform_cards.py first turns
-the three play-button cards into TikTok, Instagram and YouTube; the result is saved as
-icon-art-512.png. Every output places it on white, centred on its smallest enclosing circle
-so nothing is clipped by a launcher mask.
+cards and a Tandoor / Mealie box, on a transparent background. Every output places it on
+white, centred on its smallest enclosing circle so nothing is clipped by a launcher mask.
 """
 
 from __future__ import annotations
@@ -18,8 +16,6 @@ import math
 import os
 
 from PIL import Image, ImageDraw
-
-import platform_cards
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCE = os.path.join(ROOT, "ui", "static", "icons", "icon-512x512.png")
@@ -36,8 +32,7 @@ DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 
 def subject():
     """The art cropped to its visible pixels, and its enclosing circle (cx, cy, r) in crop pixels."""
-    art = platform_cards.compose(Image.open(SOURCE).convert("RGBA"))
-    art.save(os.path.join(BRAND, "icon-art-512.png"), optimize=True)
+    art = Image.open(SOURCE).convert("RGBA")
     alpha = art.getchannel("A").point(lambda v: 255 if v > 24 else 0)
     art = art.crop(alpha.getbbox())
     alpha = alpha.crop(alpha.getbbox())
