@@ -22,6 +22,7 @@ from kitchen.convert import convert_amount, convert_recipe_text
 from kitchen.db import connect
 from kitchen.ingredients import parse_ingredient_line
 from kitchen.quantities import Quantity, format_quantity, is_scalable, parse_quantity, scale
+from kitchen.step_amounts import scale_step_text
 from kitchen.timers import detect_timers
 from units import canonicalize_unit
 
@@ -413,9 +414,35 @@ def _write_ingredients(conn: sqlite3.Connection, recipe_id: str, ingredients: li
     kosher.store(conn, recipe_id, ingredients)
 
 
+_HEBREW_PREFIXES = "והבלכמש"
+
+
+def _hebrew_stems(word: str) -> set[str]:
+    """A Hebrew word without its one-letter prefixes (ה, ו, ב, ל, כ, מ, ש) and plural ending.
+
+    "הבצל" and "בצלים" both give "בצל". Words that are not Hebrew give nothing: the
+    English match is a plain prefix match.
+    """
+    if not _HEBREW.search(word):
+        return set()
+    forms = {word}
+    current = word
+    for _ in range(2):
+        if len(current) > 3 and current[0] in _HEBREW_PREFIXES:
+            current = current[1:]
+            forms.add(current)
+    for form in list(forms):
+        if len(form) > 4 and form.endswith(("ים", "ות")):
+            forms.add(form[:-2])
+    return {f for f in forms if len(f) >= 3}
+
+
 def _link_ingredients(step_text: str, ingredients: list[dict]) -> list[int]:
     """Positions of ingredients whose food name appears in the step text."""
     folded = step_text.casefold()
+    step_stems: set[str] = set()
+    for word in re.split(r"[^\w\u0590-\u05FF]+", folded):
+        step_stems |= _hebrew_stems(word)
     refs = []
     for ing in ingredients:
         food = ing["food"].casefold()
@@ -424,7 +451,9 @@ def _link_ingredients(step_text: str, ingredients: list[dict]) -> list[int]:
         if words:
             candidates.add(words[-1])
             candidates.add(words[0])
-        if any(c and re.search(rf"(?<![\w\u0590-\u05FF]){re.escape(c)}", folded) for c in candidates):
+        if any(c and re.search(rf"(?<![\w\u0590-\u05FF]){re.escape(c)}", folded) for c in candidates) or any(
+            _hebrew_stems(c) & step_stems for c in candidates if c
+        ):
             refs.append(ing["position"])
     return refs
 
@@ -921,17 +950,18 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         base = row["servings"]
         target = servings if servings and servings > 0 else base
         factor = (target / base) if (base and target) else 1.0
-        ingredients = [
-            _scaled_ingredient(r, factor, units)
-            for r in conn.execute(
-                "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (rid,)
-            )
-        ]
+        raw_rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (rid,)
+        )]
+        ingredients = [_scaled_ingredient(r, factor, units) for r in raw_rows]
         steps = [
             {
-                "position": r["position"], "section": r["section"], "text": r["text"],
+                "position": r["position"], "section": r["section"],
+                # Amounts written in the words follow the serving count like the ingredient list.
+                "text": scale_step_text(r["text"], factor, raw_rows),
                 "timers": json.loads(r["timers"] or "[]"),
-                "ingredient_refs": json.loads(r["ingredient_refs"] or "[]"),
+                # A step nobody linked still shows the ingredients its words name.
+                "ingredient_refs": json.loads(r["ingredient_refs"] or "[]") or _link_ingredients(r["text"], raw_rows),
                 # Second of the source video where the step starts; None when unknown.
                 "start_s": r["start_s"],
             }

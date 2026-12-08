@@ -184,9 +184,10 @@ export function RecipePage() {
   // recipe on screen, which lag `units` while the new one loads, so words and amounts match.
   const recipeKey = recipe?.id ?? ''
   const shownUnits = recipe?.units ?? 'original'
+  const shownServings = recipe?.servings ?? null
   const { data: translation } = useQuery({
-    queryKey: ['kitchen', 'translation', recipeKey, shownLang, shownUnits],
-    queryFn: () => kitchen.getTranslation(recipeKey, shownLang as TranslationLanguage, shownUnits),
+    queryKey: ['kitchen', 'translation', recipeKey, shownLang, shownUnits, shownServings],
+    queryFn: () => kitchen.getTranslation(recipeKey, shownLang as TranslationLanguage, shownUnits, shownServings),
     enabled: !!shownLang && !!recipeKey,
     // Switching units keeps the words on screen until their converted copy arrives.
     placeholderData: (previous, query) =>
@@ -600,7 +601,7 @@ export function RecipePage() {
           <Card>
             <CardHeader><CardTitle><SectionHeading>{t('recipe.steps')}</SectionHeading></CardTitle></CardHeader>
             <CardContent>
-              {recipe.steps.length ? <StepList steps={shown.steps} recipeName={shown.name} dir={contentDir} sourceUrl={recipe.source_url} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
+              {recipe.steps.length ? <StepList steps={shown.steps} ingredients={shown.ingredients} recipeName={shown.name} dir={contentDir} sourceUrl={recipe.source_url} /> : <p className="text-sm text-muted-foreground">{t('recipe.noSteps')}</p>}
             </CardContent>
           </Card>
           <Card>

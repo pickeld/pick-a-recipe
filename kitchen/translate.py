@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from kitchen import souschef
 from kitchen.db import connect
 from kitchen.recipes import RecipeInvalid, RecipeNotFound
+from kitchen.step_amounts import scale_step_text
 
 # Target languages offered, with the name the model is told. Kept small on
 # purpose: the interface speaks English and Hebrew.
@@ -139,7 +140,9 @@ def translate(recipe_id: str, lang: str) -> dict:
     return get_translation(recipe_id, lang)
 
 
-def get_translation(recipe_id: str, lang: str) -> dict:
+def get_translation(recipe_id: str, lang: str, servings: float | None = None) -> dict:
+    """The stored translation. With ``servings`` the amounts written in its step text are
+    scaled from the recipe's own serving count, as ``recipes.get_recipe`` does for the original."""
     _check_lang(lang)
     with connect() as conn:
         row = conn.execute(
@@ -149,7 +152,22 @@ def get_translation(recipe_id: str, lang: str) -> dict:
         if not row:
             raise RecipeNotFound(f"{recipe_id}/{lang}")
         current = _hash(_words(conn, recipe_id))
-    return _out(lang, json.loads(row["payload"]), row["source_hash"], current, row["updated_at"])
+        base = conn.execute("SELECT servings FROM recipes WHERE id = ?", (recipe_id,)).fetchone()["servings"]
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,)
+        )]
+    words = json.loads(row["payload"])
+    if servings and servings > 0 and base:
+        factor = servings / base
+        # Amounts come from the original rows; only the names are the translation's.
+        named = [
+            {**r, "food": w.get("food") or r["food"]}
+            for r, w in zip(rows, words.get("ingredients", []))
+        ] or rows
+        words["steps"] = [
+            {**step, "text": scale_step_text(step["text"], factor, named)} for step in words.get("steps", [])
+        ]
+    return _out(lang, words, row["source_hash"], current, row["updated_at"])
 
 
 def list_translations(recipe_id: str) -> list[dict]:

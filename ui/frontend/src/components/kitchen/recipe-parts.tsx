@@ -145,28 +145,56 @@ export function IngredientList({
   )
 }
 
-/** `sourceUrl` turns on "watch this step" for steps with a start time (StepVideoLink). */
-export function StepList({ steps, recipeName, dir, sourceUrl }: { steps: Step[]; recipeName: string; dir?: 'rtl' | 'ltr'; sourceUrl?: string }) {
+/**
+ * The preparation as a line of stations: a numbered stop per step on one vertical line, with the step's
+ * words and, under them, the ingredients it uses at the amounts of the serving count on screen.
+ * `ingredients` are the recipe's (scaled, and translated when a translation is shown); a step's
+ * `ingredient_refs` pick its own. `sourceUrl` turns on "watch this step" for steps with a start time (StepVideoLink).
+ */
+export function StepList({ steps, recipeName, dir, sourceUrl, ingredients = [] }: {
+  steps: Step[]; recipeName: string; dir?: 'rtl' | 'ltr'; sourceUrl?: string; ingredients?: Ingredient[]
+}) {
   let section = ''
   return (
-    <ol className="selectable grid gap-4" dir={dir}>
+    <ol className="selectable" dir={dir} data-testid="step-stations">
       {steps.map((s, idx) => {
         const header = s.section && s.section !== section ? s.section : null
         section = s.section
+        const used = ingredients.filter((i) => s.ingredient_refs.includes(i.position))
         return (
-          <li key={s.position}>
-            {header && <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{header}</p>}
-            <div className="flex gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{idx + 1}</span>
-              <div className="flex-1">
-                <p className="leading-relaxed" dir={dir ?? 'auto'}>{s.text}</p>
-                {s.timers.length > 0 && (
-                  <div className="no-print mt-1.5 flex flex-wrap gap-1.5">
-                    {s.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipeName} />)}
-                  </div>
-                )}
-                <StepVideoLink sourceUrl={sourceUrl} startS={s.start_s} className="mt-1.5" />
-              </div>
+          <li key={s.position} className="relative ps-10 pb-6 last:pb-0" data-testid="step-station">
+            {/* The line runs from each dot to the next, through a section heading, and stops at the last dot. */}
+            {header && (
+              <p className="relative mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                {idx > 0 && <span aria-hidden="true" className="absolute -start-[29px] top-0 -bottom-2 w-0.5 bg-border" />}
+                {header}
+              </p>
+            )}
+            <div className="relative">
+              {idx < steps.length - 1 && <span aria-hidden="true" className="absolute -start-[29px] top-3 -bottom-6 w-0.5 bg-border" />}
+              <span className="absolute -start-10 top-0 flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                {idx + 1}
+              </span>
+              <p className="leading-relaxed" dir={dir ?? 'auto'}>{s.text}</p>
+              {used.length > 0 && (
+                <ul className="mt-1.5 flex flex-wrap items-center text-sm" data-testid="station-ingredients">
+                  {used.map((i) => {
+                    const { amount, rest } = ingredientText(i, dir)
+                    return (
+                      <li key={i.position} className="not-first:before:mx-2 not-first:before:text-muted-foreground/50 not-first:before:content-['|']">
+                        {amount && <span className="font-semibold tabular-nums">{amount} </span>}
+                        <span className="text-muted-foreground">{rest}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              {s.timers.length > 0 && (
+                <div className="no-print mt-1.5 flex flex-wrap gap-1.5">
+                  {s.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipeName} />)}
+                </div>
+              )}
+              <StepVideoLink sourceUrl={sourceUrl} startS={s.start_s} className="mt-1.5" />
             </div>
           </li>
         )
