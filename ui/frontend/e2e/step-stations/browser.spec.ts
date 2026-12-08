@@ -18,7 +18,7 @@ const GOULASH = {
   ],
   steps: [
     { position: 0, section: '', text: 'מחממים שמן זית בסיר גדול ומטגנים את הבצל עד להזהבה קלה.', timers: [], ingredient_refs: [0, 1] },
-    { position: 1, section: '', text: 'מוסיפים 1000 גרם בשר ומבשלים.', timers: [], ingredient_refs: [] },
+    { position: 1, section: '', text: 'מוסיפים 1000 גרם בשר ומבשלים.', timers: [{ seconds: 1200, max_seconds: null, label: '20 דקות' }], ingredient_refs: [] },
   ],
 }
 
@@ -51,7 +51,30 @@ test('the stations stack down one vertical line, the numbers on the reading side
   const [a, b] = [await stations.nth(0).boundingBox(), await stations.nth(1).boundingBox()]
   expect(a && b && b.y > a.y + a.height - 1).toBe(true)
   // Hebrew reads right to left: the number sits at the right edge of its station.
-  const number = stations.nth(0).locator('span', { hasText: /^1$/ })
+  const number = stations.nth(0).getByRole('button', { name: 'Highlight step 1' })
   const [n, s] = [await number.boundingBox(), await stations.nth(0).boundingBox()]
   expect(n && s && n.x + n.width > s.x + s.width - 4).toBe(true)
+})
+
+test('a click picks a step, which stands out, and its timer becomes a start button', async ({ page }) => {
+  await stub(page)
+  await page.goto('/library/a')
+  const stations = page.getByTestId('step-station')
+  const second = stations.nth(1)
+  const timer = second.getByRole('button', { name: /20/ })
+  await expect(second).not.toHaveAttribute('data-active')
+  await expect(timer).not.toContainText('Start timer')
+  await second.getByText('מוסיפים 1000 גרם בשר ומבשלים.').click()
+  await expect(second).toHaveAttribute('data-active', 'true')
+  await expect(stations.first()).not.toHaveAttribute('data-active')
+  await expect(timer).toContainText('Start timer')
+  // Starting it puts it in the tray; the step stays picked.
+  await timer.click()
+  await expect(page.locator('[data-timer-tray]')).toBeVisible()
+  await expect(second).toHaveAttribute('data-active', 'true')
+  // Another click on the step, or on its number, puts it back; the number works from the keyboard.
+  await second.getByRole('button', { name: 'Highlight step 2' }).press('Enter')
+  await expect(second).not.toHaveAttribute('data-active')
+  await stations.first().getByRole('button', { name: 'Highlight step 1' }).click()
+  await expect(stations.first()).toHaveAttribute('data-active', 'true')
 })

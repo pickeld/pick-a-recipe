@@ -149,11 +149,15 @@ export function IngredientList({
  * The preparation as a line of stations: a numbered stop per step on one vertical line, with the step's
  * words and, under them, the ingredients it uses at the amounts of the serving count on screen.
  * `ingredients` are the recipe's (scaled, and translated when a translation is shown); a step's
- * `ingredient_refs` pick its own. `sourceUrl` turns on "watch this step" for steps with a start time (StepVideoLink).
+ * `ingredient_refs` pick its own. A click (or the number, from the keyboard) picks a step: it stands out,
+ * and its timers become buttons that start them. `sourceUrl` turns on "watch this step" for steps with a
+ * start time (StepVideoLink).
  */
 export function StepList({ steps, recipeName, dir, sourceUrl, ingredients = [] }: {
   steps: Step[]; recipeName: string; dir?: 'rtl' | 'ltr'; sourceUrl?: string; ingredients?: Ingredient[]
 }) {
+  const { t } = useTranslation()
+  const [active, setActive] = useState<number | null>(null)
   let section = ''
   return (
     <ol className="selectable" dir={dir} data-testid="step-stations">
@@ -161,40 +165,63 @@ export function StepList({ steps, recipeName, dir, sourceUrl, ingredients = [] }
         const header = s.section && s.section !== section ? s.section : null
         section = s.section
         const used = ingredients.filter((i) => s.ingredient_refs.includes(i.position))
+        const on = active === s.position
+        const toggle = () => setActive(on ? null : s.position)
         return (
-          <li key={s.position} className="relative ps-10 pb-6 last:pb-0" data-testid="step-station">
-            {/* The line runs from each dot to the next, through a section heading, and stops at the last dot. */}
-            {header && (
-              <p className="relative mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                {idx > 0 && <span aria-hidden="true" className="absolute -start-[29px] top-0 -bottom-2 w-0.5 bg-border" />}
-                {header}
-              </p>
-            )}
-            <div className="relative">
-              {idx < steps.length - 1 && <span aria-hidden="true" className="absolute -start-[29px] top-3 -bottom-6 w-0.5 bg-border" />}
-              <span className="absolute -start-10 top-0 flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-                {idx + 1}
-              </span>
-              <p className="leading-relaxed" dir={dir ?? 'auto'}>{s.text}</p>
-              {used.length > 0 && (
-                <ul className="mt-1.5 flex flex-wrap items-center text-sm" data-testid="station-ingredients">
-                  {used.map((i) => {
-                    const { amount, rest } = ingredientText(i, dir)
-                    return (
-                      <li key={i.position} className="not-first:before:mx-2 not-first:before:text-muted-foreground/50 not-first:before:content-['|']">
-                        {amount && <span className="font-semibold tabular-nums">{amount} </span>}
-                        <span className="text-muted-foreground">{rest}</span>
-                      </li>
-                    )
-                  })}
-                </ul>
+          <li
+            key={s.position}
+            className="relative flow-root ps-10 pb-6 last:pb-0"
+            data-testid="step-station"
+            data-active={on || undefined}
+            onClick={(e) => {
+              // Links, buttons and a text selection keep their own meaning.
+              if ((e.target as HTMLElement).closest('a, button') || window.getSelection()?.toString()) return
+              toggle()
+            }}
+          >
+            <div className={cn('relative -mx-2 -my-1.5 cursor-pointer rounded-lg px-2 py-1.5 transition-colors', on && 'bg-primary/5 ring-1 ring-primary/30')}>
+              {/* The line runs from each dot to the next, through a section heading, and stops at the last dot. */}
+              {header && (
+                <p className="relative mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  {idx > 0 && <span aria-hidden="true" className="absolute -start-[29px] top-0 -bottom-2 w-0.5 bg-border" />}
+                  {header}
+                </p>
               )}
-              {s.timers.length > 0 && (
-                <div className="no-print mt-1.5 flex flex-wrap gap-1.5">
-                  {s.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipeName} />)}
-                </div>
-              )}
-              <StepVideoLink sourceUrl={sourceUrl} startS={s.start_s} className="mt-1.5" />
+              <div className="relative">
+                {idx < steps.length - 1 && <span aria-hidden="true" className="absolute -start-[29px] top-3 -bottom-6 w-0.5 bg-border" />}
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={t('recipe.pickStep', { n: idx + 1 })}
+                  onClick={toggle}
+                  className={cn(
+                    'absolute -start-10 top-0 flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground outline-none transition-transform focus-visible:ring-2 focus-visible:ring-ring',
+                    on && 'scale-125 ring-4 ring-primary/25',
+                  )}
+                >
+                  {idx + 1}
+                </button>
+                <p className={cn('leading-relaxed', on && 'font-medium')} dir={dir ?? 'auto'}>{s.text}</p>
+                {used.length > 0 && (
+                  <ul className="mt-1.5 flex flex-wrap items-center text-sm" data-testid="station-ingredients">
+                    {used.map((i) => {
+                      const { amount, rest } = ingredientText(i, dir)
+                      return (
+                        <li key={i.position} className="not-first:before:mx-2 not-first:before:text-muted-foreground/50 not-first:before:content-['|']">
+                          {amount && <span className="font-semibold tabular-nums">{amount} </span>}
+                          <span className="text-muted-foreground">{rest}</span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+                {s.timers.length > 0 && (
+                  <div className="no-print mt-1.5 flex flex-wrap gap-1.5">
+                    {s.timers.map((timer, i) => <TimerChip key={i} timer={timer} recipe={recipeName} prominent={on} />)}
+                  </div>
+                )}
+                <StepVideoLink sourceUrl={sourceUrl} startS={s.start_s} className="mt-1.5" />
+              </div>
             </div>
           </li>
         )
