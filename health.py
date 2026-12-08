@@ -89,8 +89,7 @@ def check_ytdlp(probe_network: bool = False) -> dict:
                 "yt-dlp", False,
                 f"yt-dlp {version} failed a live extraction probe: {exc}",
                 "yt-dlp likely needs an upgrade to match platform changes: "
-                "pip install --upgrade yt-dlp. For YouTube bot checks, configure "
-                "cookies in Settings.",
+                "pip install --upgrade yt-dlp.",
             )
 
     return _result("yt-dlp", True, f"yt-dlp {version} OK (ffmpeg, deno, curl-cffi present)")

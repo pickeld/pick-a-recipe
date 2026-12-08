@@ -292,20 +292,6 @@ export const api = {
       { method: 'POST', json: payload },
     ),
 
-  uploadCookies: (file: File) => {
-    const form = new FormData()
-    form.append('cookies_file', file)
-    return request<{ status: string; message: string; path: string }>(
-      '/api/cookies/upload',
-      { method: 'POST', body: form },
-    )
-  },
-
-  deleteCookies: () =>
-    request<{ status: string; message: string }>('/api/cookies/delete', {
-      method: 'DELETE',
-    }),
-
   // ===== Push notifications =====
   pushVapidKey: () => request<{ key: string }>('/api/push/vapid-key'),
 
