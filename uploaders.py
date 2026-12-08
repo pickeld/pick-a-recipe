@@ -134,7 +134,8 @@ def upload_recipe_to_targets(recipe_data: dict, image_path: Optional[str], *,
         try:
             units = account_units(username)
         except Exception as lookup_error:
-            units_error = f'Could not read the units setting: {lookup_error}'
+            logger.error(f'[Upload] Could not read the units setting of {username!r}: {lookup_error}')
+            units_error = 'Could not read the account units setting'
     results: list[tuple[str, bool, Optional[str]]] = []
     for target in targets:
         try:

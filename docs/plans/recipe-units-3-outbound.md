@@ -48,3 +48,9 @@ PR 1 owns the DB/account API and unit hook; PR 2 owns the converter, recipe read
  `lb`) and writes a range as `low-high`.
 - Tests: `test_cooklang_converted_range_round_trips` and the download tests are
  in tests/test_export_downloads.py; the rest are in tests/test_export_units.py.
+
+### After review
+- A converted flat line keeps text that only the raw line has ("milk, divided"), with the written amount added at the end.
+- US pints, quarts and gallons stay as written in the `us` system (shared `convert_amount`, so the display path matches).
+- A failed units lookup logs the detail and shows a fixed message.
+- Known: a Schema.org recipe that has only flat `recipeIngredient` lines (no `recipeIngredients` rows) keeps its ingredient amounts as written; its description and steps still get temperatures converted. An admin re-uploading someone else's history entry sends it in the admin's units, as the README says.

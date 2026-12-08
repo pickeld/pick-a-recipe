@@ -6,6 +6,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from kitchen.convert import convert_amount, from_base, to_base  # noqa: E402
+from units import canonicalize_unit  # noqa: E402
 from kitchen.quantities import (  # noqa: E402
     Quantity,
     format_amount,
@@ -223,3 +224,8 @@ def test_split_quantity_unit_long_whitespace_is_fast():
     start = time.perf_counter()
     split_quantity_unit("1" + " " * 8000 + "g", "")
     assert time.perf_counter() - start < 0.5
+
+
+def test_us_units_stay_as_written_in_the_us_system():
+    for unit in ("pint", "quart", "gallon", "cup", "oz", "lb", "fl oz"):
+        assert convert_amount(2, unit, "us") == (2, canonicalize_unit(unit))

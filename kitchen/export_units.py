@@ -112,6 +112,20 @@ def _line(*parts: object) -> str:
     return " ".join(str(p) for p in parts if p)
 
 
+def _converted_line(converted: _Converted, food: object, note: str, raw: object) -> str:
+    """The flat ingredient line for a converted row.
+
+    When the raw line begins with the amount as written, everything after it
+    stays ("milk, divided"), with the written amount added at the end; a line
+    that does not is rebuilt from the amount, food and note.
+    """
+    raw = " ".join(str(raw or "").split())
+    rest = raw[len(converted.written):] if converted.written and raw.startswith(converted.written) else ""
+    if rest.strip():
+        return f"{_line(converted.quantity, converted.unit)}{rest} ({converted.written})"
+    return _line(converted.quantity, converted.unit, " ".join(str(food or "").split()), note)
+
+
 def _instructions(node: object, system: str) -> object:
     """The same instruction structure with its text converted."""
     if isinstance(node, str):
@@ -145,7 +159,7 @@ def schema_export_copy(schema: dict, system: str) -> dict:
             if converted is None:
                 continue
             notes = _note(converted.written, row.get("notes"))
-            line = _line(converted.quantity, converted.unit, " ".join(str(row.get("food") or "").split()), notes)
+            line = _converted_line(converted, row.get("food"), notes, row.get("raw"))
             row.update(quantity=converted.quantity, unit=converted.unit, notes=notes, raw=line)
             changed = True
             if aligned:
@@ -176,7 +190,7 @@ def library_export_copy(recipe: dict, system: str) -> dict:
             quantity=converted.quantity, unit=converted.unit, notes=notes,
             amount=converted.low, amount_max=converted.high,
             display_quantity=converted.quantity, display_unit=converted.unit,
-            raw=_line(converted.quantity, converted.unit, ing.get("food"), notes),
+            raw=_converted_line(converted, ing.get("food"), notes, ing.get("raw")),
         )
     if isinstance(out.get("description"), str) and out["description"].strip():
         out["description"] = _temperatures(out["description"], system)

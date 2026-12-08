@@ -74,7 +74,7 @@ def test_metric_copy_converts_only_what_it_can():
         ("0.001", "ml", ""),
     ]
     assert out["recipeIngredient"][:3] == [
-        "540 ml flour (2 1/4 cups), sifted", "720-1200 ml stock (3-5 cups)", "300g pasta",
+        "540 ml flour, sifted (2 1/4 cups)", "720-1200 ml stock (3-5 cups)", "300g pasta",
     ]
     assert out["recipeIngredients"][0]["raw"] == out["recipeIngredient"][0]
     assert out["description"] == "Bake at 175°C."
@@ -113,7 +113,7 @@ def test_external_payload_keeps_original_amount_note():
     out = export_units.schema_export_copy(RECIPE, "metric")
     flour, stock = _mealie_rows(out)[:2]
     assert (flour["quantity"], flour["unit"]["name"], flour["note"], flour["originalText"]) == (
-        540, "ml", "(2 1/4 cups), sifted", "540 ml flour (2 1/4 cups), sifted")
+        540, "ml", "(2 1/4 cups), sifted", "540 ml flour, sifted (2 1/4 cups)")
     # Mealie keeps sending a range's low end; the full range stays in the text.
     assert (stock["quantity"], stock["note"], stock["originalText"]) == (
         720, "(3-5 cups)", "720-1200 ml stock (3-5 cups)")
@@ -121,7 +121,7 @@ def test_external_payload_keeps_original_amount_note():
     rows = [i for step in payload["steps"] for i in step["ingredients"]]
     flour, stock, _, oil = rows[:4]
     assert (flour["amount"], flour["unit"], flour["note"], flour["original_text"]) == (
-        540, {"name": "ml"}, "(2 1/4 cups), sifted", "540 ml flour (2 1/4 cups), sifted")
+        540, {"name": "ml"}, "(2 1/4 cups), sifted", "540 ml flour, sifted (2 1/4 cups)")
     assert (stock["amount"], stock["note"]) == (720, "(3-5 cups)")
     assert (oil["amount"], oil["unit"], oil["note"]) == (2, {"name": "כפות"}, "")
 
@@ -168,7 +168,7 @@ def test_target_copies_leave_library_and_history_original(targets, monkeypatch):
     mealie_copy, tandoor_copy = targets["mealie"][0], targets["tandoor"][0]
     assert mealie_copy is not tandoor_copy
     assert mealie_copy == tandoor_copy
-    assert mealie_copy["recipeIngredient"][0] == "540 ml flour (2 1/4 cups), sifted"
+    assert mealie_copy["recipeIngredient"][0] == "540 ml flour, sifted (2 1/4 cups)"
 
 
 def test_ownerless_uploads_go_as_written(targets):
@@ -187,7 +187,7 @@ def test_a_failed_units_lookup_fails_only_the_external_targets(targets, monkeypa
     final, failures = uploaders.upload_recipe_to_targets(copy.deepcopy(RECIPE), None, username="cook")
     assert final == "Library"
     assert [t for t, _ in failures] == ["tandoor", "mealie"]
-    assert "database is locked" in failures[0][1]
+    assert "database is locked" not in failures[0][1] and failures[0][1]
     assert (len(targets["library"]), targets["mealie"]) == (1, [])
 
 
@@ -313,3 +313,27 @@ def test_resume_uses_owner_units(http):
 
 def test_jobs_pass_their_owner_to_the_pipeline(http):
     assert http["job_owners"] == ["cook", "boss"]
+
+
+def test_converted_line_keeps_text_that_only_the_raw_line_has():
+    schema = {"recipeIngredients": [
+        _row("milk", "1", "cup", "", "1 cup milk, divided"),
+        _row("flour", "2 1/4", "cup", "sifted", "2 1/4 cups flour, sifted"),
+    ], "recipeIngredient": ["1 cup milk, divided", "2 1/4 cups flour, sifted"]}
+    out = export_units.schema_export_copy(schema, "metric")
+    assert out["recipeIngredient"] == ["240 ml milk, divided (1 cup)", "540 ml flour, sifted (2 1/4 cups)"]
+    assert out["recipeIngredients"][0]["raw"] == out["recipeIngredient"][0]
+    assert out["recipeIngredients"][0]["notes"] == "(1 cup)"
+
+
+def test_a_failed_units_lookup_shows_a_fixed_message_not_the_error(monkeypatch):
+    import uploaders
+
+    sent = []
+    monkeypatch.setattr(uploaders, "get_enabled_targets", lambda: ["mealie"])
+    monkeypatch.setattr(uploaders, "upload_to_target", lambda *a, **k: sent.append(1))
+    monkeypatch.setattr(export_units, "account_units",
+                        lambda username: (_ for _ in ()).throw(RuntimeError("secret detail /app/data/x.db")))
+    _, failures = uploaders.upload_recipe_to_targets({"name": "n"}, None, username="cook")
+    assert sent == []
+    assert failures and "secret detail" not in failures[0][1]
