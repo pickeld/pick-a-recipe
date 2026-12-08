@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { NavLink } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  BookOpen, CalendarDays, ChefHat, Download, History, Home, Languages, ListChecks, LogOut, Moon, PartyPopper, Settings,
+  BookOpen, CalendarDays, Download, History, Home, Languages, ListChecks, LogOut, Moon, PartyPopper, Settings,
   ShoppingCart, Sun,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -22,6 +22,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { BrandLogo } from '@/components/brand-logo'
 import { Button } from '@/components/ui/button'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
@@ -120,9 +121,7 @@ export function AppSidebar() {
       <Sidebar collapsible="offcanvas" side={dir === 'rtl' ? 'right' : 'left'} className="no-print">
         <SidebarHeader>
           <div className="flex items-center gap-2 px-2 py-1.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <ChefHat className="size-4" />
-            </div>
+            <BrandLogo className="size-8" />
             <span className="text-sm font-semibold tracking-tight">
               {t('nav.app')}
             </span>

@@ -12,8 +12,10 @@ white, centred on its smallest enclosing circle so nothing is clipped by a launc
 
 from __future__ import annotations
 
+import json
 import math
 import os
+import shutil
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -22,6 +24,8 @@ SOURCE = os.path.join(ROOT, "ui", "static", "icons", "icon-512x512.png")
 BRAND = os.path.join(ROOT, "assets", "brand")
 RES = os.path.join(ROOT, "mobile", "android", "app", "src", "main", "res")
 STORE = os.path.join(ROOT, "docs", "store")
+WEB_PUBLIC = os.path.join(ROOT, "ui", "frontend", "public")
+IOS_ICONSET = os.path.join(ROOT, "mobile", "ios", "PickARecipe", "Resources", "Assets.xcassets", "AppIcon.appiconset")
 
 BACKGROUND = (255, 255, 255, 255)  # the art is drawn for a light background
 CANVAS = 108  # adaptive icon canvas, dp; the 66 dp circle around its centre is always visible
@@ -81,9 +85,24 @@ def monochrome(art):
     return out
 
 
+def square(art, size):
+    """The art cropped to its visible pixels, padded to a square and scaled to size: a browser-tab icon,
+    where the whole canvas should be used."""
+    side = max(art.size)
+    img = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    img.alpha_composite(art, ((side - art.width) // 2, (side - art.height) // 2))
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def remove(path):
     if os.path.exists(path):
         os.remove(path)
+
+
+def write_json(path, data):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
 
 
 def main() -> None:
@@ -95,6 +114,26 @@ def main() -> None:
     render(art, circle, 1024, OPAQUE_FIT, BACKGROUND).convert("RGB").save(os.path.join(BRAND, "icon-1024.png"), optimize=True)
     # Play asks for a 32-bit PNG: RGBA, fully opaque.
     render(art, circle, 512, OPAQUE_FIT, BACKGROUND).save(os.path.join(STORE, "play-icon-512.png"), optimize=True)
+
+    # Web: the PWA icons the React build ships are the Flask ones; the tab icon and the iOS home-screen icon.
+    icons = os.path.join(WEB_PUBLIC, "icons")
+    os.makedirs(icons, exist_ok=True)
+    for name in sorted(os.listdir(os.path.dirname(SOURCE))):
+        if name.endswith(".png"):
+            shutil.copyfile(os.path.join(os.path.dirname(SOURCE), name), os.path.join(icons, name))
+    square(art, 256).save(os.path.join(WEB_PUBLIC, "favicon.ico"), sizes=[(16, 16), (32, 32), (48, 48)])
+    square(art, 96).save(os.path.join(WEB_PUBLIC, "favicon-96x96.png"), optimize=True)
+    render(art, circle, 180, OPAQUE_FIT, BACKGROUND).convert("RGB").save(
+        os.path.join(WEB_PUBLIC, "apple-touch-icon.png"), optimize=True)
+
+    # iOS: one 1024 px icon in the asset catalog, which Xcode scales for every size.
+    os.makedirs(IOS_ICONSET, exist_ok=True)
+    shutil.copyfile(os.path.join(BRAND, "icon-1024.png"), os.path.join(IOS_ICONSET, "icon-1024.png"))
+    write_json(os.path.join(IOS_ICONSET, "Contents.json"), {
+        "images": [{"filename": "icon-1024.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+        "info": {"author": "xcode", "version": 1},
+    })
+    write_json(os.path.join(os.path.dirname(IOS_ICONSET), "Contents.json"), {"info": {"author": "xcode", "version": 1}})
 
     # Android: the adaptive foreground and themed layer per density (108 dp), and the legacy 48 dp PNGs.
     for name, density in DENSITIES.items():
@@ -108,7 +147,8 @@ def main() -> None:
         render(art, circle, size, OPAQUE_FIT, BACKGROUND, "rounded").save(os.path.join(folder, "ic_launcher.png"), optimize=True)
         render(art, circle, size, OPAQUE_FIT, BACKGROUND, "circle").save(os.path.join(folder, "ic_launcher_round.png"), optimize=True)
 
-    # Outputs of the old vector icon.
+    # Outputs of the old vector icon, and the Vite starter favicon the web used to ship.
+    remove(os.path.join(WEB_PUBLIC, "favicon.svg"))
     for stale in ("icon.svg", "icon-foreground.svg", "icon-monochrome.svg"):
         remove(os.path.join(BRAND, stale))
     for stale in ("ic_launcher_foreground.xml", "ic_launcher_monochrome.xml"):

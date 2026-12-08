@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChefHat, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { ShieldCheck, TriangleAlert } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
+import { BrandLogo } from '@/components/brand-logo'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -66,9 +67,7 @@ export function SetupPage() {
     <div className="flex min-h-svh items-center justify-center bg-background p-4">
       <div className="flex w-full max-w-sm flex-col items-center gap-6">
         <div className="flex flex-col items-center gap-3">
-          <div className="flex size-16 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
-            <ChefHat className="size-8" />
-          </div>
+          <BrandLogo className="size-20" />
           <div className="text-center">
             <h1 className="text-xl font-semibold tracking-tight text-foreground">
               Welcome

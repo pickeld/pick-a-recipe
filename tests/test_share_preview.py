@@ -18,7 +18,7 @@ _SCRIPT = """
     app.config['TESTING'] = True
     dist = tempfile.mkdtemp()
     with open(os.path.join(dist, 'index.html'), 'w', encoding='utf-8') as fh:
-        fh.write('<!doctype html><html><head><meta charset="UTF-8" /><title>Pick a Recipe</title></head>'
+        fh.write('<!doctype html><html><head><meta charset="UTF-8" /><title>Pick-a-Recipe</title></head>'
                  '<body><div id="root"></div></body></html>')
     app.config['FRONTEND_DIST'] = dist
 
@@ -111,7 +111,7 @@ class TestSharePreview(unittest.TestCase):
     def test_unknown_and_revoked_tokens_get_generic_tags(self):
         for key in ('unknown_meta', 'revoked_meta'):
             meta = self.res[key]
-            self.assertEqual(meta['og:title'], 'Pick a Recipe')
+            self.assertEqual(meta['og:title'], 'Pick-a-Recipe')
             self.assertEqual(meta['og:url'], 'https://recipes.example/')
             self.assertNotIn('og:image', meta)
             self.assertEqual(meta['twitter:card'], 'summary')

@@ -83,7 +83,7 @@ def shared_image(token: str, image_id: str):
 # revoked token gets the same generic tags as no recipe at all.
 
 _DEFAULT_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "frontend", "dist")
-_SITE = "Pick a Recipe"
+_SITE = "Pick-a-Recipe"
 _TITLE_TAG = re.compile(r"<title>.*?</title>", re.S)
 
 
@@ -100,7 +100,7 @@ def preview_meta(token: str) -> dict[str, str]:
     """The Open Graph fields for a share link; generic when the token is not valid."""
     base = _public_base()
     meta = {
-        "title": _SITE, "description": "A recipe shared from Pick a Recipe.",
+        "title": _SITE, "description": "A recipe shared from Pick-a-Recipe.",
         "url": base + "/", "image": "", "locale": "",
     }
     recipe_id = tokens.shared_recipe(token)
