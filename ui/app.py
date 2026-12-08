@@ -48,7 +48,7 @@ from database import (
     on_families_revoked,
     sole_passwordless_username,
     list_users, count_admins, create_local_user, set_user_admin, delete_user,
-    LastAdminError,
+    LastAdminError, get_user_recipe_units, set_user_recipe_units,
     get_history, get_history_entry, get_history_count, delete_history_entry,
     delete_history_entries_bulk, delete_job_entry, delete_jobs_bulk,
     HistoryJobActiveError,
@@ -2671,7 +2671,29 @@ def api_me():
         # Targets a re-upload can go to: the library plus Mealie / Tandoor
         # once their URL and token are set. No hosts or keys leave the server.
         'upload_targets': _configured_targets_fresh(),
+        'recipe_units': get_user_recipe_units(identity['username']),
     })
+
+
+@app.route('/api/me', methods=['PATCH'])
+@api_login_required
+def patch_me():
+    """Save the signed-in account's own settings. Only `recipe_units` for now.
+
+    Does not call api_me(): a GET consumes one-shot session state.
+    """
+    from kitchen.convert import SYSTEMS
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or set(body) != {'recipe_units'}
+            or not isinstance(body['recipe_units'], str)
+            or body['recipe_units'] not in SYSTEMS):
+        return jsonify({'error': 'Body must be {"recipe_units": "original"|"metric"|"us"}'}), 400
+    identity = _current_identity()
+    if identity is None:
+        return jsonify({'error': 'Authentication required'}), 401
+    if not set_user_recipe_units(identity['username'], body['recipe_units']):
+        return jsonify({'error': 'Account not found'}), 404
+    return jsonify({'recipe_units': body['recipe_units']})
 
 
 def _configured_targets_fresh() -> list[str]:

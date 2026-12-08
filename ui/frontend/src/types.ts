@@ -363,6 +363,8 @@ export interface SessionUser {
   auto_start?: boolean
   /** Targets a recipe can be sent to now: 'library', plus 'mealie' / 'tandoor' once their URL and token are set. */
   upload_targets?: string[]
+  /** How this account wants recipe amounts shown; absent from an older server. */
+  recipe_units?: 'original' | 'metric' | 'us'
 }
 
 /** An account as /api/users exposes it. Never carries the password hash. */

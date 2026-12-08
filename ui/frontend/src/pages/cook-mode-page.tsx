@@ -25,7 +25,7 @@ import { errorText } from '@/components/kitchen/bits'
 import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
 import { VoiceNote, VoicePanel, VoiceToggle } from '@/components/kitchen/voice-cook'
-import { useUnitPreference } from '@/pages/recipe-page'
+import { useUnitPreference } from '@/hooks/use-unit-preference'
 
 /**
  * Keep the screen on while cooking: released while hidden, re-acquired when the screen comes back.

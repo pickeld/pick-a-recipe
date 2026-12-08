@@ -67,7 +67,8 @@ def init_db():
                 avatar_url TEXT,
                 is_admin INTEGER DEFAULT 0,
                 password_hash TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                recipe_units TEXT NOT NULL DEFAULT 'original'
             )
         ''')
         
@@ -180,6 +181,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     # column: under OIDC those count as non-admin until their next sign-in
     # (account_role.is_admin).
     _add_column(cursor, 'ALTER TABLE users ADD COLUMN role_checked_at INTEGER')
+    # How the account wants recipe amounts shown. Added after the legacy
+    # rebuild above, which recreates the table without it.
+    _add_column(cursor, "ALTER TABLE users ADD COLUMN recipe_units TEXT NOT NULL DEFAULT 'original'")
 
     job_columns = {
         'retry_from_history_id': 'INTEGER',
@@ -672,6 +676,34 @@ def get_user_by_sub(sub: str) -> Optional[Dict[str, Any]]:
         cursor.execute('SELECT * FROM users WHERE oidc_sub = ?', (sub,))
         row = cursor.fetchone()
         return dict(row) if row else None
+
+
+def get_user_recipe_units(username: Optional[str]) -> str:
+    """The account's recipe unit system; 'original' if there is no such account.
+
+    Database errors propagate: they must not read as a choice of 'original'.
+    """
+    if not username:
+        return 'original'
+    from kitchen.convert import SYSTEMS
+    with get_db() as conn:
+        row = conn.execute(
+            'SELECT recipe_units FROM users WHERE username = ?', (username,)
+        ).fetchone()
+    value = row['recipe_units'] if row else None
+    return value if value in SYSTEMS else 'original'
+
+
+def set_user_recipe_units(username: str, value: str) -> bool:
+    """Save the account's unit system. False if the value is unknown or the account is gone."""
+    from kitchen.convert import SYSTEMS
+    if value not in SYSTEMS:
+        return False
+    with get_db() as conn:
+        cursor = conn.execute(
+            'UPDATE users SET recipe_units = ? WHERE username = ?', (value, username))
+        conn.commit()
+        return cursor.rowcount > 0
 
 
 # ===== User Administration =====

@@ -25,6 +25,7 @@ import { ExternalLink } from '@/components/external-link'
 import { useSession } from '@/hooks/use-session'
 import { AccountCard } from '@/components/settings/account-card'
 import { NotificationsCard } from '@/components/settings/notifications-card'
+import { RecipeUnitsCard } from '@/components/settings/recipe-units-card'
 import { UsersCard } from '@/components/settings/users-card'
 import { DevicesCard } from '@/components/settings/devices-card'
 import { DeleteAccountCard } from '@/components/settings/delete-account-card'
@@ -257,6 +258,7 @@ export function SettingsPage() {
       <div className="mx-auto max-w-2xl px-4 py-6 flex flex-col gap-6">
         {header(t('settingsPage.subtitleUser'))}
         <NotificationsCard />
+        <RecipeUnitsCard />
         {localAuth && session && <AccountCard username={session.user} />}
         {session && <DeleteAccountCard username={session.user} localAuth={localAuth} />}
       </div>
@@ -592,6 +594,7 @@ export function SettingsPage() {
       </Card>
 
       <NotificationsCard />
+      <RecipeUnitsCard />
 
       {localAuth && session && (
         <>
