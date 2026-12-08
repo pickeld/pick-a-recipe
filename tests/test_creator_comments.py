@@ -168,6 +168,34 @@ def test_payload_carries_comments_only_when_there_are_any():
     assert "creator_comments" not in plain and "comments_rule" not in plain
 
 
+def test_amounts_stated_in_comments_must_be_kept():
+    payload = build_recipe_user_payload(source_url="u", description="", audio_transcript="a",
+                                        creator_comments=["One 32 oz. bag potatoes\n2 cups cheese"])
+    rule = payload["quantity_rule"]
+    assert "creator_comments" in rule and "never leave it empty" in rule
+    assert "One 32 oz. bag" in rule
+    plain = build_recipe_user_payload(source_url="u", description="d", audio_transcript="a")
+    assert "creator_comments" not in plain["quantity_rule"]
+
+
+def test_linked_recipe_fallback_names_comments_only_when_there_are_any():
+    linked = {"url": "https://chef.example/r", "recipeIngredient": ["500 g beef"]}
+    with_comments = build_recipe_user_payload(source_url="u", description="d", audio_transcript="a",
+                                              linked_recipe=linked, creator_comments=["2 eggs"])
+    without = build_recipe_user_payload(source_url="u", description="d", audio_transcript="a",
+                                        linked_recipe=linked)
+    assert "creator_comments" in with_comments["quantity_rule"]
+    assert "creator_comments" not in without["quantity_rule"]
+
+
+def test_system_prompt_does_not_empty_amounts_the_comments_state():
+    from helpers import get_recipe_system_prompt
+
+    prompt = get_recipe_system_prompt()
+    assert "creator_comments" in prompt and "never drop it" in prompt
+    assert "neither source" not in prompt
+
+
 def test_pipeline_passes_comments_to_chef_and_finds_a_recipe_linked_in_one(tmp_path, monkeypatch):
     import chef
     import pipeline
