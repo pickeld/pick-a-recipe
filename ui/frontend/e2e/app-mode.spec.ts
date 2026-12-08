@@ -60,7 +60,7 @@ test.describe('with an expired session', () => {
 
 test('removes a worker left from browser use, reloading once', async ({ page }) => {
   // A static file, not the SPA, so the app's own cleanup cannot run here.
-  await page.goto('/favicon.ico')
+  await page.goto('/favicon-96x96.png')
   await page.evaluate(async () => {
     await navigator.serviceWorker.register('/sw.js')
     await navigator.serviceWorker.ready
@@ -232,7 +232,7 @@ test.describe('the shopping outbox', () => {
 
   test('replays the queue kept before it was per user, once, as the user signed in', async ({ page, context }) => {
     const synced = await stubShopping(context)
-    await page.goto('/favicon.ico')
+    await page.goto('/favicon-96x96.png')
     await seedOfflineStore(page, LEGACY)
     await page.goto('/shopping')
     await expect.poll(() => synced).toEqual([[expect.objectContaining({ op: 'delete', id: 1 })]])
@@ -247,7 +247,7 @@ test.describe('the shopping outbox', () => {
 
     test('drops the queue kept before it was per user', async ({ page, context }) => {
       const synced = await stubShopping(context)
-      await page.goto('/favicon.ico')
+      await page.goto('/favicon-96x96.png')
       await seedOfflineStore(page, LEGACY)
       await page.goto('/shopping')
       await expect.poll(async () => Object.keys(await offlineStore(page)).filter((key) => key.startsWith('shopping:'))).toEqual([])
