@@ -295,6 +295,17 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.OperationalError:
         pass
 
+    # Failed imports an account closed on Home, so they stay closed on every
+    # device. Keyed by username like the account's other rows (_OWNED_ROWS).
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS dismissed_failures (
+            username TEXT NOT NULL,
+            history_id INTEGER NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (username, history_id)
+        )
+    ''')
+
     conn.commit()
     _add_history_owner(conn)
 
@@ -787,6 +798,7 @@ _OWNED_ROWS = (
     ('cook_log', 'username'),
     ('ics_tokens', 'username'),         # calendar feed token
     ('share_links', 'created_by'),      # public links the account made
+    ('dismissed_failures', 'username'),  # failed imports closed on Home
 )
 
 # Shared rows that only record who made them. They stay, credited to nobody,
@@ -1142,6 +1154,9 @@ def _drop_superseded_history(cursor, rows, *, keep_job: str) -> None:
         return
     cursor.execute(
         f"DELETE FROM recipe_history WHERE id IN ({','.join('?' for _ in ids)})", ids)
+    cursor.execute(
+        f"DELETE FROM dismissed_failures WHERE history_id IN ({','.join('?' for _ in ids)})",
+        ids)
     finished = ','.join('?' for _ in _FINISHED_JOB_STATES)
     cursor.executemany(
         'DELETE FROM recipe_jobs WHERE id = ? AND id != ? AND user_id IS ?'
@@ -1212,15 +1227,63 @@ def create_history_entry(job_id: str, url: str, video_title: Optional[str],
         return new_id
 
 
+_NOT_DISMISSED_SQL = (
+    ' AND NOT EXISTS (SELECT 1 FROM dismissed_failures d'
+    ' WHERE d.history_id = recipe_history.id AND d.username = ?)'
+)
+
+
+def dismiss_failed_history(history_id: int, *, user_id: Optional[str],
+                           is_admin: bool) -> int:
+    """Close a failed import on Home for this account, and every copy of its error.
+
+    The same problem often fails several imports and Home shows each text once,
+    so closing it covers every failed entry the caller can read with the same
+    error message. Nothing is deleted: the entries stay in history and Tasks.
+    Returns how many entries were dismissed, 0 when the entry is missing, not
+    readable by the caller, or not a failure (same answer for all three).
+    """
+    if not user_id:
+        return 0
+    with get_db() as conn:
+        cursor = conn.cursor()
+        owner_sql, params = _history_owner_filter(user_id, is_admin, mode='read')
+        row = cursor.execute(
+            "SELECT error_message FROM recipe_history WHERE id = ? AND status = 'failed'"
+            + owner_sql, [history_id] + params).fetchone()
+        if row is None:
+            return 0
+        message = (row['error_message'] or '').strip()
+        if message:
+            owner_sql, params = _history_owner_filter(user_id, is_admin, mode='read')
+            ids = [r['id'] for r in cursor.execute(
+                "SELECT id FROM recipe_history WHERE status = 'failed'"
+                " AND TRIM(error_message) = ?" + owner_sql, [message] + params)]
+        else:
+            ids = [history_id]
+        cursor.executemany(
+            'INSERT OR IGNORE INTO dismissed_failures (username, history_id) VALUES (?, ?)',
+            [(user_id, hid) for hid in ids])
+        conn.commit()
+        return len(ids)
+
+
 def get_history(limit: int = 50, offset: int = 0,
                 status_filter: Optional[str] = None,
                 search: Optional[str] = None, *,
-                user_id: Optional[str], is_admin: bool) -> List[Dict[str, Any]]:
-    """Get the recipe history the caller may read, with optional filtering."""
+                user_id: Optional[str], is_admin: bool,
+                hide_dismissed: bool = False) -> List[Dict[str, Any]]:
+    """Get the recipe history the caller may read, with optional filtering.
+
+    ``hide_dismissed`` leaves out the failures this caller closed on Home.
+    """
     with get_db() as conn:
         cursor = conn.cursor()
         owner_sql, params = _history_owner_filter(user_id, is_admin, mode='read')
         query = 'SELECT * FROM recipe_history WHERE 1=1' + owner_sql
+        if hide_dismissed:
+            query += _NOT_DISMISSED_SQL
+            params.append(user_id)
         
         if status_filter:
             query += ' AND status = ?'
@@ -1273,12 +1336,16 @@ def get_history_entry(history_id: int, *, user_id: Optional[str], is_admin: bool
 
 def get_history_count(status_filter: Optional[str] = None,
                       search: Optional[str] = None, *,
-                      user_id: Optional[str], is_admin: bool) -> int:
+                      user_id: Optional[str], is_admin: bool,
+                      hide_dismissed: bool = False) -> int:
     """Count the history entries the caller may read, with optional filtering."""
     with get_db() as conn:
         cursor = conn.cursor()
         owner_sql, params = _history_owner_filter(user_id, is_admin, mode='read')
         query = 'SELECT COUNT(*) FROM recipe_history WHERE 1=1' + owner_sql
+        if hide_dismissed:
+            query += _NOT_DISMISSED_SQL
+            params.append(user_id)
         
         if status_filter:
             query += ' AND status = ?'
@@ -1342,6 +1409,11 @@ def _delete_history_rows(history_ids: List[int], *, user_id: Optional[str],
             if doomed:
                 cursor.execute(
                     f"DELETE FROM recipe_history WHERE id IN ({','.join('?' for _ in doomed)})",
+                    doomed,
+                )
+                cursor.execute(
+                    f"DELETE FROM dismissed_failures"
+                    f" WHERE history_id IN ({','.join('?' for _ in doomed)})",
                     doomed,
                 )
             if jobs:

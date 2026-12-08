@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { api } from '@/lib/api'
+import { historyIdsOf, keysToDismiss } from '@/lib/dismissed-failures'
 import { jobTitle } from '@/lib/job-title'
 import { hasNativeToast } from '@/lib/platform'
 import { visibleFailureNotices } from '@/lib/settings-form'
@@ -86,17 +87,29 @@ export function HomePage() {
 
   const { data: failedHistory } = useQuery({
     queryKey: ['history-recent-failed'],
-    queryFn: () => api.getHistory({ limit: 3, status: 'failed' }),
+    queryFn: () => api.getHistory({ limit: 3, status: 'failed', hideDismissed: true }),
   })
 
-  const failureNotices = visibleFailureNotices(
-    liveFailures,
-    (failedHistory?.items ?? []).filter((entry) => entry.can_manage).map((entry) => ({
-      key: `history:${entry.id}`,
-      message: entry.error_message ?? '',
-    })),
-    dismissedFailures,
-  )
+  const historyFailures = (failedHistory?.items ?? [])
+    .filter((entry) => entry.can_manage)
+    .map((entry) => ({ key: `history:${entry.id}`, message: entry.error_message ?? '' }))
+  const failureNotices = visibleFailureNotices(liveFailures, historyFailures, dismissedFailures)
+
+  // Closing a notice is permanent for the account: the server remembers it, so
+  // a reload or another device does not bring the same history row back. It
+  // is hidden at once, and shown again only if the server could not save it.
+  const dismissMutation = useMutation({
+    mutationFn: (keys: string[]) =>
+      Promise.all(historyIdsOf(keys).map((id) => api.dismissHistoryFailure(id))),
+    onMutate: (keys) => setDismissedFailures((prev) => [...prev, ...keys]),
+    onError: (err: Error, keys) => {
+      setDismissedFailures((prev) => prev.filter((key) => !keys.includes(key)))
+      toast.error(err.message)
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['history-recent-failed'] }),
+  })
+  const dismissFailure = (notice: { key: string; message: string }) =>
+    dismissMutation.mutate(keysToDismiss(notice, [...liveFailures, ...historyFailures]))
 
   const recentCompleted = historyData?.items ?? []
 
@@ -326,11 +339,7 @@ export function HomePage() {
                 type="button"
                 className="shrink-0 rounded-md p-1 text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
                 aria-label={t('common.dismissError')}
-                onClick={() =>
-                  setDismissedFailures((prev) =>
-                    prev.includes(notice.key) ? prev : [...prev, notice.key],
-                  )
-                }
+                onClick={() => dismissFailure(notice)}
               >
                 <XIcon className="size-4" />
               </button>
