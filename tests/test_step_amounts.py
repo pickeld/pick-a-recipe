@@ -28,12 +28,17 @@ ONIONS = {"food": "onions", "quantity_value": 3.0, "unit": "", "scalable": 1}
 
 @pytest.mark.parametrize("text, factor, expected", [
     ("Add 2 tbsp olive oil.", 2, "Add 4 tbsp olive oil."),
-    ("Add 1 cup of water.", 1.5, "Add 1½ cup of water."),
+    ("Add 1 cup of water.", 1.5, "Add 1½ cups of water."),
+    ("Add 2 Cups of water.", 0.5, "Add 1 Cup of water."),
+    ("Add 3/4 cup sugar.", 2, "Add 1½ cups sugar."),
     ("Stir in 200g flour and 1/2 tsp salt.", 2, "Stir in 400g flour and 1 tsp salt."),
     ("Pour 2-3 cups of stock.", 2, "Pour 4–6 cups of stock."),
     ("Add 1½ cups milk.", 2, "Add 3 cups milk."),
     ("מוסיפים 2 כפות שמן זית.", 2, "מוסיפים 4 כפות שמן זית."),
-    ("מוסיפים ב-2 כוסות מים.", 0.5, "מוסיפים ב-1 כוסות מים."),
+    ("מוסיפים ב-2 כוסות מים.", 0.5, "מוסיפים ב-1 כוס מים."),
+    ("מחממים 2 כפות שמן.", 0.5, "מחממים 1 כף שמן."),
+    ("מוסיפים 1 כפית פפריקה.", 3, "מוסיפים 3 כפיות פפריקה."),
+    ("Add 2 tsp salt.", 0.5, "Add 1 tsp salt."),
 ])
 def test_amounts_with_a_unit_scale(text, factor, expected):
     assert scale_step_text(text, factor) == expected

@@ -47,11 +47,37 @@ def _candidates(food: str) -> set[str]:
     return {c for c in out if c}
 
 
-def _scaled_text(amount: str, unit: str, factor: float) -> str | None:
+# Spelled-out units that change with the amount: "1 cup", "1½ cups"; "1 כף", "2 כפות".
+_FORMS = [
+    ("cup", "cups"), ("teaspoon", "teaspoons"), ("tablespoon", "tablespoons"), ("ounce", "ounces"),
+    ("pound", "pounds"), ("gram", "grams"), ("kilogram", "kilograms"), ("liter", "liters"),
+    ("litre", "litres"), ("milliliter", "milliliters"), ("millilitre", "millilitres"),
+    ("כף", "כפות"), ("כפית", "כפיות"), ("כוס", "כוסות"),
+]
+_PLURAL = {one: many for one, many in _FORMS}
+_SINGULAR = {many: one for one, many in _FORMS}
+
+
+def _agree(unit: str, value: float) -> str:
+    """``unit`` in the singular for an amount up to one, in the plural above it; others unchanged."""
+    folded = unit.casefold()
+    word = (_SINGULAR if value <= 1 else _PLURAL).get(folded)
+    if not word:
+        return unit
+    return word.capitalize() if unit[:1].isupper() else word
+
+
+def _scaled_text(amount: str, unit: str, factor: float) -> tuple[str, str] | None:
+    """The scaled amount and the unit as it should now be written."""
     quantity = parse_quantity(amount, strict=True)
     if not quantity.known:
         return None
-    return format_quantity(scale(quantity, factor), canonicalize_unit(unit)) or None
+    scaled = scale(quantity, factor)
+    text = format_quantity(scaled, canonicalize_unit(unit))
+    if not text:
+        return None
+    top = scaled.max if scaled.max is not None else scaled.value
+    return text, _agree(unit, top)  # type: ignore[arg-type]
 
 
 def scale_step_text(text: str, factor: float, ingredients: Iterable[dict] = ()) -> str:
@@ -66,7 +92,7 @@ def scale_step_text(text: str, factor: float, ingredients: Iterable[dict] = ()) 
     for match in _UNIT_AMOUNT.finditer(text):
         new = _scaled_text(match["amount"], match["unit"], factor)
         if new:
-            edits.append((match.start(), match.end(), f"{new}{match['gap']}{match['unit']}"))
+            edits.append((match.start(), match.end(), f"{new[0]}{match['gap']}{new[1]}"))
     taken = [(start, end) for start, end, _ in edits]
 
     def free(start: int, end: int) -> bool:
@@ -90,7 +116,7 @@ def scale_step_text(text: str, factor: float, ingredients: Iterable[dict] = ()) 
                 continue
             new = _scaled_text(match["amount"], "", factor)
             if new:
-                edits.append((start, end, new))
+                edits.append((start, end, new[0]))
                 taken.append((start, match.end()))
     out, at = [], 0
     for start, end, new in sorted(edits):

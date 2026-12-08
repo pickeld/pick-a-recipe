@@ -44,6 +44,13 @@ describe('ingredient text', () => {
     assert.deepEqual(ingredientText({ ...scaled, amount: 1, display_quantity: '1' }, 'rtl'), { amount: '1 כף', rest: 'שמן זית' })
     assert.deepEqual(ingredientText({ ...scaled, food: 'olive oil', raw: '2 tbsp olive oil' }), { amount: '4 tbsp', rest: 'olive oil' })
   })
+
+  it('writes cups in the plural above one', () => {
+    const flour = { ...base, amount: 3, food: 'flour', raw: '1 1/2 cups flour', quantity: '1 1/2', unit: 'cup', display_quantity: '3', display_unit: 'cup' }
+    assert.deepEqual(ingredientText(flour), { amount: '3 cups', rest: 'flour' })
+    assert.deepEqual(ingredientText({ ...flour, amount: 1, display_quantity: '1' }), { amount: '1 cup', rest: 'flour' })
+    assert.deepEqual(ingredientText({ ...flour, amount: 0.5, display_quantity: '½' }), { amount: '½ cup', rest: 'flour' })
+  })
 })
 
 describe('dates', () => {
