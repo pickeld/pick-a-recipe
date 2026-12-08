@@ -5,7 +5,7 @@ function pl(key: string, one: string, other: string) {
 
 const en = {
   nav: {
-    app: 'Pick a Recipe',
+    app: 'Pick-a-Recipe',
     kitchen: 'Kitchen',
     extraction: 'Extraction',
     library: 'Library',
@@ -62,7 +62,7 @@ const en = {
     downloadFailed: 'The file could not be saved.',
   },
   appUpdate: {
-    available: 'A new version of Pick a Recipe is available.',
+    available: 'A new version of Pick-a-Recipe is available.',
     reload: 'Reload',
   },
   time: {

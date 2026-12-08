@@ -5,7 +5,7 @@ function pl(key: string, one: string, two: string, other: string) {
 
 const he = {
   nav: {
-    app: 'Pick a Recipe',
+    app: 'Pick-a-Recipe',
     kitchen: 'המטבח',
     extraction: 'חילוץ מתכונים',
     library: 'ספריית מתכונים',
@@ -62,7 +62,7 @@ const he = {
     downloadFailed: 'לא ניתן לשמור את הקובץ.',
   },
   appUpdate: {
-    available: 'גרסה חדשה של Pick a Recipe זמינה.',
+    available: 'גרסה חדשה של Pick-a-Recipe זמינה.',
     reload: 'טעינה מחדש',
   },
   time: {

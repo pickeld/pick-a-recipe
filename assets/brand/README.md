@@ -1,6 +1,6 @@
 # App icon masters
 
-One source for the Android, iOS and Play icons: the PWA icon art,
+One source for the web, Android, iOS and Play icons: the PWA icon art,
 `ui/static/icons/icon-512x512.png` (the same picture as `icon-192x192.png`, at
 the largest size we have), placed on white. Regenerate everything from the
 repository root with `python assets/brand/generate.py` (needs Pillow), and
@@ -26,5 +26,19 @@ run the script again.
   a fallback only;
 - `docs/store/play-icon-512.png`: the Play hi-res icon, 512 px, 32-bit, full
   bleed.
+
+- `ui/frontend/public/icons/*.png`: a copy of the PWA icons the React build
+  ships (the source is `ui/static/icons`, which Flask's legacy pages use);
+- `ui/frontend/public/favicon.ico`, `favicon-96x96.png` (transparent, cropped
+  to the art) and `apple-touch-icon.png` (180 px, opaque on white): the tab
+  and iOS home-screen icons `index.html` links;
+- `mobile/ios/PickARecipe/Resources/Assets.xcassets/AppIcon.appiconset`: the
+  1024 px master as iOS's single-size app icon
+  (`ASSETCATALOG_COMPILER_APPICON_NAME` in `mobile/ios/project.yml`).
+
+The web app shows the same art in the sidebar, sign-in and setup pages
+(`ui/frontend/src/components/brand-logo.tsx`), and the product name is spelled
+`Pick-a-Recipe` everywhere. `tests/test_brand_assets.py` fails when a copy
+drifts.
 
 The splash screen uses `@mipmap/ic_launcher`, so it shows the same icon.
