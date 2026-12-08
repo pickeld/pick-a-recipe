@@ -51,7 +51,7 @@ def convert_amount(amount: float, unit: str, system: str) -> tuple[float, str]:
         return amount, canonical
     if system == "metric":
         return _metric(amount, family, size)
-    if canonical in ("oz", "lb", "cup", "fl oz"):
+    if canonical in ("oz", "lb", "cup", "fl oz", "pint", "quart", "gallon"):
         return amount, canonical
     return _us(amount, family, size)
 

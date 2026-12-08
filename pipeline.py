@@ -120,11 +120,14 @@ def run_extraction_pipeline(
     preview: PreviewWaiter | None = None,
     skip_upload: bool = False,
     local_video: LocalVideo | None = None,
+    username: str | None = None,
 ) -> PipelineResult:
     """Run the full download → transcribe → recipe pipeline.
 
     With ``local_video`` the download is skipped and ``url`` is ignored: the
-    file was uploaded and already checked (ui/video_upload.py).
+    file was uploaded and already checked (ui/video_upload.py). ``username``
+    is the job's owner, whose units setting Mealie and Tandoor get; None for
+    the CLI.
     """
     stats = stats or PipelineStats()
 
@@ -352,7 +355,7 @@ def run_extraction_pipeline(
                 llm_tokens_estimate=stats.llm_tokens_estimate,
             )
 
-        final_target, failures = upload_recipe_to_targets(recipe_data, image_path)
+        final_target, failures = upload_recipe_to_targets(recipe_data, image_path, username=username)
         if failures and len(failures) == len(upload_targets):
             msgs = "; ".join(f"{t}: {msg}" for t, msg in failures)
             return PipelineResult(error=f"All uploads failed: {msgs}", recipe_data=recipe_data,
@@ -386,6 +389,7 @@ def run_web_recipe_pipeline(
     stats: PipelineStats | None = None,
     preview: PreviewWaiter | None = None,
     skip_upload: bool = False,
+    username: str | None = None,
 ) -> PipelineResult:
     """Run the fetch → parse → normalise → upload pipeline for a recipe web page."""
     stats = stats or PipelineStats()
@@ -487,7 +491,7 @@ def run_web_recipe_pipeline(
                 llm_tokens_estimate=stats.llm_tokens_estimate,
             )
 
-        final_target, failures = upload_recipe_to_targets(recipe_data, image_path)
+        final_target, failures = upload_recipe_to_targets(recipe_data, image_path, username=username)
         if failures and len(failures) == len(upload_targets):
             msgs = "; ".join(f"{t}: {msg}" for t, msg in failures)
             return PipelineResult(
@@ -530,6 +534,7 @@ def run_url_pipeline(
     stats: PipelineStats | None = None,
     preview: PreviewWaiter | None = None,
     skip_upload: bool = False,
+    username: str | None = None,
 ) -> PipelineResult:
     """Auto-detect URL type and route to the appropriate pipeline."""
     try:
@@ -544,6 +549,7 @@ def run_url_pipeline(
             stats=stats,
             preview=preview,
             skip_upload=skip_upload,
+            username=username,
         )
     return run_web_recipe_pipeline(
         url,
@@ -552,6 +558,7 @@ def run_url_pipeline(
         stats=stats,
         preview=preview,
         skip_upload=skip_upload,
+        username=username,
     )
 
 

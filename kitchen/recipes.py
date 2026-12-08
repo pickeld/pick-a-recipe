@@ -1495,8 +1495,8 @@ def _schema_steps(steps: list[dict]) -> list[dict]:
     return out
 
 
-def recipe_to_schema(recipe_id: str) -> dict:
-    """Schema.org Recipe for export, merged over the document we stored."""
+def recipe_to_schema(recipe_id: str, *, units: str = "original") -> dict:
+    """Schema.org Recipe for export, merged over the document we stored, in ``units``."""
     data = get_recipe(recipe_id)
     with connect() as conn:
         row = conn.execute("SELECT schema_json FROM recipes WHERE id = ?", (data["id"],)).fetchone()
@@ -1538,4 +1538,7 @@ def recipe_to_schema(recipe_id: str) -> dict:
         schema["nutrition"] = schema_nutrition(data["nutrition"]["per_serving"])
     for key in [k for k, v in schema.items() if v in ("", None, [])]:
         schema.pop(key)
-    return schema
+    if units == "original":
+        return schema
+    from kitchen.export_units import schema_export_copy
+    return schema_export_copy(schema, units)
