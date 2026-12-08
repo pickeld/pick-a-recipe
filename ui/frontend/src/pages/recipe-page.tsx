@@ -32,6 +32,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
 import { useUnitPreference } from '@/hooks/use-unit-preference'
+import { useWakeLock } from '@/hooks/use-wake-lock'
 import { KosherPanel } from '@/components/kitchen/kosher'
 import { BasedOnCredit, CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
@@ -154,6 +155,8 @@ export function RecipePage() {
   const qc = useQueryClient()
   const minutesLabel = useMinutesLabel()
   const [units, setUnits] = useUnitPreference()
+  // A recipe is read from the counter: the screen stays on while this page shows, like cook mode.
+  useWakeLock()
   const [servings, setServings] = useState<number | null>(null)
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [imageIndex, setImageIndex] = useState(0)
