@@ -36,7 +36,8 @@ const HEBREW_UNITS: Record<string, [one: string, many: string]> = {
 export function unitLabel(unit: string, amount: number | null, dir?: 'rtl' | 'ltr'): string {
   if (unit === 'piece') return ''
   const hebrew = dir === 'rtl' ? HEBREW_UNITS[unit] : undefined
-  if (!hebrew) return unit
+  // The only canonical unit that is a word, not an abbreviation: "1½ cups".
+  if (!hebrew) return unit === 'cup' && amount !== null && amount > 1 ? 'cups' : unit
   return amount !== null && amount <= 1 ? hebrew[0] : hebrew[1]
 }
 

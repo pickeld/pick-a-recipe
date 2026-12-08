@@ -510,10 +510,11 @@ export const kitchen = {
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/nutrition`, { method: 'DELETE' }),
   translate: (id: string, lang: TranslationLanguage) =>
     request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations`, { method: 'POST', json: { lang } }),
-  /** The stored translation, with its temperatures in `units` like the recipe it overlays. */
-  getTranslation: (id: string, lang: TranslationLanguage, units: UnitSystem = 'original') =>
+  /** The stored translation, with its temperatures in `units` and its written amounts for `servings`, like the recipe it overlays. */
+  getTranslation: (id: string, lang: TranslationLanguage, units: UnitSystem = 'original', servings?: number | null) =>
     request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}${qs({
       units: units !== 'original' ? units : undefined,
+      servings: servings ?? undefined,
     })}`),
   deleteTranslation: (id: string, lang: TranslationLanguage) =>
     request<{ status: string }>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}`, { method: 'DELETE' }),

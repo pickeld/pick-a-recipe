@@ -23,7 +23,8 @@ function useTimerCommand() {
   }
 }
 
-export function TimerChip({ timer, recipe, className }: { timer: StepTimer; recipe: string; className?: string }) {
+/** `prominent` is the chip as a start button ("Start timer: 10 min"), for the step the cook is on. */
+export function TimerChip({ timer, recipe, className, prominent = false }: { timer: StepTimer; recipe: string; className?: string; prominent?: boolean }) {
   const { t } = useTranslation()
   const run = useTimerCommand()
   const label = useStepTimerLabel()(timer)
@@ -31,11 +32,15 @@ export function TimerChip({ timer, recipe, className }: { timer: StepTimer; reci
     <button
       type="button"
       onClick={() => run(() => startStepTimer(timer, label, recipe))}
-      className={cn('inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary/20', className)}
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary hover:bg-primary/20',
+        prominent && 'border-primary bg-primary px-3 py-1 text-sm text-primary-foreground hover:bg-primary/90',
+        className,
+      )}
       title={t('timers.start')}
     >
-      <Timer className="size-3.5" />
-      {label}
+      {prominent ? <Play className="size-3.5" /> : <Timer className="size-3.5" />}
+      {prominent ? t('timers.startFor', { label }) : label}
     </button>
   )
 }

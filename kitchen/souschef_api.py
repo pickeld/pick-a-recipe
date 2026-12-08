@@ -233,9 +233,12 @@ def translate_recipe(recipe_id: str):
 
 @bp.get("/recipes/<recipe_id>/translations/<lang>")
 def get_translation(recipe_id: str, lang: str):
-    """The stored translation; ?units= converts its temperatures like GET /recipes/<id>."""
+    """The stored translation; ?units= and ?servings= apply like GET /recipes/<id>: temperatures
+    are converted and written amounts scaled."""
     units = recipes_api.units_arg()
-    return jsonify(convert_recipe_text(translate.get_translation(recipe_id, lang), units))
+    return jsonify(convert_recipe_text(
+        translate.get_translation(recipe_id, lang, servings=arg_float("servings")), units,
+    ))
 
 
 @bp.delete("/recipes/<recipe_id>/translations/<lang>")

@@ -191,6 +191,7 @@ const en = {
     ingredients: 'Ingredients',
     steps: 'Steps',
     noSteps: 'No steps yet',
+    pickStep: 'Highlight step {{n}}',
     watchStep: 'Watch this step in the video ({{time}})',
     servings: 'Servings',
     ...pl('servingsLabel', '{{count}} serving', '{{count}} servings'),
@@ -295,6 +296,7 @@ const en = {
   },
   timers: {
     start: 'Start timer',
+    startFor: 'Start timer: {{label}}',
     pause: 'Pause',
     resume: 'Resume',
     addMinute: '+1 min',

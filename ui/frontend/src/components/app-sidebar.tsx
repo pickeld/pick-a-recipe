@@ -120,9 +120,9 @@ export function AppSidebar() {
     <TooltipProvider>
       <Sidebar collapsible="offcanvas" side={dir === 'rtl' ? 'right' : 'left'} className="no-print">
         <SidebarHeader>
-          <div className="flex items-center gap-2 px-2 py-1.5">
-            <BrandLogo className="size-8" />
-            <span className="text-sm font-semibold tracking-tight">
+          <div className="flex flex-col items-center gap-2 px-2 py-3">
+            <BrandLogo className="size-20" />
+            <span className="text-base font-semibold tracking-tight">
               {t('nav.app')}
             </span>
           </div>

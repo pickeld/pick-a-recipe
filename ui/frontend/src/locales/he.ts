@@ -191,6 +191,7 @@ const he = {
     ingredients: 'מצרכים',
     steps: 'אופן ההכנה',
     noSteps: 'אין עדיין שלבים',
+    pickStep: 'הדגשת שלב {{n}}',
     watchStep: 'לצפייה בשלב הזה בסרטון ({{time}})',
     servings: 'מנות',
     ...pl('servingsLabel', 'מנה אחת', '2 מנות', '{{count}} מנות'),
@@ -295,6 +296,7 @@ const he = {
   },
   timers: {
     start: 'הפעלת טיימר',
+    startFor: 'הפעלת טיימר: {{label}}',
     pause: 'השהיה',
     resume: 'המשך',
     addMinute: '+דקה',
