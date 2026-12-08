@@ -180,12 +180,17 @@ export function RecipePage() {
   })
   const { data: collections } = useQuery({ queryKey: ['kitchen', 'collections'], queryFn: kitchen.collections })
   const manualCollections = collections?.collections.filter((c) => !c.smart) ?? []
-  // The route may name the recipe by slug; translations are stored by id.
+  // The route may name the recipe by slug; translations are stored by id. Keyed by the units of the
+  // recipe on screen, which lag `units` while the new one loads, so words and amounts match.
   const recipeKey = recipe?.id ?? ''
+  const shownUnits = recipe?.units ?? 'original'
   const { data: translation } = useQuery({
-    queryKey: ['kitchen', 'translation', recipeKey, shownLang],
-    queryFn: () => kitchen.getTranslation(recipeKey, shownLang as TranslationLanguage),
+    queryKey: ['kitchen', 'translation', recipeKey, shownLang, shownUnits],
+    queryFn: () => kitchen.getTranslation(recipeKey, shownLang as TranslationLanguage, shownUnits),
     enabled: !!shownLang && !!recipeKey,
+    // Switching units keeps the words on screen until their converted copy arrives.
+    placeholderData: (previous, query) =>
+      query?.queryKey[2] === recipeKey && query.queryKey[3] === shownLang ? previous : undefined,
   })
   const [note, setNote] = useState<string | null>(null)
 
@@ -263,8 +268,9 @@ export function RecipePage() {
   }
 
   const translateTo = (lang: TranslationLanguage) => runAi('translate', async () => {
-    const result = await kitchen.translate(recipe.id, lang)
-    qc.setQueryData(['kitchen', 'translation', recipe.id, lang], result)
+    await kitchen.translate(recipe.id, lang)
+    // The POST answers in the original units: every units copy goes stale and the one on screen is fetched.
+    await qc.invalidateQueries({ queryKey: ['kitchen', 'translation', recipe.id, lang] })
     setShownLang(lang)
     invalidate()
     toast.success(t('translate.done', { language: t(`translate.languages.${lang}`) }))

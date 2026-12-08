@@ -148,12 +148,17 @@ _SCRIPT = """
     def ask(system, payload, model):
         return model.model_validate({'name': 'טוסט', 'description': '',
             'ingredients': [{'food': 'לחם', 'notes': '', 'section': ''}],
-            'steps': [{'text': 'לקלות.', 'section': ''}]})
+            'steps': [{'text': 'לקלות ב-200 מעלות צלזיוס.', 'section': ''}]})
     souschef._ask = ask
     made = client.post(f'/api/kitchen/recipes/{rid}/translations', json={'lang': 'he'})
     out['made'] = made.status_code
     out['made_name'] = made.get_json()['name']
     out['got'] = client.get(f'/api/kitchen/recipes/{rid}/translations/he').get_json()['dir']
+    out['us_step'] = client.get(f'/api/kitchen/recipes/{rid}/translations/he?units=us').get_json()['steps'][0]['text']
+    out['metric_step'] = client.get(f'/api/kitchen/recipes/{rid}/translations/he?units=metric').get_json()['steps'][0]['text']
+    out['bad_units'] = client.get(f'/api/kitchen/recipes/{rid}/translations/he?units=kelvin').status_code
+    out['stored_step'] = client.get(f'/api/kitchen/recipes/{rid}/translations/he').get_json()['steps'][0]['text']
+    out['us_stale'] = client.get(f'/api/kitchen/recipes/{rid}/translations/he?units=us').get_json()['stale']
     out['listed'] = client.get(f'/api/kitchen/recipes/{rid}').get_json()['translations'][0]['lang']
     out['missing'] = client.get(f'/api/kitchen/recipes/{rid}/translations/en').status_code
     out['deleted'] = client.delete(f'/api/kitchen/recipes/{rid}/translations/he').status_code
@@ -178,3 +183,12 @@ class TestTranslateHttp(unittest.TestCase):
         self.assertEqual(r['missing'], 404)
         self.assertEqual(r['deleted'], 200)
         self.assertEqual(r['anon'], 401)
+
+    def test_translation_units_preserve_stored_words(self):
+        r = self.res
+        self.assertEqual(r['us_step'], 'לקלות ב-390 מעלות פרנהייט.')
+        self.assertEqual(r['metric_step'], 'לקלות ב-200 מעלות צלזיוס.')
+        self.assertEqual(r['bad_units'], 400)
+        # Reading a projection never rewrites the stored translation or makes it stale.
+        self.assertEqual(r['stored_step'], 'לקלות ב-200 מעלות צלזיוס.')
+        self.assertIs(r['us_stale'], False)
