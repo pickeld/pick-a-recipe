@@ -9,13 +9,14 @@ import { AskStep } from '@/components/kitchen/ask-step'
 import { StepVideoLink } from '@/components/kitchen/step-video-link'
 import { useDirection } from '@/i18n'
 import { usePageTitle } from '@/hooks/use-page-title'
+import { useWakeLock } from '@/hooks/use-wake-lock'
 import { useVoiceCook } from '@/hooks/use-voice-cook'
 import { kitchen } from '@/lib/kitchen'
 import { recipeDirection } from '@/lib/kitchen-format'
 import { isNativeApp } from '@/lib/native/app-mode'
 import { goBackCloser, isPath, isPlainClick } from '@/lib/native/navigation'
 import { isPageShortcut } from '@/lib/page-keys'
-import { isPageVisible, platform, subscribePageVisibility } from '@/lib/platform'
+import { platform } from '@/lib/platform'
 import { AppLink } from '@/components/app-link'
 import { useOfflineSession } from '@/hooks/use-offline-scope'
 import { Button } from '@/components/ui/button'
@@ -26,57 +27,6 @@ import { IngredientList } from '@/components/kitchen/recipe-parts'
 import { TimerChip, TimerTray } from '@/components/kitchen/timers'
 import { VoiceNote, VoicePanel, VoiceToggle } from '@/components/kitchen/voice-cook'
 import { useUnitPreference } from '@/hooks/use-unit-preference'
-
-/**
- * Keep the screen on while cooking: released while hidden, re-acquired when the screen comes back.
- * `unavailable` while nothing can keep it on: no wake lock here (a browser on plain HTTP) or a refused lease.
- */
-function useWakeLock(): { supported: boolean; active: boolean; unavailable: boolean; toggle: () => void } {
-  const [supported] = useState(platform.wakeLock.isSupported)
-  const [wanted, setWanted] = useState(supported)
-  const [active, setActive] = useState(false)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    if (!supported || !wanted) return
-    let release: (() => Promise<void>) | null = null
-    // Bumped by every acquire and drop, so an acquire that resolves late releases its own lease.
-    let attempt = 0
-    const drop = () => {
-      attempt += 1
-      const held = release
-      release = null
-      setActive(false)
-      if (held) void held()
-    }
-    const acquire = async () => {
-      if (release || !isPageVisible()) return
-      const mine = ++attempt
-      try {
-        const held = await platform.wakeLock.acquire(() => {
-          if (release === held) drop()
-        })
-        if (mine !== attempt || !isPageVisible()) return void held()
-        release = held
-        setActive(true)
-        setFailed(false)
-      } catch {
-        if (mine !== attempt) return
-        setActive(false)
-        setFailed(true)
-      }
-    }
-    const onVisibility = () => (isPageVisible() ? void acquire() : drop())
-    void acquire()
-    const offVisibility = subscribePageVisibility(onVisibility)
-    return () => {
-      offVisibility()
-      drop()
-    }
-  }, [supported, wanted])
-
-  return { supported, active, unavailable: !supported || (wanted && failed), toggle: () => setWanted((w) => !w) }
-}
 
 const TEXT_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'number', 'password'])
 
