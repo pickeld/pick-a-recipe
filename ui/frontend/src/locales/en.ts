@@ -972,6 +972,11 @@ const en = {
     saving: 'Saving…',
     saved: 'Settings saved',
     saveFailed: 'Failed to save settings',
+    units: {
+      title: 'Recipe units',
+      description: 'How amounts are shown in your recipes. Changing a recipe\'s units on its page affects only that device until you save here.',
+      saveFailed: 'Could not save your units. Your previous choice is unchanged.',
+    },
     ssoAccounts: 'Sign-in, accounts and admin rights come from your identity provider. Add or remove people there, and use its groups to decide who administers this instance.',
     nutrition: {
       title: 'Nutrition lookup',

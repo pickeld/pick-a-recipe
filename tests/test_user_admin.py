@@ -419,6 +419,65 @@ class TestAdminRightsGuards(unittest.TestCase):
         self.assertEqual(self.res['missing_status'], 404)
 
 
+class TestRecipeUnitsSetting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.res = _run_local("""
+            admin, user = seed()
+            anon = app.test_client()
+            anon.environ_base['HTTP_ORIGIN'] = 'http://localhost'
+
+            before = user.get('/api/me').get_json()['recipe_units']
+            ok = user.patch('/api/me', json={'recipe_units': 'metric'})
+            after = user.get('/api/me').get_json()['recipe_units']
+            # The body can never pick the account.
+            targeted = user.patch('/api/me', json={'recipe_units': 'us', 'username': 'boss'})
+            unnamed = user.patch('/api/me', json={'recipe_units': 'us', 'user': 'boss'})
+            bad = [user.patch('/api/me', json=body).status_code for body in (
+                {'recipe_units': 'imperial'}, {'recipe_units': None}, {'recipe_units': 5},
+                {}, [], 'metric', {'is_admin': True})]
+            no_json = user.patch('/api/me', data='recipe_units=us')
+            # A one-shot value in the session survives a PATCH.
+            with user.session_transaction() as sess:
+                sess['shared_url'] = 'https://example.com/r'
+            user.patch('/api/me', json={'recipe_units': 'original'})
+            shared = user.get('/api/me').get_json()['shared_url']
+            denied = anon.patch('/api/me', json={'recipe_units': 'us'})
+            # Another site (or a sibling subdomain) cannot save it with the cookie.
+            cross = user.patch('/api/me', json={'recipe_units': 'us'},
+                               headers={'Sec-Fetch-Site': 'cross-site'})
+            still = database.get_user_recipe_units('cook')
+
+            emit(
+                cross=cross.status_code, still=still,
+                before=before, ok_status=ok.status_code, ok_body=ok.get_json(), after=after,
+                targeted=targeted.status_code, unnamed=unnamed.status_code,
+                bad=bad, no_json=no_json.status_code, shared=shared,
+                denied=denied.status_code,
+                boss=database.get_user_recipe_units('boss'),
+                cook=database.get_user_recipe_units('cook'),
+            )
+        """)
+
+    def test_recipe_units_patch_is_self_only_and_validated(self):
+        res = self.res
+        self.assertEqual(res['before'], 'original')
+        self.assertEqual(res['ok_status'], 200)
+        self.assertEqual(res['ok_body'], {'recipe_units': 'metric'})
+        self.assertEqual(res['after'], 'metric')
+        self.assertEqual((res['targeted'], res['unnamed']), (400, 400))
+        self.assertEqual(res['bad'], [400] * 7)
+        self.assertEqual(res['no_json'], 400)
+        self.assertEqual(res['denied'], 401)
+        self.assertEqual(res['cross'], 403)
+        self.assertEqual(res['still'], 'original')
+        self.assertEqual(res['boss'], 'original')
+        self.assertEqual(res['cook'], 'original')
+
+    def test_patch_leaves_one_shot_session_state_for_get(self):
+        self.assertEqual(self.res['shared'], 'https://example.com/r')
+
+
 class TestDeletion(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

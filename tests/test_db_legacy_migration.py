@@ -130,5 +130,49 @@ class TestLegacyUsersTable(unittest.TestCase):
         self.assertTrue(result(proc)['ok'])
 
 
+
+class TestRecipeUnitsColumn(unittest.TestCase):
+
+    def test_recipe_units_migration_preserves_users(self):
+        proc = run(_LEGACY_SCHEMA + """
+            make_legacy(os.path.join(data_dir, 'pick-a-recipe.db'), 0)
+
+            import database
+            database.init_db()  # rebuilds the legacy table, then adds the column
+            first = database.get_user_recipe_units('admin')
+            saved = database.set_user_recipe_units('admin', 'metric')
+            database.init_db()  # a restart keeps the choice
+            kept = database.get_user_recipe_units('admin')
+            sso = database.upsert_oidc_user('sub-1', 'sso-user', email='s@example.com')
+            database.set_user_recipe_units('sso-user', 'us')
+            database.upsert_oidc_user('sub-1', 'sso-user', email='new@example.com')
+            conn = sqlite3.connect(database.DB_FILE)
+            col = [r for r in conn.execute('PRAGMA table_info(users)') if r[1] == 'recipe_units'][0]
+            emit(
+                first=first, saved=saved, kept=kept,
+                new_default=sso['recipe_units'],
+                oidc_kept=database.get_user_recipe_units('sso-user'),
+                admin_email=database.get_user('admin')['email'],
+                missing=database.get_user_recipe_units('ghost'),
+                none=database.get_user_recipe_units(None),
+                bad=database.set_user_recipe_units('admin', 'imperial'),
+                gone=database.set_user_recipe_units('ghost', 'metric'),
+                notnull=col[3], default=col[4],
+            )
+        """)
+        out = result(proc)
+        self.assertEqual(out['first'], 'original')
+        self.assertTrue(out['saved'])
+        self.assertEqual(out['kept'], 'metric')
+        self.assertEqual(out['new_default'], 'original')
+        self.assertEqual(out['oidc_kept'], 'us')
+        self.assertEqual(out['admin_email'], 'a@example.com')
+        self.assertEqual((out['missing'], out['none']), ('original', 'original'))
+        self.assertFalse(out['bad'])
+        self.assertFalse(out['gone'])
+        self.assertEqual(out['notnull'], 1)
+        self.assertEqual(out['default'], "'original'")
+
+
 if __name__ == '__main__':
     unittest.main()

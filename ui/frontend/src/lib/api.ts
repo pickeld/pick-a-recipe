@@ -318,6 +318,8 @@ export const api = {
 
   // ===== Session =====
   me: () => request<import('@/types').SessionUser>('/api/me'),
+  setRecipeUnits: (units: import('./kitchen').UnitSystem) =>
+    request<{ recipe_units: import('./kitchen').UnitSystem }>('/api/me', { method: 'PATCH', json: { recipe_units: units } }),
 
   // ===== Auth =====
   authStatus: () =>

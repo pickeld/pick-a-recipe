@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { isUnavailable, kitchen, type Ingredient, type Recipe, type UnitSystem } from '@/lib/kitchen'
+import { isUnavailable, kitchen, type Ingredient, type Recipe } from '@/lib/kitchen'
 import { RECIPE_EXPORTS, type RecipeExportFormat } from '@/lib/recipe-exports'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
 import type { KosherUserValue } from '@/lib/kosher'
@@ -31,31 +31,9 @@ import { NativeMenu } from '@/components/ui/native-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
+import { useUnitPreference } from '@/hooks/use-unit-preference'
 import { KosherPanel } from '@/components/kitchen/kosher'
 import { BasedOnCredit, CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
-
-const UNITS_KEY = 'kitchen-units'
-
-export function useUnitPreference(): [UnitSystem, (u: UnitSystem) => void] {
-  const [units, setUnits] = useState<UnitSystem>(() => {
-    let v: string | null = null
-    try {
-      v = localStorage.getItem(UNITS_KEY)
-    } catch {
-      // Storage blocked (private mode, a WebView without DOM storage): the recipe's own units.
-    }
-    return v === 'metric' || v === 'us' ? v : 'original'
-  })
-  const choose = (u: UnitSystem) => {
-    try {
-      localStorage.setItem(UNITS_KEY, u)
-    } catch {
-      // Not remembered: the choice holds for this screen only.
-    }
-    setUnits(u)
-  }
-  return [units, choose]
-}
 
 function SubstituteDialog({ ingredient, recipeId, onClose }: { ingredient: Ingredient | null; recipeId: string; onClose: () => void }) {
   const { t } = useTranslation()
