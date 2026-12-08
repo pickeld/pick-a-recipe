@@ -90,7 +90,8 @@ def from_base(amount: float, family: str) -> tuple[float, str]:
 _DEG = "[°º˚]"
 _SCALE_WORD = "fahrenheit|celsius|centigrade|צלזיוס|פרנהייט|פרנהיט"
 # A minus sign only when it stands apart: "ל-180" is "to 180" in Hebrew.
-_VALUE = r"(?:(?<![^\s(\[])[-−])?(?<![\d.,A-Za-z])\d+(?:\.\d+)?"
+# Digits are bounded: a run of thousands of digits is not a temperature, and Python refuses to print it.
+_VALUE = r"(?:(?<![^\s(\[])[-−])?(?<![\d.,A-Za-z])\d{1,6}(?:\.\d{1,6})?"
 _SUFFIX = (
     rf"\s?{_DEG}\s?(?:{_SCALE_WORD}|[fc])"
     rf"|\s*(?:{_DEG}\s?)?(?:degrees?|deg\.?|מעלות)\s*(?:{_SCALE_WORD}|[fc])"
@@ -108,7 +109,9 @@ _TEMPERATURE = re.compile(
 )
 _SCALE_TOKEN = re.compile(rf"(?:{_SCALE_WORD}|[fc℉℃])$", re.IGNORECASE)
 # "350°F (175°C)", "180°C / 350°F": the writer already gave both.
-_DUAL_GAP = re.compile(r"\s*(?:[(\[/|=,]|or|או)?\s*", re.IGNORECASE)
+_DUAL_GAP = re.compile(
+    r"\s*(?:[(\[/|=,;]|or|או)?\s*(?:(?:about|approx\.?|approximately|circa|~|≈)\s*)?", re.IGNORECASE,
+)
 _FAHRENHEIT = frozenset({"f", "℉", "fahrenheit", "פרנהייט", "פרנהיט"})
 _SWAP = {
     "f": "c", "c": "f", "℉": "℃", "℃": "℉", "fahrenheit": "celsius", "celsius": "fahrenheit",
@@ -132,6 +135,12 @@ def _degrees(raw: str, to: str) -> str:
     value = Fraction(raw.replace("−", "-"))
     converted = (value - 32) * Fraction(5, 9) if to == "C" else value * Fraction(9, 5) + 32
     return str(_round5(converted))
+
+
+def _stray_low(low: str, high: str) -> bool:
+    """A bare number before a dash that is no plausible low end: "step 2-350°F" is not a range."""
+    lo, hi = Fraction(low.replace("−", "-")), Fraction(high.replace("−", "-"))
+    return lo > 0 and hi > 3 * lo
 
 
 def _swap(token: str) -> str:
@@ -160,7 +169,7 @@ def convert_temperatures(text: str, system: str) -> str:
         suffix_at = match.start("suffix")
         edits = [(match.span("high"), _degrees(match["high"], target)),
                  ((suffix_at + token.start(), suffix_at + token.end()), _swap(token[0]))]
-        if match["low"]:
+        if match["low"] and not _stray_low(match["low"], match["high"]):
             edits.insert(0, (match.span("low"), _degrees(match["low"], target)))
         for (start, end), new in edits:
             out += [text[at:start], new]

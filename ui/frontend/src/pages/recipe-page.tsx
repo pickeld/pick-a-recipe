@@ -269,7 +269,9 @@ export function RecipePage() {
 
   const translateTo = (lang: TranslationLanguage) => runAi('translate', async () => {
     await kitchen.translate(recipe.id, lang)
-    // The POST answers in the original units: every units copy goes stale and the one on screen is fetched.
+    // The POST answers in the original units. Hidden copies of the old translation go, so a re-opened one is
+    // fetched fresh; the copy on screen is refetched.
+    qc.removeQueries({ queryKey: ['kitchen', 'translation', recipe.id, lang], type: 'inactive' })
     await qc.invalidateQueries({ queryKey: ['kitchen', 'translation', recipe.id, lang] })
     setShownLang(lang)
     invalidate()

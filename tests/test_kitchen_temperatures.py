@@ -120,3 +120,29 @@ def test_recipe_units_changes_only_display_text(kitchen):
     assert original["steps"][0]["text"] == "Preheat the oven to 350–375°F."
     us = recipes.get_recipe(rid, units="us")
     assert us["description"] == original["description"] and us["steps"] == original["steps"]
+
+
+def test_a_huge_digit_run_is_left_alone_instead_of_raising():
+    for text in ("9" * 5000 + "°F", "1." + "9" * 5000 + "°F", "Bake at " + "9" * 5000 + "°F for an hour"):
+        for system in ("metric", "us"):
+            assert convert_temperatures(text, system) == text
+
+
+def test_a_stray_number_before_a_dash_is_not_the_low_end_of_a_range():
+    assert convert_temperatures("step 2-350°F", "metric") == "step 2-175°C"
+    assert convert_temperatures("Variation 1-350°F", "metric") == "Variation 1-175°C"
+    assert convert_temperatures("350-375°F", "metric") == "175-190°C"
+    assert convert_temperatures("30-40°C", "us") == "85-105°F"
+    assert convert_temperatures("0-100°C", "us") == "30-210°F"
+
+
+def test_dual_labels_with_a_semicolon_or_about_are_left_alone():
+    for text in ("350°F; 175°C", "350 °F (about 175 °C)", "350°F (approx. 175°C)", "180°C / about 350°F"):
+        assert convert_temperatures(text, "metric") == text or convert_temperatures(text, "us") == text
+
+
+def test_temperature_conversion_is_idempotent():
+    for text in ("Bake at 350°F for 20 min", "180°C", "350–375°F", "ל-180 מעלות צלזיוס"):
+        for system in ("metric", "us"):
+            once = convert_temperatures(text, system)
+            assert convert_temperatures(once, system) == once
