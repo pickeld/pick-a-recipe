@@ -58,7 +58,7 @@ _APP_PRELUDE = """
     config_module.set_config_value('mealie_host', 'http://mealie.test')
     config_module.set_config_value('mealie_api_key', 'test-token')
 
-    def _upload(target, recipe, image_path):
+    def _upload(target, recipe, image_path, *, units='original'):
         calls['upload'].append(target)
         return True
     app_module.upload_to_target = _upload

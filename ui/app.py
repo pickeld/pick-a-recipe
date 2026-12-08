@@ -2590,6 +2590,7 @@ def reupload_recipe(history_id):
     manage never reaches image resolution or an exporter.
     """
     from config import config
+    from kitchen.export_units import account_units
 
     user_id, is_admin = _scope()
     item = get_history_entry(history_id, user_id=user_id, is_admin=is_admin, mode='write')
@@ -2622,7 +2623,9 @@ def reupload_recipe(history_id):
     image_path, image_is_temp = _resolve_history_image(item)
 
     try:
-        image_uploaded = upload_to_target(target, recipe_data, image_path)
+        # The sender's units, read after the write check above.
+        units = account_units(user_id) if target != 'library' else 'original'
+        image_uploaded = upload_to_target(target, recipe_data, image_path, units=units)
 
         message = f'Recipe re-uploaded to {target}'
         if image_path and not image_uploaded:
@@ -3870,7 +3873,9 @@ def resume_upload_job(job_id: str, jm) -> None:
         image_path = candidates[selected]
 
     target_count = len(get_enabled_targets())
-    final_target, failures = upload_recipe_to_targets(recipe_data, image_path)
+    # The recipe goes out in its owner's units, whoever approved it.
+    owner = upload.get('user_id') or job.get('user_id')
+    final_target, failures = upload_recipe_to_targets(recipe_data, image_path, username=owner)
 
     if failures and len(failures) == target_count:
         msgs = '; '.join(f"{t}: {msg}" for t, msg in failures)
@@ -3930,10 +3935,11 @@ def process_video_job(job_id, jm):
             is_cancelled=reporter.is_cancelled,
         )
 
+    owner = job.get('user_id')
     if video_upload.is_upload_url(job['url']):
-        result = video_upload.run_job(job, reporter, stats=stats, preview=preview)
+        result = video_upload.run_job(job, reporter, stats=stats, preview=preview, username=owner)
     else:
-        result = run_url_pipeline(job['url'], reporter, stats=stats, preview=preview)
+        result = run_url_pipeline(job['url'], reporter, stats=stats, preview=preview, username=owner)
 
     if result.awaiting_approval:
         # Slot-free approval: worker returns; the slot is now free and the

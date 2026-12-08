@@ -71,35 +71,45 @@ def format_targets(targets: list[str]) -> str:
     return labels[0] if labels else 'no target'
 
 
-def upload_to_target(target: str, recipe_data: dict, image_path: Optional[str]) -> bool:
-    """Send one recipe to one target. Raises on failure; True if the image went too."""
+def upload_to_target(target: str, recipe_data: dict, image_path: Optional[str], *,
+                     units: str = 'original') -> bool:
+    """Send one recipe to one target. Raises on failure; True if the image went too.
+
+    The Library keeps the recipe as written. Mealie and Tandoor get their own
+    copy in ``units`` (kitchen/export_units.py).
+    """
     if target in TARGET_LABELS and not is_target_configured(target):
         raise TargetNotConfigured(target)
     if target == 'library':
         from kitchen.library import save_pipeline_recipe
         save_pipeline_recipe(recipe_data, image_path)
         return bool(image_path)
+    if target not in ('tandoor', 'mealie'):
+        raise ValueError(f'Unknown target: {target}')
+    from kitchen.export_units import schema_export_copy
+    outbound = schema_export_copy(recipe_data, units)
     if target == 'tandoor':
         from tandoor import Tandoor
         tandoor = Tandoor()
-        result = tandoor.create_recipe(recipe_data)
+        result = tandoor.create_recipe(outbound)
         if image_path and result.get('id'):
             return bool(tandoor.upload_image(result['id'], image_path))
         return False
-    if target == 'mealie':
-        from mealie import Mealie
-        mealie = Mealie()
-        result = mealie.create_recipe(recipe_data)
-        recipe_slug = result.get('slug') or result.get('id')
-        if image_path and recipe_slug:
-            return bool(mealie.upload_image(recipe_slug, image_path))
-        return False
-    raise ValueError(f'Unknown target: {target}')
+    from mealie import Mealie
+    mealie = Mealie()
+    result = mealie.create_recipe(outbound)
+    recipe_slug = result.get('slug') or result.get('id')
+    if image_path and recipe_slug:
+        return bool(mealie.upload_image(recipe_slug, image_path))
+    return False
 
 
-def upload_recipe_to_targets(recipe_data: dict,
-                             image_path: Optional[str]) -> tuple[str, list]:
+def upload_recipe_to_targets(recipe_data: dict, image_path: Optional[str], *,
+                             username: str | None = None) -> tuple[str, list]:
     """Upload recipe (+ optional image) to all enabled targets.
+
+    External targets get the recipe in ``username``'s units setting, read
+    once here; without an account (CLI, legacy jobs) it goes as written.
 
     Returns (final_target_label, failures) where failures is a list of
     (target, error_message) tuples. Raises nothing for individual target
@@ -118,10 +128,19 @@ def upload_recipe_to_targets(recipe_data: dict,
                          'Mealie and/or Tandoor in Settings')]
 
     logger.info(f'[Upload] Sending "{name}" to {format_targets(targets)}.')
+    units, units_error = 'original', None
+    if any(t != 'library' for t in targets):
+        from kitchen.export_units import account_units
+        try:
+            units = account_units(username)
+        except Exception as lookup_error:
+            units_error = f'Could not read the units setting: {lookup_error}'
     results: list[tuple[str, bool, Optional[str]]] = []
     for target in targets:
         try:
-            upload_to_target(target, recipe_data, image_path)
+            if units_error and target != 'library':
+                raise RuntimeError(units_error)
+            upload_to_target(target, recipe_data, image_path, units=units)
             results.append((target, True, None))
         except Exception as upload_error:
             label = TARGET_LABELS.get(target, target)
