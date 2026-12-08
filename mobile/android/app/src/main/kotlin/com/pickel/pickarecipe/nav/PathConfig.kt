@@ -108,12 +108,12 @@ class PathConfig private constructor(
             )
         }
 
-        /** No rules, so every route is a push; the tabs this build knows. */
+        /** No rules, so every route is a push; the tabs this build knows. The first tab is the one the app opens on. */
         val DEFAULT = PathConfig(
             rules = emptyList(),
             tabs = listOf(
-                TabSpec("extract", "/"),
                 TabSpec("library", "/library"),
+                TabSpec("extract", "/"),
                 TabSpec("planner", "/planner"),
                 TabSpec("shopping", "/shopping"),
                 TabSpec("more", null),

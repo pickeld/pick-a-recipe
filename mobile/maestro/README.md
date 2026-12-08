@@ -11,10 +11,10 @@ through the `Maestro (Android)` workflow; no push or pull request runs them.
 | --- | --- |
 | `00-launch` | Fresh install opens on the server picker, and again after a relaunch |
 | `01-pick-server` | Malformed address refused; `SERVER_URL` passes the handshake; saved across a relaunch |
-| `02-sign-in` | Wrong password refused; right one lands on Extract; session survives a relaunch |
+| `02-sign-in` | Wrong password refused; right one lands on Library, the first tab; session survives a relaunch |
 | `03-tabs` | Five tabs open their roots; native More rows; each tab keeps its own stack |
 | `04-open-recipe` | Seeded recipe opens from Library; the toolbar's up button returns to the Library root |
-| `05-back-navigation` | Back and the predictive back gesture, with and without an open sheet; tab root goes to Extract; Extract exits |
+| `05-back-navigation` | Back and the predictive back gesture, with and without an open sheet; another tab root goes to Library; Library exits |
 | `06-shopping-check-off` | Seeded item checks off and back on (leaves it unchecked) |
 | `07-cook-timer` | Cook mode is full screen; a step timer starts and is dismissed; exit returns to the recipe |
 | `08-sign-out` | Sign out from More, confirmed, returns to sign-in on the same server; stays signed out after a relaunch |
@@ -185,7 +185,7 @@ The check taps Cancel, so no import starts on the server.
 Settled on a local Android 16 emulator (WebView 158), English and Hebrew:
 
 1. The WebView does **not** report the Extract input's placeholder as hint
-   text, so `03` and `common/sign-in.yaml` find the Extract page by its
+   text, so `03` finds the Extract page by its
    button (`extract.submit`).
 2. The shopping checkbox is found by its `aria-label`, but its node reports
    `checkable=false checked=false` even when ticked, so `06` reads the state
@@ -195,9 +195,9 @@ Settled on a local Android 16 emulator (WebView 158), English and Hebrew:
 4. A filled native field is found by its value (`01` taps `not a server` to
    empty the address field), since Compose shows the label only while empty.
 
-Timing the flows wait for: the tab bar reports `tab_extract` selected before
+Timing the flows wait for: the tab bar reports `tab_library` selected before
 `MainActivity`'s open transition ends, and a tab tap during it is dropped
-(`common/sign-in.yaml` waits for the Extract page); the timer prompts (exact
+(`common/sign-in.yaml` waits for the seeded recipe in the Library list); the timer prompts (exact
 alarms, notifications) show a moment after the chip tap, in either order
 (`07`); and a checked shopping item moves to the cart section, so `06` waits
 for that before tapping again.

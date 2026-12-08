@@ -26,4 +26,4 @@ tags: [smoke]
     visible: ${output.s.signInTitle}
     timeout: 20000
 - assertNotVisible:
-    id: tab_extract
+    id: tab_library

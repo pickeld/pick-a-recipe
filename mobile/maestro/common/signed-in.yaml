@@ -1,4 +1,4 @@
-# Fresh install, server picked, signed in, on the Extract tab.
+# Fresh install, server picked, signed in, on the Library tab (the first tab).
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 ---
 - runFlow: launch-clean.yaml

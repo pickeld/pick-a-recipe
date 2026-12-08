@@ -5,7 +5,8 @@
 # fails when the two disagree, so a new web route needs a rule here.
 #
 # Fields
-#   tabs          the native tab bar, in order.
+#   tabs          the native tab bar, in order. The first tab is the screen the
+#                 apps open on (and where back from another tab root goes).
 #   native_root_tabs  tabs whose root screen is native, so they take no
 #                 replace_root rule; may be empty. Only tabs the apps build a
 #                 native root for qualify (NATIVE_ROOT_SCREENS in
@@ -42,7 +43,7 @@
 #
 # Merge keys (<<) and duplicate keys are rejected.
 
-tabs: [extract, library, planner, shopping, more]
+tabs: [library, extract, planner, shopping, more]
 native_root_tabs: [more]
 
 rules:

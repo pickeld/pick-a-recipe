@@ -88,7 +88,7 @@ class PathConfigTest {
 
     @Test
     fun readsTabsInOrder() {
-        assertEquals(listOf("extract", "library", "planner", "shopping", "more"), config.tabs.map { it.id })
+        assertEquals(listOf("library", "extract", "planner", "shopping", "more"), config.tabs.map { it.id })
         assertEquals("/library", config.root("library"))
         assertNull(config.root("more"))
     }

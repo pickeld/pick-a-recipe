@@ -5,15 +5,16 @@ name: 03 tabs
 tags: [smoke]
 ---
 - runFlow: common/signed-in.yaml
+# Library is the first tab, so the app opens on it (common/sign-in.yaml waits for it).
+- assertVisible: ${output.cfg.recipe}
 # The WebView does not report the URL input's placeholder as hint text, so the
-# Extract root is checked by its button (common/sign-in.yaml waits for it).
-- assertVisible: ${output.s.extractSubmit}
+# Extract root is checked by its button.
 # Tab ids: res/values/ids.xml, used as menu item ids in MainActivity TAB_ITEMS.
 # Each root is checked by its own content.
 - tapOn:
-    id: tab_library
+    id: tab_extract
 - extendedWaitUntil:
-    visible: ${output.cfg.recipe}
+    visible: ${output.s.extractSubmit}
     timeout: 20000
 - tapOn:
     id: tab_planner
@@ -39,9 +40,9 @@ tags: [smoke]
 - assertVisible: ${output.s.moreLanguage}
 - assertVisible: ${output.s.signOut}
 - tapOn:
-    id: tab_extract
+    id: tab_library
 - assertVisible:
-    id: tab_extract
+    id: tab_library
     selected: true
 # Per-tab stacks: a recipe pushed on Library is still there after a trip to
 # Shopping.
