@@ -13,6 +13,7 @@ import {
   EMPTY_FILTER, SORTS, SOURCE_KINDS, describeRules, fromSmartFilter, toSmartFilter,
   type LibraryFilter, type Rule, type SmartFilter, type SourceKind, type TagState,
 } from '@/lib/smart-collections'
+import { tagTone } from '@/lib/tag-color'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -228,14 +229,16 @@ export function LibraryPage() {
   const [sort, setSort] = useState<string>(params.get('sort') ?? 'newest')
   const [favorites, setFavorites] = useState(params.get('favorites') === '1')
   const [maxTime, setMaxTime] = useState<number | null>(Number(params.get('max_time')) || null)
-  const [tagStates, setTagStates] = useState<Record<string, TagState>>({})
+  // A link from a recipe's tag arrives as ?tag=<name> (repeatable) and filters to recipes with it.
+  const [tagStates, setTagStates] = useState<Record<string, TagState>>(() =>
+    Object.fromEntries(params.getAll('tag').filter(Boolean).map((name) => [name, 'include' as const])))
   const [excludeFoods, setExcludeFoods] = useState<string[]>([])
   const [collection, setCollection] = useState<number | null>(Number(params.get('collection')) || null)
   const [kosher, setKosher] = useState<KosherValue | null>(() => {
     const v = params.get('kosher') as KosherValue | null
     return v && KOSHER_VALUES.includes(v) ? v : null
   })
-  const [showFilters, setShowFilters] = useState(false)
+  const [showFilters, setShowFilters] = useState(() => params.has('tag'))
   const [limit, setLimit] = useState(PAGE)
   const [editorOpen, setEditorOpen] = useState(false)
   const [collectionsOpen, setCollectionsOpen] = useState(false)
@@ -268,9 +271,10 @@ export function LibraryPage() {
     if (minRating) next.set('min_rating', String(minRating))
     if (creator) next.set('creator', creator)
     if (source) next.set('source', source)
+    for (const [name, state] of Object.entries(tagStates)) if (state === 'include') next.append('tag', name)
     setParams(next, { replace: true })
     setLimit(PAGE)
-  }, [q, sort, favorites, maxTime, collection, kosher, minRating, creator, source, setParams])
+  }, [q, sort, favorites, maxTime, collection, kosher, minRating, creator, source, tagStates, setParams])
 
   const listParams: ListParams = useMemo(() => ({
     q,
@@ -492,13 +496,16 @@ export function LibraryPage() {
             <div>
               <p className="mb-1.5 text-xs text-muted-foreground">{t('library.tagsHint')}</p>
               <div className="flex flex-wrap gap-1.5">
-                {tags.tags.slice(0, 40).map((tag) => {
+                {/* A tag picked from a recipe stays on the list, and can be switched off, even when it is not among the most used. */}
+                {[...tags.tags.slice(0, 40), ...Object.keys(tagStates)
+                  .filter((name) => !tags.tags.slice(0, 40).some((tag) => tag.name === name))
+                  .map((name) => ({ name, count: tags.tags.find((tag) => tag.name === name)?.count ?? 0 }))].map((tag) => {
                   const state = tagStates[tag.name]
                   return (
-                    <button key={tag.name} type="button" onClick={() => cycleTag(tag.name)}>
+                    <button key={tag.name} type="button" onClick={() => cycleTag(tag.name)} aria-pressed={state === 'include'}>
                       <Badge
                         variant={state === 'include' ? 'default' : state === 'exclude' ? 'destructive' : 'outline'}
-                        className={cn('cursor-pointer', state === 'exclude' && 'line-through')}
+                        className={cn('cursor-pointer', !state && cn('border-transparent', tagTone(tag.name)), state === 'exclude' && 'line-through')}
                       >
                         {tag.name} <span className="opacity-60">{tag.count}</span>
                       </Badge>

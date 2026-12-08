@@ -33,6 +33,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
 import { useUnitPreference } from '@/hooks/use-unit-preference'
 import { KosherPanel } from '@/components/kitchen/kosher'
+import { TagPills } from '@/components/kitchen/tag-pills'
 import { BasedOnCredit, CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 function SubstituteDialog({ ingredient, recipeId, onClose }: { ingredient: Ingredient | null; recipeId: string; onClose: () => void }) {
@@ -208,6 +209,15 @@ export function RecipePage() {
   const meta = useMutation({
     mutationFn: (m: Parameters<typeof kitchen.setMeta>[1]) => kitchen.setMeta(recipeId, m),
     onSuccess: invalidate,
+    onError: (e) => toast.error(errorText(e)),
+  })
+
+  const setTags = useMutation({
+    mutationFn: (tags: string[]) => kitchen.updateRecipe(recipeId, { tags }),
+    onSuccess: () => {
+      invalidate()
+      void qc.invalidateQueries({ queryKey: ['kitchen', 'tags'] })
+    },
     onError: (e) => toast.error(errorText(e)),
   })
 
@@ -539,11 +549,15 @@ export function RecipePage() {
             <BasedOnCredit basedOn={recipe.based_on} />
           </div>
           {recipe.kosher && <KosherPanel info={recipe.kosher} busy={setKosher.isPending} onChange={(v) => setKosher.mutate(v)} />}
-          {recipe.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5" dir={contentDir}>
-              {recipe.tags.map((tag) => <Badge key={tag} variant="secondary" className="rounded-full px-2.5">{tag}</Badge>)}
-            </div>
-          )}
+          <TagPills
+            tags={recipe.tags}
+            dir={contentDir}
+            busy={setTags.isPending}
+            onAdd={(name) => {
+              if (recipe.tags.some((tag) => tag.toLowerCase() === name.toLowerCase())) return
+              setTags.mutate([...recipe.tags, name])
+            }}
+          />
           <Textarea
             className="no-print"
             rows={2}
