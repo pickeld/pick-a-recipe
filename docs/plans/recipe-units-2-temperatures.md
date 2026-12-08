@@ -33,3 +33,9 @@ PR 1 owns the DB/account API and unit hook; PR 2 owns the converter, recipe read
 - The translation query keeps the previous units copy as placeholder data (same recipe and language only) while the converted copy loads, so switching units never flashes the original language. For that moment the temperatures in the words still show the previous units.
 - After a translation POST the page invalidates every units copy of that language (refetching an active one) and lets the query fetch the copy on screen; it does not call `fetchQuery` itself, which made a second identical request.
 - Extra tests beyond the named ones: conversion cases in `test_temperature_conversions`, `test_mixed_text_converts_only_the_other_scale`, `test_convert_recipe_text_leaves_the_input_alone`, and a second Playwright case (a new translation shows the converted copy, not the POST answer).
+
+### After review
+- Digit runs are bounded (`\d{1,6}`): a run of thousands of digits no longer raises on the read endpoints; it stays as written.
+- A bare number before a dash that is no plausible low end (`step 2-350°F`) is no longer read as a range low end.
+- Dual labels also match after `;` and after `about`, `approx.`, `circa`, `~`, `≈`.
+- A new translation removes hidden cached copies of that language first, so a re-opened one is fetched fresh.
