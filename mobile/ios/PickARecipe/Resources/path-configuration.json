@@ -250,12 +250,12 @@
     "schema": 1,
     "tabs": [
       {
-        "id": "extract",
-        "root": "/"
-      },
-      {
         "id": "library",
         "root": "/library"
+      },
+      {
+        "id": "extract",
+        "root": "/"
       },
       {
         "id": "planner",
@@ -270,6 +270,6 @@
         "native_root": true
       }
     ],
-    "version": "04b37d23563ede46925ab9883115f003addcc58c40f7386811f5851c05ec10f6"
+    "version": "e6a1876b9624f87c4168c49574169f801669a44e3ff183a245a749b17a56addc"
   }
 }

@@ -107,7 +107,7 @@ class GoldenTests(unittest.TestCase):
         self.assertEqual(sorted(picked, key=lambda r: order.index(r['patterns'][0])), picked)
         self.assertEqual(_nulls(self.document), 0)
         self.assertEqual(self.document['settings']['tabs'], [
-            {'id': 'extract', 'root': '/'}, {'id': 'library', 'root': '/library'},
+            {'id': 'library', 'root': '/library'}, {'id': 'extract', 'root': '/'},
             {'id': 'planner', 'root': '/planner'}, {'id': 'shopping', 'root': '/shopping'},
             {'id': 'more', 'native_root': True}])
 

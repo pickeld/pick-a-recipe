@@ -1,25 +1,23 @@
 # System back and the predictive back gesture: back closes an open sheet
-# first, then pops the tab stack; at a tab root it goes to Extract (homeBack in
-# MainActivity.setUpBack); at Extract it leaves the app.
+# first, then pops the tab stack; at a tab root it goes to the home tab, the
+# first one in the path configuration, which is Library (homeBack in
+# MainActivity.setUpBack); at the home tab it leaves the app.
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 05 back navigation
 tags: [smoke]
 ---
 - runFlow: common/signed-in.yaml
 
-# 1. Without a sheet: recipe -> Library root -> Extract.
+# 1. Without a sheet: recipe -> Library root, the home tab.
 - runFlow: common/open-recipe.yaml
 - back
 - extendedWaitUntil:
     visible: ${output.cfg.recipe}
     timeout: 10000
 - assertNotVisible: ${output.s.ingredients}
-- back
-- extendedWaitUntil:
-    visible:
-      id: tab_extract
-      selected: true
-    timeout: 10000
+- assertVisible:
+    id: tab_library
+    selected: true
 
 # 2. With a sheet: /library/:recipeId/plan is `presentation: modal`
 # (contracts/parity.yaml), a native WebSheetFragment; back closes it instead
@@ -61,7 +59,16 @@ tags: [smoke]
     timeout: 10000
 - assertNotVisible: ${output.s.ingredients}
 
-# 4. From another tab root (Shopping, More), back goes to Extract.
+# 4. From another tab root (Extract, Shopping, More), back goes to Library.
+- tapOn:
+    id: tab_extract
+- extendedWaitUntil:
+    visible: ${output.s.extractSubmit}
+    timeout: 20000
+- back
+- assertVisible:
+    id: tab_library
+    selected: true
 - tapOn:
     id: tab_shopping
 - extendedWaitUntil:
@@ -69,26 +76,26 @@ tags: [smoke]
     timeout: 20000
 - back
 - assertVisible:
-    id: tab_extract
+    id: tab_library
     selected: true
 - tapOn:
     id: tab_more
 - assertVisible: ${output.s.moreTasks}
 - back
 - assertVisible:
-    id: tab_extract
+    id: tab_library
     selected: true
 
-# 5. At the Extract root homeBack is off, so back finishes MainActivity.
+# 5. At the Library root homeBack is off, so back finishes MainActivity.
 - back
 - extendedWaitUntil:
     notVisible:
-      id: tab_extract
+      id: tab_library
     timeout: 10000
 # A warm start goes through LaunchActivity, which restores the session.
 - launchApp:
     stopApp: false
 - extendedWaitUntil:
     visible:
-      id: tab_extract
+      id: tab_library
     timeout: 20000

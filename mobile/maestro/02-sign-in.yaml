@@ -1,4 +1,4 @@
-# A wrong password is refused, the right one lands on Extract, and the
+# A wrong password is refused, the right one lands on Library, and the
 # session survives a relaunch.
 appId: ${APP_ID || "com.pickel.pickarecipe.debug"}
 name: 02 sign in
@@ -17,7 +17,7 @@ tags: [smoke]
     visible: ${output.s.invalidCredentials}
     timeout: 15000
 - assertNotVisible:
-    id: tab_extract
+    id: tab_library
 # A filled Compose field no longer shows its label, so relaunch (the saved
 # server is kept) for empty fields instead of erasing them.
 - launchApp
@@ -28,7 +28,7 @@ tags: [smoke]
 - launchApp
 - extendedWaitUntil:
     visible:
-      id: tab_extract
+      id: tab_library
       selected: true
     timeout: 30000
 - assertNotVisible: ${output.s.signInTitle}

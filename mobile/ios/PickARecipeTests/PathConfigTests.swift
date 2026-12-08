@@ -19,8 +19,8 @@ final class PathConfigTests: XCTestCase {
     }
 
     func testTheGoldenDocumentHasTheTabsInOrderAndMoreIsNative() throws {
-        XCTAssertEqual(golden.tabs.map(\.id), ["extract", "library", "planner", "shopping", "more"])
-        XCTAssertEqual(golden.tabs.map(\.root), ["/", "/library", "/planner", "/shopping", nil])
+        XCTAssertEqual(golden.tabs.map(\.id), ["library", "extract", "planner", "shopping", "more"])
+        XCTAssertEqual(golden.tabs.map(\.root), ["/library", "/", "/planner", "/shopping", nil])
         XCTAssertEqual(golden.root(of: "library"), "/library")
         XCTAssertNil(golden.root(of: "more"))
         // The golden document is compiled at the contract's current level, which rises over time.
