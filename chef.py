@@ -119,13 +119,23 @@ def build_recipe_user_payload(
             "pinned written recipe. Treat them like description: as a source of ingredients, "
             "amounts and section headings, preferred over audio_transcript."
         )
+        payload["quantity_rule"] = (
+            "Prefer on_screen_text for ingredients and quantities, then creator_comments and "
+            "description, then audio_transcript. "
+            "An amount written in creator_comments or description is a stated amount: keep it, "
+            "never leave it empty. A package size counts, so \"One 32 oz. bag\" is "
+            "quantity \"32\", unit \"oz\", and \"2 cups\" is quantity \"2\", unit \"cup\". "
+            "Never invent a quantity or unit; use empty strings only if no source states one."
+        )
     if linked_recipe:
         payload["linked_written_recipe"] = linked_recipe
+        fallback = ("on_screen_text, then creator_comments and description, then audio_transcript"
+                    if creator_comments else "on_screen_text, then audio_transcript")
         payload["quantity_rule"] = (
             "linked_written_recipe is the creator's own written recipe for this video. "
             "Take every ingredient amount and unit from it when it lists that ingredient, "
             "even when on_screen_text or audio_transcript says otherwise. "
-            "For ingredients it does not list, prefer on_screen_text, then audio_transcript. "
+            f"For ingredients it does not list, prefer {fallback}. "
             "Never invent a quantity or unit; use empty strings if not clearly present."
         )
     if previous_attempt_error:

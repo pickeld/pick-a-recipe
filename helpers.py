@@ -462,7 +462,7 @@ Ingredients:
   - Do NOT include modifiers or prep instructions in "food" or "unit" - put them in "notes".
   - Do NOT invent quantities. If missing/unclear → "quantity": "" and "unit": "".
   - If on_screen_text and audio_transcript disagree, trust on_screen_text for ingredients and amounts.
-  - A quantity that appears in neither source MUST stay empty.
+  - A quantity that appears in none of the sources (on_screen_text, audio_transcript, description, creator_comments, linked_written_recipe) MUST stay empty. One that creator_comments or description states MUST be kept: never drop it.
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., קצוץ / chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
