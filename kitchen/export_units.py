@@ -19,7 +19,7 @@ import copy
 import math
 from dataclasses import dataclass
 
-from kitchen.convert import convert_amount
+from kitchen.convert import convert_amount, convert_temperatures
 from kitchen.ingredients import split_quantity_unit
 from kitchen.quantities import parse_quantity
 from units import canonicalize_unit, unit_family
@@ -31,17 +31,9 @@ def account_units(username: str | None) -> str:
     """The account's recipe units setting; ``original`` without an account."""
     if not username:
         return "original"
-    try:
-        from database import get_user_recipe_units
-    except ImportError:  # until the account setting (PR 1 of #397) is merged
-        return "original"
+    from database import get_user_recipe_units
+
     return get_user_recipe_units(username)
-
-
-def _temperatures(text: str, system: str) -> str:
-    from kitchen.convert import convert_temperatures
-
-    return convert_temperatures(text, system)
 
 
 @dataclass(frozen=True)
@@ -129,7 +121,7 @@ def _converted_line(converted: _Converted, food: object, note: str, raw: object)
 def _instructions(node: object, system: str) -> object:
     """The same instruction structure with its text converted."""
     if isinstance(node, str):
-        return _temperatures(node, system) if node.strip() else node
+        return convert_temperatures(node, system) if node.strip() else node
     if isinstance(node, list):
         return [_instructions(item, system) for item in node]
     if isinstance(node, dict):
@@ -170,7 +162,7 @@ def schema_export_copy(schema: dict, system: str) -> dict:
                 for row in rows if isinstance(row, dict)
             ]
     if isinstance(out.get("description"), str) and out["description"].strip():
-        out["description"] = _temperatures(out["description"], system)
+        out["description"] = convert_temperatures(out["description"], system)
     if "recipeInstructions" in out:
         out["recipeInstructions"] = _instructions(out["recipeInstructions"], system)
     return out
@@ -193,9 +185,9 @@ def library_export_copy(recipe: dict, system: str) -> dict:
             raw=_converted_line(converted, ing.get("food"), notes, ing.get("raw")),
         )
     if isinstance(out.get("description"), str) and out["description"].strip():
-        out["description"] = _temperatures(out["description"], system)
+        out["description"] = convert_temperatures(out["description"], system)
     for step in out.get("steps") or []:
         if isinstance(step.get("text"), str) and step["text"].strip():
-            step["text"] = _temperatures(step["text"], system)
+            step["text"] = convert_temperatures(step["text"], system)
     out["units"] = system
     return out

@@ -21,15 +21,6 @@ from mealie import Mealie  # noqa: E402
 from tandoor import Tandoor  # noqa: E402
 
 
-def _fake_temperatures(text, system):
-    return text.replace("350°F", "175°C") if system == "metric" else text
-
-
-@pytest.fixture(autouse=True)
-def temperatures(monkeypatch):
-    monkeypatch.setattr(export_units, "_temperatures", _fake_temperatures)
-
-
 def _row(food, quantity, unit="", notes="", raw=""):
     return {"food": food, "quantity": quantity, "unit": unit, "notes": notes, "raw": raw}
 
@@ -226,8 +217,6 @@ _SCRIPT = f"""
         asked.append(username)
         return {{'cook': 'metric', 'boss': 'us'}}.get(username, 'original')
     export_units.account_units = account_units
-    export_units._temperatures = (
-        lambda text, system: text.replace('350°F', '175°C') if system == 'metric' else text)
 
     sent = []
     mealie.Mealie.create_recipe = lambda self, recipe: sent.append(recipe) or {{'slug': 'x'}}
@@ -337,3 +326,20 @@ def test_a_failed_units_lookup_shows_a_fixed_message_not_the_error(monkeypatch):
     _, failures = uploaders.upload_recipe_to_targets({"name": "n"}, None, username="cook")
     assert sent == []
     assert failures and "secret detail" not in failures[0][1]
+
+
+def test_account_units_reads_the_real_setting(monkeypatch):
+    import database
+
+    seen = []
+    monkeypatch.setattr(database, "get_user_recipe_units", lambda name: seen.append(name) or "us")
+    assert export_units.account_units("cook") == "us"
+    assert export_units.account_units(None) == "original" and seen == ["cook"]
+
+
+def test_temperatures_use_the_real_converter():
+    out = export_units.schema_export_copy({"description": "Bake at 350°F.", "recipeInstructions": ["350°F"]}, "metric")
+    assert (out["description"], out["recipeInstructions"]) == ("Bake at 175°C.", ["175°C"])
+    for system in ("us", "original"):
+        same = export_units.schema_export_copy({"description": "Bake at 350°F."}, system)
+        assert same["description"] == "Bake at 350°F."

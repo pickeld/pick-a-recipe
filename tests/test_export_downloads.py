@@ -21,8 +21,6 @@ def kitchen(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
     monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
     monkeypatch.setattr(db, "_initialized_for", None)
-    monkeypatch.setattr(export_units, "_temperatures",
-                        lambda text, system: text.replace("350°F", "175°C") if system == "metric" else text)
     db.migrate()
     return tmp_path
 
@@ -77,8 +75,6 @@ _SCRIPT = f"""
         asked.append(username)
         return {{'cook': 'metric', 'boss': 'us'}}.get(username, 'original')
     export_units.account_units = account_units
-    export_units._temperatures = (
-        lambda text, system: text.replace('350°F', '175°C') if system == 'metric' else text)
 
     rid = cook.post('/api/kitchen/recipes', json={{
         'name': 'Crepes', 'servings': 2, 'description': 'Bake at 350°F.',
