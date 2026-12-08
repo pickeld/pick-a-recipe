@@ -284,8 +284,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             WHERE used_at IS NULL;
     ''')
 
-    # The app's S256 PKCE challenge. NULL for the shipped app, which still
-    # receives its tokens in the deep-link fragment.
+    # The app's S256 PKCE challenge. NULL only on rows saved before it was
+    # required; the callback refuses those.
     try:
         cursor.execute('ALTER TABLE mobile_auth_nonces ADD COLUMN code_challenge TEXT')
     except sqlite3.OperationalError:
@@ -2068,7 +2068,7 @@ def delete_expired_mobile_nonces(replay_grace_hours: int = 24) -> None:
 
 
 def save_mobile_nonce(nonce: str, redirect_uri: str, ttl_minutes: int = 10, *,
-                      code_challenge: str | None = None) -> bool:
+                      code_challenge: str | None) -> bool:
     try:
         with get_db() as conn:
             conn.execute(
