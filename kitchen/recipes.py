@@ -437,23 +437,38 @@ def _hebrew_stems(word: str) -> set[str]:
     return {f for f in forms if len(f) >= 3}
 
 
+def _food_words(food: str) -> list[str]:
+    return [w for w in re.split(r"[\s,]+", food.casefold()) if len(w) >= 3]
+
+
 def _link_ingredients(step_text: str, ingredients: list[dict]) -> list[int]:
-    """Positions of ingredients whose food name appears in the step text."""
+    """Positions of ingredients whose food name appears in the step text.
+
+    The whole name always counts. A single word of it counts too, unless another
+    ingredient has the same word ("beef" in "beef broth" and "diced beef"):
+    then that word alone says nothing about which one the step means.
+    """
     folded = step_text.casefold()
     step_stems: set[str] = set()
     for word in re.split(r"[^\w\u0590-\u05FF]+", folded):
         step_stems |= _hebrew_stems(word)
+
+    def found(candidate: str) -> bool:
+        return bool(candidate) and (
+            re.search(rf"(?<![\w\u0590-\u05FF]){re.escape(candidate)}", folded) is not None
+            or bool(_hebrew_stems(candidate) & step_stems)
+        )
+
+    owners: dict[str, int] = {}
+    for ing in ingredients:
+        for word in set(_food_words(ing["food"])):
+            owners[word] = owners.get(word, 0) + 1
     refs = []
     for ing in ingredients:
         food = ing["food"].casefold()
-        candidates = {food}
-        words = [w for w in re.split(r"[\s,]+", food) if len(w) >= 3]
-        if words:
-            candidates.add(words[-1])
-            candidates.add(words[0])
-        if any(c and re.search(rf"(?<![\w\u0590-\u05FF]){re.escape(c)}", folded) for c in candidates) or any(
-            _hebrew_stems(c) & step_stems for c in candidates if c
-        ):
+        words = _food_words(food)
+        candidates = {w for w in (words[0], words[-1]) if owners.get(w, 0) == 1} if words else set()
+        if found(food) or any(found(c) for c in candidates):
             refs.append(ing["position"])
     return refs
 

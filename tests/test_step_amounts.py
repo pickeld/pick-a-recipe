@@ -154,3 +154,15 @@ def test_translation_steps_scale_too(kitchen):
     double = translate.get_translation(rid, "en", servings=8)
     assert double["steps"][0]["text"] == "Heat the oil and fry the 6 onions."
     assert double["steps"][1]["text"] == "Add 1000 g beef and cook."
+
+
+def test_a_shared_word_does_not_link_both_ingredients():
+    from kitchen.recipes import _link_ingredients
+
+    foods = [{"position": 0, "food": "מרק בקר"}, {"position": 1, "food": "בשר בקר חתוך לקוביות"}]
+    # "בקר" names both; the step that says "בשר בקר" is about the meat, the broth step about the broth.
+    assert _link_ingredients("מטגנים בשר בקר", foods) == [1]
+    assert _link_ingredients("יוצקים מרק בקר", foods) == [0]
+    beef = [{"position": 0, "food": "beef broth"}, {"position": 1, "food": "beef"}]
+    assert _link_ingredients("Brown the beef.", beef) == [1]
+    assert _link_ingredients("Add the beef broth.", beef) == [0, 1]
