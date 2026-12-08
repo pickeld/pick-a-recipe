@@ -130,9 +130,6 @@ class TestLegacyUsersTable(unittest.TestCase):
         self.assertTrue(result(proc)['ok'])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class TestRecipeUnitsColumn(unittest.TestCase):
 
@@ -175,3 +172,7 @@ class TestRecipeUnitsColumn(unittest.TestCase):
         self.assertFalse(out['gone'])
         self.assertEqual(out['notnull'], 1)
         self.assertEqual(out['default'], "'original'")
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2683,6 +2683,9 @@ def patch_me():
     Does not call api_me(): a GET consumes one-shot session state.
     """
     from kitchen.convert import SYSTEMS
+    # A page on a sibling subdomain can send the cookie too (SameSite does not cover it).
+    if _from_another_site():
+        return jsonify({'error': 'Settings must be saved from this site or the app'}), 403
     body = request.get_json(silent=True)
     if (not isinstance(body, dict) or set(body) != {'recipe_units'}
             or not isinstance(body['recipe_units'], str)

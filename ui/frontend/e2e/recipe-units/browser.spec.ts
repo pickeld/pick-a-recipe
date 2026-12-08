@@ -45,3 +45,17 @@ test('failed save preserves the previous choice', async ({ page }) => {
   await expect(page.getByText('Units: us')).toBeVisible()
   expect(state.patches).toEqual([{ recipe_units: 'us' }, { recipe_units: 'us' }])
 })
+
+test('tapping the current account default clears a leftover device choice', async ({ page }) => {
+  const state = { account: 'metric', patches: [] as unknown[] }
+  await stubUnits(page, state)
+  await page.goto(DETAIL)
+  await radio(page, 'US').click()
+  await expect(page.getByText('Units: us')).toBeVisible()
+  await page.goto('/settings')
+  await expect(radio(page, 'Metric')).toBeChecked() // the session has arrived
+  await radio(page, 'Metric').click()
+  await page.goto(DETAIL)
+  await expect(page.getByText('Units: metric')).toBeVisible()
+  expect(state.patches).toEqual([])
+})

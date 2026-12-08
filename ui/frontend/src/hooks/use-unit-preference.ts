@@ -40,21 +40,31 @@ export function rememberUnitDefault(scope: string | null, value: UnitSystem): vo
 }
 
 /**
+ * Remembers the account default each time the server confirms it for this user, and returns it. Mounted once in
+ * the app shell as well, so the default is cached from any screen, not only after a recipe page was open.
+ */
+export function useRememberUnitDefault(): UnitSystem | null {
+  const { scope, store } = useOfflineScope()
+  const session = useSession().data
+  const confirmed = session && store && session.user === store.user ? asSystem(session.recipe_units) : null
+  useEffect(() => {
+    if (confirmed) rememberUnitDefault(scope, confirmed)
+  }, [scope, confirmed])
+  return confirmed
+}
+
+/**
  * The units a recipe is shown in: this account's device override (an explicit `original` counts), else the
  * account default, else `original`. Both are read per render from this account's offline scope, so a default
  * that arrives after the first render still applies, and offline the last confirmed one does.
  */
 export function useUnitPreference(): [UnitSystem, (u: UnitSystem) => void] {
-  const { scope, store } = useOfflineScope()
-  const session = useSession().data
+  const { scope } = useOfflineScope()
   // Re-renders after a choice; also the screen-only choice when there is no scope to keep it in.
   const [local, setLocal] = useState<{ scope: string | null; value: UnitSystem } | null>(null)
   const [, bump] = useState(0)
 
-  const confirmed = session && store && session.user === store.user ? asSystem(session.recipe_units) : null
-  useEffect(() => {
-    if (confirmed) rememberUnitDefault(scope, confirmed)
-  }, [scope, confirmed])
+  const confirmed = useRememberUnitDefault()
 
   const choose = useCallback((u: UnitSystem) => {
     if (scope) write(scope, DEVICE_KEY, u)

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/app-sidebar'
 import { useOfflineSession } from '@/hooks/use-offline-scope'
+import { useRememberUnitDefault } from '@/hooks/use-unit-preference'
 import { RecipePreviewHost } from '@/components/recipe-preview-host'
 import { TimerTray } from '@/components/kitchen/timers'
 import { SousChefBubble } from '@/components/souschef/souschef-bubble'
@@ -43,6 +44,7 @@ function KitchenLive() {
 
 export function AppShell() {
   useOfflineSession()
+  useRememberUnitDefault()
   const title = usePageTitle()
   const hosts = (
     <>

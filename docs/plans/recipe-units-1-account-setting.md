@@ -27,3 +27,9 @@ PR 1 owns the DB/account API and unit hook; PR 2 owns the converter, recipe read
 ## Changes from the plan
 - Playwright specs live in `ui/frontend/e2e/recipe-units/browser.spec.ts` (shared stub in `e2e/recipe-units/shared.ts`) instead of `e2e/recipe-units.spec.ts`: `playwright.config.ts` only runs files named `browser.spec.ts` or `app-mode.spec.ts`, so the planned name would never run. Run `npx playwright test --project=browser e2e/recipe-units e2e/offline-scope/browser.spec.ts`.
 - The device override and last confirmed default are two `localStorage` keys under the offline scope's prefix (`<origin>|<user>|units:device`, `units:default`), not IndexedDB, so they read synchronously and are purged with that user's scope.
+
+### After review
+- The Settings card now clears this device's leftover choice when the current account default is tapped again, and cancels an in-flight session refetch before it writes the saved default.
+- The account default is remembered from any screen: `useRememberUnitDefault` runs in the app shell as well as in `useUnitPreference`.
+- `PATCH /api/me` refuses a request from another site (`_from_another_site()`), with a test.
+- Known and accepted: a first-ever load on a new device with no cached default fetches once in `original` and refetches when the session arrives. The legacy unscoped `kitchen-units` key is ignored, so a device that had saved one goes back to the account default.

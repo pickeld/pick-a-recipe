@@ -445,8 +445,13 @@ class TestRecipeUnitsSetting(unittest.TestCase):
             user.patch('/api/me', json={'recipe_units': 'original'})
             shared = user.get('/api/me').get_json()['shared_url']
             denied = anon.patch('/api/me', json={'recipe_units': 'us'})
+            # Another site (or a sibling subdomain) cannot save it with the cookie.
+            cross = user.patch('/api/me', json={'recipe_units': 'us'},
+                               headers={'Sec-Fetch-Site': 'cross-site'})
+            still = database.get_user_recipe_units('cook')
 
             emit(
+                cross=cross.status_code, still=still,
                 before=before, ok_status=ok.status_code, ok_body=ok.get_json(), after=after,
                 targeted=targeted.status_code, unnamed=unnamed.status_code,
                 bad=bad, no_json=no_json.status_code, shared=shared,
@@ -466,6 +471,8 @@ class TestRecipeUnitsSetting(unittest.TestCase):
         self.assertEqual(res['bad'], [400] * 7)
         self.assertEqual(res['no_json'], 400)
         self.assertEqual(res['denied'], 401)
+        self.assertEqual(res['cross'], 403)
+        self.assertEqual(res['still'], 'original')
         self.assertEqual(res['boss'], 'original')
         self.assertEqual(res['cook'], 'original')
 

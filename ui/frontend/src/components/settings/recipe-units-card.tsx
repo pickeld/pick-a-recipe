@@ -25,10 +25,17 @@ export function RecipeUnitsCard() {
   const [busy, setBusy] = useState(false)
 
   async function choose(next: UnitSystem) {
-    if (busy || next === session?.recipe_units) return
+    if (busy) return
+    // Already the account default: nothing to save, but a device choice made on a recipe page should go.
+    if (next === session?.recipe_units) {
+      clearUnitOverride(scope)
+      return
+    }
     setBusy(true)
     try {
       const saved = await api.setRecipeUnits(next)
+      // A session refetch that began before the save finished must not bring the old default back.
+      await queryClient.cancelQueries({ queryKey: ['session'] })
       queryClient.setQueryData<SessionUser>(['session'], (old) => old && { ...old, recipe_units: saved.recipe_units })
       rememberUnitDefault(scope, saved.recipe_units)
       clearUnitOverride(scope)
