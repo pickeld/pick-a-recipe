@@ -19,7 +19,7 @@ class TestFormatDownloadError(unittest.TestCase):
             exc, "https://www.instagram.com/reel/DabyOp9CN8n/"
         )
         self.assertIn("Instagram blocked the download", msg)
-        self.assertIn("cookies.txt", msg)
+        self.assertNotIn("cookies.txt", msg)
 
     def test_instagram_missing_impersonation(self):
         exc = Exception(

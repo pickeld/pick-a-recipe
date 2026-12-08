@@ -110,7 +110,7 @@
                            {% if config.creator_comments_enabled != 'false' %}checked{% endif %}>
                     <span class="checkbox-text">Read the creator's own comments</span>
                 </label>
-                <small class="form-hint">Only the creator's comments are used, never other people's. Works for YouTube and Instagram (Instagram may need a cookies file); TikTok does not provide comments.</small>
+                <small class="form-hint">Only the creator's comments are used, never other people's. Works for YouTube and Instagram; TikTok does not provide comments.</small>
             </div>
         </div>
 
@@ -279,52 +279,6 @@
                     </div>
                 </div>
                 <small class="form-hint">If the provider fails, the job falls back to Whisper on this server rather than losing the audio.</small>
-            </div>
-        </div>
-
-        <!-- YouTube / Video Download Settings -->
-        <div class="settings-section">
-            <h2><i class="fas fa-video"></i> Video Downloads (YouTube, Instagram, etc.)</h2>
-            <p class="section-description">Configure authentication when downloads fail. YouTube may show bot-check errors; Instagram may block anonymous requests or require login for private reels.</p>
-            
-            <div class="form-group">
-                <label>Upload Cookies File</label>
-                <div class="cookies-upload-container">
-                    <label for="cookies-file-upload" class="btn btn-secondary">
-                        <i class="fas fa-upload"></i>
-                        Choose cookies.txt file
-                    </label>
-                    <input type="file" id="cookies-file-upload" accept=".txt" style="display: none;">
-                    <span id="cookies-file-status" class="cookies-status">
-                        {% if config.yt_dlp_cookies_file %}
-                            <i class="fas fa-check-circle" style="color: var(--success-color);"></i>
-                            Cookies file configured
-                        {% else %}
-                            No cookies file uploaded
-                        {% endif %}
-                    </span>
-                </div>
-                <small class="form-hint">
-                    Upload a Netscape-format cookies.txt file exported from your browser.
-                    <a href="https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp" target="_blank">How to export cookies</a>
-                </small>
-            </div>
-            
-            <div class="form-group" style="display: none;">
-                <label for="yt_dlp_cookies_file">Cookies File Path (auto-configured)</label>
-                <input type="text" id="yt_dlp_cookies_file" name="yt_dlp_cookies_file"
-                       value="{{ config.yt_dlp_cookies_file }}" readonly>
-            </div>
-            
-            <div class="alert alert-info">
-                <i class="fas fa-info-circle"></i>
-                <strong>How to get cookies:</strong>
-                <ol style="margin: 10px 0 0 20px; padding: 0;">
-                    <li>Install a browser extension like "Get cookies.txt LOCALLY" or "cookies.txt"</li>
-                    <li>Log into the video site in your browser (YouTube, Instagram, etc.)</li>
-                    <li>Use the extension to export cookies for that site (include <code>instagram.com</code> for Instagram reels)</li>
-                    <li>Click "Choose cookies.txt file" above to upload the exported file</li>
-                </ol>
             </div>
         </div>
 
@@ -611,45 +565,6 @@ document.getElementById('import-settings-file').addEventListener('change', async
         window.location.reload();
     } catch (error) {
         alert('Error importing settings: ' + error.message);
-    }
-    
-    // Reset the file input
-    e.target.value = '';
-});
-
-// Cookies file upload functionality
-document.getElementById('cookies-file-upload').addEventListener('change', async function(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    
-    const statusEl = document.getElementById('cookies-file-status');
-    const cookiesPathInput = document.getElementById('yt_dlp_cookies_file');
-    
-    statusEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Uploading...';
-    
-    try {
-        const formData = new FormData();
-        formData.append('cookies_file', file);
-        
-        const response = await fetch('/api/cookies/upload', {
-            method: 'POST',
-            body: formData
-        });
-        
-        if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.error || 'Failed to upload cookies file');
-        }
-        
-        const data = await response.json();
-        
-        // Update the hidden path input
-        cookiesPathInput.value = data.path;
-        
-        statusEl.innerHTML = '<i class="fas fa-check-circle" style="color: var(--success-color);"></i> ' + data.message;
-        
-    } catch (error) {
-        statusEl.innerHTML = '<i class="fas fa-times-circle" style="color: var(--error-color);"></i> ' + error.message;
     }
     
     // Reset the file input

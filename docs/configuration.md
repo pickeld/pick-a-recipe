@@ -20,7 +20,6 @@ are the members of `OIDC_ADMIN_GROUP` (default `admins`).
 | **Recipe Export** | Where saved recipes go: the built-in library (on by default), [Mealie](https://mealie.io/) and/or [Tandoor](https://tandoor.dev/), each with its host and API key. Every enabled destination gets every recipe |
 | **Confirm Before Upload** | Hold each recipe for your review before it is saved (on by default) |
 | **Nutrition lookup** | Look ingredients the built-in table does not know up in Open Food Facts (on by default; no API key needed) |
-| **Video Downloads** | Upload a `cookies.txt` so yt-dlp can fetch private or login-only posts ([troubleshooting](troubleshooting.md#instagram)) |
 | **Queue** | How many extractions run at once (1–16, default 3); `MAX_CONCURRENT_JOBS` overrides it |
 | **Notifications** | Push notifications for this browser ([details](#notifications)) |
 | **Users / Your account** | Accounts and passwords under local sign-in ([details](authentication.md#accounts-and-admins)) |
@@ -106,7 +105,7 @@ selected.
 | `PORT` | Port to listen on | `5006` |
 | `FLASK_SECRET_KEY` | Secret key for session cookies. When unset, one is generated into `ui/.flask_secret_key`, which a new container does not keep, signing everyone out; set it explicitly in Docker | Auto-generated |
 | `LOG_LEVEL` | `warning`, `info` or `debug` (restart after changing it) | `info` |
-| `DATA_DIR` | Where the SQLite database and `cookies.txt` live | `/app/data` in Docker |
+| `DATA_DIR` | Where the SQLite database lives | `/app/data` in Docker |
 | `PUBLIC_URL` | The address users reach the app at, e.g. `https://recipes.example.com`. Used for the OIDC callback, share links and the same-origin check | derived from the request |
 | `TRUST_PROXY` | Honour `X-Forwarded-*` headers from a reverse proxy | `true` |
 | `FLASK_DEBUG` | Enable debug mode | `false` |

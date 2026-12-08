@@ -76,10 +76,9 @@ def format_download_error(exc: Exception, url: str) -> str:
         if "empty media response" in lower or "not granting access" in lower:
             return (
                 "Instagram blocked the download. Public reels need browser impersonation "
-                "(curl-cffi); private or age-restricted posts also need cookies. "
-                "Update to the latest Pick-a-Recipe image, then in Settings upload a "
-                "cookies.txt exported while logged into instagram.com. "
-                "Then retry from Tasks or the job page."
+                "(curl-cffi); private or age-restricted posts can't be downloaded. "
+                "Update to the latest Pick-a-Recipe image, then retry from Tasks or "
+                "the job page."
             )
         if "impersonation" in lower and "no impersonate target" in lower:
             return (
@@ -89,14 +88,14 @@ def format_download_error(exc: Exception, url: str) -> str:
 
     if _is_youtube_bot_check(exc):
         return (
-            "YouTube blocked the download. Upload a cookies.txt file in Settings "
-            "(exported while logged into YouTube), then retry from Tasks or the job page."
+            "YouTube blocked the download (it asked to confirm this is not a bot). "
+            "Retry later from Tasks or the job page, or from a different network."
         )
 
     if "cookies" in lower and ("login" in lower or "authentication" in lower):
         return (
-            "This video requires authentication. Upload a cookies.txt file in Settings "
-            "for the relevant site, then retry from Tasks or the job page."
+            "This video requires a login, so it can't be downloaded. Private and "
+            "login-only videos aren't supported."
         )
 
     return message
@@ -128,31 +127,12 @@ class VideoDownloader:
                 f"This video URL is not safe to fetch: {exc}"
             ) from exc
 
-    def _get_cookie_options(self):
-        """Get yt-dlp cookie options from configuration.
-
-        Returns a dict with the uploaded Netscape-format cookies.txt file if
-        one is configured, empty dict otherwise.
-        """
-        from config import config
-        config.reload()  # Ensure we have latest config
-
-        cookie_opts = {}
-
-        cookies_file = config.YT_DLP_COOKIES_FILE
-        if cookies_file and os.path.exists(cookies_file):
-            cookie_opts['cookiefile'] = cookies_file
-            logger.debug(f"Using cookies file: {cookies_file}")
-
-        return cookie_opts
-
     def _base_ydl_opts(self):
         """Shared yt-dlp options for info extraction and download."""
         return {
             "quiet": True,
             "no_warnings": True,
             "remote_components": ["ejs:github"],
-            **self._get_cookie_options(),
         }
 
     def _require_ydl(self):

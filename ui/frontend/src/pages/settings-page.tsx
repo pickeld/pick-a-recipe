@@ -5,12 +5,10 @@ import { toast } from 'sonner'
 import {
   LanguagesIcon,
   SendIcon,
-  VideoIcon,
   ListIcon,
   DatabaseBackupIcon,
   SaveIcon,
   UploadIcon,
-  Trash2Icon,
   DownloadIcon,
   UsersIcon,
   UtensilsIcon,
@@ -37,7 +35,6 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { ScreenHeading } from '@/components/screen-heading'
-import { useNativeConfirm } from '@/components/ui/native-confirm'
 
 type Draft = Partial<AppConfig>
 
@@ -117,11 +114,7 @@ export function SettingsPage() {
 
   const [saving, setSaving] = useState(false)
   const [showModelErrors, setShowModelErrors] = useState(false)
-  const [cookiesUploading, setCookiesUploading] = useState(false)
-  const [confirm, confirmDialog] = useNativeConfirm()
-  const cookiesFileRef = useRef<HTMLInputElement>(null)
   const importFileRef = useRef<HTMLInputElement>(null)
-  const cookiesLabelId = useId()
 
   async function handleSave() {
     if (!dirty) return
@@ -157,39 +150,6 @@ export function SettingsPage() {
       }
     } finally {
       setSaving(false)
-    }
-  }
-
-  async function handleCookiesUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    e.target.value = ''
-    setCookiesUploading(true)
-    try {
-      const result = await api.uploadCookies(file)
-      toast.success(result.message)
-      await queryClient.invalidateQueries({ queryKey: ['config'] })
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('settings.cookies.uploadFailed'))
-    } finally {
-      setCookiesUploading(false)
-    }
-  }
-
-  async function handleDeleteCookies() {
-    const confirmed = await confirm({
-      title: t('settings.cookies.deleteTitle'),
-      message: t('settings.cookies.deleteBody'),
-      confirmLabel: t('common.delete'),
-      destructive: true,
-    })
-    if (!confirmed) return
-    try {
-      const result = await api.deleteCookies()
-      toast.success(result.message)
-      await queryClient.invalidateQueries({ queryKey: ['config'] })
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('settings.cookies.deleteFailed'))
     }
   }
 
@@ -235,7 +195,6 @@ export function SettingsPage() {
   // Default on: the lookup needs no key, so only an explicit 'false' means off.
   const nutritionLookupEnabled = get('nutrition_lookup_enabled') !== 'false'
   const creatorCommentsEnabled = get('creator_comments_enabled') !== 'false'
-  const hasCookiesFile = Boolean(loaded?.yt_dlp_cookies_file)
 
   // Every state opens with the same heading block, so React keeps its h1 from loading to loaded: route focus
   // stays on it, and TalkBack does not read a replaced heading a second time.
@@ -266,7 +225,6 @@ export function SettingsPage() {
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 pb-24 flex flex-col gap-6">
       {header(t('settingsPage.subtitle'))}
-      {confirmDialog}
 
       <AiProvidersCard
         providers={providers}
@@ -501,66 +459,6 @@ export function SettingsPage() {
               <Label htmlFor="confirm_before_upload">{t('settings.export.confirm')}</Label>
               <FieldHint>{t('settings.export.confirmHint')}</FieldHint>
             </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Video Downloads */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <VideoIcon className="size-4" />
-            {t('settings.cookies.title')}
-          </CardTitle>
-          <CardDescription>{t('settings.cookies.description')}</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <p id={cookiesLabelId} className="text-sm font-medium leading-none">{t('settings.cookies.label')}</p>
-            <div role="group" aria-labelledby={cookiesLabelId} className="flex items-center gap-3 flex-wrap">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={cookiesUploading}
-                onClick={() => cookiesFileRef.current?.click()}
-              >
-                <UploadIcon />
-                {cookiesUploading ? t('settings.cookies.uploading') : t('settings.cookies.choose')}
-              </Button>
-              {hasCookiesFile && (
-                <Button variant="destructive" size="sm" onClick={() => void handleDeleteCookies()}>
-                  <Trash2Icon />
-                  {t('settings.cookies.delete')}
-                </Button>
-              )}
-              <span className="text-sm text-muted-foreground">
-                {hasCookiesFile ? t('settings.cookies.configured') : t('settings.cookies.missing')}
-              </span>
-            </div>
-            <input
-              ref={cookiesFileRef}
-              type="file"
-              accept=".txt"
-              className="hidden"
-              onChange={handleCookiesUpload}
-            />
-            <FieldHint>
-              {t('settings.cookies.hint')}{' '}
-              <ExternalLink
-                href="https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp"
-                rel="noreferrer"
-                className="underline underline-offset-2 hover:text-foreground"
-              >
-                {t('settings.cookies.howLink')}
-              </ExternalLink>
-            </FieldHint>
-          </div>
-
-          <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-            <p className="font-medium text-foreground mb-1">{t('settings.cookies.howTitle')}</p>
-            <ol className="list-decimal list-inside space-y-0.5">
-              {(['step1', 'step2', 'step3', 'step4'] as const).map(step => <li key={step}>{t(`settings.cookies.${step}`)}</li>)}
-            </ol>
           </div>
         </CardContent>
       </Card>

@@ -70,7 +70,6 @@ class TestConfigIsAdminOnly(unittest.TestCase):
                 user_export=user.get('/api/settings/export').status_code,
                 user_import=user.post('/api/settings/import',
                                       json={'settings': {}}).status_code,
-                user_cookies_delete=user.delete('/api/cookies/delete').status_code,
                 anon_get=app.test_client().get('/api/config').status_code,
                 # The keys must not have moved despite the attempt.
                 language_unchanged=database.load_config().get(
@@ -88,7 +87,6 @@ class TestConfigIsAdminOnly(unittest.TestCase):
     def test_non_admin_cannot_change_instance_config(self):
         self.assertEqual(self.res['user_post'], 403)
         self.assertEqual(self.res['user_import'], 403)
-        self.assertEqual(self.res['user_cookies_delete'], 403)
         self.assertTrue(self.res['language_unchanged'])
 
     def test_anonymous_gets_401_not_403(self):
