@@ -24,6 +24,7 @@ import unicodedata
 import yaml
 
 from helpers import parse_iso_duration
+from kitchen.export_units import library_export_copy
 from kitchen.recipes import slugify
 from kitchen.timers import find_durations
 
@@ -279,8 +280,9 @@ def _metadata(data: dict) -> dict:
 
 # ===== File =====
 
-def recipe_to_cooklang(data: dict) -> str:
-    """The ``.cook`` text for a recipe as ``recipes.get_recipe`` returns it (unscaled)."""
+def recipe_to_cooklang(data: dict, *, units: str = "original") -> str:
+    """The ``.cook`` text for a recipe as ``recipes.get_recipe`` returns it (unscaled), in ``units``."""
+    data = library_export_copy(data, units)
     front = yaml.safe_dump(
         _metadata(data), allow_unicode=True, sort_keys=False, default_flow_style=False, width=10_000,
     )

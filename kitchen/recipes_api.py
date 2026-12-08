@@ -6,7 +6,7 @@ import json
 
 from flask import Response, jsonify, request, send_file
 
-from kitchen import cooklang, images, recipes, tokens, translate
+from kitchen import cooklang, export_units, images, recipes, tokens, translate
 from kitchen.convert import SYSTEMS
 from kitchen.db import connect
 from kitchen.web import (
@@ -297,17 +297,22 @@ def remove_from_collection(collection_id: int, recipe_id: str):
 
 # ===== Export and sharing =====
 
-def _download(payload: object, filename: str) -> Response:
-    response = Response(
-        json.dumps(payload, ensure_ascii=False, indent=2), mimetype="application/json",
-    )
+def _attachment(response: Response, filename: str) -> Response:
     response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    # In the requesting account's units, so no cache may hand it to another.
+    response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+def _download(payload: object, filename: str) -> Response:
+    return _attachment(Response(
+        json.dumps(payload, ensure_ascii=False, indent=2), mimetype="application/json",
+    ), filename)
 
 
 @bp.get("/recipes/<recipe_id>/export")
 def export_recipe(recipe_id: str):
-    schema = recipes.recipe_to_schema(recipe_id)
+    schema = recipes.recipe_to_schema(recipe_id, units=export_units.account_units(current_user()))
     slug = recipes.slugify(schema.get("name", "recipe"))
     safe = "".join(c for c in slug if c.isascii() and (c.isalnum() or c == "-")) or "recipe"
     return _download(schema, f"{safe}.json")
@@ -317,18 +322,18 @@ def export_recipe(recipe_id: str):
 def export_recipe_cooklang(recipe_id: str):
     """The recipe as a Cooklang file; same access as the JSON export."""
     data = recipes.get_recipe(recipe_id)
-    response = Response(cooklang.recipe_to_cooklang(data), content_type="text/plain; charset=utf-8")
-    response.headers["Content-Disposition"] = f'attachment; filename="{cooklang.filename(data)}"'
-    return response
+    text = cooklang.recipe_to_cooklang(data, units=export_units.account_units(current_user()))
+    return _attachment(Response(text, content_type="text/plain; charset=utf-8"), cooklang.filename(data))
 
 
 @bp.get("/export")
 def export_library():
+    units = export_units.account_units(current_user())
     with connect() as conn:
         ids = [r["id"] for r in conn.execute("SELECT id FROM recipes ORDER BY created_at")]
     return _download(
         {"format": "pick-a-recipe-library", "version": 1,
-         "recipes": [recipes.recipe_to_schema(i) for i in ids]},
+         "recipes": [recipes.recipe_to_schema(i, units=units) for i in ids]},
         "pick-a-recipe-library.json",
     )
 
