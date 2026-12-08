@@ -19,6 +19,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { api } from '@/lib/api'
+import {
+  keysToDismiss,
+  loadDismissedFailures,
+  saveDismissedFailures,
+} from '@/lib/dismissed-failures'
 import { jobTitle } from '@/lib/job-title'
 import { hasNativeToast } from '@/lib/platform'
 import { visibleFailureNotices } from '@/lib/settings-form'
@@ -61,7 +66,7 @@ export function HomePage() {
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchInput, setBatchInput] = useState('')
   const [liveFailures, setLiveFailures] = useState<{ key: string; message: string }[]>([])
-  const [dismissedFailures, setDismissedFailures] = useState<string[]>([])
+  const [dismissedFailures, setDismissedFailures] = useState<string[]>(loadDismissedFailures)
 
   const autoStartFiredRef = useRef(false)
 
@@ -89,14 +94,17 @@ export function HomePage() {
     queryFn: () => api.getHistory({ limit: 3, status: 'failed' }),
   })
 
-  const failureNotices = visibleFailureNotices(
-    liveFailures,
-    (failedHistory?.items ?? []).filter((entry) => entry.can_manage).map((entry) => ({
-      key: `history:${entry.id}`,
-      message: entry.error_message ?? '',
-    })),
-    dismissedFailures,
-  )
+  const historyFailures = (failedHistory?.items ?? [])
+    .filter((entry) => entry.can_manage)
+    .map((entry) => ({ key: `history:${entry.id}`, message: entry.error_message ?? '' }))
+  const failureNotices = visibleFailureNotices(liveFailures, historyFailures, dismissedFailures)
+
+  // Closing a notice is permanent: it is saved, so a reload or the next visit
+  // does not bring the same history row back.
+  const dismissFailure = (notice: { key: string; message: string }) => {
+    const keys = keysToDismiss(notice, [...liveFailures, ...historyFailures])
+    setDismissedFailures((prev) => saveDismissedFailures([...prev, ...keys]))
+  }
 
   const recentCompleted = historyData?.items ?? []
 
@@ -326,11 +334,7 @@ export function HomePage() {
                 type="button"
                 className="shrink-0 rounded-md p-1 text-destructive/80 hover:bg-destructive/10 hover:text-destructive"
                 aria-label={t('common.dismissError')}
-                onClick={() =>
-                  setDismissedFailures((prev) =>
-                    prev.includes(notice.key) ? prev : [...prev, notice.key],
-                  )
-                }
+                onClick={() => dismissFailure(notice)}
               >
                 <XIcon className="size-4" />
               </button>
