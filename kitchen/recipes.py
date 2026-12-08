@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from helpers import parse_iso_duration, setup_logger
 from kitchen import images, kosher
-from kitchen.convert import convert_amount
+from kitchen.convert import convert_amount, convert_recipe_text
 from kitchen.db import connect
 from kitchen.ingredients import parse_ingredient_line
 from kitchen.quantities import Quantity, format_quantity, is_scalable, parse_quantity, scale
@@ -965,7 +965,7 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         ).fetchall()
     kosher_block = kosher.payload(row["kosher_auto"], row["kosher_override"])
     kosher_block["because"] = kosher.explain(raw_ingredients)
-    return {
+    return convert_recipe_text({
         "id": rid,
         "slug": row["slug"],
         "name": row["name"],
@@ -999,7 +999,7 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
         "created_by": row["created_by"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-    }
+    }, units)
 
 
 def _fts_query(text: str) -> str:

@@ -510,8 +510,11 @@ export const kitchen = {
     request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/nutrition`, { method: 'DELETE' }),
   translate: (id: string, lang: TranslationLanguage) =>
     request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations`, { method: 'POST', json: { lang } }),
-  getTranslation: (id: string, lang: TranslationLanguage) =>
-    request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}`),
+  /** The stored translation, with its temperatures in `units` like the recipe it overlays. */
+  getTranslation: (id: string, lang: TranslationLanguage, units: UnitSystem = 'original') =>
+    request<RecipeTranslation>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}${qs({
+      units: units !== 'original' ? units : undefined,
+    })}`),
   deleteTranslation: (id: string, lang: TranslationLanguage) =>
     request<{ status: string }>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}`, { method: 'DELETE' }),
   /** The user's kosher category, or null to go back to the suggestion. */

@@ -12,6 +12,7 @@ from typing import Any
 from flask import jsonify
 
 from kitchen import recipes_api, souschef, translate
+from kitchen.convert import convert_recipe_text
 from kitchen.recipes import save_from_schema, update_recipe, get_recipe
 from kitchen.web import KitchenError, arg_float, body, current_user, notify, protected_blueprint
 
@@ -232,7 +233,9 @@ def translate_recipe(recipe_id: str):
 
 @bp.get("/recipes/<recipe_id>/translations/<lang>")
 def get_translation(recipe_id: str, lang: str):
-    return jsonify(translate.get_translation(recipe_id, lang))
+    """The stored translation; ?units= converts its temperatures like GET /recipes/<id>."""
+    units = recipes_api.units_arg()
+    return jsonify(convert_recipe_text(translate.get_translation(recipe_id, lang), units))
 
 
 @bp.delete("/recipes/<recipe_id>/translations/<lang>")
