@@ -19,11 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AppLink } from '@/components/app-link'
 import { JobCard } from '@/components/job-card'
 import { api } from '@/lib/api'
-import {
-  keysToDismiss,
-  loadDismissedFailures,
-  saveDismissedFailures,
-} from '@/lib/dismissed-failures'
+import { historyIdsOf, keysToDismiss } from '@/lib/dismissed-failures'
 import { jobTitle } from '@/lib/job-title'
 import { hasNativeToast } from '@/lib/platform'
 import { visibleFailureNotices } from '@/lib/settings-form'
@@ -66,7 +62,7 @@ export function HomePage() {
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchInput, setBatchInput] = useState('')
   const [liveFailures, setLiveFailures] = useState<{ key: string; message: string }[]>([])
-  const [dismissedFailures, setDismissedFailures] = useState<string[]>(loadDismissedFailures)
+  const [dismissedFailures, setDismissedFailures] = useState<string[]>([])
 
   const autoStartFiredRef = useRef(false)
 
@@ -91,7 +87,7 @@ export function HomePage() {
 
   const { data: failedHistory } = useQuery({
     queryKey: ['history-recent-failed'],
-    queryFn: () => api.getHistory({ limit: 3, status: 'failed' }),
+    queryFn: () => api.getHistory({ limit: 3, status: 'failed', hideDismissed: true }),
   })
 
   const historyFailures = (failedHistory?.items ?? [])
@@ -99,12 +95,21 @@ export function HomePage() {
     .map((entry) => ({ key: `history:${entry.id}`, message: entry.error_message ?? '' }))
   const failureNotices = visibleFailureNotices(liveFailures, historyFailures, dismissedFailures)
 
-  // Closing a notice is permanent: it is saved, so a reload or the next visit
-  // does not bring the same history row back.
-  const dismissFailure = (notice: { key: string; message: string }) => {
-    const keys = keysToDismiss(notice, [...liveFailures, ...historyFailures])
-    setDismissedFailures((prev) => saveDismissedFailures([...prev, ...keys]))
-  }
+  // Closing a notice is permanent for the account: the server remembers it, so
+  // a reload or another device does not bring the same history row back. It
+  // is hidden at once, and shown again only if the server could not save it.
+  const dismissMutation = useMutation({
+    mutationFn: (keys: string[]) =>
+      Promise.all(historyIdsOf(keys).map((id) => api.dismissHistoryFailure(id))),
+    onMutate: (keys) => setDismissedFailures((prev) => [...prev, ...keys]),
+    onError: (err: Error, keys) => {
+      setDismissedFailures((prev) => prev.filter((key) => !keys.includes(key)))
+      toast.error(err.message)
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['history-recent-failed'] }),
+  })
+  const dismissFailure = (notice: { key: string; message: string }) =>
+    dismissMutation.mutate(keysToDismiss(notice, [...liveFailures, ...historyFailures]))
 
   const recentCompleted = historyData?.items ?? []
 

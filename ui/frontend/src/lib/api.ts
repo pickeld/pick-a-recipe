@@ -162,12 +162,15 @@ export const api = {
     offset?: number
     status?: string
     search?: string
+    /** Leave out the failures this account closed on Home. */
+    hideDismissed?: boolean
   }) => {
     const q = new URLSearchParams()
     if (params?.limit !== undefined) q.set('limit', String(params.limit))
     if (params?.offset !== undefined) q.set('offset', String(params.offset))
     if (params?.status) q.set('status', params.status)
     if (params?.search) q.set('search', params.search)
+    if (params?.hideDismissed) q.set('hide_dismissed', '1')
     const qs = q.toString()
     return request<import('@/types').Paginated<import('@/types').HistoryEntry>>(
       `/api/history${qs ? `?${qs}` : ''}`,
@@ -176,6 +179,12 @@ export const api = {
 
   getHistoryItem: (id: number) =>
     request<import('@/types').HistoryEntry>(`/api/history/${id}`),
+
+  /** Closes a failed import on Home for this account, on every device. Keeps the entry. */
+  dismissHistoryFailure: (id: number) =>
+    request<{ status: string; id: number; dismissed: number }>(`/api/history/${id}/dismiss`, {
+      method: 'POST',
+    }),
 
   deleteHistoryItem: (id: number) =>
     request<{ status: string; id: number }>(`/api/history/${id}`, {

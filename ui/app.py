@@ -50,6 +50,7 @@ from database import (
     list_users, count_admins, create_local_user, set_user_admin, delete_user,
     LastAdminError, get_user_recipe_units, set_user_recipe_units,
     get_history, get_history_entry, get_history_count, delete_history_entry,
+    dismiss_failed_history,
     delete_history_entries_bulk, delete_job_entry, delete_jobs_bulk,
     HistoryJobActiveError,
     get_combined_history_and_jobs, get_combined_history_and_jobs_count,
@@ -2400,12 +2401,15 @@ def get_history_api():
     offset = request.args.get('offset', 0, type=int)
     status = request.args.get('status')
     search = request.args.get('search')
+    # Leaves out the failures this account closed on Home.
+    hide_dismissed = request.args.get('hide_dismissed') in ('1', 'true')
     user_id, is_admin = _scope()
 
     items = get_history(limit=limit, offset=offset, status_filter=status, search=search,
-                        user_id=user_id, is_admin=is_admin)
+                        user_id=user_id, is_admin=is_admin, hide_dismissed=hide_dismissed)
     total = get_history_count(status_filter=status, search=search,
-                              user_id=user_id, is_admin=is_admin)
+                              user_id=user_id, is_admin=is_admin,
+                              hide_dismissed=hide_dismissed)
 
     return _private_json({
         'items': [_history_view(item, user_id, is_admin) for item in items],
@@ -2424,6 +2428,22 @@ def get_history_item(history_id):
     if not item:
         return _private_json({'error': 'History entry not found'}, 404)
     return _private_json(_history_view(item, user_id, is_admin))
+
+
+@app.route('/api/history/<int:history_id>/dismiss', methods=['POST'])
+@api_login_required
+def dismiss_history_failure(history_id):
+    """Close a failed import on Home for the signed-in account, on every device.
+
+    Also closes every failed entry the caller can read with the same error
+    text. The entries are kept. A missing entry, one the caller cannot read
+    and one that did not fail are the same 404.
+    """
+    user_id, is_admin = _scope()
+    dismissed = dismiss_failed_history(history_id, user_id=user_id, is_admin=is_admin)
+    if not dismissed:
+        return _private_json({'error': 'History entry not found'}, 404)
+    return _private_json({'status': 'dismissed', 'id': history_id, 'dismissed': dismissed})
 
 
 @app.route('/api/history/<int:history_id>', methods=['DELETE'])
