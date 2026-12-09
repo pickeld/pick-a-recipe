@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from kitchen.db import connect
-from kitchen.recipes import PER_SERVING_KNOWN_SQL, RecipeInvalid, RecipeNotFound, image_url
+from kitchen.recipes import NUTRITION_MIN_SHARE, PER_SERVING_KNOWN_SQL, RecipeInvalid, RecipeNotFound, image_url, nutrition_share
 
 SLOTS = ("breakfast", "lunch", "dinner", "snack")
 MAX_RANGE_DAYS = 120
@@ -54,7 +54,8 @@ def list_entries(start: Any, end: Any) -> list[dict]:
         rows = conn.execute(
             "SELECT e.*, r.name AS recipe_name, r.servings AS recipe_servings, r.total_minutes,"
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
-            " n.per_serving FROM meal_plan_entries e"
+            " n.per_serving, n.source AS n_source, n.coverage AS n_coverage,"
+            " n.matched AS n_matched, n.usable AS n_usable FROM meal_plan_entries e"
             " LEFT JOIN recipes r ON r.id = e.recipe_id"
             f" LEFT JOIN recipe_nutrition n ON n.recipe_id = e.recipe_id AND {PER_SERVING_KNOWN_SQL}"
             " WHERE e.plan_date BETWEEN ? AND ?"
@@ -64,6 +65,10 @@ def list_entries(start: Any, end: Any) -> list[dict]:
         ).fetchall()
     out = []
     for r in rows:
+        per_serving = json.loads(r["per_serving"]) if r["per_serving"] else None
+        share = nutrition_share(r["n_source"], r["n_coverage"], r["n_matched"], r["n_usable"])
+        if share is not None and share < NUTRITION_MIN_SHARE:
+            per_serving = None  # too little counted to add into a day's total
         out.append({
             "id": r["id"],
             "date": r["plan_date"],
@@ -78,7 +83,7 @@ def list_entries(start: Any, end: Any) -> list[dict]:
             "image_url": image_url(r["image_id"]),
             "leftover_of": r["leftover_of"],
             "note": r["note"],
-            "per_serving": json.loads(r["per_serving"]) if r["per_serving"] else None,
+            "per_serving": per_serving,
             "created_by": r["created_by"],
         })
     return out

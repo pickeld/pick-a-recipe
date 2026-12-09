@@ -9,12 +9,12 @@ from collections import deque
 from contextlib import contextmanager
 from typing import Any
 
-from flask import jsonify
+from flask import jsonify, request
 
 from kitchen import recipes_api, souschef, translate
 from kitchen.convert import convert_recipe_text
-from kitchen.recipes import save_from_schema, update_recipe, get_recipe
-from kitchen.web import KitchenError, arg_float, body, current_user, notify, protected_blueprint
+from kitchen.recipes import update_recipe, get_recipe
+from kitchen.web import KitchenError, arg_float, body, current_account, current_user, notify, protected_blueprint
 
 bp = protected_blueprint("kitchen_souschef", __name__)
 
@@ -139,14 +139,40 @@ def invent():
 
 @bp.post("/souschef/save-draft")
 def save_draft():
+    """{"draft": {...}} -> 201 {"id"}. An ``Idempotency-Key`` makes a replay answer with the first save's id."""
+    import job_intake
+
     data = body()
     draft = data.get("draft")
     if not isinstance(draft, dict) or not str(draft.get("name") or "").strip():
         raise KitchenError("draft recipe required")
-    draft = {k: v for k, v in draft.items() if k not in ("image", "url", "video")}
-    recipe_id = save_from_schema(draft, created_by=current_user(), source_kind="ai")
+    key = request.headers.get("Idempotency-Key", "").strip()
+    if key and not job_intake.valid_key(key):
+        raise KitchenError("Idempotency-Key must be 8-128 letters, digits, - or _")
+    owner = f"souschef:{current_account()}"
+    if key:
+        state, earlier = job_intake.claim(owner, key)
+        if state == "replay":
+            return jsonify(earlier), 201, {"Idempotent-Replayed": "true"}
+        if state in ("busy", "full"):
+            raise KitchenError(
+                "A save with this Idempotency-Key is still running" if state == "busy"
+                else "The server is busy; try again shortly",
+                409 if state == "busy" else 503, retry_after=5 if state == "busy" else 60)
+    try:
+        # Grounding runs here, on the final edited draft (see souschef.ground_draft): the facts are
+        # made by the server just now, so they are the only ones saved.
+        with _one_at_a_time() as user:
+            recipe_id = souschef.save_draft(draft, created_by=user)
+    except BaseException:
+        if key:
+            job_intake.release(owner, key)
+        raise
+    answer = {"id": recipe_id}
+    if key:
+        job_intake.finish(owner, key, answer)
     notify("recipes", id=recipe_id)
-    return jsonify({"id": recipe_id}), 201
+    return jsonify(answer), 201
 
 
 @bp.post("/souschef/substitute")

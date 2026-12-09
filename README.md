@@ -41,7 +41,7 @@ steps, a dish photo and nutrition. Then it helps you plan the week and shop for 
 
 - 📚 **Recipe library** with search, tags, ingredient filters, collections, favorites, ratings, private notes and share links.
 - ⚖️ **Scale servings** and switch between metric and US units.
-- 🥗 **Nutrition** per serving, computed from the ingredients against a built-in food table and [Open Food Facts](https://world.openfoodfacts.org/), not guessed by the model.
+- 🥗 **Nutrition** per serving, summed from each ingredient's weight. Values found in a built-in food table or [Open Food Facts](https://world.openfoodfacts.org/) are looked up; for a food neither knows, the AI estimates, and the recipe counts those separately. Without a serving count there is no per-serving figure.
 - 🗓️ **Meal planner** with week and month views, drag and drop, leftovers, and a private calendar (ICS) feed.
 - 🛒 **Shopping list** built from a recipe or the whole week, merged, grouped by aisle (it learns where you put things), synced live, and usable offline.
 - 🍽️ **Event menus** for a holiday or a dinner party, scaled to the guest count.

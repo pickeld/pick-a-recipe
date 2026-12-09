@@ -148,6 +148,7 @@ class ChefPacketTests(unittest.TestCase):
                 ],
                 "recipeInstructions": [{"text": "Boil pasta."}],
                 "nutrition": {"calories": "9999 kcal"},
+                "servings": 2,
             },
             "https://example.com/v",
         )
