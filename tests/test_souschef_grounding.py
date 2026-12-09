@@ -242,7 +242,7 @@ def test_the_save_has_a_60_second_grounding_deadline(client, monkeypatch):
     session = _session(monkeypatch, ToolSession(_answer(fact(0)), calls=[]))
     _save(client, _draft())
     assert session.run_kwargs["deadline"] - session.complete_json.call_args.kwargs["deadline"] < 0
-    assert session.complete_json.call_args.kwargs["deadline"] - session.run_kwargs["deadline"] == 20
+    assert session.complete_json.call_args.kwargs["deadline"] - session.run_kwargs["deadline"] == pytest.approx(20)
 
 
 def test_a_replayed_save_returns_the_first_recipe_without_a_duplicate(client, monkeypatch):
