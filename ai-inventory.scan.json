@@ -36,6 +36,13 @@
           "used_by": "ingredient_grounding.py::ground_ingredients"
         },
         {
+          "name": "get_backfill_prompt",
+          "file": "kitchen/backfill.py",
+          "source_id": "kitchen/backfill.py::<module>::get_backfill_prompt#0",
+          "description": "",
+          "used_by": "kitchen/backfill.py::build_export"
+        },
+        {
           "name": "_get_visual_text_prompt",
           "file": "transcriber.py",
           "source_id": "transcriber.py::Transcriber::_get_visual_text_prompt#0",

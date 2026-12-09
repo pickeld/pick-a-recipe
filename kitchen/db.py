@@ -352,6 +352,9 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # A counter every write to a recipe moves on (recipes._touch, bump_revision), so a
     # swap's undo can tell nothing else changed since. NULL counts as 0.
     ("recipes", "revision", "INTEGER"),
+    # The backfill job (kitchen/backfill.py) that last brought the recipe up to
+    # date, so a second run skips it. NULL when it never ran.
+    ("recipes", "backfill_version", "TEXT"),
 ]
 
 

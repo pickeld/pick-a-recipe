@@ -27,6 +27,10 @@ prompts:
     name: get_grounding_prompt
     file: ingredient_grounding.py
     used_by: ingredient_grounding.py::ground_ingredients
+  - id: kitchen/backfill.py::<module>::get_backfill_prompt#0
+    name: get_backfill_prompt
+    file: kitchen/backfill.py
+    used_by: kitchen/backfill.py::build_export
   - id: transcriber.py::Transcriber::_get_visual_text_prompt#0
     name: _get_visual_text_prompt
     file: transcriber.py
