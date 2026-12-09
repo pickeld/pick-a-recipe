@@ -1182,3 +1182,39 @@ def test_editor_rows_ending_in_colon_save_as_typed(kitchen):
     assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]
     update_recipe(rid, {"name": "Soup 2", "ingredients": rows})
     assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]
+
+
+def test_nutrition_share_and_display_filters(kitchen):
+    from kitchen import mealplan
+    from kitchen.recipes import list_recipes, nutrition_share, save_from_schema
+
+    assert nutrition_share("manual", None, 0, 0) is None
+    assert nutrition_share("auto", 0.6, 1, 4) == 0.6
+    assert nutrition_share("auto", None, 1, 4) == 0.25
+    assert nutrition_share("auto", None, 0, 0) == 0.0
+
+    low = save_from_schema(_schema(name="Low coverage"))
+    ok = save_from_schema(_schema(name="Good coverage"))
+    hand = save_from_schema(_schema(name="By hand"))
+    with db.connect() as conn:
+        for rid, source, cov, matched in ((low, "auto", None, 1), (ok, "auto", 0.9, 4), (hand, "manual", None, 0)):
+            conn.execute("DELETE FROM recipe_nutrition WHERE recipe_id = ?", (rid,))
+            conn.execute(
+                "INSERT INTO recipe_nutrition(recipe_id, per_serving, total, matched, usable, servings, source,"
+                " breakdown, coverage) VALUES (?, '{\"calories\": 7}', '{\"calories\": 28}', ?, 4, 4, ?, '[]', ?)",
+                (rid, matched, source, cov),
+            )
+        conn.execute("UPDATE recipes SET servings = 4 WHERE id IN (?, ?, ?)", (low, ok, hand))
+        conn.commit()
+    items = {r["id"]: r for r in list_recipes()["items"]}
+    assert items[low]["nutrition_coverage"] == 0.25
+    assert items[ok]["nutrition_coverage"] == 0.9
+    assert items[hand]["nutrition_coverage"] is None
+
+    today = date.today().isoformat()
+    for rid in (low, ok, hand):
+        mealplan.add_entry(plan_date=today, slot="dinner", recipe_id=rid, servings=2)
+    per = {e["recipe_id"]: e["per_serving"] for e in mealplan.list_entries(today, today)}
+    assert per[low] is None
+    assert per[ok] == {"calories": 7}
+    assert per[hand] == {"calories": 7}

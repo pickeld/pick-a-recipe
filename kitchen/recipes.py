@@ -1073,6 +1073,26 @@ PER_SERVING_SOURCES = ("manual", "source")
 PER_SERVING_KNOWN_SQL = "(n.source <> 'auto' OR r.servings > 0)"
 
 
+# Display thresholds, mirrored in ui/frontend/src/lib/nutrition-display.ts: below
+# MIN_SHARE the figures are not shown at all.
+NUTRITION_MIN_SHARE = 0.4
+
+
+def nutrition_share(source: str | None, coverage: float | None, matched: int | None,
+                    usable: int | None) -> float | None:
+    """Share of a computed estimate that was counted, for the display thresholds.
+
+    The weighed-gram coverage when stored, else matched/usable lines. None for
+    figures entered by hand or taken from the source (always shown) and for an
+    estimate with nothing to count.
+    """
+    if source != "auto":
+        return None
+    if coverage is not None:
+        return float(coverage)
+    return (matched or 0) / usable if usable else 0.0
+
+
 def _nutrition_payload(row: sqlite3.Row | None, base: float | None, target: float | None) -> dict | None:
     if not row:
         return None
@@ -1353,7 +1373,9 @@ def list_recipes(
             " m.favorite, m.rating, cl.last_cooked, cl.cook_count,"
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
             " (SELECT per_serving FROM recipe_nutrition n WHERE n.recipe_id = r.id"
-            f" AND {PER_SERVING_KNOWN_SQL}) AS per_serving"
+            f" AND {PER_SERVING_KNOWN_SQL}) AS per_serving,"
+            " (SELECT json_array(n.source, n.coverage, n.matched, n.usable) FROM recipe_nutrition n"
+            f" WHERE n.recipe_id = r.id AND {PER_SERVING_KNOWN_SQL}) AS n_meta"
             f" {base_sql} ORDER BY {order} LIMIT ? OFFSET ?",
             all_params + [max(1, min(int(limit), 200)), max(0, int(offset))],
         ).fetchall()
@@ -1369,6 +1391,7 @@ def list_recipes(
     items = []
     for r in rows:
         per_serving = json.loads(r["per_serving"]) if r["per_serving"] else {}
+        share = nutrition_share(*json.loads(r["n_meta"])) if r["n_meta"] else None
         items.append({
             "id": r["id"],
             "slug": r["slug"],
@@ -1383,6 +1406,8 @@ def list_recipes(
             "last_cooked": r["last_cooked"],
             "cook_count": r["cook_count"] or 0,
             "calories": per_serving.get("calories"),
+            # Share of the estimate that was counted; None when entered by hand or absent.
+            "nutrition_coverage": share,
             "source_kind": r["source_kind"],
             "language": r["language"],
             "created_at": r["created_at"],

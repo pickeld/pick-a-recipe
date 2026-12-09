@@ -4,6 +4,7 @@ import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
 
 import { StepVideoLink } from '@/components/kitchen/step-video-link'
 import { basedOnLink } from '@/lib/based-on'
+import { nutritionDisplay } from '@/lib/nutrition-display'
 import { NUTRIENT_KEYS, type BasedOn, type Creator, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
 import { ingredientText, stepServings } from '@/lib/kitchen-format'
 import { cn } from '@/lib/utils'
@@ -285,11 +286,16 @@ export function NutritionPanel({
   onReset?: () => Promise<unknown>
 }) {
   const { t } = useTranslation()
-  const [mode, setMode] = useState<'serving' | 'total'>('serving')
+  const [chosen, setMode] = useState<'serving' | 'total'>('serving')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<Record<string, string>>({})
+  const display = nutritionDisplay(nutrition)
+  // No per-serving tab when the serving count is unknown; whole-recipe values only.
+  const mode = display && !display.showPerServing ? 'total' : chosen
+  const modes = display?.showPerServing === false ? (['total'] as const) : (['serving', 'total'] as const)
+  const hidden = display?.level === 'insufficient'
   const values = nutrition ? (mode === 'serving' ? nutrition.per_serving : nutrition.total) : {}
-  const coverage = nutrition && nutrition.usable ? nutrition.matched / nutrition.usable : null
+  const looked = (n: Nutrition) => n.breakdown.filter((b) => b.source === 'estimate').map((b) => b.food)
 
   const openEdit = () => {
     setDraft(Object.fromEntries(NUTRIENT_KEYS.map((k) => [k, nutrition?.per_serving[k] !== undefined ? String(nutrition.per_serving[k]) : ''])))
@@ -300,9 +306,9 @@ export function NutritionPanel({
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-lg border p-0.5 text-xs">
-          {(['serving', 'total'] as const).map((m) => (
+          {modes.map((m) => (
             <button key={m} type="button" onClick={() => setMode(m)} className={cn('rounded-md px-2 py-0.5', mode === m ? 'bg-muted font-medium' : 'text-muted-foreground')}>
-              {m === 'serving' ? t('nutrition.perServing') : t('nutrition.total', { count: servings ?? 0 })}
+              {m === 'serving' ? t('nutrition.perServing') : display?.servingsMissing ? t('nutrition.wholeRecipe') : t('nutrition.total', { count: servings ?? 0 })}
             </button>
           ))}
         </div>
@@ -313,30 +319,46 @@ export function NutritionPanel({
           )}
         </div>
       </div>
-      {nutrition ? (
+      {nutrition && display ? (
         <>
-          <MacroSplit values={values} />
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-4">
-            {NUTRIENT_KEYS.filter((k) => !(hasSplit(values) && MACROS.some((m) => m.key === k))).map((k) => (
-              <div key={k} className={cn('flex flex-col', k === 'calories' && 'col-span-2 sm:col-span-1')}>
-                <dt className="text-xs text-muted-foreground">{t(`nutrition.keys.${k}`)}</dt>
-                <dd className={cn('tabular-nums', k === 'calories' && 'text-lg font-semibold')}>
-                  {round(values[k])} <span className="text-xs text-muted-foreground">{UNITS[k]}</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
+          {display.level === 'incomplete' && (
+            <Badge variant="outline" className="w-fit border-amber-500 text-amber-600">{t('nutrition.incomplete')}</Badge>
+          )}
+          {hidden ? (
+            <p className="text-sm text-muted-foreground">{t('nutrition.notEnough')}</p>
+          ) : (
+            <>
+              <MacroSplit values={values} />
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-4">
+                {NUTRIENT_KEYS.filter((k) => !(hasSplit(values) && MACROS.some((m) => m.key === k))).map((k) => (
+                  <div key={k} className={cn('flex flex-col', k === 'calories' && 'col-span-2 sm:col-span-1')}>
+                    <dt className="text-xs text-muted-foreground">{t(`nutrition.keys.${k}`)}</dt>
+                    <dd className={cn('tabular-nums', k === 'calories' && 'text-lg font-semibold')}>
+                      {round(values[k])} <span className="text-xs text-muted-foreground">{UNITS[k]}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+          {display.servingsMissing && <p className="text-xs text-muted-foreground">{t('nutrition.servingsMissing')}</p>}
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {nutrition.source === 'auto' && coverage !== null && (
-              <Badge variant={coverage >= 0.8 ? 'secondary' : 'outline'} className={cn(coverage < 0.5 && 'border-amber-500 text-amber-600')}>
-                {t('nutrition.coverage', { matched: nutrition.matched, usable: nutrition.usable })}
+            {nutrition.source === 'auto' && display.share !== null && (
+              <Badge variant={display.level === 'full' ? 'secondary' : 'outline'}>
+                {t('nutrition.countedShare', { pct: Math.round(display.share * 100) })}
               </Badge>
             )}
             <span>{t(`nutrition.sources.${nutrition.source}`)}</span>
           </div>
-          {nutrition.source === 'auto' && nutrition.breakdown.some((b) => !b.matched) && (
+          {display.uncounted.length > 0 && (
             <p className="text-xs text-muted-foreground">
-              {t('nutrition.unmatched')}: <span dir="auto">{nutrition.breakdown.filter((b) => !b.matched).map((b) => b.food).join(', ')}</span>
+              {t('nutrition.unmatched')}: <span dir="auto">{display.uncounted.join(', ')}</span>
+            </p>
+          )}
+          {nutrition.source === 'auto' && !hidden && looked(nutrition).length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              <span className="me-1 rounded border px-1 py-px">{t('nutrition.estimatedTag')}</span>
+              <span dir="auto">{looked(nutrition).join(', ')}</span>
             </p>
           )}
         </>

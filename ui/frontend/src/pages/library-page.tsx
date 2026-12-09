@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { kitchen, type Collection, type ListParams, type RecipeSummary } from '@/lib/kitchen'
 import { appNavigate } from '@/lib/native/navigation'
+import { displayCalories } from '@/lib/nutrition-display'
 import { platform } from '@/lib/platform'
 import {
   EMPTY_FILTER, SORTS, SOURCE_KINDS, describeRules, fromSmartFilter, toSmartFilter,
@@ -41,6 +42,7 @@ function useDebounced<T>(value: T, ms = 250): T {
 
 export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
   const { t } = useTranslation()
+  const shownCalories = displayCalories(recipe.calories, recipe.nutrition_coverage)
   return (
     <AppLink to={`/library/${recipe.id}`} className="group flex h-full flex-col gap-2.5 rounded-2xl focus-visible:outline-none">
       {/* The name comes first in the DOM, so a screen reader says it before the photo's time and calorie chips; order-first keeps the photo on top */}
@@ -65,12 +67,12 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
             <Heart className="size-4 fill-rose-500 text-rose-500" aria-label={t('library.favorite')} />
           </span>
         )}
-        {(recipe.total_minutes || recipe.calories) ? (
+        {(recipe.total_minutes || shownCalories) ? (
           <div className="absolute bottom-2 start-2 flex flex-wrap gap-1.5 text-xs font-medium">
             {recipe.total_minutes ? <Minutes value={recipe.total_minutes} className="rounded-full bg-background/90 px-2 py-0.5 text-foreground shadow-sm backdrop-blur" /> : null}
-            {recipe.calories ? (
+            {shownCalories ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-background/90 px-2 py-0.5 shadow-sm backdrop-blur">
-                <Flame className="size-3.5 text-orange-500" />{t('library.kcal', { value: Math.round(recipe.calories) })}
+                <Flame className="size-3.5 text-orange-500" />{t('library.kcal', { value: Math.round(shownCalories) })}
               </span>
             ) : null}
           </div>
