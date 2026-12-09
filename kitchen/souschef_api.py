@@ -14,7 +14,7 @@ from flask import jsonify, request
 from kitchen import recipes_api, souschef, translate
 from kitchen.convert import convert_recipe_text
 from kitchen.recipes import update_recipe, get_recipe
-from kitchen.web import KitchenError, arg_float, body, current_user, notify, protected_blueprint
+from kitchen.web import KitchenError, arg_float, body, current_account, current_user, notify, protected_blueprint
 
 bp = protected_blueprint("kitchen_souschef", __name__)
 
@@ -149,7 +149,7 @@ def save_draft():
     key = request.headers.get("Idempotency-Key", "").strip()
     if key and not job_intake.valid_key(key):
         raise KitchenError("Idempotency-Key must be 8-128 letters, digits, - or _")
-    owner = f"souschef:{current_user()}"
+    owner = f"souschef:{current_account()}"
     if key:
         state, earlier = job_intake.claim(owner, key)
         if state == "replay":

@@ -74,3 +74,7 @@ are server-owned.
 
 Tests: `tests/test_souschef_grounding.py` (shapes vs import, local-only fallbacks with a pre-filled cache, strict
 servings, allowlist, deadline, replay, 429) and `ui/frontend/src/lib/save-draft.test.ts`.
+
+Parent check: save keys were scoped to the username. The kitchen blueprint now gets the app's
+account lookup (`kitchen.web.current_account`, wired in `ui/app.py` like `_intake_begin` does), so
+a freed username taken by a new account cannot replay an old save.

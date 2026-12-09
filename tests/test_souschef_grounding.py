@@ -274,3 +274,18 @@ def test_a_failed_save_frees_its_key_and_a_busy_one_answers_429_with_retry_after
     assert busy.status_code == 429 and busy.headers["Retry-After"] == "5"
     ok = client.post(URL, json={"draft": _draft()}, headers=headers)  # the key was released
     assert ok.status_code == 201
+
+
+def test_a_save_key_belongs_to_the_account_not_the_username(client, monkeypatch):
+    """A freed username taken by a new account must not replay the old account's save."""
+    session = _session(monkeypatch, ToolSession(_answer(fact(0))))
+    account = {"id": "account-1"}
+    monkeypatch.setattr(web, "_current_account", lambda: account["id"])
+    headers = {**H, "Idempotency-Key": "draft-save-0009"}
+    first = client.post(URL, json={"draft": _draft()}, headers=headers)
+    account["id"] = "account-2"
+    second = client.post(URL, json={"draft": _draft()}, headers=headers)
+    assert first.status_code == second.status_code == 201
+    assert "Idempotent-Replayed" not in second.headers
+    assert second.get_json() != first.get_json()
+    assert session.complete_json.call_count == 2
