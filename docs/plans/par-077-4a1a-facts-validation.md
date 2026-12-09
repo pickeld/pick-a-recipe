@@ -66,3 +66,7 @@ sum, coverage, 0 g lines, unknown servings, table fallback).
 - Per serving was rebuilt from a rounded total; both come from the unrounded sum.
 - The field checks of point 1 (relationships between amount, unit, grams and nutrients; bounds before float
   conversion) are new.
+
+Third review: `check_fact` returned rounded numbers, and a rounded copy could fail the same
+check when read back (0.0055 kg against 6.5 g passed, the stored 0.005 kg did not). It now keeps
+the validated values; display rounds.

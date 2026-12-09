@@ -209,3 +209,10 @@ def test_a_zero_gram_line_is_not_counted_as_costed():
     assert (got["matched"], got["looked_up"], got["estimated"], got["usable"]) == (1, 1, 0, 2)
     zero = check_fact(fact(unit="none", grams=0, grams_basis="unknown", nutrition_source="estimate"))
     assert estimate_nutrition([row("a", zero), rows[0]], 1)["estimated"] == 0
+
+
+def test_a_valid_fact_still_validates_when_read_back():
+    raw = fact(amount=0.0055, unit="kg", grams=6.5, grams_basis="stated")
+    kept = check_fact(raw)
+    assert kept is not None
+    assert check_fact({**raw, **{k: kept[k] for k in ("amount", "amount_max", "grams")}}) == kept

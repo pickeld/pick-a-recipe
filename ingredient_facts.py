@@ -137,9 +137,10 @@ def check_fact(raw: Any) -> dict | None:
     per_100g = _per_100g(raw.get("per_100g"))
     if source != "none" and per_100g is None:
         return None
+    # Kept as validated: a rounded copy could fail this check when it is read back.
     return {
-        "amount": round(amount, 3), "amount_max": round(amount_max, 3), "unit": unit,
-        "grams": round(grams, 1), "grams_basis": basis, "food_en": food,
+        "amount": amount, "amount_max": amount_max, "unit": unit,
+        "grams": grams, "grams_basis": basis, "food_en": food,
         "per_100g": per_100g if source != "none" else None, "nutrition_source": source,
     }
 
