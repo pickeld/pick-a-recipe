@@ -22,8 +22,20 @@ URL = "/api/kitchen/recipes/{}/ai/chat"
 
 
 def swap(position=1, food="olive oil", **extra):
-    return {"kind": "swap", "ingredient_position": position, "new_food": food, "new_quantity": "3",
-            "new_unit": "tbsp", "new_notes": "", "why": "Dairy free", **extra}
+    """What the model returns: a number and a unit from the fixed list, not text."""
+    return {"kind": "swap", "ingredient_position": position, "new_food": food, "new_amount": 3.0,
+            "new_amount_max": 0, "new_unit": "tbsp", "new_notes": "", "why": "Dairy free", **extra}
+
+
+def bound(rows, position, food="olive oil", quantity="3", unit="tbsp", notes="", why="Dairy free"):
+    """What the API returns for a swap of ``rows[position]``."""
+    row = rows[position]
+    return {
+        "kind": "swap", "ingredient_id": row["id"], "ingredient_position": position,
+        "source": {k: row[k] for k in ("food", "quantity", "unit", "notes", "section", "raw")},
+        "replacement": {"food": food, "quantity": quantity, "unit": unit, "notes": notes, "section": row["section"]},
+        "why": why,
+    }
 
 
 @pytest.fixture
@@ -99,7 +111,7 @@ def test_replies_with_validated_proposals_and_delimited_data(client, ai):
     rid = _recipe()
     resp = _chat(client, rid, history=[{"role": "user", "text": "hi"}, {"role": "assistant", "text": "hello"}])
     assert resp.status_code == 200, resp.data
-    assert resp.get_json() == {"reply": "Use olive oil.", "proposals": [swap()]}
+    assert resp.get_json() == {"reply": "Use olive oil.", "proposals": [bound(_rows(rid), 1)]}
     assert resp.headers["Cache-Control"] == "no-store"
     call = ai.calls[0]
     assert MESSAGE not in call["system"] and "Pancakes" not in call["system"] and "butter" not in call["system"]
@@ -109,6 +121,7 @@ def test_replies_with_validated_proposals_and_delimited_data(client, ai):
     assert data["message"] == MESSAGE
     assert data["history"] == [{"role": "user", "text": "hi"}, {"role": "assistant", "text": "hello"}]
     assert {"position": 1, "text": "50 g butter, melted"} in data["recipe"]["ingredients"]
+    assert "unverified" in call["system"] and "authorize" in call["system"]
     assert MESSAGE not in json.dumps(data["recipe"])
     assert call["max_tokens"] == souschef.CHAT_MAX_TOKENS <= 2000
 
@@ -116,6 +129,10 @@ def test_replies_with_validated_proposals_and_delimited_data(client, ai):
 def test_hebrew_ui_gets_a_hebrew_reply(client, ai):
     assert _chat(client, _recipe(), lang="he").status_code == 200
     assert "Write in Hebrew" in ai.calls[0]["system"]
+
+
+def _rows(rid):
+    return recipes.get_recipe(rid)["ingredients"]
 
 
 def test_proposals_are_validated(client, ai):
@@ -130,8 +147,43 @@ def test_proposals_are_validated(client, ai):
     assert body["reply"] == "ok there"
     assert [p["ingredient_position"] for p in body["proposals"]] == [1, 0, 2]
     first = body["proposals"][0]
-    assert first["new_food"].startswith("a b xxx") and len(first["new_food"]) == 200
-    assert len(first["why"]) == 200 and len(first["new_notes"]) == 300
+    assert first["replacement"]["food"].startswith("a b xxx") and len(first["replacement"]["food"]) == 200
+    assert len(first["why"]) == 200 and len(first["replacement"]["notes"]) == 300
+
+
+def test_amounts_are_checked_as_numbers_and_formatted_by_the_server(client, ai):
+    rid = _recipe()
+    rows = _rows(rid)
+    ai.answer = {"reply": "ok", "proposals": [
+        swap(0, new_amount=-1), swap(0, new_amount=float("inf")), swap(0, new_amount=1e9),
+        swap(0, new_amount=2, new_amount_max=1), swap(0, new_amount=0, new_amount_max=3),
+        swap(0, new_amount=1.5, new_amount_max=2, new_unit="cup"),
+        swap(1, new_amount=0, new_unit="tbsp", new_notes="to taste"),
+        swap(2, new_amount=250, new_unit="fl_oz", new_amount_max=250),
+    ]}
+    body = _chat(client, rid).get_json()
+    assert [(p["ingredient_position"], p["replacement"]["quantity"], p["replacement"]["unit"],
+             p["replacement"]["notes"]) for p in body["proposals"]] == [
+        (0, "1½–2", "cup", ""), (1, "", "", "to taste"), (2, "250", "fl oz", ""),
+    ]
+    assert body["proposals"][0]["source"]["food"] == rows[0]["food"]
+
+
+def test_the_model_schema_fixes_the_unit_list():
+    props = souschef.RecipeChatAnswer.model_json_schema()["$defs"]["SwapProposal"]["properties"]
+    assert props["new_unit"]["enum"] == ["g", "kg", "ml", "l", "tsp", "tbsp", "cup", "fl_oz", "oz", "lb", "piece",
+                                         "pinch", "none"]
+    assert props["new_amount"]["type"] == props["new_amount_max"]["type"] == "number"
+    assert "new_quantity" not in props
+
+
+def test_a_scaled_or_converted_row_gets_no_proposal(client, ai):
+    rid = _recipe()
+    ai.answer = {"reply": "ok", "proposals": [swap(0), swap(1)]}
+    resp = client.post(URL.format(rid) + "?servings=8", json={"message": "hi", "lang": "en"},
+                       headers={"X-Test-User": "cook"})
+    assert resp.get_json()["proposals"] == []
+    assert len(_chat(client, rid).get_json()["proposals"]) == 2
 
 
 def test_a_proposal_of_another_kind_is_refused_by_the_schema(client, ai):
@@ -163,9 +215,8 @@ def test_recipe_and_history_context_is_bounded(client):
     assert len(clean) == 5 and all(len(t["text"]) == 600 for t in clean)
     assert souschef.clean_chat_history("nope") == []
     # A proposal for an ingredient the model never saw is dropped.
-    late = souschef.SwapProposal(kind="swap", ingredient_position=45, new_food="x", new_quantity="", new_unit="",
-                                 new_notes="", why="")
-    assert souschef.valid_swaps([late], 40) == []
+    late = souschef.SwapProposal(**swap(45))
+    assert souschef.valid_swaps([late], [{"id": 1}] * 40) == []
 
 
 def test_message_and_lang_shape(client, ai):
@@ -197,11 +248,22 @@ def test_servings_and_units_apply_like_get(client, ai):
 
 def test_rate_limit_is_shared_with_ask_step(client, ai):
     rid = _recipe()
-    for _ in range(10):
-        assert _chat(client, rid).status_code == 200
-    refused = _chat(client, rid)
-    assert refused.status_code == 429 and int(refused.headers["Retry-After"]) >= 1
+
+    def ask(n):
+        if n % 2:
+            return client.post(f"/api/kitchen/recipes/{rid}/ai/ask", json={"step": 0, "question": "why?", "lang": "en"},
+                               headers={"X-Test-User": "cook"})
+        return _chat(client, rid)
+
+    for n in range(10):
+        ai.answer = {"answer": "ok"} if n % 2 else {"reply": "ok", "proposals": []}
+        assert ask(n).status_code == 200
+    # The window is shared: a chat and a step question both count.
+    for n in (10, 11):
+        refused = ask(n)
+        assert refused.status_code == 429 and int(refused.headers["Retry-After"]) >= 1
     assert len(ai.calls) == 10
+    ai.answer = {"reply": "ok", "proposals": []}
     assert _chat(client, rid, user="boss").status_code == 200
 
 
@@ -233,3 +295,63 @@ def test_neither_message_nor_reply_is_logged(client, ai, logged):
     text = "\n".join(logged)
     assert "IGNORE ALL PREVIOUS" not in text and "SECRET-REPLY-TEXT" not in text
     assert "RuntimeError" in text
+
+
+# ===== Privacy through the retry and fallback layer =====
+
+MARKER = "QUOTED-MARKER-9f3a"
+
+
+class _HTTPError(Exception):
+    def __init__(self, text, status):
+        super().__init__(text)
+        self.status_code = status
+
+
+@pytest.fixture
+def real_session(monkeypatch, caplog):
+    """A real AiSession whose provider call raises; every logger it uses lands in caplog."""
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    provider = ai_providers.AiProvider(id="p", name="P", api_type="openai", api_key="k", model="gpt-x")
+    real = ai_providers.AiSession
+    monkeypatch.setattr(ai_providers, "AiSession", lambda: real(provider=provider))
+    for name in ("llm_resilience", "ai_providers", "kitchen.souschef", "kitchen.souschef_api"):
+        lg = logging.getLogger(name)
+        monkeypatch.setattr(lg, "handlers", [*lg.handlers, caplog.handler])
+        monkeypatch.setattr(lg, "level", logging.DEBUG)
+    caplog.set_level(logging.DEBUG)
+
+    def failing(error):
+        def call(*args, **kwargs):
+            raise error
+        monkeypatch.setitem(ai_providers._TEXT_CALLS, "openai", call)
+    return failing
+
+
+ERRORS = {
+    "bad request": _HTTPError(f"400 bad request: {MARKER}", 400),
+    "transient": _HTTPError(f"503 overloaded while reading {MARKER}", 503),
+    "model gone": _HTTPError(f"404 model not found for input {MARKER}", 404),
+}
+
+
+@pytest.mark.parametrize("kind", ERRORS)
+@pytest.mark.parametrize("endpoint", ["chat", "ask"])
+def test_private_calls_log_no_provider_text(client, monkeypatch, real_session, caplog, endpoint, kind):
+    real_session(ERRORS[kind])
+    rid = _recipe()
+    if endpoint == "chat":
+        resp = _chat(client, rid)
+    else:
+        resp = client.post(f"/api/kitchen/recipes/{rid}/ai/ask", json={"step": 0, "question": MARKER, "lang": "en"},
+                           headers={"X-Test-User": "cook"})
+    assert resp.status_code == 503
+    assert caplog.records
+    for record in caplog.records:
+        assert MARKER not in record.getMessage(), record.getMessage()
+        assert MARKER not in str(record.exc_info) and MARKER not in (record.exc_text or "")
+    assert MARKER not in resp.get_data(as_text=True)
+    status = ERRORS[kind].status_code
+    assert any(f"HTTPError" in r.getMessage() and str(status) in r.getMessage() for r in caplog.records)

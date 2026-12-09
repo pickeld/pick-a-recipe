@@ -101,6 +101,18 @@ def _check_deadline(deadline: float | None) -> None:
         raise DeadlineExceeded("deadline passed")
 
 
+def describe_error(exc: BaseException | None, private: bool = False) -> str:
+    """What to log about a provider error.
+
+    ``private``: the request held what a user typed, and a provider error can quote it, so
+    only the exception type and the HTTP status are described.
+    """
+    if exc is None or not private:
+        return str(exc)
+    status = getattr(exc, "status_code", None)
+    return f"{type(exc).__name__} HTTP {status}" if isinstance(status, int) else type(exc).__name__
+
+
 def is_model_unavailable_error(exc: BaseException) -> bool:
     """Return True if the exception looks like 'this model is gone/unusable'."""
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
@@ -141,7 +153,8 @@ def candidate_models(provider: str, configured_model: str) -> list[str]:
     return ordered
 
 
-def _call_with_transient_retry(call, model: str, provider: str, deadline: float | None = None):
+def _call_with_transient_retry(call, model: str, provider: str, deadline: float | None = None,
+                               private: bool = False):
     """Call call(model), retrying on transient errors with back-off.
 
     With a ``deadline``, no attempt starts after it and no back-off runs past
@@ -164,24 +177,26 @@ def _call_with_transient_retry(call, model: str, provider: str, deadline: float 
             if attempt < _TRANSIENT_MAX_RETRIES:
                 delay = _TRANSIENT_RETRY_DELAYS[attempt - 1]
                 if deadline is not None and time.monotonic() + delay >= deadline:
-                    raise DeadlineExceeded(f"no time left to retry: {exc}") from exc
+                    raise DeadlineExceeded(
+                        f"no time left to retry: {describe_error(exc, private)}") from exc
                 logger.warning(
                     "%s model '%s' transient error on attempt %d/%d (%s). "
                     "Retrying in %ds…",
-                    provider, model, attempt, _TRANSIENT_MAX_RETRIES, exc, delay,
+                    provider, model, attempt, _TRANSIENT_MAX_RETRIES, describe_error(exc, private), delay,
                 )
                 time.sleep(delay)
             else:
                 logger.warning(
                     "%s model '%s' transient error persisted after %d attempts (%s). "
                     "Trying next fallback model…",
-                    provider, model, _TRANSIENT_MAX_RETRIES, exc,
+                    provider, model, _TRANSIENT_MAX_RETRIES, describe_error(exc, private),
                 )
-    raise _TransientExhausted(str(last_exc)) from last_exc
+    raise _TransientExhausted(describe_error(last_exc, private)) from last_exc
 
 
 def call_with_model_fallback(provider, configured_model, call, *, persist=True,
-                             persist_model=None, provider_label=None, deadline=None):
+                             persist_model=None, provider_label=None, deadline=None,
+                             private=False):
     """Run ``call(model)`` against each candidate model until one succeeds.
 
     Failure handling per model:
@@ -200,6 +215,8 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             configured providers can share a dialect.
         deadline: a ``time.monotonic()`` value no attempt or back-off may
             pass (``DeadlineExceeded``).
+        private: the request holds what a user typed; logs and the final error
+            name the exception type and HTTP status only, never its text.
 
     Returns:
         ``(result, used_model)``
@@ -215,7 +232,7 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
     for index, model in enumerate(candidates):
         remaining = candidates[index + 1:]
         try:
-            result = _call_with_transient_retry(call, model, provider, deadline)
+            result = _call_with_transient_retry(call, model, provider, deadline, private)
         except DeadlineExceeded:
             raise
         except _TransientExhausted as exc:
@@ -234,7 +251,7 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             last_error = exc
             logger.warning(
                 "%s model '%s' is unavailable (%s). %s",
-                provider, model, exc,
+                provider, model, describe_error(exc, private),
                 f"Falling back to '{remaining[0]}'." if remaining
                 else "No fallback models left.",
             )
@@ -258,11 +275,11 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             f"Model '{configured_model}' on provider '{label}' is unavailable or "
             f"persistently overloaded, and this provider has no fallback chain. "
             f"Pick a model '{label}' currently serves, in Settings. "
-            f"Last error: {last_error}"
+            f"Last error: {describe_error(last_error, private)}"
         )
     raise ModelUnavailableError(
         f"The configured model '{configured_model}' on provider '{label}' and all "
         f"fallbacks are unavailable or persistently overloaded: {candidates}. "
         f"Pick a currently available model in Settings. "
-        f"Last error: {last_error}"
+        f"Last error: {describe_error(last_error, private)}"
     )

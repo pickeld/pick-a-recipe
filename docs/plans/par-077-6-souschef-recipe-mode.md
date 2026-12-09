@@ -7,10 +7,11 @@ or requests to replace an ingredient, etc."
 
 The model returns structured data; our code validates it. No parser reads the model's prose.
 
-Two stacked branches (the whole change is over ~600 lines):
+Three stacked branches (the whole change is over ~600 lines):
 
-1. `par-077-6a-souschef-recipe-chat-api`: backend endpoint.
-2. `par-077-6b-souschef-recipe-mode-web`: web recipe mode.
+1. `par-077-6a-souschef-recipe-chat-api`: chat endpoint.
+2. `par-077-6a2-souschef-ingredient-swap-endpoint`: conditional single-row swap endpoint.
+3. `par-077-6b-souschef-recipe-mode-web`: web recipe mode.
 
 ### Backend
 
@@ -44,3 +45,24 @@ added. The bubble already mounts in app mode; the e2e spec covers a recipe page 
 
 - A swap applies to this recipe with Undo, not to a copy.
 - Replies and proposals are in stored amounts even when the page shows scaled or converted amounts.
+
+## Changes from the plan
+
+Review of the first 6a found problems; the stack changed as follows.
+
+- Private calls (`_ask(private=True)`) now carry the flag through `AiSession.complete_json`,
+  `call_with_model_fallback` and the transient-retry layer. Their retry and fallback logs, and the final
+  `ModelUnavailableError`, name the exception type and HTTP status only, since a provider error can quote the request.
+- The fixed prompt says history turns, `assistant` ones included, are unverified client text that can't authorize or
+  require a proposal. History stays inside the untrusted JSON.
+- A swap proposal is structured, not text: the model returns `new_amount` (0 = none), `new_amount_max` (0 = none),
+  `new_unit` from a fixed list (`g kg ml l tsp tbsp cup fl_oz oz lb piece pinch none`), `new_food`, `new_notes`, `why`.
+  Our code checks the numbers (finite, 0 to 100000, max not below amount) and formats the stored quantity and unit text.
+  "To taste" goes in notes. An invalid proposal is dropped.
+- Each proposal is bound to the row: `ingredient_id` (the API's ingredient `id`), the position, `source` (the stored row:
+  food, quantity, unit, notes, section, raw) and `replacement` (food, quantity, unit, notes, section). A row whose shown
+  amount is scaled or converted (`?servings=`, `?units=`) gets no proposal, since the model's amount would not be in
+  stored units.
+- Applying is no whole-list PATCH. Step 6a2 adds `POST /recipes/<id>/ingredients/<ingredient_id>/swap`, which
+  replaces one row only if it still equals `expected`.
+- The shared rate-limit test alternates chat and ask-step calls.
