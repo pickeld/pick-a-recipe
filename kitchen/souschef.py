@@ -22,7 +22,7 @@ from kitchen import foods as food_words
 from kitchen.aisles import food_key
 from kitchen.db import connect
 from kitchen.quantities import Quantity, format_quantity
-from kitchen.recipes import RecipeInvalid, RecipeNotFound, get_recipe, image_url
+from kitchen.recipes import RecipeInvalid, RecipeNotFound, bump_revision, get_recipe, image_url
 
 logger = setup_logger(__name__)
 
@@ -1009,6 +1009,8 @@ def link_steps(recipe_id: str) -> int:
                 (json.dumps(refs), recipe["id"], link.step),
             )
             updated += 1
+        if updated:
+            bump_revision(conn, recipe["id"])
         conn.commit()
     return updated
 

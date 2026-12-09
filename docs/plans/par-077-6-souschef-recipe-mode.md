@@ -69,7 +69,7 @@ Review of the first 6a found problems; the stack changed as follows.
   stays), and step links change for that ingredient only (other saved links, AI ones included, stay). It answers
   `{recipe, previous, applied}`; otherwise 409 with `code` `ingredient_changed` or `ingredient_gone`. Undo is the same
   call with `expected` = `applied`, `replacement` = `previous` and `links` = `previous.links`, which gives back the
-  links the swap replaced. A recipe slug or id both work.
+  links the swap replaced. A recipe slug or id both work. (The second review replaced this undo; see below.)
 - A 503 from Sous Chef carries `code`: `ai_not_configured` (no provider; retrying won't help) or `ai_failed`
   (anything else; try again). The web shows the existing "needs an AI provider" message only for the first.
 - The shared rate-limit test alternates chat and ask-step calls.
@@ -84,3 +84,23 @@ The second review found the following; the stack changed again.
 - Chat ingredients carry their `section` (when not empty), so the model can tell identical rows in different parts
   of a recipe apart.
 - A proposal's `source` also carries `optional` and `scalable`, so the swap endpoint can compare the whole row.
+- Undo no longer travels through the client. Links kept by step position landed on the wrong step after a reorder,
+  an emptied link list was not given back, `raw` was not compared, `scalable` was recomputed, and an imported
+  (`source`) nutrition block was dropped. Now:
+  - `recipes.revision` (nullable, NULL = 0) moves on with every write to a recipe: `_touch` (editor saves of any
+    field, ingredients, steps, tags, manual nutrition, removing an image, swaps), re-imports, adding an image or
+    choosing the cover, and Sous Chef's step links (`bump_revision`). Per-user favorites, ratings, notes and
+    translations are not the recipe and leave it alone.
+  - `POST .../ingredients/<id>/swap` takes `{expected, replacement}`; `expected` is every field the swap overwrites
+    (food, quantity, unit, notes, section, raw, optional, scalable). In one transaction it compares, replaces the row,
+    re-links this ingredient's steps, recomputes nutrition through `_write_nutrition` (which now falls back to the
+    stored page's numbers for every edit, so an imported block survives; a manual one stays pinned) and refreshes the
+    search index. It answers `{recipe, undo_token, revision}`.
+  - The undo snapshot is the exact previous ingredient row (every column), every step's saved links by step row id,
+    and the exact `recipe_nutrition` row. It is kept in memory for 10 minutes, bound to the user, the recipe and the
+    row: the server is one process, the data is short-lived, and a restart losing an undo is acceptable, so a table
+    and its migration would buy nothing.
+  - `POST .../ingredients/<id>/swap/undo` with `{token}` restores the snapshot in one transaction (row, links,
+    nutrition row, search index) and moves the revision on, only while the revision still equals the one the swap
+    returned. Otherwise 409 `recipe_changed`; an unknown, used, expired or someone else's token is 409
+    `undo_expired`.

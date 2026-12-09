@@ -104,20 +104,34 @@ def update_recipe(recipe_id: str):
 
 @bp.post("/recipes/<recipe_id>/ingredients/<int:ingredient_id>/swap")
 def swap_ingredient(recipe_id: str, ingredient_id: int):
-    """{"expected": row, "replacement": row, "links"?: [step positions]} -> {recipe, previous, applied}.
+    """{"expected": row, "replacement": row} -> {recipe, undo_token, revision}.
 
     Replaces one ingredient only if it still equals ``expected`` (food, quantity, unit, notes,
-    section); otherwise 409 with a ``code``. Undo is the same call with the two swapped.
+    section, raw, optional, scalable); otherwise 409 with a ``code``. The token undoes it
+    through ``.../swap/undo`` for 10 minutes, while nothing else in the recipe changes.
     """
     data = body()
+    user = current_user()
     result = recipes.swap_ingredient(
-        recipe_id, ingredient_id, data.get("expected"), data.get("replacement"), data.get("links"),
+        recipe_id, ingredient_id, data.get("expected"), data.get("replacement"), username=user,
     )
     notify("recipes", recipe_id=result["id"])
     return jsonify({
-        "recipe": recipes.get_recipe(result["id"], username=current_user()),
-        "previous": result["previous"], "applied": result["applied"],
+        "recipe": recipes.get_recipe(result["id"], username=user),
+        "undo_token": result["token"], "revision": result["revision"],
     })
+
+
+@bp.post("/recipes/<recipe_id>/ingredients/<int:ingredient_id>/swap/undo")
+def undo_swap(recipe_id: str, ingredient_id: int):
+    """{"token": from the swap} -> {recipe, revision}; 409 ``recipe_changed`` or ``undo_expired``."""
+    token = body().get("token")
+    if not isinstance(token, str) or not token:
+        raise KitchenError("token required")
+    user = current_user()
+    result = recipes.undo_swap(recipe_id, ingredient_id, token, username=user)
+    notify("recipes", recipe_id=result["id"])
+    return jsonify({"recipe": recipes.get_recipe(result["id"], username=user), "revision": result["revision"]})
 
 
 @bp.delete("/recipes/<recipe_id>")
