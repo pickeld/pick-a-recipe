@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 
 import { isUnavailable, kitchen, type Candidate, type ChatTurn, type SchemaRecipe, type SuggestResult } from '@/lib/kitchen'
 import { appNavigate } from '@/lib/native/navigation'
+import { isSaveBusy } from '@/lib/save-draft'
+import { newIdempotencyKey } from '@/lib/video-upload'
 import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Badge } from '@/components/ui/badge'
@@ -112,6 +114,7 @@ export function SousChefChat({ open, onClose, onVisitProposed }: { open: boolean
   const [turns, setTurns] = useState<Turn[]>([])
   const [busy, setBusy] = useState<'suggest' | 'invent' | null>(null)
   const [draft, setDraft] = useState<SchemaRecipe | null>(null)
+  const saveKey = useRef<{ content: string; key: string } | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -304,7 +307,15 @@ export function SousChefChat({ open, onClose, onVisitProposed }: { open: boolean
         initial={draftValues}
         submitLabel={t('souschef.saveDraft')}
         onSubmit={async (values) => {
-          const { id } = await kitchen.saveDraft(valuesToSchema(values, draft ?? { name: '' }))
+          const schema = valuesToSchema(values, draft ?? { name: '' })
+          // The same key for the same content, so a second click after a lost answer replays the first save.
+          const content = JSON.stringify(schema)
+          if (saveKey.current?.content !== content) saveKey.current = { content, key: newIdempotencyKey(undefined, 'draft-') }
+          const saved = await kitchen.saveDraft(schema, saveKey.current.key).catch((err: unknown) => {
+            throw isSaveBusy(err) ? new Error(t('souschef.saveBusy')) : err
+          })
+          const { id } = saved
+          saveKey.current = null
           setDraft(null)
           void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
           toast.success(t('souschef.draftSaved'))

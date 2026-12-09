@@ -11,6 +11,8 @@ from __future__ import annotations
 import statistics
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from helpers import extract_servings, setup_logger
@@ -343,6 +345,21 @@ _off_budget = _SearchBudget()
 # an unknown food costs one request per process rather than one per recipe.
 _off_cache: dict[str, _N | None] = {}
 _off_cache_lock = threading.Lock()
+_local_only: ContextVar[bool] = ContextVar("nutrition_local_only", default=False)
+
+
+@contextmanager
+def local_only(on: bool = True):
+    """Inside, nutrition comes from the local table alone: no Open Food Facts, not even its cache.
+
+    ``on`` False leaves lookups as they are, for callers that decide per recipe.
+    """
+    token = _local_only.set(True) if on else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            _local_only.reset(token)
 
 
 def _off_float(nutriments: dict, key: str) -> float | None:
@@ -421,7 +438,7 @@ def _search_open_food_facts(food: str, deadline: float | None = None) -> _N | No
     With a ``deadline`` (``time.monotonic()``) the request may take only the
     time left after its DNS resolution; once it has passed nothing is sent.
     """
-    if not _lookup_enabled():
+    if _local_only.get() or not _lookup_enabled():
         return None
     if deadline is not None and deadline <= time.monotonic():
         return None

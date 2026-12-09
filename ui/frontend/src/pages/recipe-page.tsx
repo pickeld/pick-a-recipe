@@ -33,6 +33,7 @@ import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/ki
 import { useUnitPreference } from '@/hooks/use-unit-preference'
 import { useWakeLock } from '@/hooks/use-wake-lock'
 import { TagPills } from '@/components/kitchen/tag-pills'
+import { nutritionDisplay } from '@/lib/nutrition-display'
 import { BasedOnCredit, CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
 function SubstituteDialog({ ingredient, recipeId, onClose }: { ingredient: Ingredient | null; recipeId: string; onClose: () => void }) {
@@ -519,8 +520,13 @@ export function RecipePage() {
               {recipe.total_minutes ? <StatTile icon={<Clock />} tone="sky" label={t('recipe.totalTime')} value={minutesLabel(recipe.total_minutes)} /> : null}
               {isoToMinutes(recipe.prep_time) ? <StatTile icon={<Timer />} tone="violet" label={t('recipe.prep')} value={minutesLabel(isoToMinutes(recipe.prep_time))} /> : null}
               <StatTile icon={<Users />} tone="emerald" label={t('recipe.servings')} value={String(target)} />
-              {recipe.nutrition?.per_serving.calories ? (
-                <StatTile icon={<Flame />} tone="orange" label={t('nutrition.perServing')} value={t('library.kcal', { value: Math.round(recipe.nutrition.per_serving.calories) })} />
+              {nutritionDisplay(recipe.nutrition)?.showPerServing && recipe.nutrition?.per_serving.calories ? (
+                <StatTile
+                  icon={<Flame />}
+                  tone="orange"
+                  label={nutritionDisplay(recipe.nutrition)?.level === 'incomplete' ? `${t('nutrition.perServing')} · ${t('nutrition.incomplete')}` : t('nutrition.perServing')}
+                  value={t('library.kcal', { value: Math.round(recipe.nutrition.per_serving.calories) })}
+                />
               ) : null}
             </div>
           </div>

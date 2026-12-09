@@ -1,4 +1,4 @@
-"""The grounding call: tools bound to the prompted row, values from the lookups, retries and deadlines."""
+"""The grounding call: tools bound to the prompted row, values from the lookups, retries, imports, approval."""
 
 import copy
 import json
@@ -19,6 +19,7 @@ import llm_resilience  # noqa: E402
 import nutrition  # noqa: E402
 from ai_providers import AiProvider, AiSession, DeadlineExceeded, _ToolLog  # noqa: E402
 from ingredient_grounding import MAX_GROUNDED, ground_ingredients  # noqa: E402
+from kitchen import db, images, importers, recipes  # noqa: E402
 
 ZERO = {"kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0,
         "sodium_mg": 0, "cholesterol_mg": 0}
@@ -278,3 +279,173 @@ def test_an_answer_after_the_deadline_is_a_failed_grounding(monkeypatch):
     recipe = _recipe()
     assert ground_ingredients(recipe, session) == 0
     assert "facts" not in recipe["recipeIngredients"][1]
+
+
+# ===== Imports =====
+
+def test_an_imported_extraction_is_grounded_and_its_facts_are_stored(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "test.db"))
+    monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+    schema = importers.clean_schema({**_recipe(), "name": "Cake", "recipeInstructions": ["Mix."]})
+    importers._grounded(schema, ToolSession(_answer(fact(0))))
+    assert schema["recipeIngredients"][0]["facts"]["grams"] == 200
+    recipe_id = recipes.save_from_schema(schema, trusted_facts=True)
+    assert recipes.get_recipe(recipe_id)["nutrition"]["breakdown"][0]["source"] == "table"
+
+
+# ===== Chef: extraction and approval =====
+
+def _chef(session):
+    from chef import Chef
+
+    chef = Chef(source_url="https://example.com", description="", transcription="")
+    chef.session = session
+    return chef
+
+
+def _grounded_recipe(servings=4, rows=None, answer=None, calls=(lookup(0, "flour"),)):
+    from chef import postprocess_recipe
+
+    recipe = postprocess_recipe({
+        "name": "Cake", "servings": servings,
+        "recipeIngredients": rows or [{"food": "flour", "quantity": "800", "unit": "g", "notes": "", "raw": "800 g flour"}],
+        "recipeInstructions": [{"text": "Mix."}],
+    }, "https://example.com/cake")
+    # 800 g of flour at an estimated 100 kcal per 100 g: 800 kcal for the recipe.
+    answer = answer or _answer(estimate(0, amount=800, grams=800, unit="g", grams_basis="stated",
+                                        per_100g={**CHEESE, "kcal": 100}))
+    return _chef(ToolSession(answer, calls=calls))._ground_ingredients(recipe)
+
+
+def test_grounded_nutrition_survives_an_approval_edit():
+    from chef import apply_confirmed_recipe
+
+    recipe = _grounded_recipe()
+    assert recipe["nutrition"]["calories"] == "200 kcal"
+    # The browser sends the rows back as it showed them, and may add keys of its own.
+    rows = [{**r, "facts": fact(0, grams=1, amount=1)} for r in recipe["recipeIngredients"]]
+    for patch in ({"name": "Better cake"}, {"name": "Better cake", "recipeIngredients": rows}):
+        approved = apply_confirmed_recipe(recipe, patch)
+        assert approved["nutrition"]["calories"] == "200 kcal"
+        assert approved["recipeIngredients"][0]["facts"]["grams"] == 800
+
+
+def test_an_edited_line_loses_its_facts_and_a_new_yield_rescales():
+    from chef import apply_confirmed_recipe
+
+    recipe = _grounded_recipe()
+    assert apply_confirmed_recipe(recipe, {"recipeYield": "8"})["nutrition"]["calories"] == "100 kcal"
+    rows = [{**r, "quantity": "400", "raw": ""} for r in recipe["recipeIngredients"]]
+    edited = apply_confirmed_recipe(recipe, {"recipeIngredients": rows})
+    assert "facts" not in edited["recipeIngredients"][0]
+    # Back on the table path: flour is 364 kcal per 100 g, 400 g over 4 servings.
+    assert edited["nutrition"]["calories"] == "364 kcal"
+
+
+def test_removing_one_of_two_identical_lines_keeps_the_others_own_facts():
+    """Filling and Frosting both have "1 package sugar", 250 g and 500 g; the Filling row is removed."""
+    from chef import apply_confirmed_recipe
+
+    sugar = {"food": "sugar", "quantity": "1", "unit": "package", "notes": ""}
+    package = dict(unit="piece", amount=1, food_en="sugar", grams_basis="package")
+    recipe = _grounded_recipe(
+        rows=[{**sugar, "section": "Filling"}, {**sugar, "section": "Frosting"}],
+        answer=_answer(estimate(0, grams=250, **package), estimate(1, grams=500, **package)), calls=[])
+    assert [r["facts"]["grams"] for r in recipe["recipeIngredients"]] == [250, 500]
+    frosting = [{k: v for k, v in recipe["recipeIngredients"][1].items() if k != "facts"}]
+    approved = apply_confirmed_recipe(recipe, {"recipeIngredients": frosting})
+    assert [(r["section"], r["facts"]["grams"]) for r in approved["recipeIngredients"]] == [("Frosting", 500)]
+
+
+@pytest.mark.parametrize("grounding_works", [True, False])
+def test_unknown_servings_give_no_per_serving_nutrition_whether_or_not_grounding_works(grounding_works):
+    """Servings 0: the extraction's whole-recipe 728 kcal must not stay on as a serving."""
+    from chef import apply_confirmed_recipe, postprocess_recipe
+
+    recipe = postprocess_recipe({"name": "Cake", "servings": 0, "recipeInstructions": [{"text": "Mix."}],
+                                 "recipeIngredients": _recipe()["recipeIngredients"][:1]}, "https://example.com/c")
+    recipe["nutrition"] = {"@type": "NutritionInformation", "calories": "728 kcal"}
+    session = ToolSession(_answer(fact(0)) if grounding_works else RuntimeError("down"))
+    grounded = _chef(session)._ground_ingredients(recipe)
+    assert "nutrition" not in grounded
+    assert "nutrition" not in apply_confirmed_recipe(grounded, {"name": "Cake again"})
+
+
+def test_removing_a_weighed_line_gives_its_unweighed_twin_nothing_on_approval():
+    """Filling (250 g) is weighed, the same Frosting line is not; the Filling row is removed."""
+    from chef import apply_confirmed_recipe
+
+    sugar = {"food": "sugar", "quantity": "1", "unit": "package", "notes": ""}
+    package = dict(unit="piece", amount=1, food_en="sugar", grams_basis="package")
+    recipe = _grounded_recipe(rows=[{**sugar, "section": "Filling"}, {**sugar, "section": "Frosting"}],
+                              answer=_answer(estimate(0, grams=250, **package)), calls=[])
+    assert "facts" not in recipe["recipeIngredients"][1]
+    approved = apply_confirmed_recipe(recipe, {"recipeIngredients": recipe["recipeIngredients"][1:]})
+    assert [r["section"] for r in approved["recipeIngredients"]] == ["Frosting"]
+    assert "facts" not in approved["recipeIngredients"][0]
+
+
+@pytest.fixture
+def off_searches(monkeypatch):
+    """Open Food Facts is on; every search that reaches the request budget is recorded and skipped."""
+    searched = []
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(nutrition, "_off_budget", SimpleNamespace(take=lambda: searched.append(1) and False))
+    return searched
+
+
+@pytest.mark.parametrize("servings", [4, 0])
+@pytest.mark.parametrize("outcome", ["grounded", "failed", "timed out"])
+def test_nutrition_after_grounding_makes_no_open_food_facts_request(off_searches, servings, outcome):
+    """Row 1 is unknown to the table: after grounding it is costed from the table only, or not at all."""
+    answers = {"grounded": _answer(fact(0)), "failed": RuntimeError("down"),
+               "timed out": DeadlineExceeded("deadline passed")}
+    recipe = {**_recipe(), "servings": servings}
+    recipe["recipeIngredients"][1] = {**recipe["recipeIngredients"][1], "food": "unobtainium paste"}
+    session = ToolSession(answers[outcome], calls=[lookup(0, "flour")])
+    grounded = _chef(session)._ground_ingredients(recipe)
+    assert off_searches == []
+    if servings == 0:
+        assert "nutrition" not in grounded
+
+
+def test_grounding_that_fails_leaves_known_servings_extraction_nutrition_alone():
+    recipe = _recipe()
+    recipe["nutrition"] = {"@type": "NutritionInformation", "calories": "50 kcal"}
+    assert _chef(ToolSession(RuntimeError("down")))._ground_ingredients(recipe)["nutrition"]["calories"] == "50 kcal"
+
+
+def test_a_cached_lookup_never_reaches_a_grounded_recipe_on_approval_or_save(tmp_path, monkeypatch, off_searches):
+    """Row 1 has no facts and a cached Open Food Facts entry: preview, approval and storage agree."""
+    from chef import apply_confirmed_recipe
+
+    monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "test.db"))
+    monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+    rows = [{"food": "flour", "quantity": "800", "unit": "g", "notes": "", "raw": "800 g flour"},
+            {"food": "unobtainium paste", "quantity": "100", "unit": "g", "notes": "", "raw": "100 g unobtainium paste"}]
+    nutrition._off_cache[nutrition._fold_food("unobtainium paste")] = (300, 0, 0, 0, 0, 0, 0, 0)
+    try:
+        recipe = _grounded_recipe(rows=rows)
+        preview = recipe["nutrition"]["calories"]
+        approved = apply_confirmed_recipe(recipe, {"name": "Cake again"})
+        assert approved["nutrition"]["calories"] == preview == "200 kcal"
+        stored = recipes.get_recipe(recipes.save_from_schema(approved, trusted_facts=True))
+        assert stored["nutrition"]["per_serving"]["calories"] == 200
+        assert off_searches == []
+    finally:
+        nutrition._off_cache.clear()
+
+
+def test_approval_with_unknown_servings_looks_nothing_up(off_searches):
+    from chef import apply_confirmed_recipe
+
+    rows = [{"food": "unobtainium paste", "quantity": "100", "unit": "g", "notes": "", "raw": "100 g unobtainium paste"}]
+    recipe = {"name": "Cake", "servings": 0, "recipeIngredients": rows, "recipeInstructions": [{"text": "Mix."}]}
+    assert "nutrition" not in apply_confirmed_recipe(recipe, {"name": "Cake again"})
+    assert off_searches == []

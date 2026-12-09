@@ -62,10 +62,13 @@ export class UploadError extends Error {
  * A fresh key in the server's alphabet (8-128 of A-Z a-z 0-9 - _). getRandomValues works on a
  * plain-HTTP LAN origin too, where crypto.randomUUID does not exist.
  */
-export function newIdempotencyKey(fill: (bytes: Uint8Array<ArrayBuffer>) => void = (b) => { crypto.getRandomValues(b) }): string {
+export function newIdempotencyKey(
+  fill: (bytes: Uint8Array<ArrayBuffer>) => void = (b) => { crypto.getRandomValues(b) },
+  prefix = 'upload-',
+): string {
   const bytes = new Uint8Array(16)
   fill(bytes)
-  return 'upload-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return prefix + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 /** Retry-After in whole seconds (delta-seconds or an HTTP date), at least 1, capped; null when absent or unreadable. */
