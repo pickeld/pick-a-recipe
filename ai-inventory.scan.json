@@ -66,6 +66,13 @@
           "used_by": ""
         },
         {
+          "name": "check_fact",
+          "file": "ingredient_facts.py",
+          "source_id": "ingredient_facts.py::<module>::check_fact#0",
+          "description": "Keep a per-ingredient weight and nutrition answer only when every enum, range and bound holds, and a written weight agrees with the grams.",
+          "used_by": ""
+        },
+        {
           "name": "validate_public_http_url",
           "file": "url_safety.py",
           "source_id": "url_safety.py::<module>::validate_public_http_url#0",

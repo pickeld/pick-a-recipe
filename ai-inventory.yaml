@@ -44,6 +44,10 @@ guardrails:
   - id: recipe_schema.py::<module>::apply_yield_nutrition_guardrails#0
     name: apply_yield_nutrition_guardrails
     file: recipe_schema.py
+  - id: ingredient_facts.py::<module>::check_fact#0
+    name: check_fact
+    file: ingredient_facts.py
+    description: Keep a per-ingredient weight and nutrition answer only when every enum, range and bound holds, and a written weight agrees with the grams.
   - id: url_safety.py::<module>::validate_public_http_url#0
     name: validate_public_http_url
     file: url_safety.py
