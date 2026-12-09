@@ -365,8 +365,18 @@ def _servings_of(recipe: dict) -> int | float | None:
 
 
 def set_schema_nutrition(recipe: dict) -> None:
-    """Per-serving Schema.org nutrition from the rows' facts and the table; none when servings are unknown."""
-    estimate = estimate_nutrition(recipe.get("recipeIngredients") or [], _servings_of(recipe))
+    """Per-serving Schema.org nutrition from the rows' facts and the table; none when servings are unknown.
+
+    A grounded recipe (any row with facts) costs its other rows from the local table only, the same
+    in the preview, on approval and when the library stores it.
+    """
+    servings = _servings_of(recipe)
+    if servings is None:
+        recipe.pop("nutrition", None)
+        return
+    rows = recipe.get("recipeIngredients") or []
+    with local_only(any(isinstance(r, dict) and r.get("facts") for r in rows)):
+        estimate = estimate_nutrition(rows, servings)
     cleaned = schema_nutrition(estimate["per_serving"]) if estimate and estimate["per_serving"] else {}
     if any(k != "@type" for k in cleaned):
         recipe["nutrition"] = cleaned
@@ -638,8 +648,7 @@ class Chef:
         if _servings_of(recipe) is None:
             recipe.pop("nutrition", None)
         elif grounded:
-            with local_only():
-                set_schema_nutrition(recipe)
+            set_schema_nutrition(recipe)
         return recipe
 
     def _enrich_yield_and_nutrition(self, recipe: dict) -> dict:

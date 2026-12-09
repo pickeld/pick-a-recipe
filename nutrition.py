@@ -349,13 +349,17 @@ _local_only: ContextVar[bool] = ContextVar("nutrition_local_only", default=False
 
 
 @contextmanager
-def local_only():
-    """Inside, nutrition comes from the local table alone: no Open Food Facts, not even its cache."""
-    token = _local_only.set(True)
+def local_only(on: bool = True):
+    """Inside, nutrition comes from the local table alone: no Open Food Facts, not even its cache.
+
+    ``on`` False leaves lookups as they are, for callers that decide per recipe.
+    """
+    token = _local_only.set(True) if on else None
     try:
         yield
     finally:
-        _local_only.reset(token)
+        if token is not None:
+            _local_only.reset(token)
 
 
 def _off_float(nutriments: dict, key: str) -> float | None:

@@ -280,8 +280,12 @@ def compute_nutrition(ingredients: list[dict], servings: float | None) -> dict |
          "facts": i.get("facts") or facts_from_row(i)}
         for i in ingredients
     ]
+    from nutrition import local_only
+
     try:
-        return estimate_nutrition(rows, servings)
+        # A grounded recipe costs its rows without facts from the local table only, as its preview did.
+        with local_only(any(r["facts"] for r in rows)):
+            return estimate_nutrition(rows, servings)
     except Exception as exc:
         logger.info("[Kitchen] nutrition estimate skipped: %s", exc)
         return None

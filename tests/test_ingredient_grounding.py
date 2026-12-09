@@ -416,3 +416,36 @@ def test_grounding_that_fails_leaves_known_servings_extraction_nutrition_alone()
     recipe = _recipe()
     recipe["nutrition"] = {"@type": "NutritionInformation", "calories": "50 kcal"}
     assert _chef(ToolSession(RuntimeError("down")))._ground_ingredients(recipe)["nutrition"]["calories"] == "50 kcal"
+
+
+def test_a_cached_lookup_never_reaches_a_grounded_recipe_on_approval_or_save(tmp_path, monkeypatch, off_searches):
+    """Row 1 has no facts and a cached Open Food Facts entry: preview, approval and storage agree."""
+    from chef import apply_confirmed_recipe
+
+    monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "test.db"))
+    monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+    rows = [{"food": "flour", "quantity": "800", "unit": "g", "notes": "", "raw": "800 g flour"},
+            {"food": "unobtainium paste", "quantity": "100", "unit": "g", "notes": "", "raw": "100 g unobtainium paste"}]
+    nutrition._off_cache[nutrition._fold_food("unobtainium paste")] = (300, 0, 0, 0, 0, 0, 0, 0)
+    try:
+        recipe = _grounded_recipe(rows=rows)
+        preview = recipe["nutrition"]["calories"]
+        approved = apply_confirmed_recipe(recipe, {"name": "Cake again"})
+        assert approved["nutrition"]["calories"] == preview == "200 kcal"
+        stored = recipes.get_recipe(recipes.save_from_schema(approved, trusted_facts=True))
+        assert stored["nutrition"]["per_serving"]["calories"] == 200
+        assert off_searches == []
+    finally:
+        nutrition._off_cache.clear()
+
+
+def test_approval_with_unknown_servings_looks_nothing_up(off_searches):
+    from chef import apply_confirmed_recipe
+
+    rows = [{"food": "unobtainium paste", "quantity": "100", "unit": "g", "notes": "", "raw": "100 g unobtainium paste"}]
+    recipe = {"name": "Cake", "servings": 0, "recipeIngredients": rows, "recipeInstructions": [{"text": "Mix."}]}
+    assert "nutrition" not in apply_confirmed_recipe(recipe, {"name": "Cake again"})
+    assert off_searches == []

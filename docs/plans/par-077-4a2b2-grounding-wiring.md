@@ -71,3 +71,10 @@ split:
   facts, and unknown servings still ran an estimate with lookups before clearing it. Nutrition after grounding
   uses the local table only, a failed grounding makes no request, and unknown servings clear nutrition at once
   (point 2).
+
+Final check: approval and library storage recalculated outside the preview's local-only guard, so a
+cached Open Food Facts entry for an unweighed row changed 279 kcal to 354 on a rename-only approval.
+Now one rule everywhere: a recipe with any grounded row costs its other rows from the local table
+only (preview, approval, `compute_nutrition` on save and edits), and approval with unknown servings
+returns before any costing. Grounding itself still runs with unknown servings: its facts give the
+whole-recipe total.
