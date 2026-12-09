@@ -29,6 +29,8 @@ test('the menu groups dishes by course', async ({ page }) => {
   await expect(page.getByTestId('course-fish')).toContainText('No dish yet')
   await expect(page.getByTestId('course-main')).toContainText('Brisket')
   await expect(page.getByTestId('preset-note')).toContainText('Check chametz')
+  // Meat and dairy dishes on one menu, with the server's old kosher fields: no warning, no badge.
+  await expect(page.getByText(/kosher|meat|dairy|parve/i)).toHaveCount(0)
 })
 
 test('the guest stepper rescales the menu, and the menu goes to the shopping list', async ({ page }) => {

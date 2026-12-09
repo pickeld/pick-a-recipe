@@ -128,8 +128,6 @@ def test_each_rule_narrows_the_library(library):
     assert ids(tags=["italian"]) == {library["pasta"], library["lasagne"]}
     assert ids(tags=["Italian", "Dinner"]) == {library["pasta"]}
     assert ids(exclude_tags=["Dinner"]) == {library["lasagne"], library["salad"]}
-    assert ids(kosher="meat") == {library["schnitzel"]}
-    assert ids(kosher="parve") == {library["pasta"]}
     assert ids(min_rating=4) == {library["lasagne"], library["salad"]}
     assert ids(favorites=True) == {library["lasagne"], library["salad"]}
     assert ids(creator="NONNA kitchen") == {library["lasagne"], library["schnitzel"]}
@@ -139,6 +137,13 @@ def test_each_rule_narrows_the_library(library):
     assert ids(q="schnitzel") == {library["schnitzel"]}
     assert ids(source_kind="video", min_rating=4, favorites=True) == {library["lasagne"]}
     assert len(ids()) == 4
+
+
+def test_a_stored_kosher_rule_no_longer_narrows_the_collection(library):
+    from kitchen.recipes import create_collection, list_collections
+    cid = create_collection("Meat", filter={"kosher": "meat"})
+    assert len(_ids(cid)) == 4
+    assert {c["id"]: c["count"] for c in list_collections("dana")}[cid] == 4
 
 
 def test_favourites_and_rating_are_the_readers(library):

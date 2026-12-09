@@ -96,8 +96,8 @@ PRESETS: dict[str, dict[str, Any]] = {
         "name": {"en": "Pesach seder", "he": "ליל הסדר"},
         "courses": ["starter", "fish", "soup", "main", "side", "dessert"],
         "note": {
-            "en": "Check chametz: every dish and ingredient must be kosher for Pesach.",
-            "he": "בדיקת חמץ: כל מנה וכל מרכיב צריכים להיות כשרים לפסח.",
+            "en": "Check chametz: no dish or ingredient may contain chametz.",
+            "he": "בדיקת חמץ: אף מנה ואף מרכיב לא יכילו חמץ.",
         },
     },
     "shavuot": {
