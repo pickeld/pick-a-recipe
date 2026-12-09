@@ -6,7 +6,7 @@ are never converted. Sizes come from ``units.py`` (the US label measures: cup
 240 ml, ounce 28.35 g), so every path converts the same way.
 
 US amounts are rounded to what a cook measures with, so the returned number is
-the displayed number, within half a step: under 14 g and under 0.3 ml stay metric; ounces go in
+the displayed number, within half a step: under 14 g and under 0.3125 ml (half of 1/8 tsp) stay metric; ounces go in
 steps of 1/8 (under 1 oz), 1/4 (under 8) and 1/2, and a pound (from 0.97 lb)
 shows as lb in quarters when within 3%; volume under 15 ml is teaspoons (1/8 up
 to 1, then quarters), under 60 ml tablespoons (halves), and from 60 ml cups at
@@ -31,6 +31,8 @@ _US_SMALL_MASS_G = 14.0  # under half an ounce, grams read better than "0.2 oz"
 _US_UNITS = frozenset({"oz", "lb", "cup", "fl oz", "pint", "quart", "gallon"})
 _CUP_FRACTIONS = (0.0, 1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4, 1.0)
 _TSP_SMALL = (1 / 8, 1 / 4, 1 / 2, 3 / 4, 1.0)
+# Half the smallest spoon measure: below it, 1/8 tsp is further off than the amount itself.
+_SPOON_CUTOFF_ML = _TSP_SMALL[0] * unit_family("tsp")[1] / 2
 _CUP_TOLERANCE = 0.03  # a measuring cup within 3% stands in for the amount
 _LB_TOLERANCE = 0.03
 
@@ -82,7 +84,7 @@ def _us(amount: float, family: str, size: float) -> tuple[float, str]:
             if ounces >= 32:
                 return _nearest(pounds, 1 / 8), "lb"
         return _snap(ounces, "oz"), "oz"
-    if base < 0.3:  # under a sixteenth of a teaspoon: no spoon measures it
+    if base < _SPOON_CUTOFF_ML:  # under half of 1/8 tsp: no spoon measures it
         return base, "ml"
     if base < 15:
         return _snap(base / 5, "tsp"), "tsp"
@@ -114,16 +116,56 @@ def convert_amount(amount: float, unit: str, system: str) -> tuple[float, str]:
     return _us(amount, family, size)
 
 
+# Finer units to try, in order, when both ends of a US range cannot share the lower end's unit.
+_FINER = {
+    "lb": ("lb", "oz"), "oz": ("oz",),
+    "cup": ("cup", "tbsp", "tsp"), "tbsp": ("tbsp", "tsp"), "tsp": ("tsp",),
+}
+
+
+def _shared(base_low: float, base_high: float, target: str) -> tuple[float, float, str] | None:
+    """Both ends of a US range in one unit, or None when none of them keeps them apart.
+
+    A coarse unit (pounds, cups) must hold both rounded ends within 3% of the
+    amount; every unit must keep the rounded ends distinct.
+    """
+    for unit in _FINER[target]:
+        size = unit_family(unit)[1]
+        low, high = _snap(base_low / size, unit), _snap(base_high / size, unit)
+        if high <= low:
+            continue
+        if unit in ("lb", "cup") and not all(
+            abs(end * size - base) / base <= _CUP_TOLERANCE
+            for end, base in ((low, base_low), (high, base_high))
+        ):
+            continue
+        return low, high, unit
+    return None
+
+
 def convert_range(amount: float, high: float | None, unit: str, system: str) -> tuple[float, float | None, str]:
-    """``(low, high, unit)``: both ends of a range in the unit the lower end converts to."""
+    """``(low, high, unit)``: both ends of a range in one unit.
+
+    The unit is the one the lower end converts to, unless that squeezes the
+    range ("450-500 g" is not "1-1 lb"): then a finer shared unit is used, and
+    grams or millilitres when no US unit keeps the ends apart.
+    """
     low, target = convert_amount(amount, unit, system)
     if high is None:
         return low, None, target
     top, top_unit = convert_amount(high, unit, system)
-    if top_unit == target:
+    family, size = unit_family(canonicalize_unit(unit))
+    base_low, base_high = amount * size, high * size
+    if top_unit == target and (top != low or high <= amount):
         return low, top, target
-    base = high * unit_family(canonicalize_unit(unit))[1]
-    return low, _snap(base / unit_family(target)[1], target), target
+    if system != "us" or target not in _FINER or family not in ("mass", "volume") or base_high <= base_low:
+        if target in ("g", "ml", "kg", "l"):
+            return low, base_high / unit_family(target)[1], target
+        return low, _snap(base_high / unit_family(target)[1], target), target
+    if (found := _shared(base_low, base_high, target)) is not None:
+        return found
+    metric = "g" if family == "mass" else "ml"
+    return base_low, base_high, metric
 
 
 def to_base(amount: float, unit: str) -> tuple[float, str]:

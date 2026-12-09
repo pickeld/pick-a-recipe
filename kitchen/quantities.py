@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 _UNICODE_FRACTIONS = {
     "½": 1 / 2, "⅓": 1 / 3, "⅔": 2 / 3, "¼": 1 / 4, "¾": 3 / 4,
@@ -226,11 +227,19 @@ def _trim(number: float, places: int) -> str:
     return text
 
 
+def plain_number(value: float, places: int = 2) -> str:
+    """``value`` as plain decimal text: ``places`` decimals, more for a tiny amount, never "0" for a non-zero one."""
+    if value == 0 or abs(value) >= 10 ** -places:
+        return _trim(value, places)
+    shown = Decimal(f"{value:.1g}")  # one significant digit: 0.0000004 stays 0.0000004
+    return format(shown, "f")
+
+
 def format_fraction(value: float) -> str:
     whole = int(value)
     rest = value - whole
     if rest < 1 / 16:
-        return str(whole) if whole else _trim(value, 2)
+        return str(whole) if whole else plain_number(value)
     if rest > 15 / 16:
         return str(whole + 1)
     n, d, _ = min(_FRACTION_CHOICES, key=lambda c: abs(c[2] - rest))
@@ -254,7 +263,7 @@ def round_decimal(value: float) -> float:
 
 def format_decimal(value: float) -> str:
     rounded = round_decimal(value)
-    return _trim(rounded, 2 if rounded >= 0.01 else 6)
+    return plain_number(rounded)
 
 
 def format_amount(value: float, unit: str) -> str:
@@ -262,7 +271,7 @@ def format_amount(value: float, unit: str) -> str:
 
     canonical = canonicalize_unit(unit) if unit else ""
     if canonical in ("kg", "l"):
-        return _trim(value, 2)
+        return plain_number(value)
     if canonical in FRACTION_UNITS or canonical not in ("g", "ml"):
         return format_fraction(value)
     return format_decimal(value)

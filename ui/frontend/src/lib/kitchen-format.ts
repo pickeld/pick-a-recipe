@@ -166,11 +166,47 @@ const FRACTIONS: [number, string][] = [
   [1 / 8, '⅛'], [1 / 4, '¼'], [1 / 3, '⅓'], [1 / 2, '½'], [2 / 3, '⅔'], [3 / 4, '¾'],
 ]
 
-/** A friendly amount: fractions for small kitchen quantities, trimmed decimals otherwise. */
+/** Python's round(): halves go to the even neighbour, so the page, the exports and the list agree. */
+function roundHalfEven(value: number): number {
+  const floor = Math.floor(value)
+  const diff = value - floor
+  if (diff === 0.5) return floor % 2 === 0 ? floor : floor + 1
+  return Math.round(value)
+}
+
+function roundPlaces(value: number, places: number): number {
+  const factor = 10 ** places
+  return roundHalfEven(value * factor) / factor
+}
+
+/** Plain decimal text: `places` decimals, more for a tiny amount (never "0" for something). */
+function plainNumber(value: number, places = 2): string {
+  if (value === 0 || Math.abs(value) >= 10 ** -places) return String(roundPlaces(value, places))
+  const shown = Number(value.toPrecision(1))
+  return shown.toFixed(Math.min(100, Math.max(0, -Math.floor(Math.log10(Math.abs(shown))))))
+}
+
+/**
+ * Grams and millilitres as the server's `round_decimal` shows them: nearest 10 from 1000, 5 from 100,
+ * whole from 10, tenths from 1, two places below, never 0 for a non-zero amount.
+ */
+export function roundMetric(value: number): number {
+  if (value >= 1000) return roundHalfEven(value / 10) * 10
+  if (value >= 100) return roundHalfEven(value / 5) * 5
+  if (value >= 10) return roundHalfEven(value)
+  if (value >= 1) return roundPlaces(value, 1)
+  const shown = roundPlaces(value, 2)
+  return shown || value <= 0 ? shown : Number(value.toPrecision(1))
+}
+
+/** A friendly amount: fractions for small kitchen quantities, the server's rounding for metric ones. */
 export function formatAmount(value: number | null | undefined, unit = ''): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return ''
-  const metric = /^(g|kg|ml|l|גרם|ק"ג|מ"ל|ליטר)$/i.test(unit.trim())
-  if (!metric && value < 20) {
+  const small = /^(g|ml|גרם|מ"ל)$/i.test(unit.trim())
+  const big = /^(kg|l|ק"ג|ליטר)$/i.test(unit.trim())
+  if (small) return plainNumber(roundMetric(value))
+  if (big) return plainNumber(value)
+  if (value < 20) {
     const whole = Math.floor(value)
     const frac = value - whole
     if (frac < 0.06) return String(whole || (value > 0 ? FRACTIONS[0][1] : 0))
@@ -178,8 +214,7 @@ export function formatAmount(value: number | null | undefined, unit = ''): strin
     const [, glyph] = FRACTIONS.reduce((best, cur) => (Math.abs(cur[0] - frac) < Math.abs(best[0] - frac) ? cur : best))
     return whole ? `${whole}${glyph}` : glyph
   }
-  const rounded = value >= 100 ? Math.round(value) : Math.round(value * 100) / 100
-  return String(rounded)
+  return String(value >= 100 ? Math.round(value) : Math.round(value * 100) / 100)
 }
 
 /** Parse a user-typed list of ingredients: commas, new lines or Hebrew "ו" separators. */

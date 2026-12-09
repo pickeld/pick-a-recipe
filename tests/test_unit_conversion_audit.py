@@ -86,26 +86,51 @@ AMOUNTS = (0.25, 0.5, 1, 1.5, 2, 3, 4.5, 7, 12, 25, 40, 100, 250, 333, 500, 750,
 METRIC_UNITS = ("g", "kg", "ml", "l")
 
 
+def read_back(text):
+    """The number and unit a cook reads off a page string like "1½ cup" or "14 g"."""
+    from kitchen.quantities import parse_quantity
+
+    number, unit = text.rsplit(" ", 1)
+    return parse_quantity(number.replace(",", ".")).value, unit
+
+
+def formatted(amount, unit, system):
+    return shown(amount, unit, system)
+
+
 @pytest.mark.parametrize("unit", METRIC_UNITS)
 @pytest.mark.parametrize("amount", AMOUNTS)
-def test_metric_to_us_to_metric(unit, amount):
+def test_metric_to_us_to_metric_on_formatted_text(unit, amount):
+    """What the page shows in US units, converted again, lands near the source."""
     base = amount * unit_family(unit)[1]
-    us_amount, us_unit = convert_amount(amount, unit, "us")
-    back, back_unit = convert_amount(us_amount, us_unit, "metric")
-    back_base = back * unit_family(back_unit)[1]
-    tolerance = bound(us_amount, us_unit) + (2.5 if base >= 100 else 0.5)
-    if us_unit in ("g", "ml"):  # spoons-and-small-masses fall-through stay in the same unit
-        tolerance = 0.5
-    assert abs(back_base - base) <= tolerance + 1e-6, (amount, unit, us_amount, us_unit, back_base)
+    us_amount, us_unit = read_back(formatted(amount, unit, "us"))
+    back_amount, back_unit = read_back(formatted(us_amount, us_unit, "metric"))
+    back_base = back_amount * unit_family(back_unit)[1]
+    us_bound = bound(us_amount, us_unit) if us_unit not in ("g", "ml") else 0.5
+    tolerance = us_bound + 0.025 * base + 0.5  # the US step plus the metric display rounding (2.5%)
+    assert abs(back_base - base) <= tolerance, (amount, unit, us_amount, us_unit, back_base)
     assert us_amount > 0
 
 
+US_AMOUNTS = (0.125, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16)
+
+
 @pytest.mark.parametrize("unit", ("oz", "lb", "cup", "fl oz", "pint", "quart", "gallon", "tsp", "tbsp"))
-def test_us_to_metric_to_us_keeps_the_amount(unit):
-    for amount in (0.5, 1, 2, 4):
-        ml, metric_unit = convert_amount(amount, unit, "metric")
-        base = ml * unit_family(metric_unit)[1]
-        assert base == pytest.approx(amount * unit_family(unit)[1], rel=1e-9) or unit in ("tsp", "tbsp")
+@pytest.mark.parametrize("amount", US_AMOUNTS)
+def test_us_to_metric_to_us_on_formatted_text(unit, amount):
+    """The metric page text, converted back to US, reads within the stated bound of the original."""
+    base = amount * unit_family(unit)[1]
+    metric_amount, metric_unit = read_back(formatted(amount, unit, "metric"))
+    metric_base = metric_amount * unit_family(metric_unit)[1]
+    assert abs(metric_base - base) <= 0.025 * base + 0.5, (amount, unit, metric_amount, metric_unit)
+    if unit in ("tsp", "tbsp"):  # spoons stay spoons
+        assert (metric_amount, metric_unit) == (amount, unit)
+        return
+    us_amount, us_unit = read_back(formatted(metric_amount, metric_unit, "us"))
+    us_base = us_amount * unit_family(us_unit)[1]
+    # Metric rounding (2.5% of the amount) plus the US step of the unit it lands in.
+    tolerance = 0.025 * base + (bound(us_amount, us_unit) if us_unit not in ("g", "ml") else 0.5)
+    assert abs(us_base - base) <= tolerance + 1e-6, (amount, unit, us_amount, us_unit)
 
 
 def test_a_pint_is_two_cups():
@@ -262,3 +287,130 @@ def test_export_matches_recipe_page(system, amount, unit):
     assert float(out["quantity"]) == pytest.approx(
         float(format_quantity(Quantity(page["amount"]), page["display_unit"]).replace(",", ".")
               if page["display_unit"] in ("g", "ml") else page["amount"]), rel=0.006)
+
+
+# 8. ranges keep their ends apart ------------------------------------------
+
+from kitchen.convert import convert_range  # noqa: E402
+from kitchen.quantities import format_amount, plain_number  # noqa: E402
+
+
+def shown_range(low, high, unit, system):
+    out = _scaled_ingredient(_row(low, unit, high), 1, system)
+    return f"{out['display_quantity']} {out['display_unit']}".replace("-", "–")
+
+
+def exported(low, high, unit, system):
+    row = {"food": "x", "quantity": f"{low}-{high}", "unit": unit, "raw": f"{low}-{high} {unit} x"}
+    out = export_units.schema_export_copy({"recipeIngredients": [row]}, system)["recipeIngredients"][0]
+    return f"{out['quantity']} {out['unit']}"
+
+
+@pytest.mark.parametrize(
+    "low, high, unit, page",
+    [(450, 500, "g", "16–17½ oz"), (60, 68, "ml", "4–4½ tbsp"), (450, 460, "g", "450–460 g"),
+     (10, 11, "g", "10–11 g")],
+)
+def test_a_range_never_collapses_to_equal_ends(low, high, unit, page):
+    assert shown_range(low, high, unit, "us") == page
+    lo, hi = page.rsplit(" ", 1)[0].split("–")
+    assert lo != hi
+
+
+@pytest.mark.parametrize("low, high, unit", [(450, 500, "g"), (60, 68, "ml"), (450, 460, "g"), (200, 250, "ml")])
+def test_a_range_export_matches_the_page(low, high, unit):
+    page = shown_range(low, high, unit, "us")
+    out = exported(low, high, unit, "us")
+    out_low, out_high = out.rsplit(" ", 1)[0].split("-")
+    assert out.rsplit(" ", 1)[1] == page.rsplit(" ", 1)[1]
+    assert out_low != out_high
+    from kitchen.quantities import parse_quantity
+
+    page_low, page_high = (parse_quantity(x).value for x in page.rsplit(" ", 1)[0].split("–"))
+    assert (float(out_low), float(out_high)) == pytest.approx((page_low, page_high), rel=1e-3)
+
+
+def test_a_range_that_was_one_number_stays_one_number():
+    low, high, _ = convert_range(2, 2, "cup", "metric")
+    assert low == high
+    low, high, _ = convert_range(450, 450, "g", "us")
+    assert low == high
+
+
+def test_a_shared_coarse_unit_is_kept_when_both_ends_are_close():
+    assert convert_range(240, 480, "ml", "us") == (1, 2, "cup")
+    assert convert_range(450, 900, "g", "us") == (1, 2, "lb")
+
+
+# 9. export writes what the page shows -------------------------------------
+
+@pytest.mark.parametrize("ml, glyph, decimal", [(80, "⅓", 0.3333), (160, "⅔", 0.6667), (82.4, "⅓", 0.3333)])
+def test_export_keeps_a_third_a_third(ml, glyph, decimal):
+    assert shown(ml, "ml", "us") == f"{glyph} cup"
+    out = export_units.schema_export_copy(
+        {"recipeIngredients": [{"food": "x", "quantity": str(ml), "unit": "ml", "raw": f"{ml} ml x"}]}, "us"
+    )["recipeIngredients"][0]
+    assert out["unit"] == "cup"
+    assert float(out["quantity"]) == pytest.approx(decimal, abs=1e-4)
+
+
+def test_a_tiny_amount_is_never_zero_on_the_page_or_in_the_export():
+    assert shown(0.000004, "kg", "metric") == "0.004 g"
+    assert shown(0.0000004, "g", "metric") == "0.0000004 g"
+    assert plain_number(4e-7) == "0.0000004"
+    assert format_amount(0.0000004, "g") == "0.0000004"
+    assert format_amount(0.0000004, "kg") == "0.0000004"
+    out = export_units.schema_export_copy(
+        {"recipeIngredients": [{"food": "x", "quantity": "0.000004", "unit": "kg", "raw": "0.000004 kg x"}]}, "metric"
+    )["recipeIngredients"][0]
+    assert (out["quantity"], out["unit"]) == ("0.004", "g")
+
+
+@pytest.mark.parametrize("amount", (0.000004, 0.003, 0.4, 0.5, 6.4))
+def test_export_value_equals_the_page_value(amount):
+    page = shown(amount, "g", "metric")
+    out = export_units.schema_export_copy(
+        {"recipeIngredients": [{"food": "x", "quantity": str(amount), "unit": "g", "raw": f"{amount} g x"}]}, "metric"
+    )["recipeIngredients"][0]
+    if out["unit"] == "g" and float(out["quantity"]) != amount:
+        assert float(out["quantity"]) == pytest.approx(float(page.split()[0]))
+
+
+# 10. tiny volumes ---------------------------------------------------------
+
+@pytest.mark.parametrize("ml, expected", [(0.3, "0.3 ml"), (0.31, "0.31 ml"), (0.32, "⅛ tsp"), (0.625, "⅛ tsp")])
+def test_below_half_the_smallest_spoon_stays_in_ml(ml, expected):
+    assert shown(ml, "ml", "us") == expected
+
+
+# 11. shopping keeps the sum exact -----------------------------------------
+
+def test_a_mixed_unit_sum_keeps_full_precision(tmp_path, monkeypatch):
+    from kitchen import db, images, shopping
+
+    monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "t.db"))
+    monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+    list_id = shopping.default_list_id()
+    item = shopping.add_item(list_id, food="flour", quantity="500", unit="g")
+    shopping.add_item(list_id, food="flour", quantity="0.4976", unit="kg")
+    with db.connect() as conn:
+        row = conn.execute("SELECT quantity_value, unit FROM shopping_items WHERE id = ?", (item,)).fetchone()
+    base = row["quantity_value"] * unit_family(row["unit"])[1]
+    assert base == pytest.approx(997.6, abs=1e-9)
+    shopping.add_item(list_id, food="flour", quantity="2.4", unit="g")
+    with db.connect() as conn:
+        row = conn.execute("SELECT quantity_value, unit FROM shopping_items WHERE id = ?", (item,)).fetchone()
+    assert row["quantity_value"] * unit_family(row["unit"])[1] == pytest.approx(1000.0, abs=1e-9)
+    assert (row["unit"], format_amount(row["quantity_value"], row["unit"])) == ("kg", "1")
+
+
+# 12. nutrition weighs the app's gallon ------------------------------------
+
+def test_a_gallon_of_water_weighs_3840_g_in_nutrition():
+    from units import quantity_to_grams
+
+    assert quantity_to_grams("1", "gallon", density_g_per_ml=1.0) == pytest.approx(3840)
+    assert quantity_to_grams("1", "cup", density_g_per_ml=1.0) == pytest.approx(240)
