@@ -63,8 +63,13 @@ Review of the first 6a found problems; the stack changed as follows.
   food, quantity, unit, notes, section, raw) and `replacement` (food, quantity, unit, notes, section). A row whose shown
   amount is scaled or converted (`?servings=`, `?units=`) gets no proposal, since the model's amount would not be in
   stored units.
-- Applying is no whole-list PATCH. Step 6a2 adds `POST /recipes/<id>/ingredients/<ingredient_id>/swap`, which
-  replaces one row only if it still equals `expected`.
+- Applying is no whole-list PATCH. Step 6a2 adds `POST /recipes/<id>/ingredients/<ingredient_id>/swap` with
+  `{expected, replacement, links?}`: in one transaction, if the stored row still equals `expected` (food, quantity, unit,
+  notes, section) it is replaced in place (id and position stay), automatic nutrition recomputes (a pinned manual one
+  stays), and step links change for that ingredient only (other saved links, AI ones included, stay). It answers
+  `{recipe, previous, applied}`; otherwise 409 with `code` `ingredient_changed` or `ingredient_gone`. Undo is the same
+  call with `expected` = `applied`, `replacement` = `previous` and `links` = `previous.links`, which gives back the
+  links the swap replaced. A recipe slug or id both work.
 - A 503 from Sous Chef carries `code`: `ai_not_configured` (no provider; retrying won't help) or `ai_failed`
   (anything else; try again). The web shows the existing "needs an AI provider" message only for the first.
 - The shared rate-limit test alternates chat and ask-step calls.

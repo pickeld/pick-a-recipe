@@ -102,6 +102,24 @@ def update_recipe(recipe_id: str):
     return jsonify(recipes.get_recipe(recipe_id, username=current_user()))
 
 
+@bp.post("/recipes/<recipe_id>/ingredients/<int:ingredient_id>/swap")
+def swap_ingredient(recipe_id: str, ingredient_id: int):
+    """{"expected": row, "replacement": row, "links"?: [step positions]} -> {recipe, previous, applied}.
+
+    Replaces one ingredient only if it still equals ``expected`` (food, quantity, unit, notes,
+    section); otherwise 409 with a ``code``. Undo is the same call with the two swapped.
+    """
+    data = body()
+    result = recipes.swap_ingredient(
+        recipe_id, ingredient_id, data.get("expected"), data.get("replacement"), data.get("links"),
+    )
+    notify("recipes", recipe_id=result["id"])
+    return jsonify({
+        "recipe": recipes.get_recipe(result["id"], username=current_user()),
+        "previous": result["previous"], "applied": result["applied"],
+    })
+
+
 @bp.delete("/recipes/<recipe_id>")
 def delete_recipe(recipe_id: str):
     recipes.delete_recipe(recipe_id)

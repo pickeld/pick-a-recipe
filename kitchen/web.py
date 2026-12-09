@@ -147,7 +147,8 @@ def _register_errors(bp: Blueprint) -> None:
 
     @bp.errorhandler(RecipeConflict)
     def _conflict(exc):
-        return jsonify({"error": str(exc)}), 409
+        code = getattr(exc, "code", None)
+        return jsonify({"error": str(exc), **({"code": code} if code else {})}), 409
 
 
 def init_app(app: Flask, *, socketio: Any, current_user: Callable[[], str | None],

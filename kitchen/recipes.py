@@ -43,7 +43,14 @@ class RecipeInvalid(ValueError):
 
 
 class RecipeConflict(ValueError):
-    """The request is valid but the target's state refuses it (HTTP 409)."""
+    """The request is valid but the target's state refuses it (HTTP 409).
+
+    ``code`` tells a client why, when it needs to react to the reason.
+    """
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 # ===== Normalising incoming recipes =====
@@ -980,6 +987,101 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
         _touch(conn, recipe_id)
         _refresh_fts(conn, recipe_id)
         conn.commit()
+
+
+_SWAP_FIELDS = ("food", "quantity", "unit", "notes", "section")
+_ROW_FIELDS = (*_SWAP_FIELDS, "raw")
+
+
+def _swap_side(value: Any, name: str, *, need: tuple[str, ...]) -> dict:
+    if not isinstance(value, dict):
+        raise RecipeInvalid(f"{name} must be an object")
+    out = {}
+    for key in (*need, *(k for k in ("raw",) if k in value)):
+        if not isinstance(value.get(key), str):
+            raise RecipeInvalid(f"{name}.{key} must be text")
+        out[key] = value[key]
+    return out
+
+
+def _row_fields(row: sqlite3.Row | dict) -> dict:
+    return {k: row[k] for k in _ROW_FIELDS}
+
+
+def swap_ingredient(recipe_id: str, ingredient_id: int, expected: Any, replacement: Any,
+                    links: Any = None) -> dict:
+    """Replace one ingredient row if it still reads ``expected``; else RecipeConflict.
+
+    One transaction: compare, update the row in place (its id and position stay), recompute
+    automatic nutrition (a pinned manual one stays) and re-link steps for this ingredient only.
+    Other links, AI ones included, are kept. ``links`` (step positions) restores an earlier
+    link set, which is how an undo gives back what the swap replaced; without it the new food
+    is matched against each step's text.
+
+    Returns ``{"id": recipe id, "previous": row before + "links", "applied": row as stored}``.
+    """
+    if isinstance(ingredient_id, bool) or not isinstance(ingredient_id, int):
+        raise RecipeInvalid("ingredient id must be a number")
+    expected = _swap_side(expected, "expected", need=_SWAP_FIELDS)
+    replacement = _swap_side(replacement, "replacement", need=("food", "quantity", "unit", "notes"))
+    if links is not None and (
+        not isinstance(links, list) or any(isinstance(n, bool) or not isinstance(n, int) for n in links)
+    ):
+        raise RecipeInvalid("links must be a list of step positions")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        recipe = conn.execute("SELECT id, servings FROM recipes WHERE id = ? OR slug = ?",
+                              (recipe_id, recipe_id)).fetchone()
+        if not recipe:
+            raise RecipeNotFound(recipe_id)
+        rid = recipe["id"]
+        row = conn.execute("SELECT * FROM recipe_ingredients WHERE id = ? AND recipe_id = ?",
+                           (ingredient_id, rid)).fetchone()
+        if not row:
+            raise RecipeConflict("That ingredient is no longer in the recipe", "ingredient_gone")
+        if any(row[k] != expected[k] for k in _SWAP_FIELDS):
+            raise RecipeConflict("That ingredient changed since it was read", "ingredient_changed")
+        norm = normalize_ingredient(
+            {**replacement, "section": replacement.get("section", row["section"]), "optional": row["optional"]},
+            row["position"],
+        )
+        if not norm:
+            raise RecipeInvalid("Replacement needs a food")
+        conn.execute(
+            "UPDATE recipe_ingredients SET section = ?, food = ?, quantity = ?, quantity_value = ?,"
+            " quantity_max = ?, unit = ?, notes = ?, raw = ?, scalable = ? WHERE id = ?",
+            (norm["section"], norm["food"], norm["quantity"], norm["quantity_value"], norm["quantity_max"],
+             norm["unit"], norm["notes"], norm["raw"], norm["scalable"], ingredient_id),
+        )
+        ingredients = [dict(r) for r in conn.execute(
+            "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (rid,)
+        )]
+        steps = [dict(r) for r in conn.execute(
+            "SELECT id, position, text, ingredient_refs FROM recipe_steps WHERE recipe_id = ? ORDER BY position",
+            (rid,),
+        )]
+        if links is not None and any(not 0 <= n < len(steps) for n in links):
+            raise RecipeInvalid("links name a step that does not exist")
+        pos = row["position"]
+        previous_links = []
+        for step in steps:
+            refs = [r for r in json.loads(step["ingredient_refs"] or "[]") if isinstance(r, int)]
+            # A step with no saved links shows the ones its words name, new food included.
+            if not refs:
+                continue
+            if pos in refs:
+                previous_links.append(step["position"])
+            linked = step["position"] in links if links is not None else pos in _link_ingredients(
+                step["text"], ingredients)
+            updated = sorted({*(r for r in refs if r != pos), *([pos] if linked else [])})
+            if updated != refs:
+                conn.execute("UPDATE recipe_steps SET ingredient_refs = ? WHERE id = ?",
+                             (json.dumps(updated), step["id"]))
+        _write_nutrition(conn, rid, ingredients, recipe["servings"])
+        _touch(conn, rid)
+        conn.commit()
+    return {"id": rid, "previous": {**_row_fields(row), "links": previous_links},
+            "applied": _row_fields(norm)}
 
 
 def delete_recipe(recipe_id: str) -> None:
