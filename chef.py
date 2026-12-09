@@ -30,8 +30,12 @@ from recipe_schema import (
     recipe_dict_from_extraction,
 )
 from chef_tools import CHEF_TOOLS, MAX_CALLS, ToolRun
+from ingredient_facts import estimate_nutrition
+from ingredient_grounding import ground_ingredients
 from kitchen.ingredients import split_quantity_unit
-from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition, nutrition_from_estimate
+from nutrition import (
+    estimate_recipe_nutrition, local_only, lookup_recipe_nutrition, nutrition_from_estimate, schema_nutrition,
+)
 from units import normalize_ingredient_units
 
 logger = setup_logger(__name__)
@@ -338,6 +342,38 @@ def _drop_stale_raw(previous: list, edited: list) -> list:
     return out
 
 
+def _carry_facts(previous: list, current: list) -> None:
+    """Give rows of ``current`` the facts of the row of ``previous`` they still are.
+
+    postprocess_recipe rebuilds every row, and an edited line (any of food,
+    quantity, unit or notes changed) no longer matches the weight and
+    nutrition the model gave it: it keeps none and the table path costs it.
+    Matching is one to one, within the same section first (``carry_facts``).
+    """
+    from kitchen.recipes import carry_facts
+
+    carry_facts([(item, item.get("facts")) for item in previous if isinstance(item, dict)], current)
+
+
+def _servings_of(recipe: dict) -> int | float | None:
+    """The recipe's serving count, or None when unknown (the model's 0, or no number in the yield)."""
+    if "servings" in recipe:
+        return valid_servings(recipe["servings"])
+    from kitchen.recipes import parse_servings
+
+    return parse_servings(recipe.get("recipeYield"))
+
+
+def set_schema_nutrition(recipe: dict) -> None:
+    """Per-serving Schema.org nutrition from the rows' facts and the table; none when servings are unknown."""
+    estimate = estimate_nutrition(recipe.get("recipeIngredients") or [], _servings_of(recipe))
+    cleaned = schema_nutrition(estimate["per_serving"]) if estimate and estimate["per_serving"] else {}
+    if any(k != "@type" for k in cleaned):
+        recipe["nutrition"] = cleaned
+    else:
+        recipe.pop("nutrition", None)
+
+
 def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     """Merge a preview edit onto the stored recipe and re-normalize."""
     if not isinstance(patch, dict):
@@ -355,8 +391,11 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     if "recipeIngredients" in patch:
         if not isinstance(patch["recipeIngredients"], list):
             raise RecipeEditError("Ingredients must be a list")
+        # Facts are the server's: a row from the browser never brings its own.
         merged["recipeIngredients"] = _drop_stale_raw(
-            (existing or {}).get("recipeIngredients") or [], patch["recipeIngredients"],
+            (existing or {}).get("recipeIngredients") or [],
+            [{k: v for k, v in r.items() if k != "facts"} if isinstance(r, dict) else r
+             for r in patch["recipeIngredients"]],
         )
     if "recipeInstructions" in patch:
         if not isinstance(patch["recipeInstructions"], list):
@@ -368,6 +407,7 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
         )
 
     result = postprocess_recipe(merged, merged.get("url") or existing.get("url"))
+    _carry_facts((existing or {}).get("recipeIngredients") or [], result.get("recipeIngredients") or [])
     name = str(result.get("name") or "").strip()
     ings = result.get("recipeIngredients") or []
     steps = result.get("recipeInstructions") or []
@@ -375,11 +415,7 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
         raise RecipeEditError("Recipe needs a name")
     if not ings and not steps:
         raise RecipeEditError("Recipe needs ingredients or steps")
-    looked = lookup_recipe_nutrition(result)
-    if looked:
-        result["nutrition"] = looked
-    else:
-        result.pop("nutrition", None)
+    set_schema_nutrition(result)
     return result
 
 
@@ -476,7 +512,7 @@ class Chef:
             f"{len(recipe.get('recipeIngredient', []))}, "
             f"Steps: {len(recipe.get('recipeInstructions', []))}"
         )
-        recipe = self._enrich_yield_and_nutrition(recipe)
+        recipe = self._ground_ingredients(self._enrich_yield_and_nutrition(recipe))
         logger.info("[AI Recipe] Recipe creation complete.")
         return recipe
 
@@ -526,7 +562,7 @@ class Chef:
             f"Ingredients: {len(recipe.get('recipeIngredient', []))}, "
             f"Steps: {len(recipe.get('recipeInstructions', []))}"
         )
-        recipe = self._enrich_yield_and_nutrition(recipe)
+        recipe = self._ground_ingredients(self._enrich_yield_and_nutrition(recipe))
         logger.info("[AI Recipe] Web recipe creation complete.")
         return recipe
 
@@ -588,6 +624,23 @@ class Chef:
             f"Failed to parse LLM response as a recipe after {max_retries} attempts. "
             f"Last error: {last_error}"
         )
+
+    def _ground_ingredients(self, recipe: dict) -> dict:
+        """Weigh every ingredient with the nutrition tools; the facts ride on its rows.
+
+        Without known servings the recipe has no per-serving nutrition, grounded
+        or not: the extraction's figures were the whole recipe as one serving.
+        The grounding tools were the lookups: after them, a row without facts is
+        costed from the local table only, and a failed or timed-out grounding
+        leaves the extraction's nutrition as it was.
+        """
+        grounded = ground_ingredients(recipe, self.session)
+        if _servings_of(recipe) is None:
+            recipe.pop("nutrition", None)
+        elif grounded:
+            with local_only():
+                set_schema_nutrition(recipe)
+        return recipe
 
     def _enrich_yield_and_nutrition(self, recipe: dict) -> dict:
         need_yield = valid_servings(recipe.get("servings")) is None

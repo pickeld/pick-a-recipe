@@ -3,7 +3,7 @@
     "harness": {
       "id": "pick-a-recipe.chef",
       "root": "chef.py::Chef#0",
-      "description": "Linear download/transcribe/normalize pipeline. One bounded tool loop (capped turns and calls) grounds the yield and nutrition step; no other step calls tools."
+      "description": "Linear download/transcribe/normalize pipeline. Two bounded tool loops (capped turns and calls; the second also has a wall-clock deadline) ground the yield and nutrition step and weigh every ingredient; no other step calls tools."
     },
     "ast_analysis": {
       "prompts": [
@@ -27,6 +27,13 @@
           "source_id": "helpers.py::<module>::get_yield_nutrition_prompt#0",
           "description": "",
           "used_by": "chef.py::Chef._enrich_yield_and_nutrition"
+        },
+        {
+          "name": "get_grounding_prompt",
+          "file": "ingredient_grounding.py",
+          "source_id": "ingredient_grounding.py::<module>::get_grounding_prompt#0",
+          "description": "",
+          "used_by": "ingredient_grounding.py::ground_ingredients"
         },
         {
           "name": "_get_visual_text_prompt",
@@ -73,6 +80,13 @@
           "used_by": ""
         },
         {
+          "name": "_with_lookup_values",
+          "file": "ingredient_grounding.py",
+          "source_id": "ingredient_grounding.py::<module>::_with_lookup_values#0",
+          "description": "A table or Open Food Facts answer gets the per-100 g figures of that ingredient's own lookup (bound by index, for the food the answer names) in this run, never the model's; without one the entry is dropped.",
+          "used_by": ""
+        },
+        {
           "name": "validate_public_http_url",
           "file": "url_safety.py",
           "source_id": "url_safety.py::<module>::validate_public_http_url#0",
@@ -114,14 +128,14 @@
           "file": "chef_tools.py",
           "source_id": "chef_tools.py::<module>::convert_to_grams#0",
           "description": "Quantity and unit to grams from the local food table. Local only, no network.",
-          "used_by": "chef.py::Chef._enrich_yield_and_nutrition"
+          "used_by": "chef.py::Chef._enrich_yield_and_nutrition, ingredient_grounding.py::ground_ingredients"
         },
         {
           "name": "lookup_food_nutrition",
           "file": "chef_tools.py",
           "source_id": "chef_tools.py::<module>::lookup_food_nutrition#0",
           "description": "Per-100 g nutrition from the local table, then Open Food Facts within the shared request budget.",
-          "used_by": "chef.py::Chef._enrich_yield_and_nutrition"
+          "used_by": "chef.py::Chef._enrich_yield_and_nutrition, ingredient_grounding.py::ground_ingredients"
         }
       ]
     }
