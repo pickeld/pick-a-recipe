@@ -429,7 +429,7 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     return result
 
 
-def ground_recipe(recipe: dict, session: Any) -> int:
+def ground_recipe(recipe: dict, session: Any, **kwargs: Any) -> int:
     """Ground ``recipe``'s rows with ``session`` and cost it from their facts; how many rows got facts.
 
     Never raises on a failed grounding. Without known servings the recipe has no per-serving
@@ -437,7 +437,7 @@ def ground_recipe(recipe: dict, session: Any) -> int:
     facts is costed from the local table only, and a failed or timed-out grounding leaves the
     recipe's nutrition as it was.
     """
-    grounded = ground_ingredients(recipe, session)
+    grounded = ground_ingredients(recipe, session, **kwargs)
     if _servings_of(recipe) is None:
         recipe.pop("nutrition", None)
     elif grounded:

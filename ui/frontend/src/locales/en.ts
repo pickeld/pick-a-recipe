@@ -569,6 +569,7 @@ const en = {
     draftHint: 'Review and adjust before it is added to the library. Saving takes a moment while the ingredients are weighed.',
     saveDraft: 'Save to library',
     draftSaved: 'Recipe saved',
+    saveBusy: 'Sous Chef is busy with another request. Wait a moment and save again.',
     planWeek: 'Plan my week',
     planWeekHint: 'Sous Chef fills the empty slots from your library, mixing favorites with things you haven’t cooked lately.',
     planWeekPlaceholder: 'Anything to keep in mind? e.g. "quick dinners on weekdays, fish once"',
