@@ -566,7 +566,7 @@ const en = {
     noMatches: 'No recipe in the library fits. Try fewer limits, or invent a new one.',
     ...pl('moreMatches', '{{count}} more match', '{{count}} more matches'),
     draftTitle: 'Sous Chef’s recipe',
-    draftHint: 'Review and adjust before it is added to the library.',
+    draftHint: 'Review and adjust before it is added to the library. Saving takes a moment while the ingredients are weighed.',
     saveDraft: 'Save to library',
     draftSaved: 'Recipe saved',
     planWeek: 'Plan my week',

@@ -144,7 +144,11 @@ def save_draft():
     if not isinstance(draft, dict) or not str(draft.get("name") or "").strip():
         raise KitchenError("draft recipe required")
     draft = {k: v for k, v in draft.items() if k not in ("image", "url", "video")}
-    recipe_id = save_from_schema(draft, created_by=current_user(), source_kind="ai")
+    # Grounding runs here, on the final edited draft (see souschef.ground_draft): the facts are
+    # made by the server just now, so they are the only ones saved.
+    with _one_at_a_time() as user:
+        draft = souschef.ground_draft(draft)
+        recipe_id = save_from_schema(draft, created_by=user, source_kind="ai", trusted_facts=True)
     notify("recipes", id=recipe_id)
     return jsonify({"id": recipe_id}), 201
 
