@@ -101,13 +101,25 @@ def _check_deadline(deadline: float | None) -> None:
         raise DeadlineExceeded("deadline passed")
 
 
+class RedactedProviderError(RuntimeError):
+    """A private call's provider error, reduced to its type and HTTP status.
+
+    Stands in for the provider's exception, which can quote the request: it is
+    raised with no cause or context, so the original is not kept anywhere.
+    """
+
+    def __init__(self, description: str, status_code: int | None = None):
+        super().__init__(description)
+        self.status_code = status_code
+
+
 def describe_error(exc: BaseException | None, private: bool = False) -> str:
     """What to log about a provider error.
 
     ``private``: the request held what a user typed, and a provider error can quote it, so
     only the exception type and the HTTP status are described.
     """
-    if exc is None or not private:
+    if exc is None or not private or isinstance(exc, RedactedProviderError):
         return str(exc)
     status = getattr(exc, "status_code", None)
     return f"{type(exc).__name__} HTTP {status}" if isinstance(status, int) else type(exc).__name__
@@ -165,7 +177,7 @@ def _call_with_transient_retry(call, model: str, provider: str, deadline: float 
             should try the next fallback model.
         Exception: any non-transient error, re-raised immediately.
     """
-    last_exc: BaseException | None = None
+    last_exc = ""
     for attempt in range(1, _TRANSIENT_MAX_RETRIES + 1):
         _check_deadline(deadline)
         try:
@@ -173,12 +185,13 @@ def _call_with_transient_retry(call, model: str, provider: str, deadline: float 
         except Exception as exc:
             if not is_transient_error(exc):
                 raise  # non-transient — propagate immediately
-            last_exc = exc
+            last_exc = describe_error(exc, private)
             if attempt < _TRANSIENT_MAX_RETRIES:
                 delay = _TRANSIENT_RETRY_DELAYS[attempt - 1]
                 if deadline is not None and time.monotonic() + delay >= deadline:
-                    raise DeadlineExceeded(
-                        f"no time left to retry: {describe_error(exc, private)}") from exc
+                    if not private:
+                        raise DeadlineExceeded(f"no time left to retry: {exc}") from exc
+                    break
                 logger.warning(
                     "%s model '%s' transient error on attempt %d/%d (%s). "
                     "Retrying in %ds…",
@@ -191,7 +204,10 @@ def _call_with_transient_retry(call, model: str, provider: str, deadline: float 
                     "Trying next fallback model…",
                     provider, model, _TRANSIENT_MAX_RETRIES, describe_error(exc, private),
                 )
-    raise _TransientExhausted(describe_error(last_exc, private)) from last_exc
+    else:
+        raise _TransientExhausted(last_exc)
+    # Raised outside the handler, so the provider's exception is not its context.
+    raise DeadlineExceeded(f"no time left to retry: {last_exc}")
 
 
 def call_with_model_fallback(provider, configured_model, call, *, persist=True,
@@ -223,21 +239,23 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
 
     Raises:
         ModelUnavailableError: every candidate failed (gone or persistently overloaded).
-        Exception: a non-retryable, non-gone error from the first model that raised it.
+        Exception: a non-retryable, non-gone error from the first model that raised it;
+            a ``RedactedProviderError`` in its place when ``private``.
     """
     label = provider_label or provider
     candidates = candidate_models(provider, configured_model)
-    last_error: BaseException | None = None
+    last_error = ""
 
     for index, model in enumerate(candidates):
         remaining = candidates[index + 1:]
+        refused = None
         try:
             result = _call_with_transient_retry(call, model, provider, deadline, private)
         except DeadlineExceeded:
             raise
         except _TransientExhausted as exc:
             # All retries on this model exhausted — try next fallback
-            last_error = exc.__cause__ or exc
+            last_error = str(exc)
             logger.warning(
                 "%s model '%s' persistently overloaded. %s",
                 provider, model,
@@ -247,15 +265,23 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             continue
         except Exception as exc:
             if is_billing_error(exc) or not is_model_unavailable_error(exc):
-                raise
-            last_error = exc
-            logger.warning(
-                "%s model '%s' is unavailable (%s). %s",
-                provider, model, describe_error(exc, private),
-                f"Falling back to '{remaining[0]}'." if remaining
-                else "No fallback models left.",
-            )
-            continue
+                if not private:
+                    raise
+                status = getattr(exc, "status_code", None)
+                refused = RedactedProviderError(describe_error(exc, private),
+                                                status if isinstance(status, int) else None)
+            else:
+                last_error = describe_error(exc, private)
+                logger.warning(
+                    "%s model '%s' is unavailable (%s). %s",
+                    provider, model, last_error,
+                    f"Falling back to '{remaining[0]}'." if remaining
+                    else "No fallback models left.",
+                )
+                continue
+        if refused is not None:
+            # Raised outside the handler, so the provider's exception is not its context.
+            raise refused
 
         # A late answer is not one: nothing is remembered from it.
         _check_deadline(deadline)
@@ -275,11 +301,11 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             f"Model '{configured_model}' on provider '{label}' is unavailable or "
             f"persistently overloaded, and this provider has no fallback chain. "
             f"Pick a model '{label}' currently serves, in Settings. "
-            f"Last error: {describe_error(last_error, private)}"
+            f"Last error: {last_error}"
         )
     raise ModelUnavailableError(
         f"The configured model '{configured_model}' on provider '{label}' and all "
         f"fallbacks are unavailable or persistently overloaded: {candidates}. "
         f"Pick a currently available model in Settings. "
-        f"Last error: {describe_error(last_error, private)}"
+        f"Last error: {last_error}"
     )

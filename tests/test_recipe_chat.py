@@ -32,7 +32,7 @@ def bound(rows, position, food="olive oil", quantity="3", unit="tbsp", notes="",
     row = rows[position]
     return {
         "kind": "swap", "ingredient_id": row["id"], "ingredient_position": position,
-        "source": {k: row[k] for k in ("food", "quantity", "unit", "notes", "section", "raw")},
+        "source": {k: row[k] for k in ("food", "quantity", "unit", "notes", "section", "raw", "optional", "scalable")},
         "replacement": {"food": food, "quantity": quantity, "unit": unit, "notes": notes, "section": row["section"]},
         "why": why,
     }
@@ -219,6 +219,18 @@ def test_recipe_and_history_context_is_bounded(client):
     assert souschef.valid_swaps([late], [{"id": 1}] * 40) == []
 
 
+def test_identical_rows_in_different_sections_are_told_apart():
+    row = {"display_quantity": "50", "display_unit": "g", "food": "butter"}
+    recipe = {"name": "Tart", "servings": 4, "steps": [],
+              "ingredients": [{**row, "section": "Crust"}, {**row, "section": "Filling"}, {**row, "section": ""}]}
+    assert souschef.recipe_chat_payload(recipe, "q", [])["recipe"]["ingredients"] == [
+        {"position": 0, "text": "50 g butter", "section": "Crust"},
+        {"position": 1, "text": "50 g butter", "section": "Filling"},
+        {"position": 2, "text": "50 g butter"},
+    ]
+    assert '"section"' in souschef._CHAT_PROMPT
+
+
 def test_message_and_lang_shape(client, ai):
     rid = _recipe()
     assert _chat(client, rid, message="q" * 401).status_code == 400
@@ -362,3 +374,79 @@ def test_private_calls_log_no_provider_text(client, monkeypatch, real_session, c
     assert MARKER not in resp.get_data(as_text=True)
     status = ERRORS[kind].status_code
     assert any(f"HTTPError" in r.getMessage() and str(status) in r.getMessage() for r in caplog.records)
+
+
+def _chain(exc):
+    """The exception and every exception it links to, by cause or context."""
+    seen = []
+    while exc is not None and exc not in seen:
+        seen.append(exc)
+        exc = exc.__cause__ or exc.__context__
+    return seen
+
+
+@pytest.mark.parametrize("kind", ERRORS)
+@pytest.mark.parametrize("endpoint", ["chat", "ask"])
+def test_private_calls_raise_no_provider_text(client, monkeypatch, real_session, kind, endpoint):
+    import traceback
+
+    real_session(ERRORS[kind])
+    raised = []
+
+    def recording(fn):
+        def wrapper(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except BaseException as exc:
+                raised.append(exc)
+                raise
+        return wrapper
+
+    class RecordedKitchenError(web.KitchenError):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            raised.append(self)
+
+    monkeypatch.setattr(souschef, "recipe_chat", recording(souschef.recipe_chat))
+    monkeypatch.setattr(souschef, "ask_step", recording(souschef.ask_step))
+    monkeypatch.setattr(souschef_api, "KitchenError", RecordedKitchenError)
+    rid = _recipe()
+    if endpoint == "chat":
+        resp = _chat(client, rid)
+    else:
+        resp = client.post(f"/api/kitchen/recipes/{rid}/ai/ask", json={"step": 0, "question": "why?", "lang": "en"},
+                           headers={"X-Test-User": "cook"})
+    assert resp.status_code == 503 and MARKER not in resp.get_data(as_text=True)
+    assert len(raised) == 2
+    for top in raised:
+        assert MARKER not in "".join(traceback.format_exception(top))
+        for exc in _chain(top):
+            assert MARKER not in str(exc) and MARKER not in repr(exc), repr(exc)
+            tb = exc.__traceback__
+            while tb is not None:
+                for value in tb.tb_frame.f_locals.values():
+                    assert not (isinstance(value, BaseException) and MARKER in str(value)), tb.tb_frame.f_code.co_name
+                tb = tb.tb_next
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_a_deadline_hit_while_retrying_keeps_a_private_error_out_of_the_chain(monkeypatch, private):
+    """503 with 3 s left: no back-off fits. A private call's DeadlineExceeded links to nothing."""
+    import time
+
+    import llm_resilience
+
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+
+    def overloaded(model):
+        raise ERRORS["transient"]
+
+    with pytest.raises(llm_resilience.DeadlineExceeded) as info:
+        llm_resilience.call_with_model_fallback("openai", "gpt-x", overloaded, persist=False,
+                                                deadline=time.monotonic() + 3, private=private)
+    if private:
+        assert all(MARKER not in str(exc) for exc in _chain(info.value))
+        assert info.value.__cause__ is None and info.value.__context__ is None
+        assert "HTTP 503" in str(info.value)
+    else:
+        assert info.value.__cause__ is ERRORS["transient"]

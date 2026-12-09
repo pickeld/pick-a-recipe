@@ -68,3 +68,14 @@ Review of the first 6a found problems; the stack changed as follows.
 - A 503 from Sous Chef carries `code`: `ai_not_configured` (no provider; retrying won't help) or `ai_failed`
   (anything else; try again). The web shows the existing "needs an AI provider" message only for the first.
 - The shared rate-limit test alternates chat and ask-step calls.
+
+The second review found the following; the stack changed again.
+
+- A private call's provider error no longer travels in an exception either. `call_with_model_fallback` raises a
+  `RedactedProviderError` (type and HTTP status) in place of a refused request, and keeps only the text of the
+  last error, so `ModelUnavailableError` holds no provider exception in its frames. `_ask` raises its
+  `SousChefUnavailable` with no cause or context. A test checks logs, the response, and `str`, `repr`,
+  `traceback.format_exception` and the frames of everything raised to the endpoint, for 400, 404 and 503.
+- Chat ingredients carry their `section` (when not empty), so the model can tell identical rows in different parts
+  of a recipe apart.
+- A proposal's `source` also carries `optional` and `scalable`, so the swap endpoint can compare the whole row.
