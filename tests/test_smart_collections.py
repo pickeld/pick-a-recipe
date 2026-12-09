@@ -36,7 +36,7 @@ def _schema(name, ingredients, tags, minutes=30):
 
 @pytest.fixture
 def library(kitchen):
-    from kitchen.recipes import save_from_schema, set_kosher, set_user_meta
+    from kitchen.recipes import save_from_schema, set_user_meta
     ids = {
         "pasta": save_from_schema(_schema("Tomato pasta", ["400 g pasta", "800 g tomatoes"], ["Italian", "Dinner"]),
                                   source_kind="web"),
@@ -51,9 +51,6 @@ def library(kitchen):
         conn.execute("UPDATE recipes SET creator_name = 'Nonna Kitchen' WHERE id = ?", (ids["lasagne"],))
         conn.execute("UPDATE recipes SET creator_name = 'nonna kitchen' WHERE id = ?", (ids["schnitzel"],))
         conn.commit()
-    set_kosher(ids["pasta"], "parve")
-    set_kosher(ids["schnitzel"], "meat")
-    set_kosher(ids["salad"], "dairy")
     set_user_meta("dana", ids["lasagne"], favorite=True, rating=5)
     set_user_meta("dana", ids["schnitzel"], rating=3)
     set_user_meta("dana", ids["salad"], favorite=True, rating=4)
@@ -84,7 +81,6 @@ def test_filter_is_canonical_with_every_key():
     {"exclude_ingredients": ["y" * 61]},
     {"q": "z" * 201},
     {"q": 5},
-    {"kosher": "halal"},
     {"min_rating": 0},
     {"min_rating": 6},
     {"min_rating": 4.5},
@@ -137,6 +133,14 @@ def test_each_rule_narrows_the_library(library):
     assert ids(q="schnitzel") == {library["schnitzel"]}
     assert ids(source_kind="video", min_rating=4, favorites=True) == {library["lasagne"]}
     assert len(ids()) == 4
+
+
+def test_a_submitted_kosher_key_is_accepted_and_dropped():
+    # An old cached web build still sends it.
+    assert smart.validate_filter({"kosher": None, "tags": ["Soup"]}) == {**smart.DEFAULTS, "tags": ["Soup"]}
+    assert "kosher" not in smart.validate_filter({"kosher": "meat"})
+    with pytest.raises(RecipeInvalid):
+        smart.validate_filter({"halal": True})
 
 
 def test_a_stored_kosher_rule_no_longer_narrows_the_collection(library):

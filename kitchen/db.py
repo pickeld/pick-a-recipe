@@ -289,10 +289,18 @@ _V3 = """
         CREATE INDEX idx_event_dishes_recipe ON event_dishes(recipe_id);
 """
 
+# Kosher tagging is gone: its cached rule set. The recipes.kosher_auto and
+# kosher_override columns are dropped by ``_drop_removed_columns``, because a
+# fresh database never had them and SQL here cannot test for that.
+_V4 = """
+        DELETE FROM kitchen_meta WHERE key = 'kosher_rules';
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _V1),
     (2, _V2),
     (3, _V3),
+    (4, _V4),
 ]
 
 
@@ -304,10 +312,6 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("recipes", "creator_name", "TEXT"),
     ("recipes", "creator_url", "TEXT"),
     ("recipes", "upload_date", "TEXT"),
-    # Kosher tagging (kitchen/kosher.py): the suggestion computed from the
-    # ingredients (NULL until classified, filled lazily) and the user's value.
-    ("recipes", "kosher_auto", "TEXT"),
-    ("recipes", "kosher_override", "TEXT"),
     # The file name a video was shared under, for recipes from an uploaded
     # video (source_kind 'upload'). Display only, at most 200 characters.
     ("recipes", "source_file_name", "TEXT"),
@@ -325,6 +329,20 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # NULL for a manual collection, whose recipes are in collection_recipes.
     ("collections", "filter", "TEXT"),
 ]
+
+
+# (table, column). Columns of retired features, dropped when present (SQLite 3.35+).
+REMOVED_COLUMNS: list[tuple[str, str]] = [
+    ("recipes", "kosher_auto"),
+    ("recipes", "kosher_override"),
+]
+
+
+def _drop_removed_columns(conn: sqlite3.Connection) -> None:
+    for table, column in REMOVED_COLUMNS:
+        if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    conn.commit()
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
@@ -380,6 +398,7 @@ def migrate() -> int:
                     raise
                 version = target
             _add_missing_columns(conn)
+            _drop_removed_columns(conn)
         _initialized_for = DB_FILE
         return version
 
