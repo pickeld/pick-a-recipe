@@ -77,6 +77,7 @@ logger = setup_logger(__name__)
 # Bump when the job's rules change enough to be worth running again.
 BACKFILL_VERSION = "par-077-1"
 EXPORT_FORMAT = "par-backfill-export/1"
+ANSWERS_FORMAT = "par-backfill-answers/1"
 MAX_FILE_BYTES = 100 * 1024 * 1024
 # Parsed sizes of an answers file (admin input): beyond these the file or answer is refused.
 MAX_RECIPES_PER_FILE = 10000
@@ -518,6 +519,10 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("answer file must be a JSON object keyed by recipe id")
+    if data.get("format") == ANSWERS_FORMAT:  # what `answer` writes: the answers sit under "answers"
+        data = data.get("answers")
+        if not isinstance(data, dict):
+            raise ValueError("answer file has no answers object")
     if len(data) > MAX_RECIPES_PER_FILE:
         raise ValueError("answer file has too many recipes")
 
@@ -555,7 +560,7 @@ def provider_answers(provider_id: str | None = None) -> Callable[[dict, list[str
     def answer_for(snap: dict, existing: list[str]) -> Answer | None:
         recipe = export_recipe(snap, existing)
         have = {i for i, row in enumerate(snap["ingredients"]) if facts_from_row(row)}
-        return model_answer(session, recipe, grounded=have)
+        return model_answer(session, recipe, grounded=have)  # carries the manifest of this snapshot
 
     return answer_for
 

@@ -190,5 +190,67 @@ class BillingErrorTests(unittest.TestCase):
         sleep.assert_not_called()
 
 
+class ProviderErrorTextStaysOutOfLogsTests(unittest.TestCase):
+    """A provider's error text can echo the request, credential included: only type and status are kept."""
+
+    SECRET = "sk-live-DUMMYCREDENTIAL123"
+
+    def _make(self, status, name):
+        exc = type(name, (_FakeStatusError,), {})(f"Error {status}: bad key {self.SECRET}", status)
+        return exc
+
+    def _run(self, error, *, models=("m1",), fallbacks=None):
+        def call(model):
+            raise error
+
+        with patch("llm_resilience.time.sleep"), patch.dict(FALLBACK_MODELS, {"openai": list(fallbacks or [])}):
+            with self.assertLogs("llm_resilience", level="DEBUG") as logs:
+                with self.assertRaises(Exception) as raised:
+                    call_with_model_fallback("openai", models[0], call)
+        return "\n".join(logs.output), raised.exception
+
+    def test_retry_and_fallback_paths_log_type_and_status_only(self):
+        output, raised = self._run(self._make(429, "RateLimitError"), fallbacks=["m2"])
+        self.assertNotIn(self.SECRET, output)
+        self.assertNotIn(self.SECRET, str(raised))
+        self.assertIn("RateLimitError", output)
+        self.assertIn("429", output)
+
+    def test_the_deadline_error_carries_no_provider_text(self):
+        import time as _time
+
+        def call(model):
+            raise self._make(503, "ServiceUnavailableError")
+
+        with patch("llm_resilience.time.sleep"):
+            with self.assertRaises(Exception) as raised:
+                call_with_model_fallback("openai", "m1", call, deadline=_time.monotonic() + 1)
+        self.assertNotIn(self.SECRET, str(raised.exception))
+
+    def test_model_unavailable_path_logs_type_and_status_only(self):
+        output, raised = self._run(self._make(404, "NotFoundError"), fallbacks=["m2"])
+        self.assertNotIn(self.SECRET, output)
+        self.assertNotIn(self.SECRET, str(raised))
+        self.assertIn("NotFoundError", output)
+        self.assertIn("404", output)
+        self.assertIsInstance(raised, ModelUnavailableError)
+
+    def test_a_persist_failure_logs_only_its_type(self):
+        def persist(model):
+            raise OSError(f"cannot write {self.SECRET}")
+
+        calls = []
+
+        def call(model):
+            calls.append(model)
+            if model == "m1":
+                raise self._make(404, "NotFoundError")
+            return "ok"
+
+        with patch.dict(FALLBACK_MODELS, {"openai": ["m2"]}), self.assertLogs("llm_resilience", level="DEBUG") as logs:
+            call_with_model_fallback("openai", "m1", call, persist_model=persist)
+        self.assertNotIn(self.SECRET, "\n".join(logs.output))
+
+
 if __name__ == "__main__":
     unittest.main()

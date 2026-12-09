@@ -14,10 +14,20 @@ OpenAI-compatible endpoint: ``python -m kitchen.backfill answer EXPORT.json
 every recipe, so a crash loses at most the recipe in flight; ``--resume`` skips
 the recipes already in it. Nothing here is applied to a library, and the API key
 is read from an environment variable and never printed or logged.
+
+The answers file is ``{format, header, answers}``. Each answer copies its recipe's
+``manifest`` from the export, so ``import`` can tell when the recipe changed since.
+The ``header`` records a digest of the export's manifests and the identity of the
+prompts and schemas used; ``--resume`` refuses a file whose header differs, so
+answers from another export or another prompt are never mixed in.
+
+One recipe has one absolute deadline (``ANSWER_TOTAL_SECONDS``) that the servings
+call, the tool turns, the grounding call and the spelling call share.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -26,8 +36,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from helpers import setup_logger
-from ingredient_grounding import TOOLS_SECONDS, TOTAL_SECONDS, ground_ingredients
+from ingredient_grounding import TOOLS_SECONDS, TOTAL_SECONDS, get_grounding_prompt, try_ground_ingredients
+from ingredient_grounding import INGREDIENT_FACTS_JSON_SCHEMA
 from kitchen import backfill
+from llm_resilience import DeadlineExceeded
 from recipe_schema import to_openai_json_schema
 
 logger = setup_logger(__name__)
@@ -40,10 +52,21 @@ MAX_ATTEMPTS = 2
 ANSWER_TOOLS_SECONDS = 300.0
 ANSWER_TOTAL_SECONDS = 900.0
 DEFAULT_KEY_ENV = "CLIPROXY_API_KEY"
+# An export's ingredient rows are indexed from 0; a file is not trusted to allocate by an index.
+MAX_EXPORT_ROWS = 500
+ANSWERS_FORMAT = backfill.ANSWERS_FORMAT
 
 
 class MalformedAnswer(Exception):
     """The model's structured answer did not match its schema twice."""
+
+
+class GroundingFailed(Exception):
+    """The grounding pass failed (provider error, deadline, malformed twice): retryable, not "no facts"."""
+
+
+class InvalidExport(ValueError):
+    """A recipe of an export file is not shaped as ``export_recipe`` writes it."""
 
 
 class SpellingFood(BaseModel):
@@ -71,6 +94,44 @@ the language of the text.
 
 def get_spelling_prompt() -> str:
     return _SPELLING_PROMPT
+
+
+def model_identity() -> str:
+    """A hash of every system prompt and schema the model step uses: what makes two answers comparable."""
+    material = {
+        "backfill_version": backfill.BACKFILL_VERSION,
+        "prompts": [backfill.get_backfill_prompt(), get_grounding_prompt(with_tools=True),
+                    get_grounding_prompt(), get_spelling_prompt()],
+        "schemas": [backfill.ANSWER_JSON_SCHEMA, INGREDIENT_FACTS_JSON_SCHEMA, SPELLING_JSON_SCHEMA],
+    }
+    return hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def export_digest(export: dict) -> str:
+    """A hash of the export's per-recipe manifests: which library state the answers are for."""
+    manifests = {rid: item.get("manifest") if isinstance(item, dict) else None
+                 for rid, item in sorted(export["recipes"].items())}
+    return hashlib.sha256(json.dumps(manifests, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def check_exported(recipe: Any) -> dict:
+    """The recipe when it is shaped as ``export_recipe`` writes it, else ``InvalidExport``.
+
+    Row indexes are bounded before anything is allocated by them.
+    """
+    if not isinstance(recipe, dict) or not backfill._valid_manifest(recipe.get("manifest")):
+        raise InvalidExport("recipe has no valid manifest: export again")
+    rows = recipe.get("ingredients")
+    if not isinstance(rows, list) or len(rows) > MAX_EXPORT_ROWS:
+        raise InvalidExport("recipe has no usable ingredient list")
+    seen: set[int] = set()
+    for row in rows:
+        index = row.get("index") if isinstance(row, dict) else None
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < MAX_EXPORT_ROWS \
+                or index in seen:
+            raise InvalidExport("ingredient row index out of range")
+        seen.add(index)
+    return recipe
 
 
 def _structured(session: Any, system: str, payload: dict, *, name: str, schema: dict, model: type,
@@ -106,15 +167,24 @@ def model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded
                  total_seconds: float = TOTAL_SECONDS) -> dict:
     """What the model says about one exported recipe: ``servings``, ``keywords``, ``facts`` by row index.
 
-    ``grounded`` names rows that already have facts (the server's ``run`` mode); the
-    grounding pass is skipped when every prompted row has them. Raises ``MalformedAnswer``
-    or the provider's error; a grounding pass that fails leaves ``facts`` short, and
-    ``dropped`` says which rows.
+    The answer carries the recipe's ``manifest``. ``grounded`` names rows that already have facts (the
+    server's ``run`` mode); the grounding pass is skipped when every prompted row has them. One absolute
+    deadline, ``total_seconds`` from now, bounds every stage: the servings call, the tool turns, the
+    grounding call and the spelling call. Raises ``InvalidExport``, ``MalformedAnswer``,
+    ``GroundingFailed`` (the grounding pass failed: not the same as a valid answer with no facts), a
+    ``DeadlineExceeded`` or the provider's error.
     """
-    started = time.monotonic()
-    deadline = started + total_seconds
-    answer: dict[str, Any] = {"servings": 0, "keywords": [], "facts": {}, "dropped": []}
+    check_exported(recipe)
+    deadline = time.monotonic() + total_seconds
+    answer: dict[str, Any] = {"servings": 0, "keywords": [], "facts": {}, "dropped": [],
+                              "manifest": recipe["manifest"]}
+
+    def alive() -> None:
+        if time.monotonic() >= deadline:
+            raise DeadlineExceeded("the recipe's time is up")
+
     if recipe["servings"] is None or not recipe["tags"]:
+        alive()
         parsed = _structured(session, backfill.get_backfill_prompt(), recipe, name="backfill_answer",
                              schema=backfill.ANSWER_JSON_SCHEMA, model=backfill.BackfillAnswer,
                              max_tokens=max_tokens, deadline=deadline)
@@ -122,9 +192,12 @@ def model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded
     rows = recipe["ingredients"]
     skip = grounded or set()
     if any(row["index"] not in skip for row in rows):
+        alive()
         grounding = _grounding_recipe(rows)
-        ground_ingredients(grounding, session, max_tokens=max_tokens, tools_seconds=tools_seconds,
-                           total_seconds=max(total_seconds - (time.monotonic() - started), 1.0))
+        count = try_ground_ingredients(grounding, session, limits=(tools_seconds, total_seconds),
+                                       max_tokens=max_tokens, deadline=deadline)
+        if count is None:
+            raise GroundingFailed("the grounding pass did not return an answer")
         for row in rows:
             fact = grounding["recipeIngredients"][row["index"]].get("facts")
             if fact:
@@ -132,11 +205,12 @@ def model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded
             else:
                 answer["dropped"].append({"index": row["index"], "reason": "not grounded"})
     if spelling:
+        alive()
         parsed = _structured(
             session, get_spelling_prompt(),
             {"name": recipe["name"], "ingredients": [{"index": r["index"], "food": r["food"]} for r in rows]},
             name="spelling", schema=SPELLING_JSON_SCHEMA, model=SpellingAnswer, max_tokens=max_tokens,
-            deadline=time.monotonic() + total_seconds)
+            deadline=deadline)
         fixes: dict[str, Any] = {}
         if parsed.name.strip():
             fixes["name"] = parsed.name.strip()
@@ -148,17 +222,6 @@ def model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded
 
 
 # ===== answer: the model step on another machine =====
-
-def _write_atomic(path: str, data: dict) -> None:
-    """The whole file, private, replaced in one step: a crash leaves the last complete file."""
-    tmp = f"{path}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
-
 
 def _read_json(path: str, what: str) -> dict:
     if os.path.getsize(path) > backfill.MAX_FILE_BYTES:
@@ -172,7 +235,7 @@ def _read_json(path: str, what: str) -> dict:
 
 def _file_entry(answer: dict, *, spelling: bool) -> dict:
     """The import format: facts as a list in row order."""
-    entry = {"servings": answer["servings"], "keywords": answer["keywords"],
+    entry = {"servings": answer["servings"], "keywords": answer["keywords"], "manifest": answer["manifest"],
              "facts": [{"index": index, **fact} for index, fact in sorted(answer["facts"].items())]}
     if spelling:
         entry["spelling"] = answer.get("spelling") or {}
@@ -190,11 +253,19 @@ def answer_export(export_path: str, out_path: str, session: Any, *, ids: list[st
     export = _read_json(export_path, "export file")
     if export.get("format") != backfill.EXPORT_FORMAT or not isinstance(export.get("recipes"), dict):
         raise ValueError("not a backfill export file")
+    header = {"export": export_digest(export), "identity": model_identity(),
+              "backfill_version": backfill.BACKFILL_VERSION}
     done: dict[str, Any] = {}
     if os.path.exists(out_path):
         if not resume:
             raise ValueError("the output file exists: pass --resume to continue it, or remove it")
-        done = _read_json(out_path, "output file")
+        previous = _read_json(out_path, "output file")
+        if previous.get("format") != ANSWERS_FORMAT or not isinstance(previous.get("answers"), dict):
+            raise ValueError("the output file is not an answers file this version wrote: remove it")
+        if previous.get("header") != header:
+            raise ValueError("the output file was made from another export or with other prompts or schemas:"
+                             " remove it, or answer without --resume to a new file")
+        done = previous["answers"]
     wanted = set(ids) if ids else None
     todo = [rid for rid in export["recipes"] if (wanted is None or rid in wanted) and rid not in done]
     skipped = sum(1 for rid in export["recipes"] if rid in done and (wanted is None or rid in wanted))
@@ -207,8 +278,6 @@ def answer_export(export_path: str, out_path: str, session: Any, *, ids: list[st
         try:
             answer = model_answer(session, recipe, spelling=spelling, max_tokens=STRUCTURED_MAX_TOKENS,
                                   tools_seconds=ANSWER_TOOLS_SECONDS, total_seconds=ANSWER_TOTAL_SECONDS)
-            if recipe["ingredients"] and not answer["facts"]:
-                raise MalformedAnswer("no ingredient was grounded")
         except Exception as exc:
             summary["failed"] += 1
             streak += 1
@@ -219,7 +288,7 @@ def answer_export(export_path: str, out_path: str, session: Any, *, ids: list[st
             continue
         streak = 0
         done[rid] = _file_entry(answer, spelling=spelling)
-        _write_atomic(out_path, done)
+        backfill.write_private_json(out_path, {"format": ANSWERS_FORMAT, "header": header, "answers": done})
         summary["ok"] += 1
         sources: dict[str, int] = {}
         for fact in answer["facts"].values():
@@ -250,5 +319,8 @@ def answer_command(args: Any) -> int:
         print(f"{type(exc).__name__}: {exc}" if isinstance(exc, ValueError) else type(exc).__name__)
         return 2
     print(json.dumps({**result["summary"], "stopped": result["stopped"]}))
-    print(f"Answers (recipe text inside, do not commit): {args.out}")
-    return 1 if result["stopped"] else 0
+    if os.path.exists(args.out):
+        print(f"Answers (recipe text inside, do not commit): {args.out}")
+    else:
+        print(f"No answers file was written: {args.out}")
+    return 1 if result["stopped"] or result["summary"]["failed"] else 0

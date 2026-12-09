@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any, Callable
 
 from helpers import setup_logger
-from llm_resilience import DeadlineExceeded, _call_with_transient_retry, call_with_model_fallback
+from llm_resilience import DeadlineExceeded, _call_with_transient_retry, call_with_model_fallback, describe_error
 from recipe_schema import extract_json, to_gemini_json_schema
 
 logger = setup_logger(__name__)
@@ -631,7 +631,7 @@ class AiSession:
             set_config_value("ai_providers", serialize_providers(updated))
             config.reload()
         except Exception as exc:
-            logger.warning("[AI] Could not persist working model %r: %s", model, exc)
+            logger.warning("[AI] Could not persist working model %r: %s", model, describe_error(exc))
 
     def complete_json(
         self,

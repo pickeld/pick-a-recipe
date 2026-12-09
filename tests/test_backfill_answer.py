@@ -30,7 +30,9 @@ def fact(index, **changes):
 class FakeEndpoint:
     """An OpenAI-compatible client: chat.completions.create answers tool turns and structured calls."""
 
-    def __init__(self, empty_first=(), fail=()):
+    def __init__(self, empty_first=(), fail=(), fail_schemas=(), no_facts=False):
+        self.fail_schemas = set(fail_schemas)  # structured schema names whose calls raise
+        self.no_facts = no_facts  # the facts answer is a valid empty list
         self.empty_first = set(empty_first)  # structured schema names whose first answer is empty content
         self.fail = set(fail)  # recipe names (in the prompt) whose calls raise
         self.requests = []
@@ -55,6 +57,8 @@ class FakeEndpoint:
                 for r in rows]
             return _reply(calls, "")
         name = kwargs["response_format"]["json_schema"]["name"]
+        if name in self.fail_schemas:
+            raise RuntimeError(f"upstream refused {KEY}")
         if name in self.empty_first:
             self.empty_first.discard(name)
             return _reply(None, "")
@@ -63,6 +67,8 @@ class FakeEndpoint:
         if name == "spelling":
             return _reply(None, json.dumps({"name": "Cakes", "foods": [{"index": 1, "text": "dragon fruit"}]}))
         rows = json.loads(user)["ingredients"]
+        if self.no_facts:
+            return _reply(None, json.dumps({"facts": []}))
         facts = [fact(r["index"], nutrition_source="estimate", food_en=r["food"], per_100g={**ZERO, "kcal": 300})
                  if r["food"] != "flour" else fact(r["index"]) for r in rows]
         return _reply(None, json.dumps({"facts": facts}))
@@ -119,6 +125,13 @@ def export(tmp_path, *names):
     return str(path), ids
 
 
+def answers_of(path):
+    """The answers of a file `answer` wrote (its header is checked by the resume tests)."""
+    data = json.loads(open(path).read())
+    assert data["format"] == backfill.ANSWERS_FORMAT
+    return data["answers"]
+
+
 def answer_args(export_path, out_path, *extra):
     return ["answer", export_path, "--out", str(out_path), "--base-url", "http://cli-proxy-api:8317/v1",
             "--model", "copilot/fusion-standard", *extra]
@@ -128,7 +141,7 @@ def test_answer_makes_a_file_import_accepts(tmp_path, endpoint, capsys):
     path, (rid,) = export(tmp_path, "Cake")
     out = tmp_path / "answers.json"
     assert backfill.main(answer_args(path, out)) == 0
-    data = json.loads(out.read_text())
+    data = answers_of(out)
     assert list(data) == [rid] and oct(os.stat(out).st_mode & 0o777) == "0o600"
     assert data[rid]["servings"] == 4 and data[rid]["keywords"] == ["cake", " Dessert "]
     assert [f["index"] for f in data[rid]["facts"]] == [0, 1] and "spelling" not in data[rid]
@@ -157,13 +170,13 @@ def test_resume_skips_recipes_already_answered(tmp_path, endpoint):
     path, ids = export(tmp_path, "Cake", "Bread")
     out = tmp_path / "answers.json"
     assert backfill.main(answer_args(path, out, "--limit", "1")) == 0
-    assert list(json.loads(out.read_text())) == ids[:1]
+    assert list(answers_of(out)) == ids[:1]
     before = len(endpoint.requests)
     # Without --resume an existing file is never overwritten.
     assert backfill.main(answer_args(path, out)) == 2
     assert len(endpoint.requests) == before
     assert backfill.main(answer_args(path, out, "--resume")) == 0
-    assert list(json.loads(out.read_text())) == ids
+    assert list(answers_of(out)) == ids
     asked = {json.loads(r["messages"][1]["content"]).get("name") for r in endpoint.requests[before:]
              if "response_format" in r and r["response_format"]["json_schema"]["name"] == "backfill_answer"}
     assert asked == {"Bread"}
@@ -179,16 +192,17 @@ def test_empty_content_is_a_malformed_answer_retried_once(tmp_path, endpoint):
     retry = [r for r in endpoint.requests if "response_format" in r
              and r["response_format"]["json_schema"]["name"] == "backfill_answer"][1]
     assert "previous_attempt_error" in retry["messages"][1]["content"]
-    assert json.loads(out.read_text())[rid]["servings"] == 4
+    assert answers_of(out)[rid]["servings"] == 4
 
 
 def test_empty_twice_fails_the_recipe_and_writes_nothing(tmp_path, endpoint, monkeypatch, capsys):
     path, _ = export(tmp_path, "Cake")
     endpoint.chat.completions.create = lambda **kw: _reply(None, "")
     out = tmp_path / "answers.json"
-    assert backfill.main(answer_args(path, out)) == 0
+    assert backfill.main(answer_args(path, out)) == 1
     assert not out.exists()
-    assert "failed" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "failed" in shown and f"No answers file was written: {out}" in shown and "Answers (recipe" not in shown
 
 
 def test_the_key_is_never_printed_or_logged_and_a_failure_names_only_its_type(tmp_path, endpoint, capsys, caplog):
@@ -196,11 +210,11 @@ def test_the_key_is_never_printed_or_logged_and_a_failure_names_only_its_type(tm
     endpoint.fail = {"Boom"}
     out = tmp_path / "answers.json"
     with caplog.at_level(logging.DEBUG):
-        assert backfill.main(answer_args(path, out)) == 0
+        assert backfill.main(answer_args(path, out)) == 1
     shown = capsys.readouterr()
     assert KEY not in shown.out + shown.err + caplog.text and "boom" not in shown.out + shown.err
     assert "failed" in shown.out and "RuntimeError" in shown.out
-    assert list(json.loads(out.read_text())) == ids[:1]
+    assert list(answers_of(out)) == ids[:1]
     # A missing key variable is reported by name only.
     os.environ.pop("CLIPROXY_API_KEY")
     assert backfill.main(answer_args(path, tmp_path / "other.json")) == 2
@@ -215,7 +229,7 @@ def test_spelling_is_asked_only_with_the_flag_and_never_applied(tmp_path, endpoi
                    for r in endpoint.requests)
     out = tmp_path / "spell.json"
     assert backfill.main(answer_args(path, out, "--spelling")) == 0
-    assert json.loads(out.read_text())[rid]["spelling"] == {"name": "Cakes", "foods": {"1": "dragon fruit"}}
+    assert answers_of(out)[rid]["spelling"] == {"name": "Cakes", "foods": {"1": "dragon fruit"}}
     # Import reports it as a suggestion; the library keeps its text.
     assert backfill.main(["import", str(out), "--report", str(tmp_path / "report.json")]) == 0
     report = json.loads((tmp_path / "report.json").read_text())
@@ -238,3 +252,144 @@ def test_the_provider_run_mode_uses_the_same_model_step(endpoint, monkeypatch):
     report = backfill.run([rid], backfill.provider_answers(), dry_run=False)
     assert report["summary"] == {"applied": 1}
     assert recipes.get_recipe(rid)["tags"] == ["cake", "Dessert"]
+
+
+# ===== PAR-077 7b review fixes =====
+
+def run_failing_grounding(endpoint):
+    endpoint.fail_schemas = {"ingredient_facts"}
+
+
+def test_a_failed_grounding_pass_is_retryable_in_run_and_answer(tmp_path, endpoint, capsys, monkeypatch):
+    path, (rid,) = export(tmp_path, "Cake")
+    run_failing_grounding(endpoint)
+    provider = ai_providers.AiProvider(id="p", name="P", api_type=ai_providers.OPENAI_COMPATIBLE,
+                                       base_url="http://x/v1", model="m")
+    monkeypatch.setattr(ai_providers, "model_choice", lambda: (provider, "m", None))
+    report = backfill.run([rid], backfill.provider_answers(), dry_run=False)
+    assert report["summary"] == {"failed": 1}
+    assert recipes.get_recipe(rid)["tags"] == []
+    with db.connect() as conn:
+        assert conn.execute("SELECT backfill_version FROM recipes WHERE id = ?", (rid,)).fetchone()[0] is None
+    assert backfill.main(["run"]) == 1
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 1
+    assert not out.exists() and f"No answers file was written: {out}" in capsys.readouterr().out
+    # The provider recovers: the same recipe is done on the next run.
+    endpoint.fail_schemas = set()
+    assert backfill.main(["run"]) == 0
+    assert recipes.get_recipe(rid)["tags"] == ["cake", "Dessert"]
+
+
+def test_a_valid_answer_with_no_facts_is_not_a_failure(tmp_path, endpoint):
+    path, (rid,) = export(tmp_path, "Cake")
+    endpoint.no_facts = True
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 0
+    assert answers_of(out)[rid]["facts"] == [] and answers_of(out)[rid]["servings"] == 4
+
+
+def test_answers_carry_the_exports_manifest_and_import_reads_the_file(tmp_path, endpoint):
+    path, (rid,) = export(tmp_path, "Cake")
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 0
+    manifest = json.loads(open(path).read())["recipes"][rid]["manifest"]
+    assert answers_of(out)[rid]["manifest"] == manifest
+    # The recipe is edited after the export: its answer is stale and nothing is written.
+    with db.connect() as conn:
+        conn.execute("UPDATE recipes SET servings = 8 WHERE id = ?", (rid,))
+        conn.commit()
+    assert backfill.main(["import", str(out)]) == 0
+    with db.connect() as conn:
+        assert conn.execute("SELECT servings, backfill_version FROM recipes WHERE id = ?", (rid,)).fetchone()[:] \
+            == (8, None)
+
+
+def test_resume_rejects_a_file_from_another_export_or_other_prompts(tmp_path, endpoint, monkeypatch, capsys):
+    path, ids = export(tmp_path, "Cake", "Bread")
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out, "--limit", "1")) == 0
+    header = json.loads(out.read_text())["header"]
+    assert header["export"] and header["identity"]
+    before = len(endpoint.requests)
+    # Other prompts: a different identity.
+    with monkeypatch.context() as patched:
+        patched.setattr(backfill, "_PROMPT", backfill._PROMPT + "\nBe brief.")
+        assert backfill.main(answer_args(path, out, "--resume")) == 2
+    # Another export of a changed library: a different digest.
+    save("Pie")
+    other = tmp_path / "export2.json"
+    assert backfill.main(["export", "--out", str(other)]) == 0
+    assert backfill.main(answer_args(str(other), out, "--resume")) == 2
+    # An old-format file without a header.
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps({ids[0]: {"servings": 1}}))
+    assert backfill.main(answer_args(path, old, "--resume")) == 2
+    assert len(endpoint.requests) == before
+    assert backfill.main(answer_args(path, out, "--resume")) == 0
+
+
+def test_an_export_row_index_is_bounded_before_anything_is_allocated(tmp_path, endpoint):
+    path, (rid,) = export(tmp_path, "Cake")
+    data = json.loads(open(path).read())
+    data["recipes"][rid]["ingredients"][1]["index"] = 10 ** 9
+    open(path, "w").write(json.dumps(data))
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 1
+    assert not out.exists() and not endpoint.requests
+
+
+def test_one_absolute_deadline_is_shared_by_every_stage(tmp_path, endpoint):
+    import time
+
+    path, (rid,) = export(tmp_path, "Cake")
+    recipe = json.loads(open(path).read())["recipes"][rid]
+    session = ai_providers.AiSession(provider=ai_providers.AiProvider(
+        id="p", name="P", api_type=ai_providers.OPENAI_COMPATIBLE, base_url="http://x/v1", model="m", api_key="k"))
+    session._client = endpoint
+    seen = {"json": [], "tools": []}
+    real_json, real_tools = session.complete_json, session.run_tools
+    session.complete_json = lambda *a, **k: (seen["json"].append(k["deadline"]), real_json(*a, **k))[1]
+    session.run_tools = lambda *a, **k: (seen["tools"].append(k["deadline"]), real_tools(*a, **k))[1]
+    limit = time.monotonic() + 600
+    backfill_model.model_answer(session, recipe, spelling=True, tools_seconds=300, total_seconds=600)
+    assert len(seen["json"]) == 3 and len(seen["tools"]) == 1
+    assert all(d is not None and d <= limit + 5 for d in seen["json"] + seen["tools"])
+    # The servings call, the grounding call and the spelling call end together; the tool turns never later.
+    assert max(seen["json"]) - min(seen["json"]) < 1 and seen["tools"][0] <= min(seen["json"]) + 1e-6 + 300
+    # A recipe whose time is up starts no request at all.
+    before = len(endpoint.requests)
+    with pytest.raises(Exception) as raised:
+        backfill_model.model_answer(session, recipe, total_seconds=-1)
+    assert type(raised.value).__name__ == "DeadlineExceeded" and len(endpoint.requests) == before
+
+
+def test_the_grounding_deadline_is_clamped_to_the_callers(monkeypatch):
+    import ingredient_grounding
+
+    seen = {}
+
+    class Session:
+        def run_tools(self, *a, **k):
+            seen["tools"] = k["deadline"]
+            return []
+
+        def complete_json(self, *a, **k):
+            seen["json"] = k["deadline"]
+            return json.dumps({"facts": []})
+
+    import time
+    cap = time.monotonic() + 5
+    recipe = {"recipeIngredients": [{"food": "flour", "quantity": "1", "unit": "g", "notes": ""}]}
+    assert ingredient_grounding.try_ground_ingredients(recipe, Session(), limits=(60, 90), deadline=cap) == 0
+    assert seen["tools"] <= cap and seen["json"] <= cap
+
+
+def test_the_answers_file_is_written_through_a_private_temp_file(tmp_path, endpoint, monkeypatch):
+    path, _ = export(tmp_path, "Cake")
+    written = []
+    real = backfill.write_private_json
+    monkeypatch.setattr(backfill, "write_private_json", lambda p, d: (written.append(p), real(p, d))[1])
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 0
+    assert written == [str(out)] and not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]

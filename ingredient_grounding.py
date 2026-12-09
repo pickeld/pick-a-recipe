@@ -191,31 +191,37 @@ def _with_lookup_values(entry: dict, run: ToolRun) -> dict:
     return {**entry, "per_100g": {_TOOL_KEYS[k]: v for k, v in values.items()} if values else None}
 
 
-def ground_ingredients(
+def try_ground_ingredients(
     recipe: dict, session: Any, *, limits: tuple[float, float] = (TOOLS_SECONDS, TOTAL_SECONDS),
-    max_tokens: int | None = None,
-) -> int:
-    """Attach validated ``facts`` to the rows of ``recipe["recipeIngredients"]``.
+    max_tokens: int | None = None, deadline: float | None = None,
+) -> int | None:
+    """Attach validated ``facts`` to the rows of ``recipe["recipeIngredients"]``. Never raises.
 
-    ``session`` is an AiSession. Never raises. Returns how many rows got facts.
-    ``limits`` is (tool seconds, total seconds). An import waits for the defaults;
-    the backfill, which no one waits for, gives more time and a ``max_tokens`` that
-    leaves room for a reasoning model.
+    ``session`` is an AiSession. Returns how many rows got facts, 0 for a valid answer
+    without any, or None when the grounding failed (a provider error, the deadline, or
+    an answer off the schema twice): the caller can tell that from "no facts" and retry.
+    ``limits`` is (tool seconds, total seconds). An import waits for the defaults; the
+    backfill, which no one waits for, gives more time and a ``max_tokens`` that leaves
+    room for a reasoning model. ``deadline`` (``time.monotonic()``) caps both, so a caller
+    with one budget for several stages shares it.
     """
     tools_seconds, total_seconds = limits
     rows = _ingredient_rows(recipe)
     if not rows:
         return 0
     started = time.monotonic()
+    tools_end, total_end = started + tools_seconds, started + total_seconds
+    if deadline is not None:
+        tools_end, total_end = min(tools_end, deadline), min(total_end, deadline)
     lookups = min(len(rows), MAX_GROUNDED)
     run = ToolRun(max_calls=lookups + len(rows), max_lookups=lookups,
-                  deadline=started + tools_seconds, foods={row["index"]: row["food"] for row in rows})
+                  deadline=tools_end, foods={row["index"]: row["food"] for row in rows})
     payload: dict[str, Any] = {"ingredients": rows}
     try:
         payload["tool_results"] = session.run_tools(
             get_grounding_prompt(with_tools=True), json.dumps(payload, ensure_ascii=False),
             GROUNDING_TOOLS, run.handlers(), max_calls=run.max_calls, max_turns=MAX_TURNS,
-            deadline=started + tools_seconds,
+            deadline=tools_end,
         )
     except Exception as exc:
         logger.warning("[Grounding] Tools skipped: %s", type(exc).__name__)
@@ -226,7 +232,7 @@ def ground_ingredients(
             text = session.complete_json(
                 get_grounding_prompt(), json.dumps(payload, ensure_ascii=False),
                 schema_name="ingredient_facts", json_schema=INGREDIENT_FACTS_JSON_SCHEMA,
-                schema_model=IngredientFacts, max_tokens=max_tokens, deadline=started + total_seconds,
+                schema_model=IngredientFacts, max_tokens=max_tokens, deadline=total_end,
             )
             # The whole answer must match the schema; single bad entries are dropped below.
             answer = IngredientFacts.model_validate_json(text, strict=True).model_dump()
@@ -245,7 +251,7 @@ def ground_ingredients(
                             len(recipe["recipeIngredients"]))
         break
     if facts is None:
-        return 0
+        return None
     prompted = {row["index"] for row in rows}
     kept = {i: f for i, f in facts.items() if i in prompted}
     if len(kept) < len(rows):
@@ -256,3 +262,11 @@ def ground_ingredients(
     logger.info("[Grounding] %d of %d ingredient(s) weighed, %d tool call(s), %d lookup(s)",
                 len(kept), len(rows), run.calls, run.lookups)
     return len(kept)
+
+
+def ground_ingredients(
+    recipe: dict, session: Any, *, limits: tuple[float, float] = (TOOLS_SECONDS, TOTAL_SECONDS),
+    max_tokens: int | None = None, deadline: float | None = None,
+) -> int:
+    """``try_ground_ingredients`` for callers that only want the facts a failed pass leaves out (0)."""
+    return try_ground_ingredients(recipe, session, limits=limits, max_tokens=max_tokens, deadline=deadline) or 0
