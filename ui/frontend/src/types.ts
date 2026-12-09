@@ -152,6 +152,8 @@ export interface RecipeData {
   recipeCuisine?: string[] | string | null
   keywords?: string[] | string | null
   nutrition?: NutritionInfo | null
+  /** Set by the server when the nutrition rests on 40-80% of the recipe; the preview labels it. */
+  nutritionIncomplete?: boolean
   [key: string]: unknown
 }
 

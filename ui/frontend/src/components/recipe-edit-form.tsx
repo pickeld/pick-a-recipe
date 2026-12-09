@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { PlusIcon, Trash2Icon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -364,6 +365,7 @@ export function RecipeEditForm({ recipe, onChange }: RecipeEditFormProps) {
             <Separator />
             <div>
               <h3 className="mb-2 text-sm font-semibold">{t('nutrition.title')}</h3>
+              {recipe.nutritionIncomplete && <Badge variant="outline" className="mb-2 border-amber-500">{t('nutrition.incomplete')}</Badge>}
               <p className="mb-2 text-xs text-muted-foreground">
                 {t('editor.nutritionRecalc')}
               </p>
