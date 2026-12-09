@@ -4122,6 +4122,8 @@ kitchen_web.init_app(
     current_user=_current_username,
     is_admin=_current_user_is_admin,
     start_backfill=os.getenv('KITCHEN_BACKFILL', 'true').lower() not in ('false', '0', 'no'),
+    current_account=lambda: (lambda identity: mobile_auth.account_id(identity['user_id'])
+                             if identity and identity.get('user_id') else None)(_current_identity()),
 )
 
 import admin_devices  # noqa: E402

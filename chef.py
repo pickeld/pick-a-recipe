@@ -438,6 +438,22 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
     return result
 
 
+def ground_recipe(recipe: dict, session: Any, **kwargs: Any) -> int:
+    """Ground ``recipe``'s rows with ``session`` and cost it from their facts; how many rows got facts.
+
+    Never raises on a failed grounding. Without known servings the recipe has no per-serving
+    nutrition, grounded or not. The grounding tools were the lookups: after them, a row without
+    facts is costed from the local table only, and a failed or timed-out grounding leaves the
+    recipe's nutrition as it was.
+    """
+    grounded = ground_ingredients(recipe, session, **kwargs)
+    if _servings_of(recipe) is None:
+        recipe.pop("nutrition", None)
+    elif grounded:
+        set_schema_nutrition(recipe)
+    return grounded
+
+
 class Chef:
     def __init__(
         self,
@@ -653,11 +669,7 @@ class Chef:
         costed from the local table only, and a failed or timed-out grounding
         leaves the extraction's nutrition as it was.
         """
-        grounded = ground_ingredients(recipe, self.session)
-        if _servings_of(recipe) is None:
-            recipe.pop("nutrition", None)
-        elif grounded:
-            set_schema_nutrition(recipe)
+        ground_recipe(recipe, self.session)
         return recipe
 
     def _enrich_yield_and_nutrition(self, recipe: dict) -> dict:

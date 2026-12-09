@@ -3,6 +3,7 @@
  * shopping, Sous Chef and importers.
  */
 import { ApiError, request } from '@/lib/api'
+import { saveWithRetry } from '@/lib/save-draft'
 import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
@@ -606,7 +607,11 @@ export const kitchen = {
     request<SuggestResult>(`${K}/souschef/suggest`, { method: 'POST', json: body }),
   invent: (body: { ingredients: string[]; message?: string; diets?: string[]; max_minutes?: number | null }) =>
     request<{ draft: SchemaRecipe }>(`${K}/souschef/invent`, { method: 'POST', json: body }),
-  saveDraft: (draft: SchemaRecipe) => request<{ id: string }>(`${K}/souschef/save-draft`, { method: 'POST', json: { draft } }),
+  /** One ``key`` per draft: a resend (a busy retry, a dropped answer) replays the first save. */
+  saveDraft: (draft: SchemaRecipe, key: string) =>
+    saveWithRetry(() => request<{ id: string }>(`${K}/souschef/save-draft`, {
+      method: 'POST', json: { draft }, headers: { 'Idempotency-Key': key },
+    })),
   substitute: (food: string, recipeId?: string) =>
     request<{ options: { use: string; amount: string; notes: string }[] }>(`${K}/souschef/substitute`, {
       method: 'POST', json: { food, recipe_id: recipeId },

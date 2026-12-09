@@ -40,6 +40,9 @@ MAX_ATTEMPTS = 2
 # (AiSession deadlines); a later answer counts as a failure.
 TOOLS_SECONDS = 60
 TOTAL_SECONDS = 90
+# A Sous Chef save is a browser request behind a proxy that gives up at 90 s (Nginx Proxy Manager's
+# default read timeout): tools stop at 40 s and the whole grounding at 60 s, leaving margin to store.
+SAVE_LIMITS = (40, 60)
 _LOOKED_UP = ("table", "open_food_facts")
 # Lookup results use the table's Schema.org keys; the facts do not.
 _TOOL_KEYS = dict(zip(NUTRIENT_KEYS, PER_100G_KEYS))
@@ -188,24 +191,28 @@ def _with_lookup_values(entry: dict, run: ToolRun) -> dict:
     return {**entry, "per_100g": {_TOOL_KEYS[k]: v for k, v in values.items()} if values else None}
 
 
-def ground_ingredients(recipe: dict, session: Any) -> int:
+def ground_ingredients(
+    recipe: dict, session: Any, *, limits: tuple[float, float] = (TOOLS_SECONDS, TOTAL_SECONDS),
+) -> int:
     """Attach validated ``facts`` to the rows of ``recipe["recipeIngredients"]``.
 
     ``session`` is an AiSession. Never raises. Returns how many rows got facts.
+    ``limits`` is (tool seconds, total seconds).
     """
+    tools_seconds, total_seconds = limits
     rows = _ingredient_rows(recipe)
     if not rows:
         return 0
     started = time.monotonic()
     lookups = min(len(rows), MAX_GROUNDED)
     run = ToolRun(max_calls=lookups + len(rows), max_lookups=lookups,
-                  deadline=started + TOOLS_SECONDS, foods={row["index"]: row["food"] for row in rows})
+                  deadline=started + tools_seconds, foods={row["index"]: row["food"] for row in rows})
     payload: dict[str, Any] = {"ingredients": rows}
     try:
         payload["tool_results"] = session.run_tools(
             get_grounding_prompt(with_tools=True), json.dumps(payload, ensure_ascii=False),
             GROUNDING_TOOLS, run.handlers(), max_calls=run.max_calls, max_turns=MAX_TURNS,
-            deadline=started + TOOLS_SECONDS,
+            deadline=started + tools_seconds,
         )
     except Exception as exc:
         logger.warning("[Grounding] Tools skipped: %s", type(exc).__name__)
@@ -216,7 +223,7 @@ def ground_ingredients(recipe: dict, session: Any) -> int:
             text = session.complete_json(
                 get_grounding_prompt(), json.dumps(payload, ensure_ascii=False),
                 schema_name="ingredient_facts", json_schema=INGREDIENT_FACTS_JSON_SCHEMA,
-                schema_model=IngredientFacts, deadline=started + TOTAL_SECONDS,
+                schema_model=IngredientFacts, deadline=started + total_seconds,
             )
             # The whole answer must match the schema; single bad entries are dropped below.
             answer = IngredientFacts.model_validate_json(text, strict=True).model_dump()
