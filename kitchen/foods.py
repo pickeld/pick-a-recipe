@@ -1,4 +1,4 @@
-"""Food keyword lists shared by the Sous Chef diet filters and kosher tagging.
+"""Food keyword lists shared by the Sous Chef diet filters.
 
 The supermarket aisle map in ``kitchen.aisles`` is the base vocabulary. The
 lists here regroup it by what a food is (meat, fish, dairy, eggs) rather than

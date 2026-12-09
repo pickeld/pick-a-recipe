@@ -33,7 +33,7 @@ BASICS = frozenset({
     "ice", "מלח", "פלפל", "פלפל שחור", "מים", "שמן", "שמן זית", "שמן קנולה", "קרח",
 })
 
-# The keyword lists live in kitchen.foods, shared with kosher tagging.
+# The keyword lists live in kitchen.foods.
 DIETS: dict[str, tuple[str, ...]] = {
     "vegetarian": food_words.MEAT + food_words.FISH,
     "pescatarian": food_words.MEAT,

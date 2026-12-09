@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from kitchen import kosher
 from kitchen.recipes import SORTS, SOURCE_KINDS, RecipeInvalid
 
 MAX_LIST = 20
@@ -25,13 +24,15 @@ MAX_ITEM = 60
 MAX_TEXT = 200
 MAX_MINUTES = 24 * 60
 
+# Rules that used to exist. A stored or submitted filter may still carry them.
+REMOVED_KEYS = ("kosher",)
+
 DEFAULTS: dict[str, Any] = {
     "q": "",
     "tags": [],
     "exclude_tags": [],
     "exclude_ingredients": [],
     "max_minutes": None,
-    "kosher": None,
     "min_rating": None,
     "favorites": False,
     "creator": None,
@@ -84,6 +85,8 @@ def validate_filter(raw: Any) -> dict:
     """The canonical stored form of a smart collection's filter, or RecipeInvalid."""
     if not isinstance(raw, dict):
         raise RecipeInvalid("filter must be an object")
+    # Web builds from before kosher was removed still send the key: dropped, not an error.
+    raw = {k: v for k, v in raw.items() if k not in REMOVED_KEYS}
     unknown = sorted(str(k) for k in raw if k not in DEFAULTS)
     if unknown:
         raise RecipeInvalid(f"filter has unknown keys: {', '.join(unknown)}")
@@ -103,7 +106,6 @@ def validate_filter(raw: Any) -> dict:
         "exclude_tags": _names("exclude_tags", merged["exclude_tags"]),
         "exclude_ingredients": _names("exclude_ingredients", merged["exclude_ingredients"]),
         "max_minutes": _int("max_minutes", merged["max_minutes"], 1, MAX_MINUTES),
-        "kosher": _choice("kosher", merged["kosher"], kosher.VALUES),
         "min_rating": _int("min_rating", merged["min_rating"], 1, 5),
         "favorites": favorites,
         "creator": creator,
@@ -119,7 +121,7 @@ def dumps(stored: dict) -> str:
 def loads(text: str | None) -> dict | None:
     """The stored filter, or None for a manual collection.
 
-    A stored value that no longer validates (a sort or kosher value removed
+    A stored value that no longer validates (a sort value removed
     since) is read as its valid parts rather than failing the library.
     """
     if text is None:

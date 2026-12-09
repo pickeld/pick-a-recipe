@@ -9,11 +9,6 @@ meal planner does.
 Events are household data, like the meal plan and collections: every
 signed-in user sees and edits them, and ``created_by`` only records who made
 one.
-
-The kosher check is a warning, never a block. It reads each recipe's
-effective category (the user's value, else the suggestion), says which it is,
-and flags a menu that has meat and dairy dishes (or a dish already mixed).
-"unknown" is reported as unknown and never counts as parve.
 """
 
 from __future__ import annotations
@@ -23,7 +18,6 @@ import math
 from datetime import date
 from typing import Any
 
-from kitchen import kosher
 from kitchen.db import connect
 from kitchen.recipes import RecipeInvalid, RecipeNotFound, get_recipe
 
@@ -35,9 +29,7 @@ NAME_MAX = 120
 NOTE_MAX = 1000
 
 # Starting templates. Each gives a name, the course slots and, where the
-# occasion asks for it, a note. ``expect`` names the kosher category the meal
-# is traditionally kept in: a dish against it adds a soft hint, nothing more.
-# Presets never pick recipes.
+# occasion asks for it, a note. Presets never pick recipes.
 PRESETS: dict[str, dict[str, Any]] = {
     "shabbat_dinner": {
         "name": {"en": "Shabbat dinner", "he": "ארוחת ליל שבת"},
@@ -107,15 +99,13 @@ PRESETS: dict[str, dict[str, Any]] = {
             "en": "Shavuot meals are traditionally dairy: cheesecake, blintzes, quiche.",
             "he": "בשבועות נוהגים לאכול מאכלי חלב: עוגת גבינה, בלינצ'ס, פשטידה.",
         },
-        "expect": "dairy",
     },
 }
 
 
 def presets() -> list[dict]:
     return [
-        {"key": key, "name": p["name"], "courses": list(p["courses"]), "note": p["note"],
-         "expect": p.get("expect")}
+        {"key": key, "name": p["name"], "courses": list(p["courses"]), "note": p["note"]}
         for key, p in PRESETS.items()
     ]
 
@@ -333,32 +323,6 @@ def _dish_rows(conn, event_id: int):
     ).fetchall()
 
 
-# ===== Kosher check =====
-
-def kosher_check(dishes: list[dict], expect: str | None = None) -> dict:
-    """Group dishes by their effective kosher category and flag meat with dairy.
-
-    ``dishes`` carry ``id`` and ``kosher`` (a ``kosher.payload`` block). A
-    conflict needs a meat and a dairy dish, or a dish that is already mixed;
-    unknown dishes are listed so the UI can say they were not checked.
-    """
-    groups: dict[str, list[int]] = {v: [] for v in kosher.VALUES}
-    for dish in dishes:
-        value = dish["kosher"]["value"]
-        groups[value if value in groups else "unknown"].append(dish["id"])
-    conflict = bool(groups["mixed"]) or (bool(groups["meat"]) and bool(groups["dairy"]))
-    against: list[int] = []
-    if expect == "dairy":
-        against = groups["meat"] + groups["mixed"]
-    return {
-        "conflict": conflict,
-        "suggested": any(d["kosher"]["source"] == "suggested" for d in dishes),
-        "expect": expect,
-        "against_expect": against,
-        **groups,
-    }
-
-
 # ===== Detail =====
 
 def _dish_payload(row, guests: int) -> dict:
@@ -374,7 +338,6 @@ def _dish_payload(row, guests: int) -> dict:
         "servings": recipe["servings"],
         # Without a base serving count the recipe can't be scaled; it is shown as written.
         "scaled": bool(recipe["base_servings"]),
-        "kosher": {k: recipe["kosher"][k] for k in ("value", "source", "suggested")},
         "ingredients": [
             {
                 "food": i["food"], "display_quantity": i["display_quantity"], "display_unit": i["display_unit"],
@@ -397,10 +360,9 @@ def get_event(event_id: int, *, guests: Any = None) -> dict:
         **_event_row(row),
         "preview_guests": count if count != row["guests"] else None,
         "preset_info": {
-            "key": row["preset"], "name": preset["name"], "note": preset["note"], "expect": preset.get("expect"),
+            "key": row["preset"], "name": preset["name"], "note": preset["note"],
         } if preset else None,
         "dishes": dishes,
-        "kosher_check": kosher_check(dishes, preset.get("expect") if preset else None),
     }
 
 

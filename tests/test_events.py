@@ -1,4 +1,4 @@
-"""Event menus: migration 3, presets, scaling, the combined list, the kosher check, HTTP."""
+"""Event menus: migration 3, presets, scaling, the combined list, HTTP."""
 
 import os
 import sys
@@ -12,7 +12,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, 'ui'))
 
 from kitchen import db, events, images  # noqa: E402
-from kitchen.recipes import RecipeInvalid, RecipeNotFound, save_from_schema, set_kosher  # noqa: E402
+from kitchen.recipes import RecipeInvalid, RecipeNotFound, save_from_schema  # noqa: E402
 
 from app_harness import result as _result, run as _run  # noqa: E402
 
@@ -42,7 +42,7 @@ def _event(**extra):
 
 def test_migration_3_creates_the_tables_once(kitchen, monkeypatch):
     with db.connect() as conn:
-        assert db.current_version(conn) == 3
+        assert db.current_version(conn) >= 3
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"events", "event_dishes"} <= tables
     monkeypatch.setattr(db, "_initialized_for", None)
@@ -61,9 +61,9 @@ def test_migration_3_upgrades_a_version_2_database(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "old.db"))
     monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
     monkeypatch.setattr(db, "_initialized_for", None)
-    assert db.migrate() == 3
+    assert db.migrate() == len(db.MIGRATIONS)
     with db.connect() as conn:
-        assert [r[0] for r in conn.execute("SELECT version FROM kitchen_schema_version ORDER BY version")] == [1, 2, 3]
+        assert [r[0] for r in conn.execute("SELECT version FROM kitchen_schema_version ORDER BY version")] == [1, 2, 3, 4]
 
 
 def test_deleting_a_recipe_or_event_cascades(kitchen):
@@ -96,7 +96,7 @@ def test_presets_cover_the_holidays_in_english_and_hebrew():
     by_key = {p["key"]: p for p in events.presets()}
     assert "chametz" in by_key["pesach_seder"]["note"]["en"]
     assert "חמץ" in by_key["pesach_seder"]["note"]["he"]
-    assert by_key["shavuot"]["expect"] == "dairy"
+    assert all("expect" not in p for p in events.presets())
 
 
 def test_create_from_a_preset_takes_its_name_and_courses(kitchen):
@@ -203,65 +203,17 @@ def test_the_menu_goes_to_one_merged_list(kitchen):
     assert "water" not in items
 
 
-# ===== Kosher check =====
+# ===== No kosher data =====
 
-def _menu(*recipes):
-    event_id = _event()
-    for recipe_id in recipes:
-        events.add_dish(event_id, recipe_id)
-    return events.get_event(event_id)["kosher_check"]
-
-
-def test_meat_and_dairy_dishes_conflict(kitchen):
+def test_event_payloads_carry_no_kosher_keys(kitchen):
     meat = _recipe("Roast", ["1 kg beef brisket"])
     dairy = _recipe("Cheesecake", ["500 g cream cheese"])
-    check = _menu(meat, dairy)
-    assert check["conflict"] and check["suggested"]
-    assert len(check["meat"]) == 1 and len(check["dairy"]) == 1
-
-
-def test_parve_and_unknown_never_conflict(kitchen):
-    meat = _recipe("Roast", ["1 kg beef brisket"])
-    parve = _recipe("Salad", ["1 cucumber", "1 tomato"])
-    unknown = _recipe("Mystery cake", ["200 g margarine"])
-    check = _menu(meat, parve, unknown)
-    assert not check["conflict"]
-    assert len(check["unknown"]) == 1 and len(check["parve"]) == 1
-    # Unknown is never folded into parve.
-    assert set(check["unknown"]).isdisjoint(check["parve"])
-
-
-def test_unknown_with_dairy_is_not_a_conflict(kitchen):
-    dairy = _recipe("Quiche", ["200 g cheddar"])
-    unknown = _recipe("Mystery", ["200 g margarine"])
-    assert not _menu(dairy, unknown)["conflict"]
-
-
-def test_a_mixed_dish_alone_conflicts(kitchen):
-    mixed = _recipe("Cheeseburger", ["1 beef burger", "1 slice cheddar"])
-    check = _menu(mixed)
-    assert check["conflict"] and len(check["mixed"]) == 1
-
-
-def test_the_users_value_wins_over_the_suggestion(kitchen):
-    meat = _recipe("Roast", ["1 kg beef brisket"])
-    unknown = _recipe("Mystery", ["200 g margarine"])
-    set_kosher(unknown, "dairy")
-    check = _menu(meat, unknown)
-    assert check["conflict"]
-    set_kosher(unknown, "parve")
-    assert not _menu(meat, unknown)["conflict"]
-    set_kosher(meat, "meat")
-    assert not _menu(meat, unknown)["suggested"]
-
-
-def test_shavuot_flags_meat_against_its_dairy_custom(kitchen):
-    meat = _recipe("Roast", ["1 kg beef brisket"])
     event_id = events.create_event({"preset": "shavuot", "date": "2027-06-11", "guests": 6})
     events.add_dish(event_id, meat, "main")
-    check = events.get_event(event_id)["kosher_check"]
-    assert check["expect"] == "dairy" and len(check["against_expect"]) == 1
-    assert not check["conflict"]
+    events.add_dish(event_id, dairy, "dessert")
+    event = events.get_event(event_id)
+    assert "kosher_check" not in event and "expect" not in event["preset_info"]
+    assert all("kosher" not in dish for dish in event["dishes"])
 
 
 # ===== HTTP: auth, shared household data, validation =====
@@ -305,6 +257,11 @@ _SCRIPT = f"""
     out['bad_course'] = cook.post(f'/api/kitchen/events/{{eid}}/dishes', json={{'recipe_id': rid, 'course': 'brunch'}}).status_code
     out['add_dish'] = cook.post(f'/api/kitchen/events/{{eid}}/dishes', json={{'recipe_id': rid, 'course': 'soup'}}).status_code
     out['missing'] = cook.get('/api/kitchen/events/9999').status_code
+    out['event_keys'] = sorted(k for k in cook.get(f'/api/kitchen/events/{{eid}}').get_json() if 'kosher' in k)
+    out['recipe_has_kosher'] = 'kosher' in cook.get(f'/api/kitchen/recipes/{{rid}}').get_json()
+    listed = cook.get('/api/kitchen/recipes?kosher=meat')
+    out['kosher_arg'] = [listed.status_code, listed.get_json()['total'], 'kosher' in listed.get_json()['items'][0]]
+    out['put_kosher'] = cook.put(f'/api/kitchen/recipes/{{rid}}/kosher', json={{'value': 'meat'}}).status_code
     out['bad_preview'] = cook.get(f'/api/kitchen/events/{{eid}}?guests=0').status_code
 
     # Household data: the other user sees, edits and shops the same event.
@@ -340,6 +297,13 @@ class TestEventsHttp(unittest.TestCase):
         self.assertEqual(self.res['create'], 201)
         self.assertEqual(self.res['created_by'], 'cook')
         self.assertEqual(self.res['still_cooks'], 'cook')
+
+    def test_kosher_is_gone_from_the_api(self):
+        self.assertEqual(self.res['event_keys'], [])
+        self.assertFalse(self.res['recipe_has_kosher'])
+        # An old client's ?kosher= is ignored: the whole library comes back, without the field.
+        self.assertEqual(self.res['kosher_arg'], [200, 1, False])
+        self.assertIn(self.res['put_kosher'], (404, 405))
 
     def test_validation(self):
         self.assertEqual(self.res['bad_guests'], 400)

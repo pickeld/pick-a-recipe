@@ -65,7 +65,6 @@ def list_recipes():
         max_minutes=arg_int("max_time", lo=1, hi=24 * 60),
         favorites_only=request.args.get("favorites") in ("1", "true"),
         collection_id=arg_int("collection", lo=1, hi=2**31),
-        kosher_value=request.args.get("kosher") or None,
         min_rating=arg_int("min_rating", lo=1, hi=5),
         creator=(request.args.get("creator") or "")[:200] or None,
         source_kind=request.args.get("source") if request.args.get("source") in recipes.SOURCE_KINDS else None,
@@ -108,14 +107,6 @@ def delete_recipe(recipe_id: str):
     recipes.delete_recipe(recipe_id)
     notify("recipes", recipe_id=recipe_id)
     return jsonify({"status": "deleted", "id": recipe_id})
-
-
-@bp.put("/recipes/<recipe_id>/kosher")
-def set_kosher(recipe_id: str):
-    """The user's kosher category: {"value": "meat" | "dairy" | "parve" | null}."""
-    recipes.set_kosher(recipe_id, body().get("value"))
-    notify("recipes", recipe_id=recipe_id)
-    return jsonify(recipes.get_recipe(recipe_id, username=current_user()))
 
 
 @bp.put("/recipes/<recipe_id>/nutrition")

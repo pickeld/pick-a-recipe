@@ -11,7 +11,6 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from kitchen import kosher
 from kitchen.db import connect
 from kitchen.recipes import RecipeInvalid, RecipeNotFound, image_url
 
@@ -52,10 +51,8 @@ def _servings(value: Any) -> float | None:
 def list_entries(start: Any, end: Any) -> list[dict]:
     first, last = _range(start, end)
     with connect() as conn:
-        kosher.ensure_classified(conn)
         rows = conn.execute(
             "SELECT e.*, r.name AS recipe_name, r.servings AS recipe_servings, r.total_minutes,"
-            " COALESCE(r.kosher_override, r.kosher_auto) AS kosher,"
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
             " n.per_serving FROM meal_plan_entries e"
             " LEFT JOIN recipes r ON r.id = e.recipe_id"
@@ -82,8 +79,6 @@ def list_entries(start: Any, end: Any) -> list[dict]:
             "leftover_of": r["leftover_of"],
             "note": r["note"],
             "per_serving": json.loads(r["per_serving"]) if r["per_serving"] else None,
-            # Effective kosher category (user's or suggested); null for a custom entry.
-            "kosher": (r["kosher"] or "unknown") if r["recipe_id"] else None,
             "created_by": r["created_by"],
         })
     return out

@@ -58,6 +58,77 @@ def test_migrate_is_versioned_and_idempotent(kitchen, monkeypatch):
     assert rows == len(db.MIGRATIONS)
 
 
+def test_migration_4_drops_the_kosher_columns_and_keeps_the_data(tmp_path, monkeypatch):
+    path = str(tmp_path / "old.db")
+    monkeypatch.setattr(db, "DB_FILE", path)
+    monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+    # Rebuild what a database from before the removal holds.
+    with db.connect() as conn:
+        conn.execute("ALTER TABLE recipes ADD COLUMN kosher_auto TEXT")
+        conn.execute("ALTER TABLE recipes ADD COLUMN kosher_override TEXT")
+        conn.execute(
+            "INSERT INTO recipes(id, slug, name, kosher_auto, kosher_override) VALUES ('r1', 'soup', 'Soup', 'meat', 'parve')"
+        )
+        conn.execute("INSERT INTO kitchen_meta(key, value) VALUES ('kosher_rules', 'abc')")
+        conn.execute("DELETE FROM kitchen_schema_version WHERE version = 4")
+        conn.commit()
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+    with db.connect() as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(recipes)")}
+        assert not {"kosher_auto", "kosher_override"} & cols
+        assert conn.execute("SELECT name FROM recipes WHERE id = 'r1'").fetchone()[0] == "Soup"
+        assert db.current_version(conn) == len(db.MIGRATIONS)
+    assert db.get_meta("kosher_rules") is None
+
+
+def test_a_blocked_column_drop_keeps_both_columns_and_says_why(kitchen, monkeypatch):
+    with db.connect() as conn:
+        conn.execute("ALTER TABLE recipes ADD COLUMN kosher_auto TEXT")
+        conn.execute("ALTER TABLE recipes ADD COLUMN kosher_override TEXT")
+        conn.execute("CREATE INDEX idx_override ON recipes(kosher_override)")
+        conn.commit()
+    monkeypatch.setattr(db, "_initialized_for", None)
+    with pytest.raises(RuntimeError, match="index, trigger or view"):
+        db.migrate()
+    with db.connect() as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(recipes)")}
+        assert {"kosher_auto", "kosher_override"} <= cols
+        conn.execute("DROP INDEX idx_override")
+        conn.commit()
+    db.migrate()
+    with db.connect() as conn:
+        assert not {"kosher_auto", "kosher_override"} & {r[1] for r in conn.execute("PRAGMA table_info(recipes)")}
+
+
+def test_two_processes_booting_together_drop_the_columns_once(kitchen):
+    import subprocess
+    with db.connect() as conn:
+        conn.execute("ALTER TABLE recipes ADD COLUMN kosher_auto TEXT")
+        conn.execute("ALTER TABLE recipes ADD COLUMN kosher_override TEXT")
+        conn.commit()
+    boot = (
+        "import sys; sys.path.insert(0, sys.argv[1]); from kitchen import db;"
+        "db.DB_FILE = sys.argv[2]; db.IMAGES_DIR = sys.argv[3]; db.migrate()"
+    )
+    args = [sys.executable, "-c", boot, ROOT, db.DB_FILE, str(kitchen / "images")]
+    procs = [subprocess.Popen(args, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+    for proc in procs:
+        _, err = proc.communicate(timeout=60)
+        assert proc.returncode == 0, err
+    with db.connect() as conn:
+        assert not {"kosher_auto", "kosher_override"} & {r[1] for r in conn.execute("PRAGMA table_info(recipes)")}
+
+
+def test_a_fresh_database_has_no_kosher_columns(kitchen):
+    with db.connect() as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(recipes)")}
+    assert not {"kosher_auto", "kosher_override"} & cols
+
+
 # ===== Recipes =====
 
 def test_save_scale_and_convert(kitchen):
