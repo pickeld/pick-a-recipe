@@ -339,10 +339,21 @@ REMOVED_COLUMNS: list[tuple[str, str]] = [
 
 
 def _drop_removed_columns(conn: sqlite3.Connection) -> None:
-    for table, column in REMOVED_COLUMNS:
-        if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
-            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    # One write transaction: another process waits rather than dropping the same
+    # column, and a failed drop leaves every column in place for the next boot.
     conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table, column in REMOVED_COLUMNS:
+            if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        conn.execute("COMMIT")
+    except sqlite3.OperationalError as exc:
+        conn.execute("ROLLBACK")
+        raise RuntimeError(
+            f"Could not drop the retired columns {REMOVED_COLUMNS}: {exc}. SQLite 3.35 or newer is needed,"
+            " and an index, trigger or view that uses one of them must be dropped first."
+        ) from exc
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:

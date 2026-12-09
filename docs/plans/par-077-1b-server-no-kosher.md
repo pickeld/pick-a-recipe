@@ -40,3 +40,15 @@ event kosher check.
 ## Changes from the plan
 
 - The brief asked for `ALTER TABLE ... DROP COLUMN` inside the numbered migration. A migration is a plain SQL script that runs before `_add_missing_columns`, and a fresh database never has the columns, so the DROP would fail there. Migration 4 only deletes the meta row; `_drop_removed_columns` (driven by `REMOVED_COLUMNS`, run after `_add_missing_columns` on every boot) drops the columns when present. SQLite here is 3.54.1; the Dockerfile uses `python:3.11-slim`, whose SQLite is above 3.35. No index or view references the columns.
+
+After review:
+- `_drop_removed_columns` runs in one `BEGIN IMMEDIATE` transaction: a second process booting at
+  the same time waits instead of dropping the same column, and a drop that SQLite refuses (an index,
+  trigger or view on the column, or SQLite older than 3.35) rolls back both drops and stops the boot
+  with a message naming the fix. Tests: four processes booting together, and an index on a retired
+  column.
+- Not changed: two processes applying the same numbered migration at once can still collide on
+  `kitchen_schema_version`. That race predates this PR (migrations 1-3 have it too), and the server
+  runs as one process (`python ui/app.py`).
+- The legacy smart-collection test seeds the old JSON directly instead of going through
+  `create_collection`, which now strips the key.

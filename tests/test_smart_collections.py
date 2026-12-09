@@ -1,5 +1,6 @@
 """Smart collections: a saved library filter, evaluated on every read."""
 
+import json
 import os
 import sys
 import textwrap
@@ -145,9 +146,14 @@ def test_a_submitted_kosher_key_is_accepted_and_dropped():
 
 def test_a_stored_kosher_rule_no_longer_narrows_the_collection(library):
     from kitchen.recipes import create_collection, list_collections
-    cid = create_collection("Meat", filter={"kosher": "meat"})
-    assert len(_ids(cid)) == 4
-    assert {c["id"]: c["count"] for c in list_collections("dana")}[cid] == 4
+    cid = create_collection("Dinners", filter={"tags": ["Dinner"]})
+    # Saved before kosher was removed: the stored JSON still has the rule.
+    with db.connect() as conn:
+        conn.execute("UPDATE collections SET filter = ? WHERE id = ?",
+                     (json.dumps({**smart.DEFAULTS, "tags": ["Dinner"], "kosher": "meat"}), cid))
+        conn.commit()
+    assert set(_ids(cid)) == {library["pasta"], library["schnitzel"]}
+    assert {c["id"]: c["count"] for c in list_collections("dana")}[cid] == 2
 
 
 def test_favourites_and_rating_are_the_readers(library):
