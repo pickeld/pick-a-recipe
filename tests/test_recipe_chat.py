@@ -431,7 +431,7 @@ def test_private_calls_raise_no_provider_text(client, monkeypatch, real_session,
 
 @pytest.mark.parametrize("private", [True, False])
 def test_a_deadline_hit_while_retrying_keeps_a_private_error_out_of_the_chain(monkeypatch, private):
-    """503 with 3 s left: no back-off fits. A private call's DeadlineExceeded links to nothing."""
+    """503 with 3 s left: no back-off fits. DeadlineExceeded links to nothing, private or not."""
     import time
 
     import llm_resilience
@@ -444,9 +444,6 @@ def test_a_deadline_hit_while_retrying_keeps_a_private_error_out_of_the_chain(mo
     with pytest.raises(llm_resilience.DeadlineExceeded) as info:
         llm_resilience.call_with_model_fallback("openai", "gpt-x", overloaded, persist=False,
                                                 deadline=time.monotonic() + 3, private=private)
-    if private:
-        assert all(MARKER not in str(exc) for exc in _chain(info.value))
-        assert info.value.__cause__ is None and info.value.__context__ is None
-        assert "HTTP 503" in str(info.value)
-    else:
-        assert info.value.__cause__ is ERRORS["transient"]
+    assert all(MARKER not in str(exc) for exc in _chain(info.value))
+    assert info.value.__cause__ is None and info.value.__context__ is None
+    assert "HTTP 503" in str(info.value)

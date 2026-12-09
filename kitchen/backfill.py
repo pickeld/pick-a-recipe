@@ -2,7 +2,7 @@
 
 Recipes saved before the model weighed ingredients have no tags, often no
 servings and only table-based nutrition. This job brings them up to date without
-fetching a video again. Two modes share one validation path:
+fetching a video again. Modes share one validation path:
 
 * ``export``: write the exact inputs a model would get, and the schemas of its
   answers, to a JSON file. The file holds recipe text: never commit it.
@@ -21,8 +21,10 @@ fetching a video again. Two modes share one validation path:
   recipe inside ``BEGIN IMMEDIATE`` and writes nothing when the digest differs
   (``stale``: export again). ``--force`` never bypasses this.
 
-The model step itself is not here: the answers are made elsewhere, from the
-export, with the same prompts and schemas.
+* ``run``: the same pipeline with a configured AI provider.
+* ``answer``: the model step on another machine (``kitchen.backfill_model``): reads
+  an export, asks an OpenAI-compatible endpoint, writes the answers file ``import``
+  validates. It needs no kitchen database and applies nothing.
 
 Never overwritten: manual nutrition, servings already set, existing tags, notes,
 ratings and any edited text. Spelling fixes are suggestions only: the schema has
@@ -47,7 +49,6 @@ import secrets
 import sqlite3
 import sys
 import time
-import unicodedata
 from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,7 +63,7 @@ from ingredient_grounding import (
     get_grounding_prompt,
 )
 from chef import MAX_EXISTING_TAGS, MAX_TAG_LENGTH, canonical_tags
-from chef_tools import ToolRun
+from chef_tools import ToolRun, plain_food_name
 from kitchen import db
 from nutrition import NUTRIENT_KEYS, local_only, match_food
 from kitchen.recipes import (
@@ -75,6 +76,7 @@ logger = setup_logger(__name__)
 # Bump when the job's rules change enough to be worth running again.
 BACKFILL_VERSION = "par-077-1"
 EXPORT_FORMAT = "par-backfill-export/1"
+ANSWERS_FORMAT = "par-backfill-answers/1"
 MAX_FILE_BYTES = 100 * 1024 * 1024
 # Parsed sizes of an answers file (admin input): beyond these the file or answer is refused.
 MAX_RECIPES_PER_FILE = 10000
@@ -82,7 +84,6 @@ MAX_FACT_ENTRIES = 200
 MAX_KEYWORDS = 50
 MAX_SPELLING_ENTRIES = 200
 MAX_REPORT_DROPPED = 50
-MAX_FOOD_NAME = 60
 # One server-side lookup waits this long for Open Food Facts' request budget
 # (nutrition._SearchBudget skips rather than sleeps) before the recipe is left for the next run (``retry``).
 LOOKUP_PATIENCE_S = 90.0
@@ -218,23 +219,6 @@ def build_export(conn, recipe_ids: list[str]) -> dict:
 
 
 # ===== Validating answers =====
-
-def plain_food_name(value: Any) -> str | None:
-    """A file's ``food_en`` as plain words, or None: it leaves the server in a search, so it is checked first.
-
-    1 to 60 characters of letters in any script (with their marks), single spaces, hyphens and
-    apostrophes; no digits, no punctuation, no URLs.
-    """
-    if not isinstance(value, str):
-        return None
-    name = " ".join(value.split())
-    if not 1 <= len(name) <= MAX_FOOD_NAME or not any(c.isalpha() for c in name):
-        return None
-    for char in name:
-        if not (char.isalpha() or char in " -'\u2019" or unicodedata.category(char).startswith("M")):
-            return None
-    return name
-
 
 class LookupRetry(Exception):
     """A server-side lookup could not be made now (budget spent, network error, timeout): not a miss."""
@@ -438,8 +422,9 @@ def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | Non
 
     ``answer_for(snapshot, existing_tags)`` returns ``{servings, keywords, facts, manifest, dropped?,
     spelling?}`` where ``facts`` are already validated, ``manifest`` is the one the answer was made for
-    (``manifest_of`` of the snapshot the model saw), ``{"retry": True}`` when a lookup could not be made now
-    (the result is ``retry``, nothing written, the recipe stays unmarked), or None for no answer. Lookups
+    (``manifest_of`` of the snapshot the model saw), ``{"retry": True, "reason"?}`` when a lookup or the model
+    step could not finish now (the result is ``retry``, nothing written, the recipe stays unmarked), or None
+    for no answer. Lookups
     happen inside it, before any lock is taken; the nutrition recompute after it uses the local table only.
     The recipe is then read again under ``BEGIN IMMEDIATE`` and written only when it still matches the
     manifest; otherwise the result is ``stale`` and nothing is written (``force`` does not change that).
@@ -456,8 +441,8 @@ def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | Non
         if answer is None:
             return {"id": recipe_id, "name": snap["name"], "status": "no_answer"}
         if answer.get("retry"):
-            return {"id": recipe_id, "name": snap["name"], "status": "retry",
-                    "reason": "a nutrition lookup could not be made now (budget, network or timeout): run again"}
+            return {"id": recipe_id, "name": snap["name"], "status": "retry", "reason": answer.get("reason") or
+                    "a nutrition lookup could not be made now (budget, network or timeout): run again"}
         stale = {"id": recipe_id, "name": snap["name"], "status": "stale",
                  "reason": "recipe changed since the export (or is not in it): export again"}
         if answer.get("stale"):
@@ -516,6 +501,10 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("answer file must be a JSON object keyed by recipe id")
+    if data.get("format") == ANSWERS_FORMAT:  # what `answer` writes: the answers sit under "answers"
+        data = data.get("answers")
+        if not isinstance(data, dict):
+            raise ValueError("answer file has no answers object")
     if len(data) > MAX_RECIPES_PER_FILE:
         raise ValueError("answer file has too many recipes")
 
@@ -535,6 +524,31 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
                 "dropped": dropped, "spelling": raw.get("spelling"), "manifest": manifest}
 
     answer_for.ids = list(data)  # type: ignore[attr-defined]
+    return answer_for
+
+
+def provider_answers(provider_id: str | None = None) -> Callable[[dict, list[str]], Answer | None]:
+    """Answers from a configured provider: the extraction's servings and tags call, then grounding."""
+    from ai_providers import AiSession, load_providers
+    from kitchen.backfill_model import GroundingFailed, model_answer
+    from llm_resilience import DeadlineExceeded
+
+    provider = None
+    if provider_id:
+        provider = next((p for p in load_providers() if p.id == provider_id), None)
+        if provider is None:
+            raise ValueError(f"no AI provider with id {provider_id!r}")
+    session = AiSession(provider=provider)
+
+    def answer_for(snap: dict, existing: list[str]) -> Answer | None:
+        recipe = export_recipe(snap, existing)
+        have = {i for i, row in enumerate(snap["ingredients"]) if facts_from_row(row)}
+        try:
+            return model_answer(session, recipe, grounded=have)  # carries the manifest of this snapshot
+        except (GroundingFailed, DeadlineExceeded) as exc:
+            logger.warning("[Backfill] %s left for the next run: %s", snap["id"], type(exc).__name__)
+            return {"retry": True, "reason": "the model step failed or ran out of time: run again"}
+
     return answer_for
 
 
@@ -595,8 +609,9 @@ def _print_report(report: dict, path: str | None) -> None:
         print("Stale answers were not applied: the recipe changed after the export. Export again.",
               file=sys.stderr)
     if report["summary"].get("retry"):
-        print("Some recipes were left unmarked: a nutrition lookup could not be made now (Open Food Facts"
-              " budget, network or timeout). Run the same command again later.", file=sys.stderr)
+        print("Some recipes were left unmarked: a nutrition lookup or the model step could not finish now"
+              " (Open Food Facts budget, network, provider error or timeout). Run the same command again later.",
+              file=sys.stderr)
     if path:
         print(f"Full report (recipe names inside, do not commit): {path}")
 
@@ -617,8 +632,27 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--dry-run", action="store_true",
                      help="compute and report, store nothing; needs an already migrated database, opened"
                           " read-only (still looks foods up on Open Food Facts)")
+    run_cmd = sub.add_parser("run", parents=[common], help="ask the configured AI provider")
+    run_cmd.add_argument("--provider", help="provider id (default: the selected provider)")
+    run_cmd.add_argument("--dry-run", action="store_true",
+                         help="compute and report, store nothing; the database is opened read-only and must be"
+                              " migrated; the provider is still called")
+    ans = sub.add_parser("answer", help="make the answers file from an export, on another machine (no database)")
+    ans.add_argument("export", help="the file `export` wrote")
+    ans.add_argument("--out", required=True, help="answers file `import` reads (recipe text inside; never commit)")
+    ans.add_argument("--base-url", required=True, help="OpenAI-compatible endpoint, e.g. http://host:8317/v1")
+    ans.add_argument("--model", required=True)
+    ans.add_argument("--api-key-env", default="CLIPROXY_API_KEY", help="environment variable holding the API key")
+    ans.add_argument("--limit", type=int)
+    ans.add_argument("--ids", nargs="+", help="recipe ids to answer")
+    ans.add_argument("--resume", action="store_true", help="skip recipes already in the output file")
+    ans.add_argument("--spelling", action="store_true", help="also ask for spelling suggestions (never applied)")
+    ans.add_argument("--max-failures", type=int, default=5, help="stop after this many failures in a row")
     args = parser.parse_args(argv)
 
+    if args.mode == "answer":
+        from kitchen.backfill_model import answer_command
+        return answer_command(args)
     read_only = args.mode == "export" or args.dry_run
     if not read_only:
         db.migrate()
@@ -637,9 +671,10 @@ def main(argv: list[str] | None = None) -> int:
     except sqlite3.OperationalError as exc:
         print(f"Cannot open the database read-only: {exc}", file=sys.stderr)
         return 2
-    answer_for = file_answers(args.file)
-    wanted = set(answer_for.ids)  # type: ignore[attr-defined]
-    ids = [rid for rid in ids if rid in wanted]
+    answer_for = file_answers(args.file) if args.mode == "import" else provider_answers(args.provider)
+    if args.mode == "import":
+        wanted = set(answer_for.ids)  # type: ignore[attr-defined]
+        ids = [rid for rid in ids if rid in wanted]
     ids = ids[:args.limit] if args.limit else ids
     report = run(ids, answer_for, dry_run=args.dry_run, force=args.force, max_failures=args.max_failures)
     _print_report(report, args.report)

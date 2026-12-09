@@ -9,6 +9,7 @@ lookups found, so the stored per-serving figures can use it.
 from __future__ import annotations
 
 import time
+import unicodedata
 from functools import partial
 from typing import Any, Callable
 
@@ -21,6 +22,7 @@ logger = setup_logger(__name__)
 
 MAX_LOOKUPS = 6
 MAX_CALLS = 40
+MAX_FOOD_NAME = 60
 
 _METHODS = {"mass": "mass", "volume": "volume", "count": "piece", "pinch": "pinch"}
 
@@ -52,6 +54,23 @@ def convert_to_grams(quantity: str, unit: str, ingredient: str) -> dict:
         "matched_food": canon,
         "method": method,
     }
+
+
+def plain_food_name(value: Any) -> str | None:
+    """``value`` as plain words, or None: a food name leaves the server in a search, so it is checked first.
+
+    1 to 60 characters of letters in any script (with their marks), single spaces, hyphens and
+    apostrophes; no digits, no punctuation, no URLs.
+    """
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.split())
+    if not 1 <= len(name) <= MAX_FOOD_NAME or not any(c.isalpha() for c in name):
+        return None
+    for char in name:
+        if not (char.isalpha() or char in " -'\u2019" or unicodedata.category(char).startswith("M")):
+            return None
+    return name
 
 
 def _per_100g(values) -> dict:
@@ -189,7 +208,9 @@ class ToolRun:
     the food its row names), the tools are ``GROUNDING_TOOLS``: each call names
     one of those indexes. A lookup for a row whose food the table knows must
     be for that table food; for any other row the model's generic name is
-    looked up. ``found`` keeps every successful lookup under its index and
+    looked up. A name the table does not know may leave the server only as
+    plain words (``plain_food_name``), in either step: a note copied into
+    the argument is refused before any request. ``found`` keeps every successful lookup under its index and
     source: the foods it was for (``food_names``) and its per-100 g.
     """
 
@@ -237,6 +258,9 @@ class ToolRun:
             canon = match_food(self.foods[index])
             if canon and match_food(params["food"]) != canon:
                 return {"error": "wrong food for this ingredient", "food": canon}
+        if not match_food(params["food"]) and plain_food_name(params["food"]) is None:
+            return {"error": "food must be a plain generic name: letters, spaces, hyphens, apostrophes,"
+                             f" at most {MAX_FOOD_NAME} characters"}
         self.lookups += 1
         result = lookup_food_nutrition(
             params["food"], params.get("ingredient") or params["food"], self.overrides, self.deadline)

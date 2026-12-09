@@ -114,15 +114,15 @@ class RedactedProviderError(RuntimeError):
 
 
 def describe_error(exc: BaseException | None, private: bool = False) -> str:
-    """What to log about a provider error.
+    """What to log about a provider error: its type and HTTP status only.
 
-    ``private``: the request held what a user typed, and a provider error can quote it, so
-    only the exception type and the HTTP status are described.
+    A provider error can quote the request (what a user typed) or a credential, so its text is never
+    described, private or not. ``private`` stays for callers that pass it.
     """
-    if exc is None or not private or isinstance(exc, RedactedProviderError):
+    if exc is None or isinstance(exc, RedactedProviderError):
         return str(exc)
     status = getattr(exc, "status_code", None)
-    return f"{type(exc).__name__} HTTP {status}" if isinstance(status, int) else type(exc).__name__
+    return f"{type(exc).__name__} (HTTP {status})" if isinstance(status, int) else type(exc).__name__
 
 
 def is_model_unavailable_error(exc: BaseException) -> bool:
@@ -189,8 +189,6 @@ def _call_with_transient_retry(call, model: str, provider: str, deadline: float 
             if attempt < _TRANSIENT_MAX_RETRIES:
                 delay = _TRANSIENT_RETRY_DELAYS[attempt - 1]
                 if deadline is not None and time.monotonic() + delay >= deadline:
-                    if not private:
-                        raise DeadlineExceeded(f"no time left to retry: {exc}") from exc
                     break
                 logger.warning(
                     "%s model '%s' transient error on attempt %d/%d (%s). "
@@ -293,7 +291,7 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
                     "previously configured model).", label, model,
                 )
             except Exception as exc:
-                logger.warning("Could not persist working model '%s': %s", model, exc)
+                logger.warning("Could not persist working model '%s': %s", model, describe_error(exc))
         return result, model
 
     if len(candidates) == 1:

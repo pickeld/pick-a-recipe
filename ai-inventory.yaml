@@ -30,7 +30,11 @@ prompts:
   - id: kitchen/backfill.py::<module>::get_backfill_prompt#0
     name: get_backfill_prompt
     file: kitchen/backfill.py
-    used_by: kitchen/backfill.py::build_export
+    used_by: kitchen/backfill_model.py::model_answer
+  - id: kitchen/backfill_model.py::<module>::get_spelling_prompt#0
+    name: get_spelling_prompt
+    file: kitchen/backfill_model.py
+    used_by: kitchen/backfill_model.py::model_answer
   - id: transcriber.py::Transcriber::_get_visual_text_prompt#0
     name: _get_visual_text_prompt
     file: transcriber.py

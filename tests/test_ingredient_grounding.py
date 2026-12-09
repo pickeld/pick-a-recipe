@@ -186,8 +186,9 @@ def test_the_tool_session_is_sized_to_the_recipe_and_given_deadlines(monkeypatch
 
 
 def test_the_lookup_cap_follows_the_ingredient_count_up_to_the_limit():
-    recipe = {"recipeIngredients": [{"food": f"f{i}", "quantity": "1", "unit": "g"} for i in range(40)]}
-    session = ToolSession(_answer(), calls=[lookup(i, f"f{i}") for i in range(40)])
+    foods = ["food " + "x" * (i + 1) for i in range(40)]  # plain words: lookup targets may not hold digits
+    recipe = {"recipeIngredients": [{"food": food, "quantity": "1", "unit": "g"} for food in foods]}
+    session = ToolSession(_answer(), calls=[lookup(i, food) for i, food in enumerate(foods)])
     ground_ingredients(recipe, session)
     assert sum(1 for r in session.records if r["result"].get("error") == "limit reached") == 40 - MAX_GROUNDED
 
