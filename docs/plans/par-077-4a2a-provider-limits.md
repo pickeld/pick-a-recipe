@@ -68,3 +68,7 @@ Third review:
   deadline-bound provider calls (point 1).
 - A fallback model that answered late was rejected but still persisted as the configured and session model.
   The deadline is checked before any of that (point 1).
+
+Final check: Gemini still followed a redirect under a deadline, because its SDK built its own HTTP
+client. The Gemini client now gets ours (redirects followed as before, except under a deadline),
+tested with the real SDK against a 307 both ways.

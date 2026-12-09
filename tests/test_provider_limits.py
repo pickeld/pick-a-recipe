@@ -7,6 +7,7 @@ lookups still started after it, a structured answer was accepted at 140 s, and
 
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -242,6 +243,36 @@ def test_no_get_is_sent_when_dns_used_up_the_time(clock, monkeypatch):
     with pytest.raises(url_safety.requests.Timeout):
         url_safety.safe_get(None, "https://example.org/", timeout=10, deadline=clock[0] + 1)
     assert sent == []
+
+
+def _redirecting_gemini():
+    """A real Gemini SDK client whose transport answers the first request with a 307."""
+    import httpx2
+
+    sent = []
+
+    def handle(request):
+        sent.append(str(request.url))
+        if len(sent) == 1:
+            return httpx2.Response(307, headers={"Location": str(request.url)})
+        return httpx2.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}], "role": "model"}}]})
+
+    session = AiSession(AiProvider(id="p", name="P", api_type=ai_providers.GEMINI, api_key="k", model="m"), "m")
+    session._base_client._api_client._httpx_client._transport = httpx2.MockTransport(handle)
+    return session, sent
+
+
+def test_a_deadline_bound_gemini_call_follows_no_redirect():
+    session, sent = _redirecting_gemini()
+    with pytest.raises(Exception):
+        session.complete_json("s", "u", deadline=time.monotonic() + 60)
+    assert len(sent) == 1
+
+
+def test_gemini_still_follows_a_redirect_without_a_deadline():
+    session, sent = _redirecting_gemini()
+    assert session.complete_json("s", "u") == "{}"
+    assert len(sent) == 2
 
 
 def test_a_gemini_request_gets_the_time_left_as_its_http_timeout(clock):

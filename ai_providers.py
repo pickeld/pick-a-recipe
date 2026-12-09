@@ -548,7 +548,17 @@ class AiSession:
             )
         elif provider.api_type == GEMINI:
             from google import genai
-            self._client = genai.Client(api_key=provider.api_key)
+            from google.genai import types
+            try:
+                import httpx2 as httpx_module
+            except ImportError:  # pragma: no cover - older SDK installs
+                import httpx as httpx_module
+            self._client = genai.Client(
+                api_key=provider.api_key,
+                # The SDK's own client follows redirects; this one does too, except under a deadline.
+                http_options=types.HttpOptions(
+                    httpx_client=self._http_client(httpx_module.Client, follow_redirects=True)),
+            )
         elif provider.api_type == ANTHROPIC:
             try:
                 from anthropic import Anthropic, DefaultHttpxClient
@@ -567,7 +577,7 @@ class AiSession:
             raise ProviderConfigError(f"Unknown API type {provider.api_type!r}.")
         return self._client
 
-    def _http_client(self, base: type) -> Any:
+    def _http_client(self, base: type, **client_kwargs: Any) -> Any:
         """The SDK's own HTTP client, following no redirect under a ``_time_limit``.
 
         A redirect is a second request the time left was never computed for.
@@ -580,7 +590,7 @@ class AiSession:
                     kwargs["follow_redirects"] = False
                 return super().send(request, **kwargs)
 
-        return _Client()
+        return _Client(**client_kwargs)
 
     # -- calls -------------------------------------------------------------
     def _run(self, call: Callable[[str], str]) -> str:
