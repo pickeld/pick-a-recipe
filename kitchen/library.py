@@ -37,6 +37,7 @@ def save_pipeline_recipe(recipe_data: dict, image_path: str | None,
         created_by=created_by,
         source_kind=_source_kind(recipe_data),
         replace_recipe_id=existing,
+        trusted_facts=True,
     )
 
 

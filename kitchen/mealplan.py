@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from kitchen.db import connect
-from kitchen.recipes import RecipeInvalid, RecipeNotFound, image_url
+from kitchen.recipes import PER_SERVING_KNOWN_SQL, RecipeInvalid, RecipeNotFound, image_url
 
 SLOTS = ("breakfast", "lunch", "dinner", "snack")
 MAX_RANGE_DAYS = 120
@@ -56,7 +56,7 @@ def list_entries(start: Any, end: Any) -> list[dict]:
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
             " n.per_serving FROM meal_plan_entries e"
             " LEFT JOIN recipes r ON r.id = e.recipe_id"
-            " LEFT JOIN recipe_nutrition n ON n.recipe_id = e.recipe_id"
+            f" LEFT JOIN recipe_nutrition n ON n.recipe_id = e.recipe_id AND {PER_SERVING_KNOWN_SQL}"
             " WHERE e.plan_date BETWEEN ? AND ?"
             " ORDER BY e.plan_date, CASE e.slot WHEN 'breakfast' THEN 0 WHEN 'lunch' THEN 1"
             " WHEN 'snack' THEN 2 ELSE 3 END, e.position, e.id",
