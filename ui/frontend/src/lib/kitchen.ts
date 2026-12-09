@@ -7,6 +7,7 @@ import { saveWithRetry } from '@/lib/save-draft'
 import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
+import type { HistoryTurn, RecipeChatReply, SwapBody, SwapResult } from '@/lib/recipe-chat'
 import { recipeExportUrl, type RecipeExportFormat } from '@/lib/recipe-exports'
 
 // ===== Types =====
@@ -631,6 +632,13 @@ export const kitchen = {
       servings: opts.servings ?? undefined,
       units: opts.units && opts.units !== 'original' ? opts.units : undefined,
     })}`, { method: 'POST', json: body, signal }),
+  chatRecipe: (id: string, body: { message: string; history: HistoryTurn[]; lang: 'en' | 'he' }, signal?: AbortSignal) =>
+    request<RecipeChatReply>(`${K}/recipes/${encodeURIComponent(id)}/ai/chat`, { method: 'POST', json: body, signal }),
+  swapIngredient: (id: string, ingredientId: number, body: SwapBody) =>
+    request<SwapResult>(`${K}/recipes/${encodeURIComponent(id)}/ingredients/${ingredientId}/swap`, { method: 'POST', json: body }),
+  undoSwap: (id: string, ingredientId: number, token: string) =>
+    request<{ recipe: Recipe; revision: number }>(
+      `${K}/recipes/${encodeURIComponent(id)}/ingredients/${ingredientId}/swap/undo`, { method: 'POST', json: { token } }),
   linkSteps: (id: string) =>
     request<{ updated: number }>(`${K}/recipes/${encodeURIComponent(id)}/ai/link-steps`, { method: 'POST' }),
 
