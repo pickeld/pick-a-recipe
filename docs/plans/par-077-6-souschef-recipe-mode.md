@@ -30,7 +30,7 @@ Three stacked branches (the whole change is over ~600 lines):
 
 ### Web (step 6b)
 
-- Route `/library/:recipeId` and sub-routes except `/cook` put the bubble in recipe mode (header chip, starters,
+- Route `/library/:recipeId` and `/plan` (not `/cook`, which sits outside the shell, nor `/edit`, where a swap would land under unsaved edits) put the bubble in recipe mode (header chip, starters,
   proposal cards with Apply). One conversation per recipe while the bubble is mounted.
 - Apply sends the whole ingredient list through `PATCH /recipes/<id>` (server validates as for any edit; nutrition
   and step links recompute) and shows an Undo toast that PATCHes the previous list back.
