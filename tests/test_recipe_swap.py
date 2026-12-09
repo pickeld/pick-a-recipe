@@ -203,8 +203,8 @@ def test_undo_restores_the_exact_row_links_and_nutrition(client):
     butter = rows(rid)[0]
     row, nutrition = raw_row(rid, butter["id"]), nutrition_row(rid)
     done = swap(client, rid, butter, oil()).get_json()
-    # Step 1 names no olive oil: its only link goes, and the list is left empty.
-    assert refs(rid) == [[], [1, 2], []]
+    # Saved links stay on the row: the replacement takes its place.
+    assert refs(rid) == [[0], [0, 1, 2], []]
     assert raw_row(rid, butter["id"])["scalable"] == 1 and nutrition_row(rid) != nutrition
     resp = undo(client, rid, butter, done)
     assert resp.status_code == 200, resp.data
@@ -318,19 +318,15 @@ def test_a_token_is_bound_to_its_user_row_and_recipe_and_expires(client, monkeyp
     assert rows(rid)[0]["food"] == "olive oil"
 
 
-def test_only_this_ingredients_links_change(client):
+def test_saved_links_stay_on_the_swapped_row(client):
+    """A step linked to the old ingredient now uses its replacement; no step is re-linked from its words."""
     rid = make()
     set_refs(rid, [[0, 1], [0, 1, 2], [2]])
     swap(client, rid, rows(rid)[0], oil())
-    # Step 1 names no olive oil: its link to row 0 goes, the others (an AI link to 2 too) stay.
-    assert refs(rid) == [[1], [1, 2], [2]]
+    assert refs(rid) == [[0, 1], [0, 1, 2], [2]]
+    from kitchen.recipes import get_recipe
 
-
-def test_a_new_food_is_linked_where_a_step_names_it(client):
-    rid = make()
-    set_refs(rid, [[0], [2], [2]])
-    swap(client, rid, rows(rid)[1], oil(food="bake"))
-    assert refs(rid) == [[0], [2], [1, 2]]
+    assert [s["ingredient_refs"] for s in get_recipe(rid)["steps"]] == [[0, 1], [0, 1, 2], [2]]
 
 
 def test_auto_nutrition_recomputes_and_manual_stays_pinned(client):
@@ -385,3 +381,23 @@ def test_bad_bodies(client):
     for payload in ({}, {"token": 5}, {"token": ""}):
         assert client.post(f"{url}/undo", json=payload, headers=HEAD).status_code == 400, payload
     assert rows(rid)[0]["food"] == "butter"
+
+
+def test_link_steps_gives_way_to_an_undo_that_landed_while_the_model_answered(client, monkeypatch):
+    """Link Steps read the swapped recipe; an Undo restored the links before it wrote: Undo wins."""
+    from kitchen import souschef
+    from kitchen.recipes import RecipeConflict
+
+    rid = make()
+    set_refs(rid, [[0], [0, 1, 2], []])
+    butter = rows(rid)[0]
+    done = swap(client, rid, butter, oil()).get_json()
+
+    def answer_after_undo(*a, **k):
+        assert undo(client, rid, butter, done).status_code == 200
+        return souschef.StepLinks(steps=[souschef.StepLink(step=0, ingredients=[1])])
+
+    monkeypatch.setattr(souschef, "_ask", answer_after_undo)
+    with pytest.raises(RecipeConflict):
+        souschef.link_steps(rid)
+    assert refs(rid) == [[0], [0, 1, 2], []]

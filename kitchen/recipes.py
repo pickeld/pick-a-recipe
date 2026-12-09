@@ -1112,17 +1112,8 @@ def swap_ingredient(recipe_id: str, ingredient_id: int, expected: Any, replaceme
         ingredients = [dict(r) for r in conn.execute(
             "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (rid,)
         )]
-        pos = row["position"]
-        for step in steps:
-            refs = [r for r in json.loads(step["ingredient_refs"] or "[]") if isinstance(r, int)]
-            # A step with no saved links shows the ones its words name, new food included.
-            if not refs:
-                continue
-            linked = pos in _link_ingredients(step["text"], ingredients)
-            updated = sorted({*(r for r in refs if r != pos), *([pos] if linked else [])})
-            if updated != refs:
-                conn.execute("UPDATE recipe_steps SET ingredient_refs = ? WHERE id = ?",
-                             (json.dumps(updated), step["id"]))
+        # Saved step links stay: the replacement takes the row's place, so a step that used the
+        # old ingredient now uses the new one. Re-linking from the words would match a twin row.
         _write_nutrition(conn, rid, ingredients, recipe["servings"])
         _touch(conn, rid)
         _refresh_fts(conn, rid)

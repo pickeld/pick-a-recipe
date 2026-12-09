@@ -104,3 +104,12 @@ The second review found the following; the stack changed again.
     nutrition row, search index) and moves the revision on, only while the revision still equals the one the swap
     returned. Otherwise 409 `recipe_changed`; an unknown, used, expired or someone else's token is 409
     `undo_expired`.
+
+Third review, fixed in this thread:
+- A swap no longer re-links steps from their words: saved links stay on the swapped row, so a step
+  linked to the old ingredient uses its replacement, and a twin row elsewhere can't take the link.
+- Link Steps reads the recipe revision before asking the model and re-checks it inside its write
+  transaction; an edit or an Undo that landed meanwhile wins (409 `recipe_changed`).
+- Not changed: with the SDK's own debug logging switched on (`OPENAI_LOG=debug`), the OpenAI SDK logs
+  request payloads for every call, private ones included. That is an operator debug setting, off by
+  default; leave it off in production.
