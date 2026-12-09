@@ -80,7 +80,7 @@ def test_metric_copy_converts_only_what_it_can():
 
 def test_us_copy_rounds_and_keeps_the_written_amount():
     out = export_units.schema_export_copy(RECIPE, "us")
-    assert _rows(out)[:3] == [("2 1/4", "cup", "sifted"), ("3-5", "cups", ""), ("10.58", "oz", "(300g)")]
+    assert _rows(out)[:3] == [("2 1/4", "cup", "sifted"), ("3-5", "cups", ""), ("10.5", "oz", "(300g)")]
     small = export_units.schema_export_copy({"recipeIngredients": [_row("yeast", "0.001", "kg")]}, "metric")
     assert _rows(small) == [("1", "g", "(0.001 kg)")]
     tiny = export_units.schema_export_copy({"recipeIngredients": [_row("vanilla", "0.01", "ml")]}, "us")
@@ -288,7 +288,7 @@ def test_reupload_uses_sender_units(http):
                                      "lines": ["480 ml milk (2 cups)", "500 g flour"]}
     # An admin re-sending someone else's entry sends it in the admin's units.
     assert http["reupload_boss"] == {"status": 200, "asked": ["boss"],
-                                     "lines": ["2 cups milk", "1.1 lb flour (500 g)"]}
+                                     "lines": ["2 cups milk", "17.5 oz flour (500 g)"]}
     assert http["history_after"]["recipeIngredient"] == ["2 cups milk", "500 g flour"]
 
 

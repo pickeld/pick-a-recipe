@@ -115,7 +115,7 @@ def test_json_and_bulk_exports_use_requesting_account(http):
     cook, boss = http["json_cook"], http["json_boss"]
     assert cook["lines"] == ["480 ml milk (2 cups)", "500 g flour", "480-960 ml stock (2 to 4 cups)", "1 tbsp sugar"]
     assert (cook["description"], cook["step"]) == ("Bake at 175°C.", "Bake at 175°C.")
-    assert boss["lines"] == ["2 cups milk", "1.1 lb flour (500 g)", "2 to 4 cups stock", "1 tbsp sugar"]
+    assert boss["lines"] == ["2 cups milk", "17.5 oz flour (500 g)", "2 to 4 cups stock", "1 tbsp sugar"]
     assert boss["description"] == "Bake at 350°F."
     for record in (cook, boss):
         assert record["cache"] == "private, no-store"
@@ -135,7 +135,7 @@ def test_cooklang_export_uses_requesting_account(http):
     cook, boss = http["cook_cook"], http["cook_boss"]
     assert "@milk{480%ml}(2 cups)" in cook["body"]
     assert "@stock{480-960%ml}(2 to 4 cups)" in cook["body"]
-    assert "@flour{1.1%lb}(500 g)" in boss["body"]
+    assert "@flour{17 1/2%oz}(500 g)" in boss["body"]
     for record in (cook, boss):
         assert record["cache"] == "private, no-store"
         assert record["type"] == "text/plain; charset=utf-8"

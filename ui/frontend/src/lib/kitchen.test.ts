@@ -99,6 +99,21 @@ describe('durations and amounts', () => {
     assert.equal(formatAmount(null), '')
   })
 
+  it('rounds metric amounts like the recipe page and the exports', () => {
+    assert.equal(formatAmount(247.5, 'ml'), '250') // Python round() sends the half to the even 50
+    assert.equal(formatAmount(242.5, 'g'), '240')
+    assert.equal(formatAmount(997.6, 'g'), '1000')
+    assert.equal(formatAmount(1234, 'ml'), '1230')
+    assert.equal(formatAmount(37.5, 'g'), '38')
+    assert.equal(formatAmount(2.25, 'ml'), '2.2')
+    assert.equal(formatAmount(0.9976, 'kg'), '1')
+    assert.equal(formatAmount(1.236, 'l'), '1.24')
+    assert.equal(formatAmount(0.004, 'g'), '0.004')
+    assert.equal(formatAmount(0.0000004, 'g'), '0.0000004')
+    assert.equal(formatAmount(0.0000004, 'kg'), '0.0000004')
+    assert.equal(formatAmount(250, 'מ"ל'), '250')
+  })
+
   it('splits typed ingredient lists', () => {
     assert.deepEqual(splitIngredients('eggs, tomatoes\n onion ;'), ['eggs', 'tomatoes', 'onion'])
   })

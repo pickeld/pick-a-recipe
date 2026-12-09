@@ -152,13 +152,14 @@ def _merge_into(conn, list_id: int, food: str, amount: float | None, unit: str,
             else:
                 a, fam = to_base(new_amount, r["unit"])
                 b, _ = to_base(amount, unit)
+                # Full precision: rounding is for display, and 0.998 kg would lose 0.4 g before the next merge.
                 new_amount, new_unit = from_base(a + b, fam)
         merged_sources = json.loads(r["source_recipes"] or "[]")
         known = {s.get("id") for s in merged_sources}
         merged_sources += [s for s in sources if s.get("id") not in known]
         conn.execute(
             "UPDATE shopping_items SET quantity_value = ?, unit = ?, source_recipes = ?, updated_at = ? WHERE id = ?",
-            (round(new_amount, 3) if new_amount is not None else None, new_unit,
+            (new_amount, new_unit,
              json.dumps(merged_sources, ensure_ascii=False), _now(), r["id"]),
         )
         return int(r["id"])
@@ -168,7 +169,7 @@ def _merge_into(conn, list_id: int, food: str, amount: float | None, unit: str,
     cur = conn.execute(
         "INSERT INTO shopping_items(list_id, food, quantity_value, unit, aisle, excluded, position, note,"
         " source_recipes, manual, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (list_id, food[:200], round(amount, 3) if amount is not None else None, unit[:40],
+        (list_id, food[:200], amount, unit[:40],
          aisles.classify(food, overrides), 1 if excluded else 0, position, note[:300],
          json.dumps(sources, ensure_ascii=False), 1 if manual else 0, _now()),
     )

@@ -10,6 +10,11 @@ import re
 
 from helpers import coerce_num
 
+# One convention for every conversion: the US label (FDA) measures. A teaspoon
+# is 5 ml, a tablespoon 15, a cup 240 (also the Israeli cup), a fluid ounce 30,
+# and a pint, quart and gallon are 2, 4 and 16 cups. Each is within 1.4% of the
+# customary size (tsp 4.93 ml, cup 236.6, gallon 3785), which is far below what
+# a measuring spoon repeats. Ounce and pound are 28.35 g and 16 times that.
 # Volume units → millilitres. 1 ml of water ≈ 1 g; densities refine that.
 _VOLUME_ML: dict[str, float] = {
     "ml": 1,
@@ -30,9 +35,12 @@ _VOLUME_ML: dict[str, float] = {
     "floz": 30,
     "fluid ounce": 30,
     "fluid ounces": 30,
-    "pint": 473,
-    "quart": 946,
-    "gallon": 3785,
+    "pint": 480,
+    "pints": 480,
+    "quart": 960,
+    "quarts": 960,
+    "gallon": 3840,
+    "gallons": 3840,
     "כפית": 5,
     "כפיות": 5,
     "כף": 15,
@@ -89,6 +97,12 @@ for _alias in _VOLUME_ML:
         _CANONICAL[_alias] = "l"
     elif _alias in {"fl oz", "floz", "fluid ounce", "fluid ounces"}:
         _CANONICAL[_alias] = "fl oz"
+    elif _alias in {"pint", "pints"}:
+        _CANONICAL[_alias] = "pint"
+    elif _alias in {"quart", "quarts"}:
+        _CANONICAL[_alias] = "quart"
+    elif _alias in {"gallon", "gallons"}:
+        _CANONICAL[_alias] = "gallon"
 for _alias in _MASS_G:
     if _alias in {"kg", "kilogram", "kilograms", "ק״ג", 'ק"ג', "קג"}:
         _CANONICAL[_alias] = "kg"
