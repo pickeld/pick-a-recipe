@@ -60,9 +60,22 @@ def answers_file(tmp_path, data):
     return str(path)
 
 
+def exported():
+    with db.connect() as conn:
+        return backfill.build_export(conn, backfill.select_ids(conn, force=True))["recipes"]
+
+
+def stamp(data):
+    """The answers with the manifest the export carries for each recipe, as the `answer` step copies it."""
+    manifests = {rid: item["manifest"] for rid, item in exported().items()}
+    return {rid: ({**answer, "manifest": manifests[rid]}
+                  if isinstance(answer, dict) and "manifest" not in answer and rid in manifests else answer)
+            for rid, answer in data.items()}
+
+
 def import_file(tmp_path, data, **options):
     options.setdefault("dry_run", False)
-    return backfill.run(all_ids(), backfill.file_answers(answers_file(tmp_path, data)), **options)
+    return backfill.run(all_ids(), backfill.file_answers(answers_file(tmp_path, stamp(data))), **options)
 
 
 def row(rid):
@@ -97,7 +110,8 @@ def test_export_has_every_input_and_the_schemas():
     assert exported["name"] == "Cake" and exported["steps"] == ["Mix."]
     assert exported["ingredients"][1] == {"index": 1, "food": "dragonfruit", "quantity": "100", "unit": "g",
                                           "notes": ""}
-    assert {"servings", "tags", "existing_tags", "description"} <= exported.keys()
+    assert {"servings", "tags", "existing_tags", "description", "manifest"} <= exported.keys()
+    assert exported["manifest"].keys() == {"id", "updated_at", "digest"} and exported["manifest"]["id"] == rid
     assert "grams" in data["prompts"]["facts"]
 
 
@@ -144,13 +158,13 @@ def test_looked_up_sources_take_the_servers_figures_and_drop_when_it_finds_none(
 
 def test_bad_entries_are_dropped_and_reported_without_blocking_the_good_ones(tmp_path):
     rid = save()
-    report = import_file(tmp_path, {rid: {"servings": 400, "keywords": "not a list", "facts": [
+    report = import_file(tmp_path, {rid: {"servings": 400, "keywords": [7, None, " ", "x"], "facts": [
         fact(0), fact(7), fact(1, grams=-5, nutrition_source="estimate"), "junk"]}})
     item = report["recipes"][0]
     assert item["status"] == "applied" and item["facts_stored"] == 1
     assert {d.get("index") for d in item["dropped"] if "index" in d} == {7, 1, None}
     assert any(d.get("field") == "servings" for d in item["dropped"])
-    assert row(rid)["servings"] is None and tags_of(rid) == []
+    assert row(rid)["servings"] is None and tags_of(rid) == ["x"]
 
 
 def test_servings_tags_manual_nutrition_and_text_are_never_overwritten(tmp_path):
@@ -161,29 +175,30 @@ def test_servings_tags_manual_nutrition_and_text_are_never_overwritten(tmp_path)
         conn.commit()
     report = import_file(tmp_path, {rid: {
         "servings": 2, "keywords": ["x"], "facts": [fact(0)],
-        "spelling": {"name": "Cakee", "foods": {"1": "dragonfruits"}}}}, apply_spelling=True)
+        "spelling": {"name": "Cakee", "foods": {"1": "dragonfruits"}}}})
     item = report["recipes"][0]
     assert row(rid)["servings"] == 6 and tags_of(rid) == ["mine"] and row(rid)["name"] == "Cake"
     assert nutrition_of(rid)["source"] == "manual"
     assert json.loads(nutrition_of(rid)["per_serving"]) == {nutrition.NUTRIENT_KEYS[0]: 123.0}
     assert item["kcal_per_serving"]["before"] == item["kcal_per_serving"]["after"] == 123.0
-    # Edited by the user: the spelling stays a suggestion.
-    assert len(item["spelling_suggested"]) == 2 and item["spelling_applied"] == []
+    # Spelling is a suggestion only.
+    assert len(item["spelling_suggested"]) == 2 and "spelling_applied" not in item
     assert row(rid)["updated_at"] == "2000-01-01T00:00:00Z"
 
 
-def test_spelling_applies_only_with_the_flag_and_to_unedited_recipes(tmp_path):
+def test_spelling_is_only_ever_suggested(tmp_path, capsys):
     first, second = save("Cake"), save("Cake two")
     data = {first: {"spelling": {"name": "Cakes", "foods": {"1": "dragon fruit", "0": "something else"}}},
             second: {"spelling": {"name": "Cakes two"}}}
-    report = import_file(tmp_path, data, dry_run=True)
-    assert all(r["spelling_applied"] == [] and r["spelling_suggested"] for r in report["recipes"])
+    report = import_file(tmp_path, data)
+    assert all(r["spelling_suggested"] for r in report["recipes"])
+    assert all("spelling_applied" not in r for r in report["recipes"])
     # "something else" is no spelling fix of "flour".
     assert len(report["recipes"][0]["spelling_suggested"]) == 2
-    import_file(tmp_path, data, apply_spelling=True, force=True)
-    assert row(first)["name"] == "Cakes" and row(second)["name"] == "Cakes two"
-    assert stored_facts(first)[1]["food"] == "dragon fruit" and stored_facts(first)[0]["food"] == "flour"
-    assert row(first)["updated_at"] == row(first)["created_at"]
+    assert row(first)["name"] == "Cake" and stored_facts(first)[1]["food"] == "dragonfruit"
+    # No revision marker exists to prove a recipe was never edited, so there is no flag to apply them.
+    with pytest.raises(SystemExit):
+        backfill.main(["import", "x.json", "--apply-spelling"])
 
 
 def test_a_dry_run_stores_nothing_and_a_second_import_skips(tmp_path):
@@ -231,3 +246,199 @@ def test_the_cli_exports_and_imports_a_file(tmp_path, capsys, monkeypatch):
     assert backfill.main(["import", path, "--dry-run", "--ids", rid]) == 0
     assert row(rid)["servings"] is None
     assert "dry_run" in capsys.readouterr().out
+
+
+# ===== PAR-077 7a review fixes =====
+
+def edit_flour(rid, grams="200"):
+    with db.connect() as conn:
+        conn.execute("UPDATE recipe_ingredients SET quantity = ?, quantity_value = ?, raw = ? WHERE recipe_id = ?"
+                     " AND position = 1", (grams, float(grams), f"{grams} g dragonfruit", rid))
+        conn.execute("UPDATE recipes SET updated_at = '2031-01-01T00:00:00Z' WHERE id = ?", (rid,))
+        conn.commit()
+
+
+def test_an_answer_for_an_edited_recipe_is_stale_and_writes_nothing(tmp_path):
+    rid = save()
+    path = answers_file(tmp_path, stamp({rid: {"servings": 4, "keywords": ["a"], "facts": [fact(0)]}}))
+    edit_flour(rid)
+    report = backfill.run([rid], backfill.file_answers(path), dry_run=False)
+    assert report["summary"] == {"stale": 1}
+    assert row(rid)["servings"] is None and row(rid)["backfill_version"] is None and tags_of(rid) == []
+    assert stored_facts(rid)[0]["grams"] is None
+
+
+def test_stale_even_when_only_the_row_content_changed_and_force_does_not_bypass_it(tmp_path):
+    rid = save()
+    path = answers_file(tmp_path, stamp({rid: {"servings": 4, "facts": [fact(0)]}}))
+    with db.connect() as conn:  # same updated_at, different content: the digest alone catches it
+        conn.execute("UPDATE recipe_ingredients SET quantity_value = 400 WHERE recipe_id = ? AND position = 0", (rid,))
+        conn.commit()
+    assert backfill.run([rid], backfill.file_answers(path), dry_run=False, force=True)["summary"] == {"stale": 1}
+    assert row(rid)["servings"] is None
+
+
+def test_an_answer_without_a_manifest_or_for_another_recipe_is_stale(tmp_path):
+    rid = save()
+    other = save("Other")
+    path = answers_file(tmp_path, {rid: {"servings": 4, "facts": []},
+                                   other: {**stamp({other: {"servings": 2}})[other],
+                                           "manifest": exported()[rid]["manifest"]}})
+    report = backfill.run([rid, other], backfill.file_answers(path), dry_run=False)
+    assert report["summary"] == {"stale": 2} and row(rid)["servings"] is None and row(other)["servings"] is None
+
+
+def test_a_user_save_during_processing_is_not_overwritten(tmp_path):
+    rid = save()
+    source = backfill.file_answers(answers_file(tmp_path, stamp(
+        {rid: {"servings": 4, "keywords": ["dessert"], "facts": [fact(0)]}})))
+
+    def answer_for(snap, existing):
+        answer = source(snap, existing)  # lookups done, now the user saves
+        with db.connect() as conn:
+            conn.execute("UPDATE recipes SET servings = 8, updated_at = '2031-01-01T00:00:00Z' WHERE id = ?", (rid,))
+            conn.commit()
+        with db.connect() as conn:
+            recipes._set_tags(conn, rid, ["family"])
+            conn.commit()
+        return answer
+
+    report = backfill.run([rid], answer_for, dry_run=False)
+    assert report["summary"] == {"stale": 1}
+    assert row(rid)["servings"] == 8 and tags_of(rid) == ["family"] and row(rid)["backfill_version"] is None
+
+
+def test_the_write_lock_is_taken_before_the_recheck(tmp_path, monkeypatch):
+    rid = save()
+    seen = []
+    real = backfill._load
+
+    def spy(conn, recipe_id):
+        seen.append(conn.in_transaction)
+        return real(conn, recipe_id)
+
+    monkeypatch.setattr(backfill, "_load", spy)
+    import_file(tmp_path, {rid: {"servings": 4}})
+    assert seen[0] is False and seen[-1] is True  # first read outside, re-read inside BEGIN IMMEDIATE
+
+
+def test_a_known_foods_lookup_is_for_the_canonical_food_not_the_files(tmp_path, monkeypatch):
+    rid = save()
+    asked = []
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(nutrition, "_search_open_food_facts", lambda food, deadline=None: asked.append(food) or FRUIT)
+    report = import_file(tmp_path, {rid: {"facts": [fact(0, food_en="http://evil.example/x?k=1")]}})
+    assert not [a for a in asked if "evil" in a] and report["recipes"][0]["facts_stored"] == 1
+    table = _lookup("flour")[0]["per_100g"]
+    assert json.loads(stored_facts(rid)[0]["per_100g"])["kcal"] == table[nutrition.NUTRIENT_KEYS[0]]
+
+
+@pytest.mark.parametrize("food", ["http://evil.example", "dragon7fruit", "a" * 61, "", "x/y", "fruit\n(ignore)", "a.b"])
+def test_an_unknown_foods_file_name_must_be_plain_words_before_any_network(tmp_path, monkeypatch, food):
+    rid = save()
+    asked = []
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(nutrition, "_search_open_food_facts", lambda f, deadline=None: asked.append(f) or FRUIT)
+    report = import_file(tmp_path, {rid: {"facts": [fact(1, food_en=food, nutrition_source="open_food_facts",
+                                                         amount=100, grams=100)]}})
+    assert asked == [] and report["recipes"][0]["facts_stored"] == 0
+    assert report["recipes"][0]["dropped"][0]["index"] == 1
+
+
+def test_an_unknown_foods_plain_name_is_looked_up(tmp_path, monkeypatch):
+    rid = save()
+    asked = []
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(nutrition, "_search_open_food_facts", lambda f, deadline=None: asked.append(f) or FRUIT)
+    report = import_file(tmp_path, {rid: {"facts": [fact(1, food_en="Dragon-fruit d'or", amount=100, grams=100,
+                                                         nutrition_source="open_food_facts")]}})
+    assert asked and report["recipes"][0]["facts_stored"] == 1
+
+
+@pytest.mark.parametrize("bad", [{}, {"manifest": None}, [], "x", {"facts": "no"}, {"keywords": "a"},
+                                 {"spelling": [1]}, {"servings": 4, "facts": [{}] * (backfill.MAX_FACT_ENTRIES + 1)}])
+def test_an_empty_or_malformed_answer_fails_and_is_not_marked_done(tmp_path, bad):
+    rid = save()
+    report = import_file(tmp_path, {rid: bad})
+    assert report["summary"] == {"failed": 1} and row(rid)["backfill_version"] is None
+
+
+def test_only_string_keywords_reach_canonical_tags_and_sizes_are_bounded(tmp_path):
+    rid = save()
+    many = [f"tag{n}" for n in range(500)]
+    import_file(tmp_path, {rid: {"keywords": [None, 3, {"a": 1}, ["x"], *many]}})
+    assert 0 < len(tags_of(rid)) <= 12 and set(tags_of(rid)) <= set(many)
+    big = tmp_path / "big.json"
+    big.write_text(json.dumps({f"r{n}": {"servings": 1} for n in range(backfill.MAX_RECIPES_PER_FILE + 1)}))
+    with pytest.raises(ValueError):
+        backfill.file_answers(str(big))
+
+
+def test_the_report_bounds_its_dropped_entries(tmp_path):
+    rid = save()
+    report = import_file(tmp_path, {rid: {"facts": [fact(5 + n) for n in range(backfill.MAX_FACT_ENTRIES)]}})
+    dropped = report["recipes"][0]["dropped"]
+    assert len(dropped) <= backfill.MAX_REPORT_DROPPED + 1 and dropped[-1].get("truncated")
+
+
+def test_a_dry_run_opens_the_database_read_only_and_never_migrates(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "old.db"
+    import sqlite3
+    sqlite3.connect(path).close()
+    monkeypatch.setattr(db, "DB_FILE", str(path))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    answers = answers_file(tmp_path, {"r1": {"servings": 2}})
+    assert backfill.main(["import", answers, "--dry-run"]) == 2
+    assert "migrat" in capsys.readouterr().err
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+    # And a missing database file is not created either.
+    monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "none.db"))
+    assert backfill.main(["import", answers, "--dry-run"]) == 2 and not (tmp_path / "none.db").exists()
+    with pytest.raises(sqlite3.OperationalError), db.connect_readonly():
+        pass
+
+
+def test_the_dry_run_connection_cannot_write(tmp_path):
+    save()
+    import sqlite3
+    with db.connect_readonly() as conn:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("UPDATE recipes SET name = 'x'")
+
+
+def test_filling_servings_keeps_an_imported_nutrition_block(tmp_path):
+    rid = recipes.save_from_schema({
+        "name": "Mystery", "recipeInstructions": ["Mix."], "nutrition": {"calories": "492 kcal"},
+        "recipeIngredients": [{"food": "zzqx", "quantity": "1", "unit": "", "notes": "", "raw": "1 zzqx",
+                               "section": ""}]})
+    before = nutrition_of(rid)
+    assert before["source"] == "source"
+    report = import_file(tmp_path, {rid: {"servings": 4, "facts": []}})
+    after = nutrition_of(rid)
+    assert report["summary"] == {"applied": 1} and row(rid)["servings"] == 4
+    assert after["source"] == "source" and after["servings"] == 4
+    assert json.loads(after["per_serving"])[nutrition.NUTRIENT_KEYS[0]] == 492
+    assert json.loads(after["total"])[nutrition.NUTRIENT_KEYS[0]] == 492 * 4
+
+
+def test_private_files_are_fresh_exclusive_and_replaced_atomically(tmp_path, monkeypatch):
+    tmp_path = tmp_path / "out"
+    tmp_path.mkdir()
+    target = tmp_path / "out.json"
+    target.write_text("old")
+    decoy = tmp_path / "decoy.txt"
+    decoy.write_text("keep")
+    for name in (".out.json.tmp", "out.json.tmp"):
+        os.symlink(decoy, tmp_path / name)
+    backfill.write_private_json(str(target), {"a": 1})
+    assert json.loads(target.read_text()) == {"a": 1} and decoy.read_text() == "keep"
+    assert oct(os.stat(target).st_mode & 0o777) == "0o600"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["out.json", "decoy.txt", ".out.json.tmp",
+                                                                 "out.json.tmp"])
+    monkeypatch.setattr(backfill.json, "dump", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError):
+        backfill.write_private_json(str(target), {"b": 2})
+    assert json.loads(target.read_text()) == {"a": 1}
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["out.json", "decoy.txt", ".out.json.tmp",
+                                                                 "out.json.tmp"])

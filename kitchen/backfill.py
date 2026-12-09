@@ -11,15 +11,23 @@ fetching a video again. Two modes share one validation path:
   is admin input and is trusted no further than a model's answer: the same
   validators run (``valid_servings``, ``canonical_tags``, ``clean_facts``) and
   for a looked-up source (``table``, ``open_food_facts``) the server does the
-  lookup itself and takes the figures from it, never from the file.
+  lookup itself and takes the figures from it, never from the file. The food
+  looked up is the one the live row resolves to in the local table; only a row
+  the table does not know may use the file's ``food_en``, and only as plain
+  words (see ``plain_food_name``).
+* Every answer is bound to the recipe it was made for. The export carries a
+  ``manifest`` per recipe (id, ``updated_at``, SHA-256 digest of every field the
+  import reads or writes); the answers file copies it. Import re-reads the
+  recipe inside ``BEGIN IMMEDIATE`` and writes nothing when the digest differs
+  (``stale``: export again). ``--force`` never bypasses this.
 
 The model step itself is not here: the answers are made elsewhere, from the
 export, with the same prompts and schemas.
 
 Never overwritten: manual nutrition, servings already set, existing tags, notes,
-ratings and any edited text. Spelling fixes are suggestions unless
-``--apply-spelling`` is given, and then touch only recipes the user never edited
-(``updated_at`` equal to ``created_at``; this job never changes ``updated_at``).
+ratings and any edited text. Spelling fixes are suggestions only: the schema has
+no revision or edit marker that proves a recipe was never edited (``updated_at``
+has second resolution and no history), so nothing applies them automatically.
 A recipe done under a ``backfill_version`` is skipped next time (``--force``
 redoes it), so a run can be stopped and resumed.
 """
@@ -28,10 +36,15 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
+import re
+import secrets
+import sqlite3
 import sys
 import time
+import unicodedata
 from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -45,11 +58,13 @@ from ingredient_grounding import (
     _with_lookup_values,
     get_grounding_prompt,
 )
-from chef import canonical_tags, existing_tag_names
+from chef import MAX_EXISTING_TAGS, MAX_TAG_LENGTH, canonical_tags
 from chef_tools import ToolRun
 from kitchen import db
-from nutrition import NUTRIENT_KEYS
-from kitchen.recipes import _set_tags, _refresh_fts, _unique_slug, _write_nutrition, compute_nutrition
+from nutrition import NUTRIENT_KEYS, match_food
+from kitchen.recipes import (
+    _refresh_fts, _schema_nutrition_numbers, _set_tags, _write_nutrition, compute_nutrition,
+)
 from recipe_schema import Servings, _require_every_property, to_openai_json_schema, valid_servings
 
 logger = setup_logger(__name__)
@@ -58,6 +73,13 @@ logger = setup_logger(__name__)
 BACKFILL_VERSION = "par-077-1"
 EXPORT_FORMAT = "par-backfill-export/1"
 MAX_FILE_BYTES = 100 * 1024 * 1024
+# Parsed sizes of an answers file (admin input): beyond these the file or answer is refused.
+MAX_RECIPES_PER_FILE = 10000
+MAX_FACT_ENTRIES = 200
+MAX_KEYWORDS = 50
+MAX_SPELLING_ENTRIES = 200
+MAX_REPORT_DROPPED = 50
+MAX_FOOD_NAME = 60
 # One server-side lookup waits this long for Open Food Facts' request budget
 # (nutrition._SearchBudget skips rather than sleeps) before the entry is dropped.
 LOOKUP_PATIENCE_S = 90.0
@@ -105,7 +127,7 @@ def _load(conn, recipe_id: str) -> dict | None:
         "id": recipe_id, "name": row["name"], "description": row["description"],
         "servings": row["servings"] or None, "yield_text": row["yield_text"],
         "schema_json": row["schema_json"], "backfill_version": row["backfill_version"],
-        "edited": row["updated_at"] != row["created_at"],
+        "updated_at": row["updated_at"],
         "tags": [r["name"] for r in conn.execute(
             "SELECT t.name FROM tags t JOIN recipe_tags rt ON rt.tag_id = t.id WHERE rt.recipe_id = ?"
             " ORDER BY t.name", (recipe_id,))],
@@ -115,6 +137,40 @@ def _load(conn, recipe_id: str) -> dict | None:
         "nutrition": nutrition and {"source": nutrition["source"], "coverage": nutrition["coverage"],
                                     "kcal": (json.loads(nutrition["per_serving"] or "{}") or {}).get(CALORIES)},
     }
+
+
+def _existing_tags(conn) -> list[str]:
+    """The library's tag names, most used first, from the connection in use (read-only safe)."""
+    names = [r["name"] for r in conn.execute(
+        "SELECT t.name FROM tags t JOIN recipe_tags rt ON rt.tag_id = t.id GROUP BY t.id"
+        " ORDER BY COUNT(rt.recipe_id) DESC, t.name COLLATE NOCASE LIMIT ?", (MAX_EXISTING_TAGS,))]
+    return [n for n in names if len(n) <= MAX_TAG_LENGTH]
+
+
+def manifest_of(snap: dict) -> dict:
+    """Which version of a recipe an answer is for: id, ``updated_at`` and a digest of what import reads or writes.
+
+    The digest covers the name, description, servings, yield, source schema, tags, steps, the nutrition
+    source (manual or not) and every ingredient row with its id and all columns, facts included.
+    """
+    payload = {
+        "name": snap["name"], "description": snap["description"], "servings": snap["servings"],
+        "yield_text": snap["yield_text"], "schema_json": snap["schema_json"], "tags": sorted(snap["tags"]),
+        "steps": snap["steps"], "ingredients": snap["ingredients"],
+        "nutrition_source": (snap["nutrition"] or {}).get("source"),
+    }
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return {"id": snap["id"], "updated_at": snap["updated_at"],
+            "digest": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
+def _valid_manifest(value: Any) -> bool:
+    return (isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "updated_at", "digest")))
+
+
+def _is_current(manifest: Any, snap: dict) -> bool:
+    keys = ("id", "updated_at", "digest")
+    return _valid_manifest(manifest) and {k: manifest[k] for k in keys} == manifest_of(snap)
 
 
 def _prompted(snap: dict) -> list[dict]:
@@ -139,16 +195,17 @@ def export_recipe(snap: dict, existing_tags: list[str]) -> dict:
         "name": snap["name"], "description": snap["description"],
         "servings": snap["servings"], "tags": snap["tags"],
         "ingredients": _prompted(snap), "steps": snap["steps"],
-        "existing_tags": existing_tags,
+        "existing_tags": existing_tags, "manifest": manifest_of(snap),
     }
 
 
 def build_export(conn, recipe_ids: list[str]) -> dict:
-    existing = existing_tag_names()
+    existing = _existing_tags(conn)
     return {
         "format": EXPORT_FORMAT, "backfill_version": BACKFILL_VERSION,
         "note": ("Recipe text. Do not commit or share. Answer as {recipe_id: {servings, keywords,"
-                 " facts: [IngredientFact...], spelling?: {name?, foods?: {index: spelling}}}}."),
+                 " facts: [IngredientFact...], spelling?: {name?, foods?: {index: spelling}}, manifest}}:"
+                 " copy each recipe's manifest into its answer unchanged."),
         "schemas": {"answer": ANSWER_JSON_SCHEMA, "facts": INGREDIENT_FACTS_JSON_SCHEMA},
         "prompts": {"answer": get_backfill_prompt(), "facts": get_grounding_prompt(with_tools=True)},
         "recipes": {rid: export_recipe(snap, existing) for rid in recipe_ids
@@ -158,8 +215,25 @@ def build_export(conn, recipe_ids: list[str]) -> dict:
 
 # ===== Validating answers =====
 
+def plain_food_name(value: Any) -> str | None:
+    """A file's ``food_en`` as plain words, or None: it leaves the server in a search, so it is checked first.
+
+    1 to 60 characters of letters in any script (with their marks), single spaces, hyphens and
+    apostrophes; no digits, no punctuation, no URLs.
+    """
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.split())
+    if not 1 <= len(name) <= MAX_FOOD_NAME or not any(c.isalpha() for c in name):
+        return None
+    for char in name:
+        if not (char.isalpha() or char in " -'\u2019" or unicodedata.category(char).startswith("M")):
+            return None
+    return name
+
+
 def _lookup_for(entry: dict, food: str, sleep: Callable[[float], None]) -> dict:
-    """The entry with the server's own lookup of the food it names, waiting for the request budget."""
+    """The entry with the server's own lookup of ``entry["food_en"]``, waiting for the request budget."""
     patience = time.monotonic() + LOOKUP_PATIENCE_S
     while True:
         run = ToolRun(max_calls=2, max_lookups=1, deadline=time.monotonic() + LOOKUP_TIMEOUT_S,
@@ -168,6 +242,16 @@ def _lookup_for(entry: dict, food: str, sleep: Callable[[float], None]) -> dict:
         if result.get("reason") != _BUDGET_REASON or time.monotonic() + LOOKUP_RETRY_S >= patience:
             return _with_lookup_values(entry, run)
         sleep(LOOKUP_RETRY_S)
+
+
+def _lookup_target(entry: dict, row_food: str) -> str | None:
+    """The food the server looks up for a looked-up claim, or None when there is nothing safe to look up.
+
+    The live row decides: a food the local table knows is looked up by its canonical name and the file's
+    ``food_en`` is ignored. Only for a row the table does not know may the file's name be searched
+    (Open Food Facts), and only as plain words: the file never picks a search string freely.
+    """
+    return match_food(row_food) or plain_food_name(entry.get("food_en"))
 
 
 def validate_file_facts(raw: Any, snap: dict) -> tuple[dict[int, dict], list[dict]]:
@@ -191,18 +275,21 @@ def validate_file_facts(raw: Any, snap: dict) -> tuple[dict[int, dict], list[dic
             continue
         seen.add(index)
         if entry.get("nutrition_source") in _LOOKED_UP:
-            if isinstance(entry.get("food_en"), str) and entry["food_en"].strip():
-                entry = _lookup_for(entry, rows[index], _sleep)
+            target = _lookup_target(entry, rows[index])
+            if target:
+                entry = _lookup_for({**entry, "food_en": target}, rows[index], _sleep)
             else:
                 entry = {**entry, "per_100g": None}
+                dropped.append({"index": index, "reason": "food name to look up is not plain words"})
         prepared.append(entry)
     facts = clean_facts(prepared, len(snap["ingredients"]))
     kept = {i: f for i, f in facts.items() if i not in repeated}
+    reported = {d["index"] for d in dropped}
     for index in repeated:
         dropped.append({"index": index, "reason": "given twice"})
     for entry in prepared:
         index = entry["index"]
-        if index not in kept and index not in repeated:
+        if index not in kept and index not in repeated and index not in reported:
             looked_up = entry.get("nutrition_source") in _LOOKED_UP and entry.get("per_100g") is None
             dropped.append({"index": index, "reason": "server lookup found no matching figures" if looked_up
                             else "failed validation"})
@@ -210,7 +297,7 @@ def validate_file_facts(raw: Any, snap: dict) -> tuple[dict[int, dict], list[dic
 
 
 def _spelling(raw: Any, snap: dict) -> list[dict]:
-    """The spelling fixes that look like fixes: a changed text close to the old one."""
+    """The spelling fixes that look like fixes: a changed text close to the old one. Suggestions only."""
     out: list[dict] = []
     if not isinstance(raw, dict):
         return out
@@ -223,7 +310,7 @@ def _spelling(raw: Any, snap: dict) -> list[dict]:
 
     consider("name", None, snap["name"], raw.get("name"), 200)
     foods = raw.get("foods") if isinstance(raw.get("foods"), dict) else {}
-    for key, new in foods.items():
+    for key, new in list(foods.items())[:MAX_SPELLING_ENTRIES]:
         row = snap["ingredients"][int(key)] if str(key).isdigit() and int(key) < len(snap["ingredients"]) else None
         if row:
             consider("food", int(key), row["food"], new, 100)
@@ -240,31 +327,32 @@ def _kcal(estimate: dict | None) -> dict | None:
 
 
 def plan_recipe(snap: dict, *, servings: Any, keywords: Any, facts: dict[int, dict], dropped: list[dict],
-                spelling: list[dict], existing_tags: list[str], apply_spelling: bool) -> dict:
+                spelling: list[dict], existing_tags: list[str]) -> dict:
     """What would change for one recipe, nothing written. Only gaps are filled."""
     plan: dict[str, Any] = {"dropped": list(dropped), "facts": {}, "servings": None, "tags": [],
-                            "spelling_applied": [], "spelling_suggested": []}
+                            "spelling_suggested": list(spelling)}
     if snap["servings"] is None:
         plan["servings"] = valid_servings(servings)
         if plan["servings"] is None and servings not in (None, 0):
             plan["dropped"].append({"field": "servings", "reason": "not an integer from 1 to 50"})
     if not snap["tags"]:
-        plan["tags"] = canonical_tags(keywords, existing_tags)
+        plan["tags"] = canonical_tags(
+            [k for k in keywords if isinstance(k, str)][:MAX_KEYWORDS] if isinstance(keywords, list) else [],
+            existing_tags)
     have = {i for i, row in enumerate(snap["ingredients"]) if facts_from_row(row)}
     for index, fact in facts.items():
         if index in have:
             plan["dropped"].append({"index": index, "reason": "row already has facts, kept"})
         else:
             plan["facts"][index] = fact
-    for item in spelling:
-        applies = apply_spelling and not snap["edited"]
-        plan["spelling_applied" if applies else "spelling_suggested"].append(item)
+    if len(plan["dropped"]) > MAX_REPORT_DROPPED:
+        plan["dropped"] = plan["dropped"][:MAX_REPORT_DROPPED] + [{"truncated": True,
+                                                                  "reason": "more entries dropped, not listed"}]
     return plan
 
 
 def _estimate(snap: dict, plan: dict) -> dict | None:
-    rows = [{**row, "food": next((s["to"] for s in plan["spelling_applied"] if s["index"] == i), row["food"]),
-             **({"facts": plan["facts"][i]} if i in plan["facts"] else {})}
+    rows = [{**row, **({"facts": plan["facts"][i]} if i in plan["facts"] else {})}
             for i, row in enumerate(snap["ingredients"])]
     return compute_nutrition(rows, plan["servings"] or snap["servings"])
 
@@ -281,26 +369,19 @@ def apply_plan(conn, snap: dict, plan: dict, version: str) -> None:
     for index, fact in plan["facts"].items():
         conn.execute("UPDATE recipe_ingredients SET " + ", ".join(f"{c} = ?" for c in FACT_COLUMNS)
                      + " WHERE id = ?", (*fact_columns(fact), ingredient_ids[index]))
-    for item in plan["spelling_applied"]:
-        if item["field"] == "name":
-            conn.execute("UPDATE recipes SET name = ?, slug = ? WHERE id = ?",
-                         (item["to"], _unique_slug(conn, item["to"], rid), rid))
-        else:
-            row = snap["ingredients"][item["index"]]
-            conn.execute("UPDATE recipe_ingredients SET food = ?, raw = ? WHERE id = ?",
-                         (item["to"], row["raw"].replace(row["food"], item["to"]), row["id"]))
-    if plan["servings"] or plan["facts"] or any(s["field"] == "food" for s in plan["spelling_applied"]):
+    if plan["servings"] or plan["facts"]:
         servings = plan["servings"] or snap["servings"]
         ingredients = [dict(r) for r in conn.execute(
             "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (rid,))]
-        # No estimate leaves the stored nutrition alone, and manual nutrition is kept by the writer.
-        if compute_nutrition(ingredients, servings):
-            try:
-                schema = json.loads(snap["schema_json"] or "{}")
-            except ValueError:
-                schema = {}
-            _write_nutrition(conn, rid, ingredients, servings, schema)
-    if plan["tags"] or plan["spelling_applied"]:
+        try:
+            schema = json.loads(snap["schema_json"] or "{}")
+        except ValueError:
+            schema = {}
+        # The writer keeps manual nutrition and, with no estimate, falls back to the source's own block
+        # (per serving, total for the new servings). With neither it would delete: leave what is stored.
+        if compute_nutrition(ingredients, servings) or _schema_nutrition_numbers(schema if isinstance(schema, dict) else {}):
+            _write_nutrition(conn, rid, ingredients, servings, schema if isinstance(schema, dict) else {})
+    if plan["tags"]:
         _refresh_fts(conn, rid)
     conn.execute("UPDATE recipes SET backfill_version = ? WHERE id = ?", (version, rid))
 
@@ -308,8 +389,7 @@ def apply_plan(conn, snap: dict, plan: dict, version: str) -> None:
 def _report(snap: dict, plan: dict, status: str, after: dict | None) -> dict:
     before = snap["nutrition"]
     changed = [name for name, value in (("servings", plan["servings"]), ("tags", plan["tags"]),
-                                         ("facts", plan["facts"]), ("spelling", plan["spelling_applied"]))
-               if value]
+                                         ("facts", plan["facts"])) if value]
     manual = bool(before and before["source"] == "manual")
     return {
         "id": snap["id"], "name": snap["name"], "status": status, "changed": changed,
@@ -320,8 +400,7 @@ def _report(snap: dict, plan: dict, status: str, after: dict | None) -> dict:
         "coverage": {"before": before and before["coverage"],
                      "after": (before and before["coverage"]) if manual or after is None else after["coverage"]},
         "nutrition": "manual, kept" if manual else None,
-        "dropped": plan["dropped"], "spelling_applied": plan["spelling_applied"],
-        "spelling_suggested": plan["spelling_suggested"],
+        "dropped": plan["dropped"], "spelling_suggested": plan["spelling_suggested"],
     }
 
 
@@ -329,40 +408,75 @@ Answer = dict[str, Any]
 
 
 def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | None], *, dry_run: bool,
-            apply_spelling: bool, version: str = BACKFILL_VERSION, force: bool = False) -> dict:
-    """One recipe: get the answer, validate, plan, and (unless a dry run) write in one transaction.
+            version: str = BACKFILL_VERSION, force: bool = False) -> dict:
+    """One recipe: get the answer, check it is for this recipe as it is now, plan, and write in one transaction.
 
-    ``answer_for(snapshot, existing_tags)`` returns ``{servings, keywords, facts, dropped?,
-    spelling?}`` where ``facts`` are already validated, or None for no answer.
+    ``answer_for(snapshot, existing_tags)`` returns ``{servings, keywords, facts, manifest, dropped?,
+    spelling?}`` where ``facts`` are already validated, ``manifest`` is the one the answer was made for
+    (``manifest_of`` of the snapshot the model saw), or None for no answer. Lookups happen inside it, before
+    any lock is taken. The recipe is then read again under ``BEGIN IMMEDIATE`` and written only when it still
+    matches the manifest; otherwise the result is ``stale`` and nothing is written (``force`` does not change
+    that). A dry run uses a read-only connection and the same check without the lock.
     """
-    with db.connect() as conn:
+    opener = db.connect_readonly if dry_run else db.connect
+    with opener() as conn:
         snap = _load(conn, recipe_id)
         if not snap:
             return {"id": recipe_id, "status": "not_found"}
         if snap["backfill_version"] == version and not force:
             return {"id": recipe_id, "name": snap["name"], "status": "already_done"}
-        answer = answer_for(snap, existing_tag_names())
+        answer = answer_for(snap, _existing_tags(conn))
         if answer is None:
             return {"id": recipe_id, "name": snap["name"], "status": "no_answer"}
-        plan = plan_recipe(
-            snap, servings=answer.get("servings"), keywords=answer.get("keywords"), facts=answer["facts"],
-            dropped=answer.get("dropped", []), spelling=_spelling(answer.get("spelling"), snap),
-            existing_tags=existing_tag_names(), apply_spelling=apply_spelling)
-        changes_nutrition = plan["servings"] or plan["facts"] or any(
-            s["field"] == "food" for s in plan["spelling_applied"])
-        after = _kcal(_estimate(snap, plan)) if changes_nutrition else None
-        if dry_run:
-            return _report(snap, plan, "dry_run", after)
+        stale = {"id": recipe_id, "name": snap["name"], "status": "stale",
+                 "reason": "recipe changed since the export (or is not in it): export again"}
+        if answer.get("stale"):
+            return stale
         try:
+            if not dry_run:
+                conn.execute("BEGIN IMMEDIATE")
+            snap = _load(conn, recipe_id)
+            if not snap:
+                conn.rollback()
+                return {"id": recipe_id, "status": "not_found"}
+            if not _is_current(answer.get("manifest"), snap):
+                conn.rollback()
+                return stale
+            if snap["backfill_version"] == version and not force:
+                conn.rollback()
+                return {"id": recipe_id, "name": snap["name"], "status": "already_done"}
+            plan = plan_recipe(
+                snap, servings=answer.get("servings"), keywords=answer.get("keywords"), facts=answer["facts"],
+                dropped=answer.get("dropped", []), spelling=_spelling(answer.get("spelling"), snap),
+                existing_tags=_existing_tags(conn))
+            after = _kcal(_estimate(snap, plan)) if plan["servings"] or plan["facts"] else None
+            if dry_run:
+                return _report(snap, plan, "dry_run", after)
             apply_plan(conn, snap, plan, version)
             conn.commit()
         except Exception:
-            conn.rollback()
+            if conn.in_transaction:
+                conn.rollback()
             raise
         return _report(snap, plan, "applied", after)
 
 
 # ===== The answer source and the loop =====
+
+KNOWN_ANSWER_KEYS = ("servings", "keywords", "facts", "spelling")
+
+
+def check_answer(raw: Any) -> dict:
+    """The answer object when it is a usable one, else ValueError: empty or mistyped answers are not "done"."""
+    if not isinstance(raw, dict) or not any(key in raw for key in KNOWN_ANSWER_KEYS):
+        raise ValueError("an answer must be an object with servings, keywords, facts or spelling")
+    for key, kind in (("keywords", list), ("facts", list), ("spelling", dict)):
+        if key in raw and not isinstance(raw[key], kind):
+            raise ValueError(f"answer field {key!r} has the wrong type")
+    if len(raw.get("facts") or []) > MAX_FACT_ENTRIES:
+        raise ValueError("answer has too many fact entries")
+    return raw
+
 
 def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
     """Answers from an admin's file: a JSON object ``{recipe_id: answer}``."""
@@ -372,31 +486,33 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("answer file must be a JSON object keyed by recipe id")
+    if len(data) > MAX_RECIPES_PER_FILE:
+        raise ValueError("answer file has too many recipes")
 
     def answer_for(snap: dict, _existing: list[str]) -> Answer | None:
         raw = data.get(snap["id"])
         if raw is None:
             return None
-        if not isinstance(raw, dict):
-            raise ValueError("an answer must be an object")
+        raw = check_answer(raw)
+        manifest = raw.get("manifest")
+        if not _is_current(manifest, snap):  # before any lookup leaves the server
+            return {"stale": True}
         facts, dropped = validate_file_facts(raw.get("facts"), snap)
         return {"servings": raw.get("servings"), "keywords": raw.get("keywords"), "facts": facts,
-                "dropped": dropped, "spelling": raw.get("spelling")}
+                "dropped": dropped, "spelling": raw.get("spelling"), "manifest": manifest}
 
     answer_for.ids = list(data)  # type: ignore[attr-defined]
     return answer_for
 
 
 def run(recipe_ids: list[str], answer_for: Callable[[dict, list[str]], Answer | None], *, dry_run: bool,
-        apply_spelling: bool = False, force: bool = False, max_failures: int = 5,
-        version: str = BACKFILL_VERSION) -> dict:
+        force: bool = False, max_failures: int = 5, version: str = BACKFILL_VERSION) -> dict:
     """Process recipes in order; stop after ``max_failures`` failures in a row."""
     results: list[dict] = []
     streak, stopped = 0, False
     for rid in recipe_ids:
         try:
-            result = process(rid, answer_for, dry_run=dry_run, apply_spelling=apply_spelling,
-                             version=version, force=force)
+            result = process(rid, answer_for, dry_run=dry_run, version=version, force=force)
             streak = 0
         except Exception as exc:
             logger.warning("[Backfill] %s failed: %s", rid, type(exc).__name__)
@@ -414,21 +530,37 @@ def run(recipe_ids: list[str], answer_for: Callable[[dict, list[str]], Answer | 
 
 # ===== Command line =====
 
-def _write_private(path: str, data: dict) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2)
+def write_private_json(path: str, data: Any) -> None:
+    """Write JSON to ``path`` as a new private file: exclusive 0600 temp file beside it, then an atomic replace."""
+    directory, name = os.path.split(os.path.abspath(path))
+    tmp = os.path.join(directory, f".{name}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def _print_report(report: dict, path: str | None) -> None:
     if path:
-        _write_private(path, report)
+        write_private_json(path, report)
     for item in report["recipes"]:
         kcal = item.get("kcal_per_serving") or {}
         print(f"{item['status']:12} {item['id']} {item.get('name', '')[:40]!r}"
               f" changed={','.join(item.get('changed') or []) or '-'}"
               f" kcal {kcal.get('before')} -> {kcal.get('after')} dropped={len(item.get('dropped') or [])}")
     print(json.dumps({k: report[k] for k in ("version", "dry_run", "stopped", "summary")}))
+    if report["summary"].get("stale"):
+        print("Stale answers were not applied: the recipe changed after the export. Export again.",
+              file=sys.stderr)
     if path:
         print(f"Full report (recipe names inside, do not commit): {path}")
 
@@ -446,26 +578,36 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("--out", required=True, help="output JSON file (recipe text inside; never commit)")
     imp = sub.add_parser("import", parents=[common], help="apply answers from a JSON file")
     imp.add_argument("file")
-    imp.add_argument("--dry-run", action="store_true", help="compute and report, store nothing")
-    imp.add_argument("--apply-spelling", action="store_true",
-                     help="apply spelling fixes to recipes the user never edited (else suggestions only)")
+    imp.add_argument("--dry-run", action="store_true",
+                     help="compute and report, store nothing; needs an already migrated database, opened"
+                          " read-only (still looks foods up on Open Food Facts)")
     args = parser.parse_args(argv)
 
-    db.migrate()
-    with db.connect() as conn:
-        ids = select_ids(conn, ids=args.ids, force=args.force)
-        if args.mode == "export":
-            ids = ids[:args.limit] if args.limit else ids
-            _write_private(args.out, build_export(conn, ids))
-            print(f"Exported {len(ids)} recipe(s) to {args.out} (recipe text inside; never commit it)")
-            return 0
+    read_only = args.mode == "export" or args.dry_run
+    if not read_only:
+        db.migrate()
+    try:
+        with db.connect_readonly() as conn:
+            if read_only and not db.is_migrated(conn):
+                print("The database is not migrated: start the server (or import without --dry-run) once first.",
+                      file=sys.stderr)
+                return 2
+            ids = select_ids(conn, ids=args.ids, force=args.force)
+            if args.mode == "export":
+                ids = ids[:args.limit] if args.limit else ids
+                write_private_json(args.out, build_export(conn, ids))
+                print(f"Exported {len(ids)} recipe(s) to {args.out} (recipe text inside; never commit it)")
+                return 0
+    except sqlite3.OperationalError as exc:
+        print(f"Cannot open the database read-only: {exc}", file=sys.stderr)
+        return 2
     answer_for = file_answers(args.file)
-    ids = [rid for rid in ids if rid in set(answer_for.ids)]  # type: ignore[attr-defined]
+    wanted = set(answer_for.ids)  # type: ignore[attr-defined]
+    ids = [rid for rid in ids if rid in wanted]
     ids = ids[:args.limit] if args.limit else ids
-    report = run(ids, answer_for, dry_run=args.dry_run, apply_spelling=args.apply_spelling,
-                 force=args.force, max_failures=args.max_failures)
+    report = run(ids, answer_for, dry_run=args.dry_run, force=args.force, max_failures=args.max_failures)
     _print_report(report, args.report)
-    return 1 if report["stopped"] else 0
+    return 1 if report["stopped"] or report["summary"].get("failed") else 0
 
 
 if __name__ == "__main__":

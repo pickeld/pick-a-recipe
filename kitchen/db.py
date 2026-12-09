@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import urllib.parse
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -35,6 +36,22 @@ def connect() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(DB_FILE, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def connect_readonly() -> Iterator[sqlite3.Connection]:
+    """A read-only connection to an existing database: it cannot create, migrate or write.
+
+    Raises ``sqlite3.OperationalError`` when the file does not exist.
+    """
+    uri = "file:" + urllib.parse.quote(os.path.abspath(DB_FILE)) + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 5000")
     try:
         yield conn
@@ -408,6 +425,23 @@ def current_version(conn: sqlite3.Connection) -> int:
     )
     row = conn.execute("SELECT MAX(version) FROM kitchen_schema_version").fetchone()
     return int(row[0] or 0)
+
+
+def is_migrated(conn: sqlite3.Connection) -> bool:
+    """True when every migration and added column is there. Reads only, unlike ``current_version``."""
+    try:
+        version = conn.execute("SELECT MAX(version) FROM kitchen_schema_version").fetchone()[0]
+        if int(version or 0) < MIGRATIONS[-1][0]:
+            return False
+        present: dict[str, set[str]] = {}
+        for table, column, _ in ADDED_COLUMNS:
+            if table not in present:
+                present[table] = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in present[table]:
+                return False
+    except sqlite3.Error:
+        return False
+    return True
 
 
 def migrate() -> int:

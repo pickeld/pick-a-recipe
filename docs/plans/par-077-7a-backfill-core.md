@@ -15,7 +15,7 @@ stacked on this:
 | `import FILE` | an admin's file `{recipe_id: {servings, keywords, facts: [IngredientFact...], spelling?}}`, made elsewhere with the same schemas and tools |
 
 Flags: `--dry-run` (compute and report, write nothing), `--limit`, `--ids`, `--force` (redo recipes already done),
-`--max-failures N` (default 5 in a row), `--report FILE`, `--apply-spelling`.
+`--max-failures N` (default 5 in a row), `--report FILE`.
 
 ### Validation of a file (admin input, never trusted beyond a model's answer)
 
@@ -36,9 +36,9 @@ nutrition is untouched (`_write_nutrition` keeps it); notes, ratings, collection
 written. Nutrition is recomputed only when servings, facts or an applied food spelling changed, and a failed
 estimate leaves the stored one alone. `updated_at` is never changed by the job.
 
-Spelling fixes (`spelling: {name?, foods?: {index: text}}`) are reported as suggestions. With `--apply-spelling`
-they are applied only to a recipe the user never edited (`updated_at == created_at`), and only when the new text
-is close to the old one (similarity 0.7), so a rewrite is not taken for a fix.
+Spelling fixes (`spelling: {name?, foods?: {index: text}}`) are reported as suggestions only (similarity 0.7 to the
+old text, so a rewrite is not taken for a fix). Nothing applies them: at this base the schema has no revision or edit
+marker, and `updated_at` has second resolution and no history, so "never edited" cannot be proved.
 
 ### Idempotence, resume, failure
 
@@ -77,3 +77,37 @@ nutrition; the table's figures replace the file's; Open Food Facts figures come 
 entry whose lookup fails is dropped; bad entries are dropped and reported while good ones apply; servings, tags,
 manual nutrition and edited text are kept; spelling needs the flag and an unedited recipe; a dry run writes nothing;
 a second import skips; stop after consecutive failures, reset by a success; the CLI. `ai-inventory.yaml` lists the new prompt.
+
+## Changes from the plan
+
+Review of the first version (PAR-077 7a blockers):
+
+- **Answers are bound to the recipe.** `export` writes `manifest` per recipe: `{id, updated_at, digest}`, the digest
+  a SHA-256 of the name, description, servings, yield, source schema, tags, steps, nutrition source and every
+  ingredient row with its id and all columns. The answers file copies it into each answer. `import` reads and does
+  its lookups first (the early check skips the lookups of a recipe that is already stale), then opens
+  `BEGIN IMMEDIATE`, re-reads the recipe, recomputes the digest and writes only on an exact match; otherwise the
+  result is `stale` and nothing is written. An answer without a manifest, or with another recipe's, is stale too.
+  `--force` redoes finished recipes but never skips this check. A recipe written by the job changes its own digest,
+  so a forced second run needs a new export. A stale result is reported and printed, not counted as a failure.
+- **Lookup target.** For `table` / `open_food_facts` the live row decides. A row whose food `nutrition.match_food`
+  resolves is looked up by that canonical food and the file's `food_en` is ignored. Any other row may use the file's
+  `food_en` only when it is plain words (1-60 characters, letters of any script with their marks, single spaces,
+  hyphens, apostrophes; no digits, URLs or other punctuation), checked before any network call; else the entry is
+  dropped with a reason.
+- **Answer shape and sizes.** An answer must be an object with at least one of `servings`, `keywords`, `facts`,
+  `spelling`, with the right container types; otherwise the recipe fails and stays unmarked. Only string keywords reach
+  `canonical_tags` (at most 50 considered). Bounds: 10000 recipes per file, 200 fact entries and 200 spelling entries
+  per recipe, 50 dropped entries per recipe in the report.
+- **Spelling is suggestion-only for every recipe**, and `--apply-spelling` is removed: no revision marker exists.
+  A later migration that adds one (for example an `edited_at` set by every user edit path) can bring the flag back.
+- **Dry run does not migrate.** `export` and `import --dry-run` open the database read-only
+  (`file:...?mode=ro`, `db.connect_readonly`), require it to be migrated already (`db.is_migrated`, reads only) and
+  exit 2 otherwise; a missing file is not created. A preview still makes Open Food Facts requests for entries whose
+  food the local table does not know (no `--no-network`); it writes nothing locally.
+- **Servings fill keeps the source's block.** After servings or facts change, the nutrition writer runs whenever an
+  estimate or the source's own nutrition block exists, so an imported block with no servings stays per serving
+  (492 kcal) and its total follows the new servings; manual nutrition is kept; with neither, stored nutrition is left.
+- **Private files.** `write_private_json`: a new `O_CREAT|O_EXCL|O_NOFOLLOW` 0600 temp file beside the target, fsync,
+  `os.replace`, removed on failure. Used for the export and the report.
+- The CLI exits 1 when the run stopped or any recipe failed.
