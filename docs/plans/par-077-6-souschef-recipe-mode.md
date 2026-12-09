@@ -65,4 +65,6 @@ Review of the first 6a found problems; the stack changed as follows.
   stored units.
 - Applying is no whole-list PATCH. Step 6a2 adds `POST /recipes/<id>/ingredients/<ingredient_id>/swap`, which
   replaces one row only if it still equals `expected`.
+- A 503 from Sous Chef carries `code`: `ai_not_configured` (no provider; retrying won't help) or `ai_failed`
+  (anything else; try again). The web shows the existing "needs an AI provider" message only for the first.
 - The shared rate-limit test alternates chat and ask-step calls.

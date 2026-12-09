@@ -283,7 +283,14 @@ def test_no_provider_is_503(client, monkeypatch):
         raise ai_providers.ProviderConfigError("No AI provider is configured.")
 
     monkeypatch.setattr(ai_providers, "AiSession", unconfigured)
-    assert _chat(client, _recipe()).status_code == 503
+    resp = _chat(client, _recipe())
+    assert resp.status_code == 503 and resp.get_json()["code"] == "ai_not_configured"
+
+
+def test_a_failing_provider_is_503_with_its_own_code(client, ai):
+    ai.error = RuntimeError("boom")
+    resp = _chat(client, _recipe())
+    assert resp.status_code == 503 and resp.get_json()["code"] == "ai_failed"
 
 
 def test_neither_message_nor_reply_is_logged(client, ai, logged):

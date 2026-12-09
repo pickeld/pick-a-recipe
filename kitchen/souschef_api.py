@@ -33,7 +33,8 @@ def _one_at_a_time():
     try:
         yield user
     except souschef.SousChefUnavailable as exc:
-        raise KitchenError(str(exc), 503) from exc
+        code = "ai_not_configured" if isinstance(exc, souschef.SousChefNotConfigured) else "ai_failed"
+        raise KitchenError(str(exc), 503, code=code) from exc
     finally:
         with _busy_lock:
             _busy.discard(user)

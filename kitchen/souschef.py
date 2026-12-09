@@ -50,6 +50,10 @@ class SousChefUnavailable(RuntimeError):
     """No AI provider is configured, or it failed."""
 
 
+class SousChefNotConfigured(SousChefUnavailable):
+    """No AI provider is configured: a failure retrying will not fix."""
+
+
 # ===== Structured outputs =====
 
 class Substitution(BaseModel):
@@ -169,9 +173,9 @@ def _ask(system: str, payload: dict, model: type[BaseModel], *,
     try:
         session = AiSession()
     except ProviderConfigError as exc:
-        raise SousChefUnavailable(str(exc)) from exc
+        raise SousChefNotConfigured(str(exc)) from exc
     except Exception as exc:
-        raise SousChefUnavailable(f"No AI provider is configured: {exc}") from exc
+        raise SousChefNotConfigured(f"No AI provider is configured: {exc}") from exc
     try:
         text = session.complete_json(
             system, json.dumps(payload, ensure_ascii=False),
