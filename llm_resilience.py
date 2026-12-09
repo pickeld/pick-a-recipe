@@ -92,6 +92,15 @@ class ModelUnavailableError(RuntimeError):
     """Raised when a model and all its fallbacks are unavailable."""
 
 
+class DeadlineExceeded(RuntimeError):
+    """The caller's deadline (``time.monotonic()``) passed before or during a request."""
+
+
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise DeadlineExceeded("deadline passed")
+
+
 def is_model_unavailable_error(exc: BaseException) -> bool:
     """Return True if the exception looks like 'this model is gone/unusable'."""
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
@@ -132,8 +141,11 @@ def candidate_models(provider: str, configured_model: str) -> list[str]:
     return ordered
 
 
-def _call_with_transient_retry(call, model: str, provider: str):
+def _call_with_transient_retry(call, model: str, provider: str, deadline: float | None = None):
     """Call call(model), retrying on transient errors with back-off.
+
+    With a ``deadline``, no attempt starts after it and no back-off runs past
+    it: a retry that would not fit raises ``DeadlineExceeded`` instead.
 
     Raises:
         _TransientExhausted: all retries consumed by transient errors — caller
@@ -142,6 +154,7 @@ def _call_with_transient_retry(call, model: str, provider: str):
     """
     last_exc: BaseException | None = None
     for attempt in range(1, _TRANSIENT_MAX_RETRIES + 1):
+        _check_deadline(deadline)
         try:
             return call(model)
         except Exception as exc:
@@ -150,6 +163,8 @@ def _call_with_transient_retry(call, model: str, provider: str):
             last_exc = exc
             if attempt < _TRANSIENT_MAX_RETRIES:
                 delay = _TRANSIENT_RETRY_DELAYS[attempt - 1]
+                if deadline is not None and time.monotonic() + delay >= deadline:
+                    raise DeadlineExceeded(f"no time left to retry: {exc}") from exc
                 logger.warning(
                     "%s model '%s' transient error on attempt %d/%d (%s). "
                     "Retrying in %ds…",
@@ -166,7 +181,7 @@ def _call_with_transient_retry(call, model: str, provider: str):
 
 
 def call_with_model_fallback(provider, configured_model, call, *, persist=True,
-                             persist_model=None, provider_label=None):
+                             persist_model=None, provider_label=None, deadline=None):
     """Run ``call(model)`` against each candidate model until one succeeds.
 
     Failure handling per model:
@@ -183,6 +198,8 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             keeps its settings. Suppressed by ``persist=False``.
         provider_label: what to call this provider in the error, since several
             configured providers can share a dialect.
+        deadline: a ``time.monotonic()`` value no attempt or back-off may
+            pass (``DeadlineExceeded``).
 
     Returns:
         ``(result, used_model)``
@@ -198,7 +215,9 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
     for index, model in enumerate(candidates):
         remaining = candidates[index + 1:]
         try:
-            result = _call_with_transient_retry(call, model, provider)
+            result = _call_with_transient_retry(call, model, provider, deadline)
+        except DeadlineExceeded:
+            raise
         except _TransientExhausted as exc:
             # All retries on this model exhausted — try next fallback
             last_error = exc.__cause__ or exc
@@ -221,6 +240,8 @@ def call_with_model_fallback(provider, configured_model, call, *, persist=True,
             )
             continue
 
+        # A late answer is not one: nothing is remembered from it.
+        _check_deadline(deadline)
         if persist and persist_model is not None and model != configured_model:
             try:
                 persist_model(model)

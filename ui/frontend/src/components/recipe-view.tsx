@@ -216,6 +216,7 @@ export function RecipeView({ recipe }: RecipeViewProps) {
             <Separator />
             <div>
               <h3 className="mb-2 text-sm font-semibold">{t('nutrition.title')}</h3>
+              {recipe.nutritionIncomplete && <Badge variant="outline" className="mb-2 border-amber-500">{t('nutrition.incomplete')}</Badge>}
               <div className="flex flex-wrap gap-2">
                 {nutritionChips.map(({ key, value }) => (
                   <div

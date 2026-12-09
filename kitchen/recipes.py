@@ -280,8 +280,12 @@ def compute_nutrition(ingredients: list[dict], servings: float | None) -> dict |
          "facts": i.get("facts") or facts_from_row(i)}
         for i in ingredients
     ]
+    from nutrition import local_only
+
     try:
-        return estimate_nutrition(rows, servings)
+        # A grounded recipe costs its rows without facts from the local table only, as its preview did.
+        with local_only(any(r["facts"] for r in rows)):
+            return estimate_nutrition(rows, servings)
     except Exception as exc:
         logger.info("[Kitchen] nutrition estimate skipped: %s", exc)
         return None
@@ -1069,6 +1073,28 @@ PER_SERVING_SOURCES = ("manual", "source")
 PER_SERVING_KNOWN_SQL = "(n.source <> 'auto' OR r.servings > 0)"
 
 
+# Display thresholds, mirrored in ui/frontend/src/lib/nutrition-display.ts: below
+# MIN_SHARE the figures are not shown, exported or sent on at all; from MIN_SHARE
+# up to FULL_SHARE they carry an "Incomplete estimate" label where the UI has one.
+NUTRITION_MIN_SHARE = 0.4
+NUTRITION_FULL_SHARE = 0.8
+
+
+def nutrition_share(source: str | None, coverage: float | None, matched: int | None,
+                    usable: int | None) -> float | None:
+    """Share of a computed estimate that was counted, for the display thresholds.
+
+    The weighed-gram coverage when stored, else matched/usable lines. None for
+    figures entered by hand or taken from the source (always shown) and for an
+    estimate with nothing to count.
+    """
+    if source != "auto":
+        return None
+    if coverage is not None:
+        return float(coverage)
+    return (matched or 0) / usable if usable else 0.0
+
+
 def _nutrition_payload(row: sqlite3.Row | None, base: float | None, target: float | None) -> dict | None:
     if not row:
         return None
@@ -1349,7 +1375,9 @@ def list_recipes(
             " m.favorite, m.rating, cl.last_cooked, cl.cook_count,"
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
             " (SELECT per_serving FROM recipe_nutrition n WHERE n.recipe_id = r.id"
-            f" AND {PER_SERVING_KNOWN_SQL}) AS per_serving"
+            f" AND {PER_SERVING_KNOWN_SQL}) AS per_serving,"
+            " (SELECT json_array(n.source, n.coverage, n.matched, n.usable) FROM recipe_nutrition n"
+            " WHERE n.recipe_id = r.id) AS n_meta"
             f" {base_sql} ORDER BY {order} LIMIT ? OFFSET ?",
             all_params + [max(1, min(int(limit), 200)), max(0, int(offset))],
         ).fetchall()
@@ -1365,6 +1393,7 @@ def list_recipes(
     items = []
     for r in rows:
         per_serving = json.loads(r["per_serving"]) if r["per_serving"] else {}
+        share = nutrition_share(*json.loads(r["n_meta"])) if r["n_meta"] else None
         items.append({
             "id": r["id"],
             "slug": r["slug"],
@@ -1379,6 +1408,8 @@ def list_recipes(
             "last_cooked": r["last_cooked"],
             "cook_count": r["cook_count"] or 0,
             "calories": per_serving.get("calories"),
+            # Share of the estimate that was counted; None when entered by hand or absent.
+            "nutrition_coverage": share,
             "source_kind": r["source_kind"],
             "language": r["language"],
             "created_at": r["created_at"],
@@ -1728,9 +1759,14 @@ def recipe_to_schema(recipe_id: str, *, units: str = "original") -> dict:
     # Without servings there is no per-serving figure: an empty object is not a set of zeros,
     # and the document's own (older) nutrition would be stale.
     schema.pop("nutrition", None)
-    if data["nutrition"] and data["nutrition"]["per_serving"]:
-        from nutrition import schema_nutrition
-        schema["nutrition"] = schema_nutrition(data["nutrition"]["per_serving"])
+    schema.pop("nutritionIncomplete", None)
+    exported = data["nutrition"]
+    if exported and exported["per_serving"]:
+        share = nutrition_share(exported["source"], exported.get("coverage"), exported["matched"], exported["usable"])
+        # Below the cutoff the estimate is not exported; hand-entered and source figures always are.
+        if share is None or share >= NUTRITION_MIN_SHARE:
+            from nutrition import schema_nutrition
+            schema["nutrition"] = schema_nutrition(exported["per_serving"])
     for key in [k for k, v in schema.items() if v in ("", None, [])]:
         schema.pop(key)
     if units == "original":
