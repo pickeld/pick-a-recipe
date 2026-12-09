@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from recipe_schema import (
     apply_yield_nutrition_guardrails,
     bound_step_times,
     clamp_servings,
+    valid_servings,
     carry_step_times,
     clean_section,
     clean_steps,
@@ -160,10 +162,15 @@ MAX_TAG_LENGTH = 40
 
 def existing_tag_names() -> list[str]:
     """The library's tag names, most used first, for the model to reuse; [] when unavailable."""
+    from kitchen import db
+
+    if not os.path.exists(db.DB_FILE):  # connect() would create an empty file
+        return []
     try:
         from kitchen.recipes import list_tags
 
-        return [t["name"] for t in list_tags(limit=MAX_EXISTING_TAGS)]
+        names = [t["name"] for t in list_tags(limit=MAX_EXISTING_TAGS)]
+        return [n for n in names if len(n) <= MAX_TAG_LENGTH]
     except sqlite3.Error as exc:
         logger.info("[Chef] Existing tags unavailable: %s", type(exc).__name__)
         return []
@@ -181,23 +188,18 @@ def canonical_tags(tags: list[str], existing: list[str]) -> list[str]:
     """
     known: dict[str, str] = {}
     for name in existing:
-        known.setdefault(_tag_key(name), name)
+        if len(name) <= MAX_TAG_LENGTH:
+            known.setdefault(_tag_key(name), name)
     out: list[str] = []
     seen: set[str] = set()
     for tag in tags if isinstance(tags, list) else []:
-        text = " ".join(unicodedata.normalize("NFC", str(tag)).split())[:MAX_TAG_LENGTH].strip()
-        key = _tag_key(text)
+        key = _tag_key(tag)
         if not key or key in seen:
             continue
         seen.add(key)
-        out.append(known.get(key, text))
+        # Match first, then cap: a long tag must not collide with a stored short one.
+        out.append(known.get(key) or " ".join(unicodedata.normalize("NFC", str(tag)).split())[:MAX_TAG_LENGTH].strip())
     return out[:MAX_TAGS]
-
-
-def _valid_servings(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return clamp_servings(value)
 
 
 def postprocess_recipe(data: dict, source_url: str | None) -> dict:
@@ -299,11 +301,10 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
     data["recipeInstructions"] = clean_steps(data.get("recipeInstructions") or [])
 
     # The model's integer, or unknown (0, out of bounds): the estimate fills it in.
-    servings = _valid_servings(data.get("servings"))
-    if servings is None:
-        data.pop("servings", None)
-    else:
-        data["servings"] = servings
+    # An explicit 0 means the model could not tell; the estimate fills it in. A draft
+    # without the key (the user retyped the yield) stays without it.
+    if "servings" in data:
+        data["servings"] = valid_servings(data["servings"]) or 0
 
     return data
 
@@ -589,7 +590,7 @@ class Chef:
         )
 
     def _enrich_yield_and_nutrition(self, recipe: dict) -> dict:
-        need_yield = _valid_servings(recipe.get("servings")) is None
+        need_yield = valid_servings(recipe.get("servings")) is None
         need_prep_time = not str(recipe.get("prepTime") or "").strip()
         need_cook_time = not str(recipe.get("cookTime") or "").strip()
         need_total_time = not str(recipe.get("totalTime") or "").strip()
@@ -619,7 +620,7 @@ class Chef:
         run = ToolRun()
         try:
             tool_results = self.session.run_tools(
-                get_yield_nutrition_prompt(with_tools=True),
+                get_yield_nutrition_prompt(with_tools=True, need_servings=need_yield),
                 json.dumps(payload, ensure_ascii=False),
                 CHEF_TOOLS,
                 run.handlers(),
@@ -636,7 +637,7 @@ class Chef:
         payload["tool_results"] = tool_results
 
         response_text = self._call_llm(
-            get_yield_nutrition_prompt(),
+            get_yield_nutrition_prompt(need_servings=need_yield),
             json.dumps(payload, ensure_ascii=False),
             schema_name="yield_nutrition",
             json_schema=NUTRITION_JSON_SCHEMA,

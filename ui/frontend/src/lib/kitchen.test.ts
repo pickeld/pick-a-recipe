@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 
 import {
   addDays, formatAmount, formatClock, ingredientText, isoToMinutes, minutesToIso, monthGrid, planServings, recipeDirection, splitIngredients,
-  stepServings, textDirection, weekStart,
+  stepServings, textDirection, weekStart, withEditedYield,
 } from './kitchen-format.ts'
 import { applyQueue, enqueue, remapTempId, type QueuedOp } from './shopping-queue.ts'
 import type { ShoppingItem, ShoppingPayload } from './kitchen.ts'
@@ -176,5 +176,25 @@ describe('planServings', () => {
 
   it('falls back to the recipe for a missing, zero, negative or non-numeric value', () => {
     for (const raw of [null, '', ' ', '0', '-3', 'abc', 'Infinity']) assert.equal(planServings(raw), null, String(raw))
+  })
+})
+
+describe('withEditedYield', () => {
+  const draft = { name: 'Cookies', recipeYield: '4 servings', servings: 4 }
+
+  it('drops the structured servings when the yield is retyped', () => {
+    const out = withEditedYield(draft, '4', '6', 6)
+    assert.equal(out.recipeYield, '6')
+    assert.ok(!('servings' in out))
+  })
+
+  it('clears the yield and the count together', () => {
+    const out = withEditedYield(draft, '4', '', null)
+    assert.equal(out.recipeYield, '')
+    assert.ok(!('servings' in out))
+  })
+
+  it('keeps the count and the yield text when the yield is untouched', () => {
+    assert.equal(withEditedYield(draft, '4', ' 4 ', 4), draft)
   })
 })

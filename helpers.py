@@ -322,7 +322,8 @@ def parse_nutrition_value(value: str | None) -> float:
 
 
 def extract_servings(recipe_data: dict) -> int:
-    """Servings of an extracted recipe (its validated "servings" integer), else the number in recipeYield.
+    """Servings of a recipe: its validated "servings" integer (1 when that is an explicit unknown),
+    else, for recipes without the key, the number in recipeYield.
     
     Args:
         recipe_data: Recipe dictionary containing 'recipeYield' field.
@@ -330,9 +331,11 @@ def extract_servings(recipe_data: dict) -> int:
     Returns:
         Integer number of servings, defaults to 1 if not found.
     """
-    given = recipe_data.get("servings")
-    if isinstance(given, int) and not isinstance(given, bool) and 1 <= given <= 50:
-        return given
+    if "servings" in recipe_data:
+        # The model answered: its integer, or an explicit unknown. Never read its display text.
+        from recipe_schema import valid_servings
+
+        return valid_servings(recipe_data["servings"]) or 1
     ry = recipe_data.get("recipeYield") or ""
     m = re.search(r"(\d+(?:[.,]\d+)?)", str(ry))
     if m:
@@ -427,17 +430,17 @@ STEP_SECTION_RULES = """\
 
 TAG_RULES = """\
 - "keywords" (array of 3 to 6 tags in {target_lang}): the course or meal type, the main ingredients, a named key product or flavour, and the cuisine when it is clear. Add a diet tag only when every ingredient allows it. No hashtags, no creator names, no religious dietary categories.
-- "existing_tags" lists the tags already in the library, most used first. When an entry means the same thing as a tag you want, return it spelled exactly as listed. Create a new tag only when you are confident none of them fits.
+- "existing_tags" lists the tags already in the library, most used first. When an entry means the same thing as a tag you want, return it spelled exactly as listed; a reused existing tag is kept exactly as given, never translated or reworded. Create a new tag only when you are confident none of them fits.
 """
 
 
 SPELLING_RULES = """\
-- Fix only clear recognition errors in audio_transcript and on_screen_text: similar-looking or similar-sounding letters swapped by text recognition or speech-to-text, or right-to-left text whose words came out in the wrong order. Keep correct names, brands and wording. Never translate.
+- Fix only clear recognition errors in audio_transcript and on_screen_text: similar-looking or similar-sounding letters swapped by text recognition or speech-to-text, or right-to-left text whose words came out in the wrong order. Keep correct names, brands and wording. Correcting a recognition error is not translating: the language rule above still decides the language of the output.
 """
 
 
 QUANTITY_RULES = """\
-- A percentage written after a product name (cheese 9%, cream 35%) describes the product: put it in "notes", never in "quantity". A ratio such as "salt 2% of the flour" stays as written in "notes" with "quantity" empty.
+- A percentage written after a product name goes in "notes", never in "quantity", only when it clearly describes the product's composition (fat, alcohol, cocoa: cream 35%, cheese 9%). Any other percentage, such as "salt 2% of the flour", stays as written in "notes" with "quantity" empty.
 - Never reconstruct an amount you are not sure of: leave "quantity" and "unit" empty.
 """
 
@@ -575,21 +578,24 @@ done, answer with a short note; a later step writes the JSON.
 """
 
 
-def get_yield_nutrition_prompt(*, with_tools: bool = False) -> str:
+def get_yield_nutrition_prompt(*, with_tools: bool = False, need_servings: bool = True) -> str:
     target_lang = _get_target_lang() or SOURCE_LANGUAGE
     addendum = YIELD_TOOLS_ADDENDUM if with_tools else ""
+    servings_line = ("- servings (number of portions; if unclear, infer a reasonable integer based on ingredient amounts)\n"
+                     if need_servings else "")
+    servings_rule = ("Servings 1–50 only. Output recipeYield in " + target_lang + "."
+                     if need_servings else 'The servings are already known: return "servings": 0 and "recipeYield": "".')
     shape_intro = ("A later step returns a JSON object shaped like this:" if with_tools
                    else "Return a single valid JSON object with:")
     return f"""You are a culinary timing assistant.
 Given a recipe's ingredients and instructions, estimate:
-- servings (number of portions; if unclear, infer a reasonable integer based on ingredient amounts)
-- prepTime, cookTime, totalTime as ISO-8601 durations
+{servings_line}- prepTime, cookTime, totalTime as ISO-8601 durations
 Leave every nutrition field as "". Do not guess macros; another step looks those up from ingredients.
 Assumptions must be realistic; if an item is truly unclear, leave it out.
 {shape_intro}
 {{
   "servings": <int>,
-  "recipeYield": "<string in {target_lang}, e.g., '4 מנות' for Hebrew or '4 servings' for English>",
+  "recipeYield": "<short display text for the yield in {target_lang}>",
   "prepTime": "PT15M",
   "cookTime": "PT30M",
   "totalTime": "PT45M",
@@ -606,5 +612,5 @@ Assumptions must be realistic; if an item is truly unclear, leave it out.
   }}
 }}
 Time values must be in ISO 8601 duration format (e.g., "PT30M" for 30 minutes, "PT1H" for 1 hour, "PT1H30M" for 1 hour 30 minutes). Use "" if unknown.
-Servings 1–50 only. Output recipeYield in {target_lang}.
+{servings_rule}
 {addendum}"""

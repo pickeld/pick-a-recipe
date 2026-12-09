@@ -81,3 +81,15 @@ unset target language names no language.
 - The existing test that expected no model call with `recipeYield="2"` now passes `servings=2` too.
 - Parity: server-only; both apps get it through the WebView. The apps open `/privacy` in the browser (server
   rendered), so the privacy text change needs no native change.
+- Review round 2 (the model returns data, our code only validates):
+  - `servings` is strict in `RecipeExtraction` and the yield estimate (`valid_servings`): a bool, string, float or
+    count outside 1..50 becomes an explicit unknown, `servings: 0`, never coerced. `helpers.extract_servings`,
+    `save_from_schema` and the photo/PDF importer treat the key as explicit: no fallback to the model's display
+    text. Without the key (legacy recipes, other importers, a retyped yield) the text fallback stays.
+  - The editor drops `servings` when the yield text changes; export takes the count from the current DB row.
+  - Tags: matched before the 40-character cut, stored names over 40 are not reuse candidates, list entries are
+    never split on commas (only a legacy single string is).
+  - Prompts: recognition fixes are not translation, reused tags are kept as given, a percentage goes to notes only
+    when it describes the product's composition; the yield/timing fallback names no language and asks for servings
+    only when the count is unknown.
+  - `existing_tag_names` makes no empty DB file; `list_tags(limit=0)` returns no rows.

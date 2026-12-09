@@ -22,6 +22,7 @@ from helpers import get_recipe_system_prompt, get_web_recipe_system_prompt  # no
 from recipe_schema import (  # noqa: E402
     RECIPE_JSON_SCHEMA,
     RecipeExtraction,
+    YieldNutritionEstimate,
     parse_recipe_extraction,
     recipe_dict_from_extraction,
     to_gemini_json_schema,
@@ -163,11 +164,126 @@ def test_web_recipe_sends_and_canonicalizes_tags():
 
 # ===== Servings =====
 
-@pytest.mark.parametrize("given, kept", [(4, 4), (0, None), (99, None), (-1, None), (True, None), ("4", None)])
+@pytest.mark.parametrize("given, kept", [(4, 4), (0, 0), (99, 0), (-1, 0), (True, 0), ("4", 0), (4.0, 0)])
 def test_servings_are_validated(given, kept):
+    """A wrong type is an explicit unknown (0), never coerced."""
     recipe = postprocess_recipe({"servings": given, "recipeYield": "x"}, "u")
-    assert recipe.get("servings") == kept
+    assert recipe["servings"] == kept
     assert recipe["recipeYield"] == "x"
+    assert "servings" not in postprocess_recipe({"recipeYield": "x"}, "u")
+
+
+@pytest.mark.parametrize("given", [True, "4", 4.0, 99, 0])
+def test_the_extraction_models_do_not_coerce_servings(given):
+    assert RecipeExtraction.model_validate(_extraction(servings=given)).servings == 0
+    assert YieldNutritionEstimate.model_validate(_nutrition(servings=given)).servings == 0
+    assert RecipeExtraction.model_validate(_extraction(servings=4)).servings == 4
+
+
+def test_an_explicit_unknown_never_reads_the_display_text(tmp_path, monkeypatch):
+    from helpers import extract_servings
+    from kitchen.recipes import get_recipe, save_from_schema
+
+    _library(tmp_path, monkeypatch)
+    assert extract_servings({"servings": 0, "recipeYield": "99 cookies"}) == 1
+    assert extract_servings({"servings": True, "recipeYield": "99 cookies"}) == 1
+    assert extract_servings({"servings": 6, "recipeYield": "99 cookies"}) == 6
+    assert extract_servings({"recipeYield": "8 portions"}) == 8  # legacy: no key
+    base = {"name": "r", "recipeIngredient": ["1 egg"], "recipeInstructions": [{"@type": "HowToStep", "text": "x"}]}
+    unknown = get_recipe(save_from_schema({**base, "servings": 0, "recipeYield": "99 cookies"}))
+    assert unknown["base_servings"] is None and unknown["yield_text"] == "99 cookies"
+    legacy = get_recipe(save_from_schema({**base, "recipeYield": "8 portions"}))
+    assert legacy["base_servings"] == 8
+
+
+def test_photo_import_validates_servings():
+    from kitchen.importers import _extraction_to_schema
+
+    for given, kept in ((12, 12), (99, 0)):
+        text = json.dumps(_extraction(servings=given, recipeYield="99 cookies"))
+        assert _extraction_to_schema(text)["servings"] == kept
+
+
+def test_timing_only_prompt_does_not_ask_for_servings():
+    from helpers import get_yield_nutrition_prompt
+
+    with patch("helpers._get_target_lang", return_value=""):
+        timing = get_yield_nutrition_prompt(need_servings=False)
+        both = get_yield_nutrition_prompt()
+    assert "estimate:\n- servings" in both and "- servings" not in timing
+    assert '"servings": 0' in timing
+    for text in (timing, both):
+        assert "מנות" not in text and "Hebrew" not in text and "English" not in text
+
+
+def _library(tmp_path, monkeypatch):
+    from kitchen import db, images
+
+    monkeypatch.setattr(db, "DB_FILE", str(tmp_path / "test.db"))
+    monkeypatch.setattr(db, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(images, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(db, "_initialized_for", None)
+    db.migrate()
+
+
+def test_export_takes_servings_from_the_current_row(tmp_path, monkeypatch):
+    from kitchen.recipes import recipe_to_schema, save_from_schema, update_recipe
+
+    _library(tmp_path, monkeypatch)
+    rid = save_from_schema({
+        "name": "r", "servings": 4, "recipeYield": "4 servings", "recipeIngredient": ["1 egg"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "x"}],
+    })
+    assert recipe_to_schema(rid)["servings"] == 4
+    update_recipe(rid, {"servings": 6})
+    assert recipe_to_schema(rid)["servings"] == 6
+    update_recipe(rid, {"servings": None})
+    assert "servings" not in recipe_to_schema(rid)
+
+
+def test_tags_are_atomic_and_six_tags_store_as_six(tmp_path, monkeypatch):
+    from kitchen.recipes import get_recipe, save_from_schema
+
+    _library(tmp_path, monkeypatch)
+    tags = ["dessert", "chocolate, dark", "baking", "cake", "party", "easy"]
+    rid = save_from_schema({
+        "name": "r", "keywords": tags, "recipeIngredient": ["1 egg"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "x"}],
+    })
+    assert sorted(get_recipe(rid)["tags"]) == sorted(tags)
+    legacy = save_from_schema({
+        "name": "s", "keywords": "a, b", "recipeIngredient": ["1 egg"],
+        "recipeInstructions": [{"@type": "HowToStep", "text": "x"}],
+    })
+    assert sorted(get_recipe(legacy)["tags"]) == ["a", "b"]
+
+
+def test_a_long_tag_is_matched_before_it_is_cut():
+    stored = "X" * 40
+    # Cut first would collide with the stored name; matching first keeps the model's own tag.
+    assert canonical_tags(["x" * 40 + "y"], [stored]) == ["x" * 40]
+    assert canonical_tags(["x" * 40], [stored]) == [stored]
+    # A stored name over the cap is never a reuse candidate.
+    assert canonical_tags(["y" * 45], ["y" * 45]) == ["y" * 40]
+
+
+def test_existing_tags_with_a_missing_database_creates_no_file(tmp_path, monkeypatch):
+    from kitchen import db
+
+    path = tmp_path / "nope" / "kitchen.db"
+    monkeypatch.setattr(db, "DB_FILE", str(path))
+    assert existing_tag_names() == []
+    assert not path.exists() and not path.parent.exists()
+
+
+def test_list_tags_limit_zero_returns_nothing(tmp_path, monkeypatch):
+    from kitchen.recipes import list_tags, save_from_schema
+
+    _library(tmp_path, monkeypatch)
+    save_from_schema({"name": "r", "keywords": ["a", "b"], "recipeIngredient": ["1 egg"],
+                      "recipeInstructions": [{"@type": "HowToStep", "text": "x"}]})
+    assert list_tags(limit=0) == []
+    assert len(list_tags(limit=1)) == 1 and len(list_tags()) == 2
 
 
 @pytest.mark.parametrize("servings", [0, 99])
@@ -248,7 +364,8 @@ def test_prompts_carry_the_quality_rules(prompt):
     assert "spelled exactly as listed" in text and "confident none of them fits" in text
     assert '"servings" (integer): the number of portions the recipe makes as written' in text
     assert "Use 0 only when that is impossible" in text and "never a placeholder" in text
-    assert "(cheese 9%, cream 35%)" in text and 'never in "quantity"' in text
+    assert "(fat, alcohol, cocoa: cream 35%, cheese 9%)" in text and 'never in "quantity"' in text
+    assert "kept exactly as given" in text
     assert "Never reconstruct an amount you are not sure of" in text
     assert "calls to action" in text and "appended to that step" in text
 

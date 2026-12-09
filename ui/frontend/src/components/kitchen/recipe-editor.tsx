@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 
 import type { Recipe, RecipePatch, SchemaRecipe } from '@/lib/kitchen'
-import { isoToMinutes, minutesToIso } from '@/lib/kitchen-format'
+import { isoToMinutes, minutesToIso, withEditedYield } from '@/lib/kitchen-format'
 import {
   ingredientInputs, ingredientLine, ingredientRows, ingredientText, rowsToText, schemaIngredients, schemaSteps,
   stepInputs, textToRows,
@@ -100,10 +100,9 @@ export function valuesToPatch(v: EditorValues): RecipePatch & { servings: number
 export function valuesToSchema(v: EditorValues, base: SchemaRecipe = { name: '' }): SchemaRecipe {
   const p = valuesToPatch(v)
   return {
-    ...base,
+    ...withEditedYield(base, valuesFromSchema(base).servings, v.servings, p.servings),
     name: p.name ?? '',
     description: p.description,
-    recipeYield: p.servings ? String(p.servings) : '',
     prepTime: p.prep_time,
     cookTime: p.cook_time,
     totalTime: p.total_time,
