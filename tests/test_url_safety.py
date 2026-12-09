@@ -168,7 +168,7 @@ class InventoryTests(unittest.TestCase):
 
         report = ingest_ai_inventory()
         analysis = report["ai_inventory"]["ast_analysis"]
-        self.assertEqual(len(analysis["prompts"]), 6)
+        self.assertEqual(len(analysis["prompts"]), 8)
         self.assertGreaterEqual(len(analysis["guardrails"]), 8)
         self.assertEqual(
             [row["name"] for row in analysis["tools"]],

@@ -449,7 +449,7 @@ def _search_open_food_facts(food: str, deadline: float | None = None) -> _N | No
             return _off_cache[key]
 
     if not _off_budget.take():
-        logger.info("[Nutrition] Open Food Facts budget spent; skipping %r", food)
+        logger.info("[Nutrition] Open Food Facts budget spent; skipping a lookup")
         return None
 
     result: _N | None = None
@@ -490,15 +490,9 @@ def _search_open_food_facts(food: str, deadline: float | None = None) -> _N | No
                 usable.append(parsed)
         if usable:
             result = _median_by_nutrient(usable)
-            logger.info(
-                "[Nutrition] Open Food Facts matched %r from %d product(s)",
-                food, len(usable),
-            )
+            logger.info("[Nutrition] Open Food Facts matched from %d product(s)", len(usable))
     except Exception as exc:
-        logger.info(
-            "[Nutrition] Open Food Facts lookup skipped for %r: %s",
-            food, type(exc).__name__,
-        )
+        logger.info("[Nutrition] Open Food Facts lookup skipped: %s", type(exc).__name__)
         return None
 
     with _off_cache_lock:

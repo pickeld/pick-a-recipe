@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any, Callable
 
 from helpers import setup_logger
-from llm_resilience import DeadlineExceeded, _call_with_transient_retry, call_with_model_fallback
+from llm_resilience import DeadlineExceeded, _call_with_transient_retry, call_with_model_fallback, describe_error
 from recipe_schema import extract_json, to_gemini_json_schema
 
 logger = setup_logger(__name__)
@@ -452,6 +452,10 @@ def _image_b64(path: str) -> str:
         return base64.standard_b64encode(handle.read()).decode("utf-8")
 
 
+class ToolTurnFailed(RuntimeError):
+    """A tool-calling turn the provider reported as failed, incomplete or cancelled."""
+
+
 class AiSession:
     """One configured provider plus the model actually being used.
 
@@ -631,7 +635,7 @@ class AiSession:
             set_config_value("ai_providers", serialize_providers(updated))
             config.reload()
         except Exception as exc:
-            logger.warning("[AI] Could not persist working model %r: %s", model, exc)
+            logger.warning("[AI] Could not persist working model %r: %s", model, describe_error(exc))
 
     def complete_json(
         self,
@@ -991,10 +995,6 @@ _IMAGE_CALLS: dict[str, Callable] = {
 # until it answers without asking or the turn cap is reached. Only the
 # records are returned; the caller makes its own structured call afterwards.
 
-def _short_args(args: dict) -> str:
-    return ", ".join(f"{k}={str(v)[:40]!r}" for k, v in list(args.items())[:4])
-
-
 _TOOL_ARG_CHARS = 120
 _TOOL_ARG_KEYS = 8
 _TOOL_NAME_CHARS = 64
@@ -1048,7 +1048,8 @@ class _ToolLog:
                 result = handler(args)
             except Exception as exc:
                 result = {"error": type(exc).__name__}
-        logger.info("[AI] Tool %s(%s)%s", name, _short_args(args),
+        # Arguments, and a tool name we don't offer, are model output that can carry recipe text: never logged.
+        logger.info("[AI] Tool %s (%d argument(s))%s", name if handler is not None else "<unknown>", len(args),
                     " -> error" if "error" in result else "")
         self.records.append({"tool": name, "args": args, "result": result})
         return result
@@ -1134,6 +1135,9 @@ def _openai_tools(session, system_prompt, user_content, tools, log: _ToolLog,
         resp = session._run_pinned(lambda model: session.client.responses.create(
             model=model, input=history, tools=specs,
         ))
+        if getattr(resp, "status", None) in ("failed", "incomplete", "cancelled"):
+            # A failed turn is not a finished one; its error text stays out of the message.
+            raise ToolTurnFailed(f"tool turn {resp.status}")
         output = list(resp.output or [])
         calls = [item for item in output if getattr(item, "type", "") == "function_call"]
         if not calls:
