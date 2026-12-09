@@ -8,6 +8,7 @@ import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
 import { recipeExportUrl, type RecipeExportFormat } from '@/lib/recipe-exports'
+import type { HistoryTurn, RecipeChatReply } from '@/lib/recipe-chat'
 
 // ===== Types =====
 
@@ -196,7 +197,17 @@ export interface RecipePatch {
 }
 
 /** A plain line, or a line under a section heading. */
-export type IngredientInput = string | { raw: string; section: string }
+export type IngredientInput = string | {
+  raw: string
+  section: string
+  /** A full row, as an applied swap or its undo sends it; the server rebuilds raw when it is empty. */
+  food?: string
+  quantity?: string
+  unit?: string
+  notes?: string
+  optional?: boolean
+  scalable?: boolean
+}
 export type StepInput = string | { text: string; section: string }
 
 export interface Collection {
@@ -631,6 +642,8 @@ export const kitchen = {
       servings: opts.servings ?? undefined,
       units: opts.units && opts.units !== 'original' ? opts.units : undefined,
     })}`, { method: 'POST', json: body, signal }),
+  chatRecipe: (id: string, body: { message: string; history: HistoryTurn[]; lang: 'en' | 'he' }, signal?: AbortSignal) =>
+    request<RecipeChatReply>(`${K}/recipes/${encodeURIComponent(id)}/ai/chat`, { method: 'POST', json: body, signal }),
   linkSteps: (id: string) =>
     request<{ updated: number }>(`${K}/recipes/${encodeURIComponent(id)}/ai/link-steps`, { method: 'POST' }),
 
