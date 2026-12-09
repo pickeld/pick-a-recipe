@@ -1067,9 +1067,10 @@ def swap_ingredient(recipe_id: str, ingredient_id: int, expected: Any, replaceme
 
     ``expected`` is every field the swap overwrites (food, quantity, unit, notes, section,
     raw, optional, scalable). One transaction: compare, update the row in place (its id and
-    position stay), re-link steps for this ingredient only (other links, AI ones included,
-    are kept), recompute nutrition as an edit does and refresh the search index. The row,
-    every step's links and the nutrition row as they were are kept for ``undo_swap``.
+    position stay) without its facts, re-link steps for this ingredient only (other links,
+    AI ones included, are kept), recompute nutrition as an edit does and refresh the search
+    index. The row with its facts, every step's links and the nutrition row as they were are
+    kept for ``undo_swap``.
 
     Returns ``{"id": recipe id, "token": undo token, "revision": the recipe's new revision}``.
     """
@@ -1103,9 +1104,11 @@ def swap_ingredient(recipe_id: str, ingredient_id: int, expected: Any, replaceme
         nutrition = conn.execute("SELECT * FROM recipe_nutrition WHERE recipe_id = ?", (rid,)).fetchone()
         snapshot = {"row": dict(row), "links": {s["id"]: s["ingredient_refs"] for s in steps},
                     "nutrition": dict(nutrition) if nutrition else None}
+        # A new food: the old row's weight and nutrition facts do not describe it.
         conn.execute(
             "UPDATE recipe_ingredients SET section = ?, food = ?, quantity = ?, quantity_value = ?,"
-            " quantity_max = ?, unit = ?, notes = ?, raw = ?, scalable = ? WHERE id = ?",
+            " quantity_max = ?, unit = ?, notes = ?, raw = ?, scalable = ?, "
+            + ", ".join(f"{k} = NULL" for k in FACT_COLUMNS) + " WHERE id = ?",
             (norm["section"], norm["food"], norm["quantity"], norm["quantity_value"], norm["quantity_max"],
              norm["unit"], norm["notes"], norm["raw"], norm["scalable"], ingredient_id),
         )

@@ -11,7 +11,9 @@ from flask import Flask
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from kitchen import db, images, recipes, recipes_api, souschef, web  # noqa: E402
+import nutrition  # noqa: E402
+from ingredient_facts import FACT_COLUMNS  # noqa: E402
+from kitchen import db, images, import_api, library, recipes, recipes_api, souschef, web  # noqa: E402
 
 FIELDS = ("food", "quantity", "unit", "notes", "section", "raw", "optional", "scalable")
 HEAD = {"X-Test-User": "cook"}
@@ -30,6 +32,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "_current_user", lambda: request.headers.get("X-Test-User"))
     app = Flask(__name__)
     app.register_blueprint(recipes_api.bp, url_prefix="/api/kitchen")
+    app.register_blueprint(import_api.bp, url_prefix="/api/kitchen")
     return app.test_client()
 
 
@@ -401,3 +404,108 @@ def test_link_steps_gives_way_to_an_undo_that_landed_while_the_model_answered(cl
     with pytest.raises(RecipeConflict):
         souschef.link_steps(rid)
     assert refs(rid) == [[0], [0, 1, 2], []]
+
+
+def fact(food_en, kcal, grams):
+    per_100g = {"kcal": kcal, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0,
+                "sugar_g": 0, "sodium_mg": 0, "cholesterol_mg": 0}
+    return {"amount": grams, "amount_max": 0, "unit": "g", "grams": grams, "grams_basis": "stated",
+            "food_en": food_en, "per_100g": per_100g, "nutrition_source": "table"}
+
+
+def grounded():
+    """A recipe the grounding tools weighed: its rows carry the server's facts, not the table's numbers."""
+    return recipes.save_from_schema({
+        "name": "Bread", "servings": 2, "url": "https://example.com/bread",
+        "recipeIngredients": [
+            {"food": "flour", "quantity": "200", "unit": "g", "notes": "", "raw": "200 g flour",
+             "facts": fact("wheat flour", 300, 200)},
+            {"food": "butter", "quantity": "50", "unit": "g", "notes": "", "raw": "50 g butter",
+             "facts": fact("butter", 100, 50)},
+        ],
+        "recipeInstructions": [{"text": "Mix the flour and the butter."}],
+    }, source_kind="web", trusted_facts=True)
+
+
+def facts_of(rid, ingredient_id):
+    row = raw_row(rid, ingredient_id)
+    return {k: row[k] for k in FACT_COLUMNS}
+
+
+def test_a_swap_drops_the_old_foods_facts_costs_locally_and_undo_restores_them(client, monkeypatch):
+    import url_safety
+
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    nutrition._off_cache.clear()
+    lookups = []
+    monkeypatch.setattr(url_safety, "safe_get", lambda *a, **k: lookups.append(a) or 1 / 0)
+    rid = grounded()
+    flour, butter = rows(rid)
+    row, nutrition_before = raw_row(rid, butter["id"]), nutrition_row(rid)
+    flour_facts = facts_of(rid, flour["id"])
+    assert row["grams"] == 50 and row["food_en"] == "butter"
+    assert recipes.get_recipe(rid)["nutrition"]["breakdown"][1]["kcal"] == 50
+
+    done = swap(client, rid, butter, oil(food="quuxberry jam", quantity="40", unit="g")).get_json()
+    # A new food: none of the old row's facts survive on it; the other row keeps its own.
+    assert all(v is None for v in facts_of(rid, butter["id"]).values())
+    assert facts_of(rid, flour["id"]) == flour_facts
+    after = recipes.get_recipe(rid)["nutrition"]
+    assert after["breakdown"][0]["kcal"] == 600
+    assert after["breakdown"][1]["kcal"] != 50
+    # A grounded recipe costs its unweighed rows from the local table only.
+    assert lookups == []
+
+    assert undo(client, rid, butter, done).status_code == 200
+    assert raw_row(rid, butter["id"]) == row
+    assert {k: v for k, v in nutrition_row(rid).items() if k != "updated_at"} == \
+        {k: v for k, v in nutrition_before.items() if k != "updated_at"}
+    assert recipes.get_recipe(rid)["nutrition"]["breakdown"][1]["kcal"] == 50
+
+
+def _stage_and_commit(client, doc, override=None):
+    staged = client.post("/api/kitchen/import/schema", json={"json": doc}, headers=HEAD).get_json()
+    payload = {"token": staged["token"], "on_duplicate": "replace"}
+    if override is not None:
+        payload["overrides"] = {"0": override}
+    resp = client.post("/api/kitchen/import/commit", json=payload, headers=HEAD)
+    assert resp.status_code == 200, resp.data
+    return resp.get_json()["ids"]
+
+
+@pytest.mark.parametrize("path", ["staged import", "staged import with an override", "approved extraction"])
+def test_replacing_writes_move_the_revision_and_refuse_an_older_undo(client, path):
+    rid = grounded()
+    butter = rows(rid)[1]
+    done = swap(client, rid, butter, oil()).get_json()
+    doc = {"@type": "Recipe", "name": "Bread", "url": "https://example.com/bread", "servings": 2,
+           "recipeIngredient": ["200 g flour", "50 g butter"], "recipeInstructions": ["Mix."]}
+    if path == "approved extraction":
+        assert library.save_pipeline_recipe(doc, None) == rid
+    else:
+        override = {"name": "Bread", "recipeIngredient": ["200 g flour", "60 g butter"]} \
+            if path.endswith("override") else None
+        assert _stage_and_commit(client, doc, override) == [rid]
+    assert revision(rid) > done["revision"]
+    resp = undo(client, rid, butter, done)
+    assert resp.status_code == 409 and resp.get_json()["code"] == "recipe_changed"
+    assert rows(rid)[1]["food"] == "butter" and rows(rid)[1]["quantity"] in ("50", "60")
+
+
+def test_a_sous_chef_save_is_a_new_recipe_a_swap_and_undo_work_on(client, monkeypatch):
+    import ai_providers
+
+    def no_provider():
+        raise ai_providers.ProviderConfigError("none")
+
+    monkeypatch.setattr(ai_providers, "AiSession", no_provider)
+    rid = souschef.save_draft({"name": "Stew", "recipeYield": "2", "keywords": [],
+                               "recipeIngredient": ["50 g butter", "1 onion"],
+                               "recipeInstructions": ["Cook."]}, created_by="cook")
+    assert (revision(rid) or 0) == 0
+    butter = rows(rid)[0]
+    row = raw_row(rid, butter["id"])
+    done = swap(client, rid, butter, oil()).get_json()
+    assert done["revision"] == 1
+    assert undo(client, rid, butter, done).status_code == 200
+    assert raw_row(rid, butter["id"]) == row
