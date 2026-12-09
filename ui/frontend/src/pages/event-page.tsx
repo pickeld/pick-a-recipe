@@ -2,15 +2,14 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { CalendarDays, Minus, MoreHorizontal, PartyPopper, Plus, ShoppingCart, Trash2, TriangleAlert, X } from 'lucide-react'
+import { CalendarDays, Minus, MoreHorizontal, PartyPopper, Plus, ShoppingCart, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ApiError } from '@/lib/api'
-import { kitchen, type Course, type EventDetail, type EventDish } from '@/lib/kitchen'
-import { clampGuests, conflictingDishes, COURSES, groupByCourse, kosherNotices, localized, MAX_GUESTS, MIN_GUESTS } from '@/lib/events'
+import { kitchen, type Course, type EventDish } from '@/lib/kitchen'
+import { clampGuests, COURSES, groupByCourse, localized, MAX_GUESTS, MIN_GUESTS } from '@/lib/events'
 import { parseISODate } from '@/lib/kitchen-format'
 import { appNavigate } from '@/lib/native/navigation'
-import { cn } from '@/lib/utils'
 import { AppLink } from '@/components/app-link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -20,7 +19,6 @@ import { NativeMenu } from '@/components/ui/native-menu'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, PageHeader, RecipeImage, errorText } from '@/components/kitchen/bits'
-import { KosherBadge } from '@/components/kitchen/kosher'
 import { RecipePicker } from '@/components/kitchen/recipe-picker'
 
 const NO_COURSE = 'none'
@@ -53,33 +51,15 @@ function GuestStepper({ value, busy, onChange }: { value: number; busy: boolean;
   )
 }
 
-function KosherNotices({ event }: { event: EventDetail }) {
-  const { t } = useTranslation()
-  const notices = kosherNotices(event.kosher_check)
-  if (!notices.length) return null
-  return (
-    <div role="status" data-testid="kosher-notices" className="grid gap-1 rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-      {notices.map((n) => (
-        <p key={n.kind} className="flex items-start gap-1.5">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-          {n.kind === 'conflict' ? t('events.conflict') : t(`events.${n.kind === 'unknown' ? 'unknownDishes' : 'againstExpect'}`, { count: n.count })}
-        </p>
-      ))}
-      <p className="text-xs opacity-80">{t('events.kosherHint')} {t('kosher.hint')}</p>
-    </div>
-  )
-}
-
-function DishRow({ dish, courses, flagged, onCourse, onRemove }: {
+function DishRow({ dish, courses, onCourse, onRemove }: {
   dish: EventDish
   courses: Course[]
-  flagged: boolean
   onCourse: (course: Course | null) => void
   onRemove: () => void
 }) {
   const { t } = useTranslation()
   return (
-    <li className={cn('grid gap-2 rounded-lg border p-2', flagged && 'border-amber-500')} data-testid="event-dish">
+    <li className="grid gap-2 rounded-lg border p-2" data-testid="event-dish">
       <div className="flex items-center gap-3">
         <RecipeImage src={dish.image_url} alt="" seed={dish.name} className="size-12 shrink-0 rounded-md" />
         <div className="min-w-0 flex-1">
@@ -88,7 +68,6 @@ function DishRow({ dish, courses, flagged, onCourse, onRemove }: {
             {dish.scaled ? t('events.scaledFor', { count: dish.servings ?? 0, base: dish.base_servings ?? 0 }) : t('events.notScaled')}
           </p>
         </div>
-        <KosherBadge info={dish.kosher} />
         <Button size="icon-xs" variant="ghost" onClick={onRemove} aria-label={t('events.removeDish', { name: dish.name })}><X /></Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -166,7 +145,6 @@ export function EventPage() {
   if (isLoading || !event) return <div className="mx-auto grid max-w-3xl gap-3"><Skeleton className="h-10" /><Skeleton className="h-40" /></div>
 
   const groups = groupByCourse(event.courses, event.dishes)
-  const flagged = conflictingDishes(event.kosher_check)
   const missing = COURSES.filter((c) => !event.courses.includes(c))
   const dateText = parseISODate(event.date).toLocaleDateString(i18n.language === 'he' ? 'he-IL' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
@@ -210,7 +188,6 @@ export function EventPage() {
       {event.preset_info?.note && (
         <p className="rounded-lg border px-3 py-2 text-sm" data-testid="preset-note">{localized(event.preset_info.note, i18n.language)}</p>
       )}
-      <KosherNotices event={event} />
 
       {!groups.length && <p className="text-sm text-muted-foreground">{t('events.emptyMenu')}</p>}
       {groups.map((group) => {
@@ -231,7 +208,6 @@ export function EventPage() {
                       key={dish.id}
                       dish={dish}
                       courses={event.courses}
-                      flagged={flagged.has(dish.id)}
                       onCourse={(course) => void run(() => kitchen.updateEventDish(id, dish.id, { course }))}
                       onRemove={() => void run(() => kitchen.removeEventDish(id, dish.id))}
                     />

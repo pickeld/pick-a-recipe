@@ -3,22 +3,19 @@
  * The server stores the rules, never recipe ids, and runs them on every read.
  */
 
-import { KOSHER_VALUES, type KosherValue } from './kosher.ts'
-
 export const SORTS = ['newest', 'name', 'rating', 'quickest', 'recently_cooked', 'least_recent', 'random'] as const
 export type Sort = (typeof SORTS)[number]
 
 export const SOURCE_KINDS = ['video', 'web', 'upload', 'manual', 'import', 'ai'] as const
 export type SourceKind = (typeof SOURCE_KINDS)[number]
 
-/** The stored rules; the server answers with every key. */
+/** The stored rules; the server answers with every key (and still a `kosher` one the web ignores). */
 export interface SmartFilter {
   q: string
   tags: string[]
   exclude_tags: string[]
   exclude_ingredients: string[]
   max_minutes: number | null
-  kosher: KosherValue | null
   min_rating: number | null
   favorites: boolean
   creator: string | null
@@ -36,7 +33,6 @@ export interface LibraryFilter {
   maxTime: number | null
   tagStates: Record<string, TagState>
   excludeFoods: string[]
-  kosher: KosherValue | null
   minRating: number | null
   creator: string | null
   source: SourceKind | null
@@ -44,7 +40,7 @@ export interface LibraryFilter {
 
 export const EMPTY_FILTER: LibraryFilter = {
   q: '', sort: 'newest', favorites: false, maxTime: null, tagStates: {}, excludeFoods: [],
-  kosher: null, minRating: null, creator: null, source: null,
+  minRating: null, creator: null, source: null,
 }
 
 // The server's bounds (kitchen/smart.py): longer input would be refused, not trimmed.
@@ -65,7 +61,6 @@ export function toSmartFilter(f: LibraryFilter): SmartFilter {
     exclude_tags: names(tagsIn(f.tagStates, 'exclude')),
     exclude_ingredients: names(f.excludeFoods),
     max_minutes: f.maxTime,
-    kosher: f.kosher,
     min_rating: f.minRating,
     favorites: f.favorites,
     creator: f.creator ? f.creator.slice(0, MAX_TEXT) : null,
@@ -86,7 +81,6 @@ export function fromSmartFilter(s: SmartFilter): LibraryFilter {
     maxTime: s.max_minutes,
     tagStates,
     excludeFoods: [...s.exclude_ingredients],
-    kosher: s.kosher && KOSHER_VALUES.includes(s.kosher) ? s.kosher : null,
     minRating: s.min_rating,
     creator: s.creator,
     source: s.source_kind,
@@ -97,7 +91,6 @@ export function fromSmartFilter(s: SmartFilter): LibraryFilter {
 export type Rule =
   | { key: 'q' | 'tag' | 'excludeTag' | 'excludeIngredient' | 'creator'; value: string }
   | { key: 'maxMinutes' | 'minRating'; value: number }
-  | { key: 'kosher'; value: KosherValue }
   | { key: 'source'; value: SourceKind }
   | { key: 'favorites' }
   | { key: 'sort'; value: Sort }
@@ -111,7 +104,6 @@ export function describeRules(s: SmartFilter): Rule[] {
   for (const food of s.exclude_ingredients) rules.push({ key: 'excludeIngredient', value: food })
   if (s.favorites) rules.push({ key: 'favorites' })
   if (s.min_rating) rules.push({ key: 'minRating', value: s.min_rating })
-  if (s.kosher) rules.push({ key: 'kosher', value: s.kosher })
   if (s.source_kind) rules.push({ key: 'source', value: s.source_kind })
   if (s.creator) rules.push({ key: 'creator', value: s.creator })
   if (s.max_minutes) rules.push({ key: 'maxMinutes', value: s.max_minutes })

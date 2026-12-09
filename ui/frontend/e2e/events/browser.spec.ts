@@ -21,16 +21,13 @@ test('creates an event from a preset, with its name and note', async ({ page }) 
   })
 })
 
-test('the menu groups dishes by course and warns on meat with dairy, unknown named apart', async ({ page }) => {
+test('the menu groups dishes by course', async ({ page }) => {
   await stubEvents(page)
   await page.goto('/events/1')
   await expect(page.getByRole('heading', { name: 'Pesach seder' })).toBeVisible()
   await expect(page.getByTestId('course-dessert').getByTestId('event-dish')).toHaveCount(2)
   await expect(page.getByTestId('course-fish')).toContainText('No dish yet')
-  const notices = page.getByTestId('kosher-notices')
-  await expect(notices).toContainText('Meat and dairy dishes on the same menu')
-  await expect(notices).toContainText('1 dish has an unknown kosher category and was not checked.')
-  await expect(page.getByTestId('course-main')).toContainText('Meat (suggested)')
+  await expect(page.getByTestId('course-main')).toContainText('Brisket')
   await expect(page.getByTestId('preset-note')).toContainText('Check chametz')
 })
 
@@ -52,7 +49,6 @@ test('the guest stepper rescales the menu, and the menu goes to the shopping lis
 test('Hebrew shows the event in Hebrew', async ({ page }) => {
   await stubEvents(page)
   await page.goto('/events/1?lang=he')
-  await expect(page.getByTestId('kosher-notices')).toContainText('מנות בשריות וחלביות באותו תפריט')
   await expect(page.getByTestId('preset-note')).toContainText('בדיקת חמץ')
   await expect(page.getByTestId('course-dessert')).toContainText('קינוח')
 })

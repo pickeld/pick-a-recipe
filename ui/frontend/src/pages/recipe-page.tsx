@@ -12,7 +12,6 @@ import { toast } from 'sonner'
 import { isUnavailable, kitchen, type Ingredient, type Recipe } from '@/lib/kitchen'
 import { RECIPE_EXPORTS, type RecipeExportFormat } from '@/lib/recipe-exports'
 import { isoToMinutes, recipeDirection } from '@/lib/kitchen-format'
-import type { KosherUserValue } from '@/lib/kosher'
 import { TRANSLATION_LANGUAGES, applyTranslation, type TranslationLanguage } from '@/lib/translation'
 import { documentTitle, claimDocumentTitle } from '@/lib/document-title'
 import { over } from '@/lib/modal-route'
@@ -33,7 +32,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { Rating, RecipeImage, errorText, useMinutesLabel } from '@/components/kitchen/bits'
 import { useUnitPreference } from '@/hooks/use-unit-preference'
 import { useWakeLock } from '@/hooks/use-wake-lock'
-import { KosherPanel } from '@/components/kitchen/kosher'
 import { TagPills } from '@/components/kitchen/tag-pills'
 import { BasedOnCredit, CreatorCredit, IngredientList, NutritionPanel, ServingsStepper, StepList, UnitToggle } from '@/components/kitchen/recipe-parts'
 
@@ -221,12 +219,6 @@ export function RecipePage() {
       invalidate()
       void qc.invalidateQueries({ queryKey: ['kitchen', 'tags'] })
     },
-    onError: (e) => toast.error(errorText(e)),
-  })
-
-  const setKosher = useMutation({
-    mutationFn: (value: KosherUserValue | null) => kitchen.setKosher(recipeId, value),
-    onSuccess: invalidate,
     onError: (e) => toast.error(errorText(e)),
   })
 
@@ -551,7 +543,6 @@ export function RecipePage() {
             <CreatorCredit creator={recipe.creator} />
             <BasedOnCredit basedOn={recipe.based_on} />
           </div>
-          {recipe.kosher && <KosherPanel info={recipe.kosher} busy={setKosher.isPending} onChange={(v) => setKosher.mutate(v)} />}
           <TagPills
             tags={recipe.tags}
             dir={contentDir}

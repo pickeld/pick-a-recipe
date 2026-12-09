@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '../fixtures.ts'
 
 const RULES = {
-  q: '', tags: [], exclude_tags: [], exclude_ingredients: [], max_minutes: null, kosher: null,
+  q: '', tags: [], exclude_tags: [], exclude_ingredients: [], max_minutes: null,
   min_rating: 4, favorites: false, creator: null, source_kind: 'video', sort: 'rating',
 }
 

@@ -3,7 +3,6 @@
  * shopping, Sous Chef and importers.
  */
 import { ApiError, request } from '@/lib/api'
-import type { KosherInfo, KosherUserValue, KosherValue } from '@/lib/kosher'
 import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
@@ -36,7 +35,6 @@ export interface RecipeSummary {
   last_cooked: string | null
   cook_count: number
   calories: number | null
-  kosher?: KosherInfo
   source_kind: string
   language: string
   created_at: string
@@ -142,7 +140,6 @@ export interface Recipe {
   steps: Step[]
   nutrition: Nutrition | null
   collections: { id: number; name: string }[]
-  kosher?: KosherInfo
   /** Stored translations; only on the single-recipe endpoint. */
   translations?: TranslationInfo[]
   user: UserMeta
@@ -234,8 +231,6 @@ export interface PlanEntry {
   leftover_of: number | null
   note: string
   per_serving: Nutrients | null
-  /** Effective kosher category of the recipe; null for an entry without one. */
-  kosher?: KosherValue | null
   created_by: string | null
 }
 
@@ -337,8 +332,6 @@ export interface EventPreset {
   name: Localized
   courses: Course[]
   note: Localized | null
-  /** The kosher category the meal is traditionally kept in (Shavuot: dairy). */
-  expect: 'dairy' | null
 }
 
 export interface EventPresets {
@@ -372,27 +365,13 @@ export interface EventDish {
   servings: number | null
   /** False when the recipe has no serving count, so it is shown as written. */
   scaled: boolean
-  kosher: KosherInfo
   ingredients: { food: string; display_quantity: string; display_unit: string; notes: string; optional: boolean; section: string }[]
-}
-
-export interface KosherCheck {
-  conflict: boolean
-  suggested: boolean
-  expect: 'dairy' | null
-  against_expect: number[]
-  meat: number[]
-  dairy: number[]
-  parve: number[]
-  mixed: number[]
-  unknown: number[]
 }
 
 export interface EventDetail extends EventSummary {
   preview_guests: number | null
-  preset_info: { key: string; name: Localized; note: Localized | null; expect: 'dairy' | null } | null
+  preset_info: { key: string; name: Localized; note: Localized | null } | null
   dishes: EventDish[]
-  kosher_check: KosherCheck
 }
 
 export interface EventDraft {
@@ -446,7 +425,6 @@ export interface ListParams {
   max_time?: number
   favorites?: boolean
   collection?: number
-  kosher?: KosherValue
   min_rating?: number
   creator?: string
   source?: SourceKind
@@ -518,9 +496,6 @@ export const kitchen = {
     })}`),
   deleteTranslation: (id: string, lang: TranslationLanguage) =>
     request<{ status: string }>(`${K}/recipes/${encodeURIComponent(id)}/translations/${lang}`, { method: 'DELETE' }),
-  /** The user's kosher category, or null to go back to the suggestion. */
-  setKosher: (id: string, value: KosherUserValue | null) =>
-    request<Recipe>(`${K}/recipes/${encodeURIComponent(id)}/kosher`, { method: 'PUT', json: { value } }),
   setMeta: (id: string, meta: Partial<Pick<UserMeta, 'favorite' | 'rating' | 'note'>>) =>
     request<UserMeta>(`${K}/recipes/${encodeURIComponent(id)}/me`, { method: 'PUT', json: meta }),
   markCooked: (id: string, body: { servings?: number | null; note?: string; cooked_on?: string }) =>
