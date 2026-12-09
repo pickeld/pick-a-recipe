@@ -28,10 +28,11 @@ MAX_JSON_BYTES = 2 * 1024 * 1024
 
 
 class KitchenError(Exception):
-    def __init__(self, message: str, status: int = 400, *, retry_after: int | None = None):
+    def __init__(self, message: str, status: int = 400, *, retry_after: int | None = None, code: str | None = None):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        self.code = code
 
 
 def current_user() -> str:
@@ -133,7 +134,8 @@ def _register_errors(bp: Blueprint) -> None:
     @bp.errorhandler(KitchenError)
     def _kitchen_error(exc: KitchenError):
         headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else {}
-        return jsonify({"error": str(exc)}), exc.status, headers
+        body = {"error": str(exc), **({"code": exc.code} if exc.code else {})}
+        return jsonify(body), exc.status, headers
 
     @bp.errorhandler(RecipeNotFound)
     def _not_found(_exc):
@@ -145,7 +147,8 @@ def _register_errors(bp: Blueprint) -> None:
 
     @bp.errorhandler(RecipeConflict)
     def _conflict(exc):
-        return jsonify({"error": str(exc)}), 409
+        code = getattr(exc, "code", None)
+        return jsonify({"error": str(exc), **({"code": code} if code else {})}), 409
 
 
 def init_app(app: Flask, *, socketio: Any, current_user: Callable[[], str | None],

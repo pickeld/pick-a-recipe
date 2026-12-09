@@ -593,13 +593,13 @@ class AiSession:
         return _Client(**client_kwargs)
 
     # -- calls -------------------------------------------------------------
-    def _run(self, call: Callable[[str], str]) -> str:
+    def _run(self, call: Callable[[str], str], *, private: bool = False) -> str:
         """Run ``call`` against the model, falling back if it has been retired."""
         result, used_model = call_with_model_fallback(
             self.api_type, self.model, call,
             persist_model=self._remember_model,
             provider_label=self.provider.label,
-            deadline=self._deadline,
+            deadline=self._deadline, private=private,
         )
         # An answer that arrives after the deadline is not one, and its model is not kept.
         self._time_left()
@@ -643,6 +643,7 @@ class AiSession:
         schema_model: type | None = None,
         max_tokens: int | None = None,
         deadline: float | None = None,
+        private: bool = False,
     ) -> str:
         """A text prompt answered as JSON conforming to the given schema.
 
@@ -650,13 +651,14 @@ class AiSession:
         reasons); None leaves each dialect's default. With a ``deadline``
         (``time.monotonic()``) no request starts after it, each one may take
         only the time left, and an answer that arrives later raises
-        ``DeadlineExceeded``.
+        ``DeadlineExceeded``. ``private``: the prompt holds what a user typed,
+        so retries and fallbacks log only the exception type and HTTP status.
         """
         with self._time_limit(deadline):
             return self._run(lambda model: _TEXT_CALLS[self.api_type](
                 self, model, system_prompt, user_content,
                 schema_name, json_schema, schema_model, max_tokens,
-            ))
+            ), private=private)
 
     def complete_json_with_images(
         self,

@@ -33,7 +33,8 @@ def _one_at_a_time():
     try:
         yield user
     except souschef.SousChefUnavailable as exc:
-        raise KitchenError(str(exc), 503) from exc
+        code = "ai_not_configured" if isinstance(exc, souschef.SousChefNotConfigured) else "ai_failed"
+        raise KitchenError(str(exc), 503, code=code) from exc
     finally:
         with _busy_lock:
             _busy.discard(user)
@@ -245,6 +246,31 @@ def ask_step(recipe_id: str):
     with _one_at_a_time():
         answer = souschef.ask_step(recipe, step, question, lang=lang)
     return jsonify({"answer": answer}), 200, {"Cache-Control": "no-store"}
+
+
+@bp.post("/recipes/<recipe_id>/ai/chat")
+def chat_about_recipe(recipe_id: str):
+    """{"message": str, "history": [{"role", "text"}], "lang": "en" | "he"} -> {"reply", "proposals"}.
+
+    Proposals are validated swaps of one ingredient; applying one is an ordinary recipe PATCH
+    by the client. Takes ?servings= and ?units= like GET /recipes/<id>. Neither the message nor
+    the reply is logged.
+    """
+    data = body()
+    message = " ".join(str(data.get("message") or "").split())
+    if not message:
+        raise KitchenError("message required")
+    if len(message) > souschef.CHAT_MESSAGE_MAX:
+        raise KitchenError(f"message is longer than {souschef.CHAT_MESSAGE_MAX} characters")
+    lang = str(data.get("lang") or "")
+    if lang not in ("en", "he"):
+        raise KitchenError("lang must be en or he")
+    user = current_user()
+    recipe = get_recipe(recipe_id, username=user, servings=arg_float("servings"), units=recipes_api.units_arg())
+    _take_ask_slot(user)
+    with _one_at_a_time():
+        result = souschef.recipe_chat(recipe, message, souschef.clean_chat_history(data.get("history")), lang=lang)
+    return jsonify(result), 200, {"Cache-Control": "no-store"}
 
 
 @bp.post("/recipes/<recipe_id>/translations")

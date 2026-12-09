@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { ChefHat, Loader2, X } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import { recipeModeId } from '@/lib/recipe-chat'
 import { useOverlay } from '@/components/ui/use-overlay'
 
 const SousChefChat = lazy(() => import('@/components/souschef/souschef-chat').then((m) => ({ default: m.SousChefChat })))
+const SousChefRecipeChat = lazy(() => import('@/components/souschef/souschef-recipe-chat').then((m) => ({ default: m.SousChefRecipeChat })))
 
 const isPhone = () => window.matchMedia('(max-width: 639px)').matches
 
@@ -19,6 +21,12 @@ export function SousChefBubble() {
   // Stays mounted once opened, so closing the window keeps the conversation.
   const [loaded, setLoaded] = useState(false)
   const [path, setPath] = useState(location.pathname)
+  // On a recipe page the chat is about that recipe until the user switches back to the library.
+  const recipeId = recipeModeId(location.pathname)
+  const [lastRecipe, setLastRecipe] = useState<string | null>(null)
+  const [libraryFor, setLibraryFor] = useState<string | null>(null)
+  if (recipeId && recipeId !== lastRecipe) setLastRecipe(recipeId)
+  const recipeMode = !!recipeId && libraryFor !== recipeId
   const panelRef = useRef<HTMLDivElement>(null)
 
   // Full screen on a phone, so following a recipe link has to get out of the way.
@@ -55,7 +63,28 @@ export function SousChefBubble() {
           )}
         >
           <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}>
-            <SousChefChat open={open} onClose={() => setOpen(false)} onVisitProposed={dismissOnPhone} />
+            {lastRecipe && (
+              <div className={cn('flex min-h-0 flex-1 flex-col', !recipeMode && 'hidden')}>
+                <SousChefRecipeChat
+                  recipeId={lastRecipe}
+                  open={open && recipeMode}
+                  onClose={() => setOpen(false)}
+                  onLibrary={() => setLibraryFor(recipeId)}
+                />
+              </div>
+            )}
+            <div className={cn('flex min-h-0 flex-1 flex-col', recipeMode && 'hidden')}>
+              {recipeId && !recipeMode && (
+                <button
+                  type="button"
+                  onClick={() => setLibraryFor(null)}
+                  className="border-b bg-muted/40 px-3 py-1.5 text-start text-xs font-medium text-primary hover:bg-muted"
+                >
+                  {t('souschef.recipe.askAbout')}
+                </button>
+              )}
+              <SousChefChat open={open && !recipeMode} onClose={() => setOpen(false)} onVisitProposed={dismissOnPhone} />
+            </div>
           </Suspense>
         </div>
       )}
