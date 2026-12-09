@@ -13,8 +13,10 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import time
 from urllib.parse import urljoin, urlparse, urlunparse
 
+import requests
 from requests.adapters import HTTPAdapter
 
 from helpers import setup_logger
@@ -254,14 +256,27 @@ def _session_get(session, url: str, scheme: str, hostname: str, kwargs: dict):
             session.mount("https://", previous)
 
 
-def safe_get(session, url: str, **kwargs):
-    """``session.get`` that validates the URL, pins DNS, and re-checks redirects."""
+def safe_get(session, url: str, *, max_redirects: int = _MAX_REDIRECTS,
+             deadline: float | None = None, **kwargs):
+    """``session.get`` that validates the URL, pins DNS, and re-checks redirects.
+
+    At most ``max_redirects`` are followed (each one is another GET); past
+    that ``UnsafeURLError``. With a ``deadline`` (``time.monotonic()``) each
+    GET, after its DNS resolution, may take only the time left, and none is
+    sent once it has passed (``requests.Timeout``).
+    """
     current = url
     kwargs = dict(kwargs)
     kwargs["allow_redirects"] = False
     extra_headers = dict(kwargs.pop("headers", None) or {})
-    for _ in range(_MAX_REDIRECTS + 1):
+    timeout = kwargs.get("timeout")
+    for _ in range(max_redirects + 1):
         hostname, pinned_url, scheme = pin_public_http_url(current)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise requests.Timeout("deadline passed before the request")
+            kwargs["timeout"] = left if timeout is None else min(timeout, left)
         headers = dict(extra_headers)
         headers["Host"] = _host_header(urlparse(current))
         response = _session_get(

@@ -3,6 +3,7 @@
  * shopping, Sous Chef and importers.
  */
 import { ApiError, request } from '@/lib/api'
+import { saveWithRetry } from '@/lib/save-draft'
 import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
@@ -35,6 +36,8 @@ export interface RecipeSummary {
   last_cooked: string | null
   cook_count: number
   calories: number | null
+  /** Share of the nutrition estimate that was counted (0..1); null when entered by hand or absent. */
+  nutrition_coverage?: number | null
   source_kind: string
   language: string
   created_at: string
@@ -86,7 +89,17 @@ export interface Nutrition {
   matched: number
   usable: number
   source: 'auto' | 'manual' | 'source'
-  breakdown: { index: number; food: string; matched: boolean; grams: number | null; kcal: number | null }[]
+  /** Share of the weighed grams with nutrition (0..1); null for old rows or hand-entered values. */
+  coverage?: number | null
+  looked_up?: number | null
+  estimated?: number | null
+  /** Serving count the figures rest on; null when unknown (per_serving is then empty). */
+  servings?: number | null
+  breakdown: {
+    index: number; food: string; matched: boolean; grams: number | null; kcal: number | null
+    source?: 'table' | 'open_food_facts' | 'estimate' | 'none'
+    grams_basis?: string | null
+  }[]
 }
 
 export interface UserMeta {
@@ -594,7 +607,11 @@ export const kitchen = {
     request<SuggestResult>(`${K}/souschef/suggest`, { method: 'POST', json: body }),
   invent: (body: { ingredients: string[]; message?: string; diets?: string[]; max_minutes?: number | null }) =>
     request<{ draft: SchemaRecipe }>(`${K}/souschef/invent`, { method: 'POST', json: body }),
-  saveDraft: (draft: SchemaRecipe) => request<{ id: string }>(`${K}/souschef/save-draft`, { method: 'POST', json: { draft } }),
+  /** One ``key`` per draft: a resend (a busy retry, a dropped answer) replays the first save. */
+  saveDraft: (draft: SchemaRecipe, key: string) =>
+    saveWithRetry(() => request<{ id: string }>(`${K}/souschef/save-draft`, {
+      method: 'POST', json: { draft }, headers: { 'Idempotency-Key': key },
+    })),
   substitute: (food: string, recipeId?: string) =>
     request<{ options: { use: string; amount: string; notes: string }[] }>(`${K}/souschef/substitute`, {
       method: 'POST', json: { food, recipe_id: recipeId },

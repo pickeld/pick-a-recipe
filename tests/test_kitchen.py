@@ -1182,3 +1182,86 @@ def test_editor_rows_ending_in_colon_save_as_typed(kitchen):
     assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]
     update_recipe(rid, {"name": "Soup 2", "ingredients": rows})
     assert [(i["section"], i["raw"]) for i in get_recipe(rid)["ingredients"]] == [("", "For the sauce:"), ("", "1 onion")]
+
+
+def test_nutrition_share_and_display_filters(kitchen):
+    from kitchen import mealplan
+    from kitchen.recipes import list_recipes, nutrition_share, save_from_schema
+
+    assert nutrition_share("manual", None, 0, 0) is None
+    assert nutrition_share("auto", 0.6, 1, 4) == 0.6
+    assert nutrition_share("auto", None, 1, 4) == 0.25
+    assert nutrition_share("auto", None, 0, 0) == 0.0
+
+    low = save_from_schema(_schema(name="Low coverage"))
+    ok = save_from_schema(_schema(name="Good coverage"))
+    hand = save_from_schema(_schema(name="By hand"))
+    with db.connect() as conn:
+        for rid, source, cov, matched in ((low, "auto", None, 1), (ok, "auto", 0.9, 4), (hand, "manual", None, 0)):
+            conn.execute("DELETE FROM recipe_nutrition WHERE recipe_id = ?", (rid,))
+            conn.execute(
+                "INSERT INTO recipe_nutrition(recipe_id, per_serving, total, matched, usable, servings, source,"
+                " breakdown, coverage) VALUES (?, '{\"calories\": 7}', '{\"calories\": 28}', ?, 4, 4, ?, '[]', ?)",
+                (rid, matched, source, cov),
+            )
+        conn.execute("UPDATE recipes SET servings = 4 WHERE id IN (?, ?, ?)", (low, ok, hand))
+        conn.commit()
+    items = {r["id"]: r for r in list_recipes()["items"]}
+    assert items[low]["nutrition_coverage"] == 0.25
+    assert items[ok]["nutrition_coverage"] == 0.9
+    assert items[hand]["nutrition_coverage"] is None
+
+    today = date.today().isoformat()
+    for rid in (low, ok, hand):
+        mealplan.add_entry(plan_date=today, slot="dinner", recipe_id=rid, servings=2)
+    per = {e["recipe_id"]: e["per_serving"] for e in mealplan.list_entries(today, today)}
+    assert per[low] is None
+    assert per[ok] == {"calories": 7}
+    assert per[hand] == {"calories": 7}
+
+
+def _seed_nutrition(rid, *, source="auto", coverage=None, matched=1, usable=4, servings=4):
+    with db.connect() as conn:
+        conn.execute("DELETE FROM recipe_nutrition WHERE recipe_id = ?", (rid,))
+        conn.execute(
+            "INSERT INTO recipe_nutrition(recipe_id, per_serving, total, matched, usable, servings, source,"
+            " breakdown, coverage) VALUES (?, '{\"calories\": 91}', '{\"calories\": 364}', ?, ?, ?, ?, '[]', ?)",
+            (rid, matched, usable, servings, source, coverage),
+        )
+        conn.execute("UPDATE recipes SET servings = ? WHERE id = ?", (servings, rid))
+        conn.commit()
+
+
+def test_export_omits_nutrition_below_the_cutoff_but_not_hand_entered(kitchen):
+    from kitchen.recipes import recipe_to_schema, save_from_schema
+
+    rid = save_from_schema(_schema(name="Thin"))
+    _seed_nutrition(rid, coverage=0.399)
+    assert "nutrition" not in recipe_to_schema(rid)
+    _seed_nutrition(rid, coverage=0.4)
+    assert recipe_to_schema(rid)["nutrition"]["calories"] == "91 kcal"
+    _seed_nutrition(rid, source="manual", coverage=None, matched=0)
+    assert recipe_to_schema(rid)["nutrition"]["calories"] == "91 kcal"
+
+
+def test_list_keeps_coverage_when_servings_are_unknown(kitchen):
+    from kitchen.recipes import list_recipes, save_from_schema
+
+    rid = save_from_schema(_schema(name="No servings"))
+    _seed_nutrition(rid, coverage=0.6, servings=0)
+    item = next(i for i in list_recipes()["items"] if i["id"] == rid)
+    assert item["calories"] is None
+    assert item["nutrition_coverage"] == 0.6
+
+
+@pytest.mark.parametrize("coverage,kept,incomplete", [(0.399, False, False), (0.4, True, True), (0.79, True, True), (0.8, True, False)])
+def test_set_schema_nutrition_follows_the_cutoff(monkeypatch, coverage, kept, incomplete):
+    import chef
+
+    estimate = {"per_serving": {"calories": 91.0}, "total": {"calories": 364.0}, "matched": 1, "usable": 4,
+                "servings": 4, "coverage": coverage}
+    monkeypatch.setattr(chef, "estimate_nutrition", lambda rows, servings: estimate)
+    recipe = {"servings": 4, "recipeIngredients": [{"food": "x"}], "nutrition": {"calories": "1 kcal"}}
+    chef.set_schema_nutrition(recipe)
+    assert ("nutrition" in recipe) is kept
+    assert recipe.get("nutritionIncomplete", False) is incomplete

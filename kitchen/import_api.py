@@ -20,7 +20,9 @@ from flask import jsonify, request
 
 from helpers import setup_logger
 from kitchen import images, importers
-from kitchen.recipes import RecipeInvalid, find_existing, normalize_steps, save_from_schema
+from kitchen.recipes import (
+    RecipeInvalid, find_existing, normalize_steps, reattach_facts, save_from_schema,
+)
 from kitchen.web import KitchenError, body, current_user, is_admin, notify, protected_blueprint
 
 logger = setup_logger(__name__)
@@ -226,6 +228,19 @@ def staged(token: str):
     return resp
 
 
+def apply_override(schema: dict, override: dict) -> dict:
+    """The staged schema with the browser's edits over it.
+
+    ``clean_schema`` drops every fact, so the browser cannot bring its own; a
+    row that is unchanged from the staged one gets its staged facts back.
+    """
+    merged = importers.clean_schema({**schema, **override})
+    if isinstance(merged.get("recipeIngredients"), list):
+        merged["recipeIngredients"] = reattach_facts(
+            schema.get("recipeIngredients") or [], merged["recipeIngredients"])
+    return merged
+
+
 @bp.post("/import/commit")
 def commit():
     data = body()
@@ -253,7 +268,7 @@ def commit():
         schema, image = recipes[idx]
         override = overrides.get(str(idx))
         if isinstance(override, dict):
-            schema = importers.clean_schema({**schema, **override})
+            schema = apply_override(schema, override)
         duplicate = find_existing(str(schema.get("url") or ""), str(schema.get("name") or ""))
         if duplicate and on_duplicate == "skip":
             skipped += 1
@@ -263,6 +278,7 @@ def commit():
                 schema, image_bytes=image if use_image else None, created_by=current_user(),
                 source_kind=_source_kind(stage["kind"]),
                 replace_recipe_id=duplicate if duplicate and on_duplicate == "replace" else None,
+                trusted_facts=True,
             ))
         except RecipeInvalid as exc:
             failed.append({"index": idx, "name": schema.get("name"), "error": str(exc)})

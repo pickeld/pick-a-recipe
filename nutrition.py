@@ -11,6 +11,8 @@ from __future__ import annotations
 import statistics
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from helpers import extract_servings, setup_logger
@@ -343,6 +345,21 @@ _off_budget = _SearchBudget()
 # an unknown food costs one request per process rather than one per recipe.
 _off_cache: dict[str, _N | None] = {}
 _off_cache_lock = threading.Lock()
+_local_only: ContextVar[bool] = ContextVar("nutrition_local_only", default=False)
+
+
+@contextmanager
+def local_only(on: bool = True):
+    """Inside, nutrition comes from the local table alone: no Open Food Facts, not even its cache.
+
+    ``on`` False leaves lookups as they are, for callers that decide per recipe.
+    """
+    token = _local_only.set(True) if on else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            _local_only.reset(token)
 
 
 def _off_float(nutriments: dict, key: str) -> float | None:
@@ -415,9 +432,15 @@ def _median_by_nutrient(products: list[_N]) -> _N:
     return tuple(out)  # type: ignore[return-value]
 
 
-def _search_open_food_facts(food: str) -> _N | None:
-    """Best-effort Open Food Facts lookup. Swallows every error."""
-    if not _lookup_enabled():
+def _search_open_food_facts(food: str, deadline: float | None = None) -> _N | None:
+    """Best-effort Open Food Facts lookup. Swallows every error.
+
+    With a ``deadline`` (``time.monotonic()``) the request may take only the
+    time left after its DNS resolution; once it has passed nothing is sent.
+    """
+    if _local_only.get() or not _lookup_enabled():
+        return None
+    if deadline is not None and deadline <= time.monotonic():
         return None
 
     key = _fold_food(food)
@@ -435,7 +458,8 @@ def _search_open_food_facts(food: str) -> _N | None:
         from url_safety import safe_get
 
         resp = safe_get(
-            create_http_session(),
+            # One attempt: the budget above counts one request per search.
+            create_http_session(retries=0),
             _OFF_SEARCH,
             params={
                 "q": food,
@@ -446,6 +470,9 @@ def _search_open_food_facts(food: str) -> _N | None:
             },
             headers={"User-Agent": _OFF_USER_AGENT},
             timeout=_OFF_TIMEOUT,
+            deadline=deadline,
+            # A redirect would be a second request the budget never counted.
+            max_redirects=0,
         )
         resp.raise_for_status()
         hits = (resp.json() or {}).get("hits") or []

@@ -17,6 +17,7 @@ from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from helpers import parse_iso_duration, setup_logger
+from ingredient_facts import FACT_COLUMNS, check_fact, estimate_nutrition, fact_columns, facts_from_row
 from kitchen import images
 from kitchen.convert import convert_amount, convert_recipe_text
 from kitchen.db import connect
@@ -120,7 +121,9 @@ def _first_text(value: Any) -> str:
     return ""
 
 
-def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | None:
+def normalize_ingredient(
+    item: Any, position: int, section: str = "", *, trusted_facts: bool = False,
+) -> dict | None:
     if isinstance(item, str):
         parsed = parse_ingredient_line(item)
     elif isinstance(item, dict):
@@ -150,6 +153,10 @@ def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | 
     raw = parsed["raw"] or " ".join(
         p for p in (parsed["quantity"], unit, parsed["food"], parsed["notes"]) if p
     )
+    # The facts are the server's (ingredient_facts.py): a client may send any
+    # key, so only a caller that holds server-made rows asks to keep them, and
+    # they are checked again.
+    facts = check_fact(item.get("facts")) if trusted_facts and isinstance(item, dict) else None
     return {
         "position": position,
         "section": section[:120],
@@ -162,6 +169,7 @@ def normalize_ingredient(item: Any, position: int, section: str = "") -> dict | 
         "raw": raw[:400],
         "optional": 1 if parsed.get("optional") else 0,
         "scalable": 1 if scalable else 0,
+        "facts": facts,
     }
 
 
@@ -193,13 +201,15 @@ def _looks_like_heading(item: str) -> bool:
 _NUMBER_START = re.compile(r"[\d\u00bc-\u00be\u2150-\u215e]")
 
 
-def normalize_ingredients(schema: dict) -> list[dict]:
+def normalize_ingredients(schema: dict, *, trusted_facts: bool = False) -> list[dict]:
     structured = schema.get("recipeIngredients")
     source: Iterable[Any]
     if isinstance(structured, list) and structured:
         source = structured
     else:
+        # Only the server's own structured rows carry facts; Schema.org's list never does.
         source = _as_list(schema.get("recipeIngredient"))
+        trusted_facts = False
     out: list[dict] = []
     section = ""
     items = list(source)
@@ -207,7 +217,7 @@ def normalize_ingredients(schema: dict) -> list[dict]:
         if isinstance(item, str) and _is_heading_line(item, items, index + 1):
             section = " ".join(item.split())[:-1].strip()[:120]
             continue
-        norm = normalize_ingredient(item, len(out), section)
+        norm = normalize_ingredient(item, len(out), section, trusted_facts=trusted_facts)
         if norm:
             out.append(norm)
     return out[:200]
@@ -265,17 +275,17 @@ def _quantity_for_nutrition(ing: dict) -> str:
 
 
 def compute_nutrition(ingredients: list[dict], servings: float | None) -> dict | None:
-    from nutrition import estimate_recipe_nutrition
+    rows = [
+        {"food": i["food"], "quantity": _quantity_for_nutrition(i), "unit": i["unit"],
+         "facts": i.get("facts") or facts_from_row(i)}
+        for i in ingredients
+    ]
+    from nutrition import local_only
 
-    recipe = {
-        "recipeIngredients": [
-            {"food": i["food"], "quantity": _quantity_for_nutrition(i), "unit": i["unit"]}
-            for i in ingredients
-        ],
-        "recipeYield": str(servings or ""),
-    }
     try:
-        return estimate_recipe_nutrition(recipe, servings=servings)
+        # A grounded recipe costs its rows without facts from the local table only, as its preview did.
+        with local_only(any(r["facts"] for r in rows)):
+            return estimate_nutrition(rows, servings)
     except Exception as exc:
         logger.info("[Kitchen] nutrition estimate skipped: %s", exc)
         return None
@@ -311,16 +321,19 @@ def _write_nutrition(conn: sqlite3.Connection, recipe_id: str, ingredients: list
     if estimate:
         conn.execute(
             "INSERT INTO recipe_nutrition(recipe_id, per_serving, total, matched, usable, servings,"
-            " source, breakdown, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'auto', ?,"
-            " strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
+            " source, breakdown, coverage, looked_up, estimated, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'auto', ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
             " ON CONFLICT(recipe_id) DO UPDATE SET per_serving = excluded.per_serving,"
             " total = excluded.total, matched = excluded.matched, usable = excluded.usable,"
             " servings = excluded.servings, source = 'auto', breakdown = excluded.breakdown,"
-            " updated_at = excluded.updated_at",
+            " coverage = excluded.coverage, looked_up = excluded.looked_up,"
+            " estimated = excluded.estimated, updated_at = excluded.updated_at",
             (
-                recipe_id, json.dumps(estimate["per_serving"]), json.dumps(estimate["total"]),
+                # Unknown servings: no per-serving figures (the column cannot be NULL), the total stays.
+                recipe_id, json.dumps(estimate["per_serving"] or {}), json.dumps(estimate["total"]),
                 estimate["matched"], estimate["usable"], estimate["servings"],
                 json.dumps(estimate["ingredients"]),
+                estimate["coverage"], estimate["looked_up"], estimate["estimated"],
             ),
         )
         return
@@ -408,11 +421,108 @@ def _write_ingredients(conn: sqlite3.Connection, recipe_id: str, ingredients: li
     for i in ingredients:
         conn.execute(
             "INSERT INTO recipe_ingredients(recipe_id, position, section, food, quantity,"
-            " quantity_value, quantity_max, unit, notes, raw, optional, scalable)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " quantity_value, quantity_max, unit, notes, raw, optional, scalable, "
+            + ", ".join(FACT_COLUMNS) + ") VALUES (" + ", ".join("?" * (12 + len(FACT_COLUMNS))) + ")",
             (recipe_id, i["position"], i["section"], i["food"], i["quantity"], i["quantity_value"],
-             i["quantity_max"], i["unit"], i["notes"], i["raw"], i["optional"], i["scalable"]),
+             i["quantity_max"], i["unit"], i["notes"], i["raw"], i["optional"], i["scalable"],
+             *fact_columns(i.get("facts") or facts_from_row(i))),
         )
+
+
+def _editor_line(item: Any) -> tuple[str, str] | None:
+    """The (text, section) of a line as the browser editor sends it, else None.
+
+    The editor sends plain strings, or ``{raw, section}`` once the recipe has
+    sections. A structured row (with a ``food``) is not an editor line.
+    """
+    if isinstance(item, str):
+        return " ".join(item.split()), ""
+    if isinstance(item, dict) and not item.get("food") and item.get("raw"):
+        return " ".join(str(item["raw"]).split()), str(item.get("section") or "")
+    return None
+
+
+def _match_unchanged_lines(items: list[Any], stored: list[dict]) -> list[dict | None]:
+    """For each editor line, the stored row it still is, one to one.
+
+    First the rows with the same text and section. Then a line whose heading
+    alone changed: the one stored row left with its text, when exactly one
+    line left has that text too; the row comes back under the line's section.
+    """
+    def text(row: dict) -> str:
+        return " ".join(str(row["raw"] or "").split())
+
+    lines = [_editor_line(item) for item in items]
+    pool = list(stored)
+    out: list[dict | None] = []
+    for line in lines:
+        found = next((r for r in pool if line and (text(r), r["section"] or "") == line), None)
+        if found is not None:
+            pool.remove(found)
+        out.append(found)
+    left = [line[0] for line, found in zip(lines, out) if line and found is None]
+    for n, (line, found) in enumerate(zip(lines, out)):
+        if not line or found is not None or left.count(line[0]) != 1:
+            continue
+        candidates = [r for r in pool if text(r) == line[0]]
+        if len(candidates) == 1:
+            pool.remove(candidates[0])
+            out[n] = {**candidates[0], "section": line[1][:120]}
+    return out
+
+
+def _stored_row(row: dict, position: int) -> dict:
+    """A stored ingredient row as a normalized one, structure and facts kept."""
+    keys = ("section", "food", "quantity", "quantity_value", "quantity_max", "unit", "notes",
+            "raw", "optional", "scalable")
+    return {"position": position, **{k: row[k] for k in keys}, "facts": facts_from_row(row)}
+
+
+def carry_facts(previous: list[tuple[dict, dict | None]], rows: list[dict]) -> None:
+    """Give each of ``rows`` the facts of the ``(row, facts)`` of ``previous`` it still is.
+
+    A row is unchanged when its food, quantity, unit and notes are; any other
+    row gets no facts. One to one: first within the same section, rows
+    without facts included, so a row never takes the facts of its removed
+    twin under another heading; then across sections only when one row on
+    each side has those fields (a line moved under another heading).
+    """
+    pool = list(previous)
+    waiting = []
+    for row in rows:
+        n = next((i for i, (old, _) in enumerate(pool)
+                  if _line_key(old) == _line_key(row) and _section(old) == _section(row)), None)
+        if n is None:
+            waiting.append(row)
+        elif facts := pool.pop(n)[1]:
+            row["facts"] = facts
+    for row in waiting:
+        key = _line_key(row)
+        found = [i for i, (old, _) in enumerate(pool) if _line_key(old) == key]
+        if len(found) == 1 and sum(_line_key(r) == key for r in waiting) == 1:
+            if facts := pool.pop(found[0])[1]:
+                row["facts"] = facts
+
+
+def reattach_facts(previous: list, rows: list) -> list:
+    """``rows`` from a client, without any ``facts`` it sent, plus the facts of ``previous``.
+
+    ``previous`` is a server-held list of rows (a staged import). A row of
+    ``rows`` gets the facts of the unchanged row there (``carry_facts``);
+    every other row gets none.
+    """
+    clean = [{k: v for k, v in r.items() if k != "facts"} if isinstance(r, dict) else r for r in rows]
+    carry_facts([(r, check_fact(r.get("facts"))) for r in previous if isinstance(r, dict)],
+                [r for r in clean if isinstance(r, dict)])
+    return clean
+
+
+def _line_key(row: dict) -> tuple[str, ...]:
+    return tuple(" ".join(str(row.get(k) or "").split()) for k in ("food", "quantity", "unit", "notes"))
+
+
+def _section(row: dict) -> str:
+    return " ".join(str(row.get("section") or "").split())
 
 
 _HEBREW_PREFIXES = "והבלכמש"
@@ -653,8 +763,13 @@ def save_from_schema(
     source_kind: str = "video",
     history_id: int | None = None,
     replace_recipe_id: str | None = None,
+    trusted_facts: bool = False,
 ) -> str:
     """Store a Schema.org recipe in the library and return its id.
+
+    ``trusted_facts`` keeps the ``facts`` of its ingredient rows (re-checked).
+    Only a caller whose rows the server made itself (a pipeline extraction, a
+    staged import) sets it; a schema from the browser never does.
 
     When ``replace_recipe_id`` is given, that recipe's content is replaced
     (keeping its id, favorites, plan entries and cook history).
@@ -664,7 +779,7 @@ def save_from_schema(
     name = " ".join(str(schema.get("name") or "").split())[:200]
     if not name:
         raise RecipeInvalid("Recipe needs a name")
-    ingredients = normalize_ingredients(schema)
+    ingredients = normalize_ingredients(schema, trusted_facts=trusted_facts)
     steps = normalize_steps(schema)
     if not ingredients and not steps:
         raise RecipeInvalid("Recipe needs ingredients or steps")
@@ -690,6 +805,12 @@ def save_from_schema(
         name, description, " ".join(s["text"] for s in steps[:5])
     )
     stored_schema = {k: v for k, v in schema.items() if k not in ("image", "uploadedVideo", "linkedRecipe")}
+    # The facts live in their own columns; the document stays what exports expect.
+    if isinstance(stored_schema.get("recipeIngredients"), list):
+        stored_schema["recipeIngredients"] = [
+            {k: v for k, v in row.items() if k != "facts"} if isinstance(row, dict) else row
+            for row in stored_schema["recipeIngredients"]
+        ]
     file_name = _upload_file_name(schema) if source_kind == "upload" else None
     # Only a video carries a creator; web pages keep their current source
     # behavior (the page's own author stays in schema_json, as before).
@@ -798,11 +919,26 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
         if "ingredients" in patch:
             if not isinstance(patch["ingredients"], list):
                 raise RecipeInvalid("Ingredients must be a list")
+            stored = [dict(r) for r in conn.execute(
+                "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,)
+            )]
+            # The editor sends each line's text back. A line whose text and section are
+            # unchanged is the stored row, whatever the parser would make of its words.
+            same = _match_unchanged_lines(patch["ingredients"], stored)
             ingredients = []
-            for item in patch["ingredients"]:
-                norm = normalize_ingredient(item, len(ingredients))
-                if norm:
-                    ingredients.append(norm)
+            reused: set[int] = set()
+            for item, same_row in zip(patch["ingredients"], same):
+                if same_row:
+                    reused.add(len(ingredients))
+                    ingredients.append(_stored_row(same_row, len(ingredients)))
+                else:
+                    norm = normalize_ingredient(item, len(ingredients))
+                    if norm:
+                        ingredients.append(norm)
+            used = {m["id"] for m in same if m}
+            left = [r for r in stored if r["id"] not in used]
+            carry_facts([(r, facts_from_row(r)) for r in left],
+                        [i for n, i in enumerate(ingredients) if n not in reused])
             _write_ingredients(conn, recipe_id, ingredients)
         if ingredients is None:
             ingredients = [dict(r) for r in conn.execute(
@@ -928,11 +1064,51 @@ def _scaled_ingredient(row: sqlite3.Row | dict, factor: float, units: str) -> di
     }
 
 
-def _nutrition_payload(row: sqlite3.Row | None, servings: float | None) -> dict | None:
+# Nutrition typed per serving (by hand, or by the source document): its total
+# follows the serving count. Computed ('auto') nutrition is a sum of the
+# ingredients: its stored total is the fact, and a per-serving figure needs
+# known servings. A row saved before 4a1 for a recipe without servings counted
+# the whole recipe as one serving; this condition hides those figures.
+PER_SERVING_SOURCES = ("manual", "source")
+PER_SERVING_KNOWN_SQL = "(n.source <> 'auto' OR r.servings > 0)"
+
+
+# Display thresholds, mirrored in ui/frontend/src/lib/nutrition-display.ts: below
+# MIN_SHARE the figures are not shown, exported or sent on at all; from MIN_SHARE
+# up to FULL_SHARE they carry an "Incomplete estimate" label where the UI has one.
+NUTRITION_MIN_SHARE = 0.4
+NUTRITION_FULL_SHARE = 0.8
+
+
+def nutrition_share(source: str | None, coverage: float | None, matched: int | None,
+                    usable: int | None) -> float | None:
+    """Share of a computed estimate that was counted, for the display thresholds.
+
+    The weighed-gram coverage when stored, else matched/usable lines. None for
+    figures entered by hand or taken from the source (always shown) and for an
+    estimate with nothing to count.
+    """
+    if source != "auto":
+        return None
+    if coverage is not None:
+        return float(coverage)
+    return (matched or 0) / usable if usable else 0.0
+
+
+def _nutrition_payload(row: sqlite3.Row | None, base: float | None, target: float | None) -> dict | None:
     if not row:
         return None
-    per_serving = json.loads(row["per_serving"] or "{}")
-    total = {k: round(v * servings, 1) for k, v in per_serving.items()} if servings else json.loads(row["total"] or "{}")
+    pinned = row["source"] in PER_SERVING_SOURCES
+    known = bool(base and base > 0)
+    # {} when the servings are unknown: only the total means something then.
+    per_serving = json.loads(row["per_serving"] or "{}") if pinned or known else {}
+    if pinned:
+        total = {k: round(v * target, 1) for k, v in per_serving.items()} if target else {}
+    else:
+        # The stored total is the sum; only a view at another serving count scales it.
+        total = json.loads(row["total"] or "{}")
+        if known and target and target != base:
+            total = {k: round(v * target / base, 1) for k, v in total.items()}
     return {
         "per_serving": per_serving,
         "total": total,
@@ -940,6 +1116,12 @@ def _nutrition_payload(row: sqlite3.Row | None, servings: float | None) -> dict 
         "usable": row["usable"],
         "source": row["source"],
         "breakdown": json.loads(row["breakdown"] or "[]"),
+        # Share of the weighed grams with nutrition, and how the lines were costed;
+        # None for nutrition saved before grounding or entered by hand.
+        "servings": base if known else None,
+        "coverage": row["coverage"],
+        "looked_up": row["looked_up"],
+        "estimated": row["estimated"],
     }
 
 
@@ -1003,7 +1185,7 @@ def get_recipe(recipe_id: str, *, username: str | None = None, servings: float |
             )
         ]
         nutrition = _nutrition_payload(
-            conn.execute("SELECT * FROM recipe_nutrition WHERE recipe_id = ?", (rid,)).fetchone(), target
+            conn.execute("SELECT * FROM recipe_nutrition WHERE recipe_id = ?", (rid,)).fetchone(), base, target
         )
         collections = [
             {"id": r["id"], "name": r["name"]}
@@ -1192,7 +1374,10 @@ def list_recipes(
             " r.source_kind, r.language,"
             " m.favorite, m.rating, cl.last_cooked, cl.cook_count,"
             " (SELECT id FROM recipe_images i WHERE i.recipe_id = r.id ORDER BY position LIMIT 1) AS image_id,"
-            " (SELECT per_serving FROM recipe_nutrition n WHERE n.recipe_id = r.id) AS per_serving"
+            " (SELECT per_serving FROM recipe_nutrition n WHERE n.recipe_id = r.id"
+            f" AND {PER_SERVING_KNOWN_SQL}) AS per_serving,"
+            " (SELECT json_array(n.source, n.coverage, n.matched, n.usable) FROM recipe_nutrition n"
+            " WHERE n.recipe_id = r.id) AS n_meta"
             f" {base_sql} ORDER BY {order} LIMIT ? OFFSET ?",
             all_params + [max(1, min(int(limit), 200)), max(0, int(offset))],
         ).fetchall()
@@ -1208,6 +1393,7 @@ def list_recipes(
     items = []
     for r in rows:
         per_serving = json.loads(r["per_serving"]) if r["per_serving"] else {}
+        share = nutrition_share(*json.loads(r["n_meta"])) if r["n_meta"] else None
         items.append({
             "id": r["id"],
             "slug": r["slug"],
@@ -1222,6 +1408,8 @@ def list_recipes(
             "last_cooked": r["last_cooked"],
             "cook_count": r["cook_count"] or 0,
             "calories": per_serving.get("calories"),
+            # Share of the estimate that was counted; None when entered by hand or absent.
+            "nutrition_coverage": share,
             "source_kind": r["source_kind"],
             "language": r["language"],
             "created_at": r["created_at"],
@@ -1568,9 +1756,17 @@ def recipe_to_schema(recipe_id: str, *, units: str = "original") -> dict:
         if data["creator"]["upload_date"]:
             video = schema.get("video") if isinstance(schema.get("video"), dict) else {"@type": "VideoObject"}
             schema["video"] = {**video, "uploadDate": data["creator"]["upload_date"]}
-    if data["nutrition"]:
-        from nutrition import schema_nutrition
-        schema["nutrition"] = schema_nutrition(data["nutrition"]["per_serving"])
+    # Without servings there is no per-serving figure: an empty object is not a set of zeros,
+    # and the document's own (older) nutrition would be stale.
+    schema.pop("nutrition", None)
+    schema.pop("nutritionIncomplete", None)
+    exported = data["nutrition"]
+    if exported and exported["per_serving"]:
+        share = nutrition_share(exported["source"], exported.get("coverage"), exported["matched"], exported["usable"])
+        # Below the cutoff the estimate is not exported; hand-entered and source figures always are.
+        if share is None or share >= NUTRITION_MIN_SHARE:
+            from nutrition import schema_nutrition
+            schema["nutrition"] = schema_nutrition(exported["per_serving"])
     for key in [k for k, v in schema.items() if v in ("", None, [])]:
         schema.pop(key)
     if units == "original":
