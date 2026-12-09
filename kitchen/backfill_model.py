@@ -39,7 +39,7 @@ from helpers import setup_logger
 from ingredient_grounding import TOOLS_SECONDS, TOTAL_SECONDS, get_grounding_prompt, try_ground_ingredients
 from ingredient_grounding import INGREDIENT_FACTS_JSON_SCHEMA
 from kitchen import backfill
-from llm_resilience import DeadlineExceeded
+from llm_resilience import DeadlineExceeded, describe_error
 from recipe_schema import to_openai_json_schema
 
 logger = setup_logger(__name__)
@@ -162,9 +162,28 @@ def _grounding_recipe(rows: list[dict]) -> dict:
     return {"recipeIngredients": items}
 
 
-def model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded: set[int] | None = None,
-                 max_tokens: int = STRUCTURED_MAX_TOKENS, tools_seconds: float = TOOLS_SECONDS,
-                 total_seconds: float = TOTAL_SECONDS) -> dict:
+class ModelStepFailed(GroundingFailed):
+    """A provider error raised during the model step, reduced to its type and HTTP status."""
+
+
+def model_answer(session: Any, recipe: dict, **kwargs: Any) -> dict:
+    """``_model_answer``, with any provider error re-raised as type and status only, unchained.
+
+    A provider error's text can quote the request or a credential, and the backfill prints and logs
+    what it raises; ``InvalidExport`` and ``MalformedAnswer`` are ours and pass through.
+    """
+    try:
+        return _model_answer(session, recipe, **kwargs)
+    except (InvalidExport, MalformedAnswer, GroundingFailed, DeadlineExceeded):
+        raise
+    except Exception as exc:
+        described = describe_error(exc)
+    raise ModelStepFailed(described) from None
+
+
+def _model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded: set[int] | None = None,
+                  max_tokens: int = STRUCTURED_MAX_TOKENS, tools_seconds: float = TOOLS_SECONDS,
+                  total_seconds: float = TOTAL_SECONDS) -> dict:
     """What the model says about one exported recipe: ``servings``, ``keywords``, ``facts`` by row index.
 
     The answer carries the recipe's ``manifest``. ``grounded`` names rows that already have facts (the
@@ -281,7 +300,8 @@ def answer_export(export_path: str, out_path: str, session: Any, *, ids: list[st
         except Exception as exc:
             summary["failed"] += 1
             streak += 1
-            emit(f"failed {label} {type(exc).__name__}")
+            # A provider error was reduced to its type and status: show that, not our wrapper.
+            emit(f"failed {label} {exc if isinstance(exc, ModelStepFailed) else type(exc).__name__}")
             if streak >= max_failures:
                 stopped = True
                 break

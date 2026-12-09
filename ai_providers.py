@@ -452,6 +452,10 @@ def _image_b64(path: str) -> str:
         return base64.standard_b64encode(handle.read()).decode("utf-8")
 
 
+class ToolTurnFailed(RuntimeError):
+    """A tool-calling turn the provider reported as failed, incomplete or cancelled."""
+
+
 class AiSession:
     """One configured provider plus the model actually being used.
 
@@ -1044,8 +1048,8 @@ class _ToolLog:
                 result = handler(args)
             except Exception as exc:
                 result = {"error": type(exc).__name__}
-        # Arguments are model output and can carry recipe text: never logged.
-        logger.info("[AI] Tool %s (%d argument(s))%s", name, len(args),
+        # Arguments, and a tool name we don't offer, are model output that can carry recipe text: never logged.
+        logger.info("[AI] Tool %s (%d argument(s))%s", name if handler is not None else "<unknown>", len(args),
                     " -> error" if "error" in result else "")
         self.records.append({"tool": name, "args": args, "result": result})
         return result
@@ -1131,6 +1135,9 @@ def _openai_tools(session, system_prompt, user_content, tools, log: _ToolLog,
         resp = session._run_pinned(lambda model: session.client.responses.create(
             model=model, input=history, tools=specs,
         ))
+        if getattr(resp, "status", None) in ("failed", "incomplete", "cancelled"):
+            # A failed turn is not a finished one; its error text stays out of the message.
+            raise ToolTurnFailed(f"tool turn {resp.status}")
         output = list(resp.output or [])
         calls = [item for item in output if getattr(item, "type", "") == "function_call"]
         if not calls:

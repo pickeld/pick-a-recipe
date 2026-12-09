@@ -114,3 +114,12 @@ Second review (PAR-077 7b hardening):
 Open: a lookup the tool loop could not make (spent Open Food Facts budget) is still answered as a miss inside the
 loop, and the model estimates; `import` re-does the lookup on the server, waiting for the budget. Making it retryable in
 `answer` would fail every recipe with more unknown foods than one minute's budget.
+
+Third review, fixed in the coordinating thread:
+- `model_answer` re-raises any provider error as `ModelStepFailed` (a retryable `GroundingFailed`)
+  carrying only type and HTTP status, unchained; `answer` prints that type and status.
+- A Responses tool turn with status failed/incomplete/cancelled raises `ToolTurnFailed`, so strict
+  grounding retries instead of treating it as finished.
+- Logs carry no lookup query (Open Food Facts lines) and no unrecognised tool name.
+- Accepted residual risk: for a row the local table doesn't know, the model may send any plain-words
+  name (1-60 letters) to Open Food Facts search; that is the point of the lookup. The query is not logged.
