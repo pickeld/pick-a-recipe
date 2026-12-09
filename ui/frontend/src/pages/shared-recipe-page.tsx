@@ -87,7 +87,7 @@ export function SharedRecipePage() {
             <h2 className="mb-2 font-semibold">{t('recipe.steps')}</h2>
             <StepList steps={recipe.steps} ingredients={recipe.ingredients} recipeName={recipe.name} dir={contentDir} />
           </div>
-          {(recipe.nutrition?.usable ?? 0) > 0 && <NutritionPanel nutrition={recipe.nutrition} servings={recipe.servings} />}
+          {recipe.nutrition && <NutritionPanel nutrition={recipe.nutrition} servings={recipe.servings} />}
         </section>
       </div>
       <TimerTray />

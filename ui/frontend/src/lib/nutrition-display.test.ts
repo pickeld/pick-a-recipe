@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import type { Nutrition } from './kitchen.ts'
-import { displayCalories, nutritionDisplay, nutritionLevelForShare, nutritionShare } from './nutrition-display.ts'
+import { countedShare, displayCalories, nutritionDisplay, nutritionLevelForShare, nutritionShare } from './nutrition-display.ts'
 
 const base: Nutrition = {
   per_serving: { calories: 7 }, total: { calories: 28 }, matched: 1, usable: 4, source: 'auto',
@@ -73,5 +73,18 @@ describe('displayCalories', () => {
     assert.equal(displayCalories(300, 0.5), 300)
     assert.equal(displayCalories(300, null), 300)
     assert.equal(displayCalories(null, 0.9), null)
+  })
+})
+
+describe('countedShare', () => {
+  it('shows weighed coverage with one decimal and never rounds up across a threshold', () => {
+    assert.deepEqual(countedShare({ ...base, coverage: 0.399 }), { kind: 'percent', pct: 39.9 })
+    assert.deepEqual(countedShare({ ...base, coverage: 0.7996 }), { kind: 'percent', pct: 79.9 })
+    assert.deepEqual(countedShare({ ...base, coverage: 0.6 }), { kind: 'percent', pct: 60 })
+    assert.deepEqual(countedShare({ ...base, coverage: 0.8 }), { kind: 'percent', pct: 80 })
+  })
+  it('counts lines for legacy rows without coverage, and says nothing for hand-entered values', () => {
+    assert.deepEqual(countedShare({ ...base, coverage: null }), { kind: 'lines', matched: 1, usable: 4 })
+    assert.equal(countedShare({ ...base, source: 'manual' }), null)
   })
 })

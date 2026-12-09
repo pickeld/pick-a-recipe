@@ -283,6 +283,7 @@ const he = {
     wholeRecipe: 'כל המתכון',
     servingsMissing: 'מספר המנות חסר, ולכן מוצגים רק ערכים לכל המתכון.',
     countedShare: '{{pct}}% מהמתכון נספרו',
+    countedLines: '{{matched}} מתוך {{usable}} מצרכים נספרו',
     estimatedTag: 'מוערך',
     unmatched: 'לא נספרו',
     ofCalories: '{{pct}}% מהקלוריות',

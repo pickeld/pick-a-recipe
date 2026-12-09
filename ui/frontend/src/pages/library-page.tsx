@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 
 import { kitchen, type Collection, type ListParams, type RecipeSummary } from '@/lib/kitchen'
 import { appNavigate } from '@/lib/native/navigation'
-import { displayCalories } from '@/lib/nutrition-display'
+import { displayCalories, nutritionLevelForShare } from '@/lib/nutrition-display'
 import { platform } from '@/lib/platform'
 import {
   EMPTY_FILTER, SORTS, SOURCE_KINDS, describeRules, fromSmartFilter, toSmartFilter,
@@ -43,6 +43,7 @@ function useDebounced<T>(value: T, ms = 250): T {
 export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
   const { t } = useTranslation()
   const shownCalories = displayCalories(recipe.calories, recipe.nutrition_coverage)
+  const incomplete = !!shownCalories && nutritionLevelForShare(recipe.nutrition_coverage) === 'incomplete'
   return (
     <AppLink to={`/library/${recipe.id}`} className="group flex h-full flex-col gap-2.5 rounded-2xl focus-visible:outline-none">
       {/* The name comes first in the DOM, so a screen reader says it before the photo's time and calorie chips; order-first keeps the photo on top */}
@@ -75,6 +76,11 @@ export function RecipeCard({ recipe }: { recipe: RecipeSummary }) {
                 <Flame className="size-3.5 text-orange-500" />{t('library.kcal', { value: Math.round(shownCalories) })}
               </span>
             ) : null}
+            {incomplete && (
+              <span dir="auto" className="inline-flex items-center rounded-full border border-amber-500 bg-background/90 px-2 py-0.5 text-foreground shadow-sm backdrop-blur">
+                {t('nutrition.incomplete')}
+              </span>
+            )}
           </div>
         ) : null}
       </div>

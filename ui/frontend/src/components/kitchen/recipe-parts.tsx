@@ -4,7 +4,7 @@ import { Minus, Pencil, Plus, RotateCcw } from 'lucide-react'
 
 import { StepVideoLink } from '@/components/kitchen/step-video-link'
 import { basedOnLink } from '@/lib/based-on'
-import { nutritionDisplay } from '@/lib/nutrition-display'
+import { countedShare, nutritionDisplay } from '@/lib/nutrition-display'
 import { NUTRIENT_KEYS, type BasedOn, type Creator, type Ingredient, type Nutrients, type Nutrition, type Step, type UnitSystem } from '@/lib/kitchen'
 import { ingredientText, stepServings } from '@/lib/kitchen-format'
 import { cn } from '@/lib/utils'
@@ -294,11 +294,14 @@ export function NutritionPanel({
   const mode = display && !display.showPerServing ? 'total' : chosen
   const modes = display?.showPerServing === false ? (['total'] as const) : (['serving', 'total'] as const)
   const hidden = display?.level === 'insufficient'
+  const counted = nutrition ? countedShare(nutrition) : null
   const values = nutrition ? (mode === 'serving' ? nutrition.per_serving : nutrition.total) : {}
   const looked = (n: Nutrition) => n.breakdown.filter((b) => b.source === 'estimate').map((b) => b.food)
 
   const openEdit = () => {
-    setDraft(Object.fromEntries(NUTRIENT_KEYS.map((k) => [k, nutrition?.per_serving[k] !== undefined ? String(nutrition.per_serving[k]) : ''])))
+    // Values that are not shown (too little counted, servings unknown) are not offered to be pinned as manual.
+    const prefill = display?.showPerServing ? nutrition?.per_serving : undefined
+    setDraft(Object.fromEntries(NUTRIENT_KEYS.map((k) => [k, prefill?.[k] !== undefined ? String(prefill[k]) : ''])))
     setEditing(true)
   }
 
@@ -322,7 +325,7 @@ export function NutritionPanel({
       {nutrition && display ? (
         <>
           {display.level === 'incomplete' && (
-            <Badge variant="outline" className="w-fit border-amber-500 text-amber-600">{t('nutrition.incomplete')}</Badge>
+            <Badge variant="outline" className="w-fit border-amber-500">{t('nutrition.incomplete')}</Badge>
           )}
           {hidden ? (
             <p className="text-sm text-muted-foreground">{t('nutrition.notEnough')}</p>
@@ -343,9 +346,11 @@ export function NutritionPanel({
           )}
           {display.servingsMissing && <p className="text-xs text-muted-foreground">{t('nutrition.servingsMissing')}</p>}
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {nutrition.source === 'auto' && display.share !== null && (
+            {counted && (
               <Badge variant={display.level === 'full' ? 'secondary' : 'outline'}>
-                {t('nutrition.countedShare', { pct: Math.round(display.share * 100) })}
+                {counted.kind === 'percent'
+                  ? t('nutrition.countedShare', { pct: counted.pct })
+                  : t('nutrition.countedLines', { matched: counted.matched, usable: counted.usable })}
               </Badge>
             )}
             <span>{t(`nutrition.sources.${nutrition.source}`)}</span>

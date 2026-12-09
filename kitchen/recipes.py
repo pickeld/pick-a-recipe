@@ -1074,8 +1074,10 @@ PER_SERVING_KNOWN_SQL = "(n.source <> 'auto' OR r.servings > 0)"
 
 
 # Display thresholds, mirrored in ui/frontend/src/lib/nutrition-display.ts: below
-# MIN_SHARE the figures are not shown at all.
+# MIN_SHARE the figures are not shown, exported or sent on at all; from MIN_SHARE
+# up to FULL_SHARE they carry an "Incomplete estimate" label where the UI has one.
 NUTRITION_MIN_SHARE = 0.4
+NUTRITION_FULL_SHARE = 0.8
 
 
 def nutrition_share(source: str | None, coverage: float | None, matched: int | None,
@@ -1375,7 +1377,7 @@ def list_recipes(
             " (SELECT per_serving FROM recipe_nutrition n WHERE n.recipe_id = r.id"
             f" AND {PER_SERVING_KNOWN_SQL}) AS per_serving,"
             " (SELECT json_array(n.source, n.coverage, n.matched, n.usable) FROM recipe_nutrition n"
-            f" WHERE n.recipe_id = r.id AND {PER_SERVING_KNOWN_SQL}) AS n_meta"
+            " WHERE n.recipe_id = r.id) AS n_meta"
             f" {base_sql} ORDER BY {order} LIMIT ? OFFSET ?",
             all_params + [max(1, min(int(limit), 200)), max(0, int(offset))],
         ).fetchall()
@@ -1757,9 +1759,14 @@ def recipe_to_schema(recipe_id: str, *, units: str = "original") -> dict:
     # Without servings there is no per-serving figure: an empty object is not a set of zeros,
     # and the document's own (older) nutrition would be stale.
     schema.pop("nutrition", None)
-    if data["nutrition"] and data["nutrition"]["per_serving"]:
-        from nutrition import schema_nutrition
-        schema["nutrition"] = schema_nutrition(data["nutrition"]["per_serving"])
+    schema.pop("nutritionIncomplete", None)
+    exported = data["nutrition"]
+    if exported and exported["per_serving"]:
+        share = nutrition_share(exported["source"], exported.get("coverage"), exported["matched"], exported["usable"])
+        # Below the cutoff the estimate is not exported; hand-entered and source figures always are.
+        if share is None or share >= NUTRITION_MIN_SHARE:
+            from nutrition import schema_nutrition
+            schema["nutrition"] = schema_nutrition(exported["per_serving"])
     for key in [k for k, v in schema.items() if v in ("", None, [])]:
         schema.pop(key)
     if units == "original":

@@ -283,6 +283,7 @@ const en = {
     wholeRecipe: 'Whole recipe',
     servingsMissing: 'The number of servings is missing, so only whole-recipe values are shown.',
     countedShare: '{{pct}}% of the recipe counted',
+    countedLines: '{{matched}} of {{usable}} ingredients counted',
     estimatedTag: 'Estimated',
     unmatched: 'Not counted',
     ofCalories: '{{pct}}% of calories',

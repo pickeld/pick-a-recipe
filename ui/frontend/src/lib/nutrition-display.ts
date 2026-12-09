@@ -58,3 +58,13 @@ export function displayCalories(calories: number | null | undefined, share: numb
   if (!calories) return null
   return nutritionLevelForShare(share) === 'insufficient' ? null : calories
 }
+
+/** What to print as "how much was counted": a weighed percentage (one decimal, rounded down so it never crosses a threshold), matched lines for rows without weights, or nothing for hand-entered values. */
+export function countedShare(n: Pick<Nutrition, 'coverage' | 'matched' | 'usable' | 'source'>):
+  | { kind: 'percent'; pct: number }
+  | { kind: 'lines'; matched: number; usable: number }
+  | null {
+  if (n.source !== 'auto') return null
+  if (typeof n.coverage === 'number') return { kind: 'percent', pct: Math.floor(n.coverage * 1000 + 1e-9) / 10 }
+  return { kind: 'lines', matched: n.matched, usable: n.usable }
+}

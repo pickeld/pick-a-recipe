@@ -378,10 +378,19 @@ def set_schema_nutrition(recipe: dict) -> None:
     with local_only(any(isinstance(r, dict) and r.get("facts") for r in rows)):
         estimate = estimate_nutrition(rows, servings)
     cleaned = schema_nutrition(estimate["per_serving"]) if estimate and estimate["per_serving"] else {}
-    if any(k != "@type" for k in cleaned):
-        recipe["nutrition"] = cleaned
-    else:
-        recipe.pop("nutrition", None)
+    recipe.pop("nutritionIncomplete", None)
+    if estimate and any(k != "@type" for k in cleaned):
+        from kitchen.recipes import NUTRITION_FULL_SHARE, NUTRITION_MIN_SHARE, nutrition_share
+
+        share = nutrition_share("auto", estimate.get("coverage"), estimate["matched"], estimate["usable"])
+        # Too little counted: nothing goes out. In between it goes out as is (Schema.org has
+        # no confidence field) and the preview is told, so it can label it.
+        if share is not None and share >= NUTRITION_MIN_SHARE:
+            recipe["nutrition"] = cleaned
+            if share < NUTRITION_FULL_SHARE:
+                recipe["nutritionIncomplete"] = True
+            return
+    recipe.pop("nutrition", None)
 
 
 def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
