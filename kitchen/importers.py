@@ -516,12 +516,15 @@ def _extraction_to_schema(text: str) -> dict:
         group_ingredients_by_section,
         parse_recipe_extraction,
         recipe_dict_from_extraction,
+        valid_servings,
     )
 
     extraction = parse_recipe_extraction(text)
     if not extraction.is_recipe:
         raise ImportFailed(extraction.rejection_reason or "That does not look like a recipe")
     schema = recipe_dict_from_extraction(extraction)
+    # Same 1..50 validation as Chef: an invalid count is an explicit unknown (0).
+    schema["servings"] = valid_servings(schema.get("servings")) or 0
     schema["recipeIngredients"] = group_ingredients_by_section(schema.get("recipeIngredients") or [])
     schema["recipeInstructions"] = clean_steps(schema.get("recipeInstructions") or [])
     schema.pop("datePublished", None)

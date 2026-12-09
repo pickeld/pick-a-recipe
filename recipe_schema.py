@@ -11,9 +11,9 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
 # ISO-8601 durations that actually show up on recipes (PT15M, PT1H30M, P1DT2H).
 _ISO8601_DURATION = re.compile(
@@ -93,6 +93,22 @@ def _require_every_property(schema: dict[str, Any]) -> None:
             value.pop("default", None)
 
 
+def valid_servings(value: Any) -> int | None:
+    """The model's portion count when it is a real integer from 1 to 50, else None (unknown)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 1 <= value <= 50 else None
+
+
+def _servings_or_unknown(value: Any) -> int:
+    """A wrong type or an out-of-range count is unknown (0), never coerced (true, "4", 4.0)."""
+    return valid_servings(value) or 0
+
+
+# 0 = unknown. The JSON schema still says integer.
+Servings = Annotated[int, BeforeValidator(_servings_or_unknown)]
+
+
 # A step's start_s is unknown. The extraction schema uses -1 rather than null:
 # providers disagree on nullable types in structured output, and every other
 # field here is a plain type. Our side turns it into None (valid_start_s).
@@ -125,15 +141,19 @@ class Ingredient(BaseModel):
 class RecipeExtraction(BaseModel):
     """Structured payload from the recipe-normalization LLM call."""
 
-    model_config = ConfigDict(extra="forbid")
+    # Like Ingredient.section: the defaults on servings and keywords only help
+    # providers that don't enforce the schema; every schema still requires them.
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     is_recipe: bool
     rejection_reason: str
     name: str
     description: str
     datePublished: str
     recipeYield: str
+    servings: Servings = 0
     recipeInstructions: list[HowToStep]
     recipeIngredients: list[Ingredient]
+    keywords: list[str] = Field(default_factory=list)
 
 
 class NutritionEstimate(BaseModel):
@@ -150,7 +170,7 @@ class NutritionEstimate(BaseModel):
 
 class YieldNutritionEstimate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    servings: int
+    servings: Servings
     recipeYield: str
     prepTime: str
     cookTime: str
@@ -627,11 +647,11 @@ def apply_yield_nutrition_guardrails(
     servings = clamp_servings(estimate.servings)
 
     if need_yield:
+        if servings is not None:
+            recipe["servings"] = servings
         ry = (estimate.recipeYield or "").strip()
-        if not ry and servings is not None:
-            ry = f"{servings} servings"
-        if ry:
-            recipe["recipeYield"] = str(ry)
+        if ry and not str(recipe.get("recipeYield") or "").strip():
+            recipe["recipeYield"] = ry
 
     if need_prep_time:
         prep = sanitize_duration(estimate.prepTime)

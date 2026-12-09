@@ -26,8 +26,13 @@ class RecipeLanguageTest(unittest.TestCase):
             for build in PROMPTS:
                 prompt = build()
                 self.assertIn("Do NOT translate", prompt)
-                self.assertNotIn("Hebrew", prompt)
+                for name in ("Hebrew", "English", "Arabic", "Russian", "French", "Spanish", "German"):
+                    self.assertNotIn(name, prompt)
             self.assertNotIn("in Hebrew.", get_yield_nutrition_prompt())
+            for need_servings in (True, False):
+                prompt = get_yield_nutrition_prompt(need_servings=need_servings)
+                for name in ("Hebrew", "English", "מנות"):
+                    self.assertNotIn(name, prompt)
 
     def test_target_language_still_translates(self):
         with patch.object(config, "_db_config", {"target_language": "he"}):

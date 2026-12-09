@@ -190,3 +190,16 @@ export function splitIngredients(text: string): string[] {
     .filter(Boolean)
     .slice(0, 60)
 }
+
+/**
+ * A draft recipe after the editor's yield field. The field shows only the yield's number. Retyped, it
+ * replaces the yield text and drops the structured `servings` (the user's text wins); untouched, the
+ * draft keeps both as they were.
+ */
+export function withEditedYield<T extends { recipeYield?: unknown; servings?: unknown }>(
+  base: T, shown: string, typed: string, count: number | null,
+): T {
+  if (typed.trim() === shown) return base
+  const { servings: _dropped, ...rest } = base
+  return { ...rest, recipeYield: count ? String(count) : '' } as T
+}

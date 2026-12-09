@@ -24,6 +24,7 @@ from kitchen.ingredients import parse_ingredient_line
 from kitchen.quantities import Quantity, format_quantity, is_scalable, parse_quantity, scale
 from kitchen.step_amounts import scale_step_text
 from kitchen.timers import detect_timers
+from recipe_schema import valid_servings
 from units import canonicalize_unit
 
 logger = setup_logger(__name__)
@@ -96,7 +97,8 @@ def _tag_names(schema: dict) -> list[str]:
         for item in _as_list(schema.get(key)):
             if isinstance(item, dict):
                 item = item.get("name") or ""
-            for part in str(item).split(","):
+            # Entries of a list are atomic; only a legacy single string is comma separated.
+            for part in ([str(item)] if isinstance(schema.get(key), list) else str(item).split(",")):
                 part = " ".join(part.split()).strip()
                 if part and len(part) <= 60:
                     names.append(part)
@@ -670,7 +672,15 @@ def save_from_schema(
     description = " ".join(str(schema.get("description") or "").split())[:4000]
     yield_value = schema.get("recipeYield")
     yield_text = _first_text(yield_value) if not isinstance(yield_value, (int, float)) else str(yield_value)
-    servings = parse_servings(schema.get("servings")) or parse_servings(yield_value)
+    given = schema.get("servings")
+    if isinstance(given, bool) or (given == 0 and "servings" in schema):
+        # The model's explicit unknown: never parse its display text.
+        servings = None
+    elif valid_servings(given):
+        servings = float(given)
+    else:
+        # Imported documents (our own export, other apps) may carry any count.
+        servings = parse_servings(given) or parse_servings(yield_value)
     prep, cook, total = (str(schema.get(k) or "") for k in ("prepTime", "cookTime", "totalTime"))
     total_minutes = _minutes(total) or _minutes(prep, cook)
     source_url = str(schema.get("url") or "")[:2000]
@@ -1223,13 +1233,16 @@ def _like_escape(text: str) -> str:
     return str(text).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").strip()
 
 
-def list_tags() -> list[dict]:
+def list_tags(limit: int | None = None) -> list[dict]:
     with connect() as conn:
+        if limit is not None and limit <= 0:
+            return []
         return [
             {"name": r["name"], "count": r["n"]}
             for r in conn.execute(
                 "SELECT t.name, COUNT(rt.recipe_id) AS n FROM tags t JOIN recipe_tags rt"
-                " ON rt.tag_id = t.id GROUP BY t.id ORDER BY n DESC, t.name COLLATE NOCASE"
+                " ON rt.tag_id = t.id GROUP BY t.id ORDER BY n DESC, t.name COLLATE NOCASE LIMIT ?",
+                (limit if limit is not None else -1,),
             )
         ]
 
@@ -1539,6 +1552,12 @@ def recipe_to_schema(recipe_id: str, *, units: str = "original") -> dict:
         ],
         "recipeInstructions": _schema_steps(data["steps"]),
     })
+    # The row is current: a count the user changed after the import wins over the stored document.
+    base = data["base_servings"]
+    if base and float(base).is_integer():
+        schema["servings"] = int(base)
+    else:
+        schema.pop("servings", None)
     if data["language"]:
         schema["inLanguage"] = data["language"]
     if data["creator"]:

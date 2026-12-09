@@ -1,4 +1,7 @@
 import json
+import os
+import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -14,6 +17,8 @@ from recipe_schema import (
     YieldNutritionEstimate,
     apply_yield_nutrition_guardrails,
     bound_step_times,
+    clamp_servings,
+    valid_servings,
     carry_step_times,
     clean_section,
     clean_steps,
@@ -84,6 +89,7 @@ def build_recipe_user_payload(
     previous_attempt_error: str | None = None,
     linked_recipe: dict | None = None,
     creator_comments: list[str] | None = None,
+    existing_tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Packet Chef sends the model. On-screen text outranks audio on conflict.
 
@@ -138,6 +144,8 @@ def build_recipe_user_payload(
             f"For ingredients it does not list, prefer {fallback}. "
             "Never invent a quantity or unit; use empty strings if not clearly present."
         )
+    if existing_tags:
+        payload["existing_tags"] = list(existing_tags)
     if previous_attempt_error:
         payload["previous_attempt_error"] = previous_attempt_error
         payload["correction_hint"] = (
@@ -145,6 +153,53 @@ def build_recipe_user_payload(
             "Do not invent quantities to make the recipe look complete."
         )
     return payload
+
+
+MAX_EXISTING_TAGS = 150
+MAX_TAGS = 6
+MAX_TAG_LENGTH = 40
+
+
+def existing_tag_names() -> list[str]:
+    """The library's tag names, most used first, for the model to reuse; [] when unavailable."""
+    from kitchen import db
+
+    if not os.path.exists(db.DB_FILE):  # connect() would create an empty file
+        return []
+    try:
+        from kitchen.recipes import list_tags
+
+        names = [t["name"] for t in list_tags(limit=MAX_EXISTING_TAGS)]
+        return [n for n in names if len(n) <= MAX_TAG_LENGTH]
+    except sqlite3.Error as exc:
+        logger.info("[Chef] Existing tags unavailable: %s", type(exc).__name__)
+        return []
+
+
+def _tag_key(tag: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", str(tag)).split()).casefold()
+
+
+def canonical_tags(tags: list[str], existing: list[str]) -> list[str]:
+    """Validate the model's tags: trim, drop empties, cap the length and count, dedupe.
+
+    A tag equal to a library tag after NFC, whitespace and case normalization takes
+    the stored spelling (first in most-used order). No fuzzy matching.
+    """
+    known: dict[str, str] = {}
+    for name in existing:
+        if len(name) <= MAX_TAG_LENGTH:
+            known.setdefault(_tag_key(name), name)
+    out: list[str] = []
+    seen: set[str] = set()
+    for tag in tags if isinstance(tags, list) else []:
+        key = _tag_key(tag)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        # Match first, then cap: a long tag must not collide with a stored short one.
+        out.append(known.get(key) or " ".join(unicodedata.normalize("NFC", str(tag)).split())[:MAX_TAG_LENGTH].strip())
+    return out[:MAX_TAGS]
 
 
 def postprocess_recipe(data: dict, source_url: str | None) -> dict:
@@ -245,8 +300,11 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
 
     data["recipeInstructions"] = clean_steps(data.get("recipeInstructions") or [])
 
-    if not str(data.get("recipeYield") or "").strip():
-        data.pop("recipeYield", None)
+    # The model's integer, or unknown (0, out of bounds): the estimate fills it in.
+    # An explicit 0 means the model could not tell; the estimate fills it in. A draft
+    # without the key (the user retyped the yield) stays without it.
+    if "servings" in data:
+        data["servings"] = valid_servings(data["servings"]) or 0
 
     return data
 
@@ -291,6 +349,9 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
         merged["description"] = str(patch.get("description") or "").strip()
     if "recipeYield" in patch:
         merged["recipeYield"] = str(patch.get("recipeYield") or "").strip()
+        if merged["recipeYield"] != str((existing or {}).get("recipeYield") or "").strip():
+            # The user retyped the yield: it replaces the model's number too.
+            merged.pop("servings", None)
     if "recipeIngredients" in patch:
         if not isinstance(patch["recipeIngredients"], list):
             raise RecipeEditError("Ingredients must be a list")
@@ -384,6 +445,7 @@ class Chef:
 
     def create_recipe(self, *, source_url: str | None = None, max_retries: int = 3) -> dict:
         logger.info("[AI Recipe] Starting recipe creation from transcription...")
+        existing = existing_tag_names()
         payload = build_recipe_user_payload(
             source_url=source_url or self.source_url,
             description=self.description,
@@ -391,6 +453,7 @@ class Chef:
             visual_text=self.visual_text,
             linked_recipe=self.linked_recipe,
             creator_comments=self.creator_comments,
+            existing_tags=existing,
         )
 
         extraction = self._extract_recipe(
@@ -401,6 +464,7 @@ class Chef:
         recipe = self._postprocess_recipe(
             recipe_dict_from_extraction(extraction), source_url
         )
+        recipe["keywords"] = canonical_tags(recipe.get("keywords") or [], existing)
         recipe["recipeInstructions"] = bound_step_times(
             recipe["recipeInstructions"], self.duration_s, timed=bool(self.timed_transcript),
         )
@@ -442,6 +506,10 @@ class Chef:
         if page_text:
             payload["page_text"] = page_text
 
+        existing = existing_tag_names()
+        if existing:
+            payload["existing_tags"] = existing
+
         extraction = self._extract_recipe(
             get_web_recipe_system_prompt(),
             json.dumps(payload, ensure_ascii=False),
@@ -450,6 +518,7 @@ class Chef:
         recipe = self._postprocess_recipe(
             recipe_dict_from_extraction(extraction), source_url
         )
+        recipe["keywords"] = canonical_tags(recipe.get("keywords") or [], existing)
         # A web page has no video to point into.
         recipe["recipeInstructions"] = bound_step_times(recipe["recipeInstructions"], None, timed=False)
         logger.info(
@@ -521,7 +590,7 @@ class Chef:
         )
 
     def _enrich_yield_and_nutrition(self, recipe: dict) -> dict:
-        need_yield = not str(recipe.get("recipeYield") or "").strip()
+        need_yield = valid_servings(recipe.get("servings")) is None
         need_prep_time = not str(recipe.get("prepTime") or "").strip()
         need_cook_time = not str(recipe.get("cookTime") or "").strip()
         need_total_time = not str(recipe.get("totalTime") or "").strip()
@@ -551,7 +620,7 @@ class Chef:
         run = ToolRun()
         try:
             tool_results = self.session.run_tools(
-                get_yield_nutrition_prompt(with_tools=True),
+                get_yield_nutrition_prompt(with_tools=True, need_servings=need_yield),
                 json.dumps(payload, ensure_ascii=False),
                 CHEF_TOOLS,
                 run.handlers(),
@@ -568,7 +637,7 @@ class Chef:
         payload["tool_results"] = tool_results
 
         response_text = self._call_llm(
-            get_yield_nutrition_prompt(),
+            get_yield_nutrition_prompt(need_servings=need_yield),
             json.dumps(payload, ensure_ascii=False),
             schema_name="yield_nutrition",
             json_schema=NUTRITION_JSON_SCHEMA,

@@ -104,7 +104,8 @@ CONTENT = {
                     [_b('The sites you link to.'), _t(' To import a recipe, the server downloads the video or '
                                                       'page at the link you submit.')],
                     [_b('AI providers.'), _t(' The server sends page text, video transcripts, video frames or '
-                                             'whole videos, and Sous Chef questions with matching recipes, to the '
+                                             'whole videos, the names of the tags in your library (so imports reuse '
+                                             'them), and Sous Chef questions with matching recipes, to the '
                                              'AI provider your admin set up (for example OpenAI, Google Gemini, '
                                              "Anthropic, OpenRouter, or a model on the admin's own machine). If "
                                              'your admin turns it on, audio is sent there for transcription '
@@ -221,7 +222,8 @@ CONTENT = {
                     [_b('האתרים שאליהם מקשרים.'), _t(' כדי לייבא מתכון, השרת מוריד את הסרטון או הדף שבקישור '
                                                      'ששלחת.')],
                     [_b('ספקי בינה מלאכותית.'), _t(' השרת שולח טקסט של דפים, תמלילי סרטונים, תמונות מתוך '
-                                                   'סרטונים או סרטונים שלמים, ושאלות לסו שף עם מתכונים '
+                                                   'סרטונים או סרטונים שלמים, את שמות התגיות שבספרייה שלך (כדי שייבוא '
+                                                   'ישתמש בהן שוב), ושאלות לסו שף עם מתכונים '
                                                    'מתאימים, לספק הבינה המלאכותית שמנהל השרת הגדיר (למשל '
                                                    'OpenAI, Google Gemini, Anthropic, OpenRouter, או מודל במחשב '
                                                    'של המנהל עצמו). אם המנהל מפעיל זאת, גם השמע נשלח לשם '

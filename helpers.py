@@ -322,7 +322,8 @@ def parse_nutrition_value(value: str | None) -> float:
 
 
 def extract_servings(recipe_data: dict) -> int:
-    """Extract numeric servings from recipeYield field.
+    """Servings of a recipe: its validated "servings" integer (1 when that is an explicit unknown),
+    else, for recipes without the key, the number in recipeYield.
     
     Args:
         recipe_data: Recipe dictionary containing 'recipeYield' field.
@@ -330,6 +331,11 @@ def extract_servings(recipe_data: dict) -> int:
     Returns:
         Integer number of servings, defaults to 1 if not found.
     """
+    if "servings" in recipe_data:
+        # The model answered: its integer, or an explicit unknown. Never read its display text.
+        from recipe_schema import valid_servings
+
+        return valid_servings(recipe_data["servings"]) or 1
     ry = recipe_data.get("recipeYield") or ""
     m = re.search(r"(\d+(?:[.,]\d+)?)", str(ry))
     if m:
@@ -422,6 +428,34 @@ STEP_SECTION_RULES = """\
 """
 
 
+TAG_RULES = """\
+- "keywords" (array of 3 to 6 tags in {target_lang}): the course or meal type, the main ingredients, a named key product or flavour, and the cuisine when it is clear. Add a diet tag only when every ingredient allows it. No hashtags, no creator names, no religious dietary categories.
+- "existing_tags" lists the tags already in the library, most used first. When an entry means the same thing as a tag you want, return it spelled exactly as listed; a reused existing tag is kept exactly as given, never translated or reworded. Create a new tag only when you are confident none of them fits.
+"""
+
+
+SPELLING_RULES = """\
+- Fix only clear recognition errors in audio_transcript and on_screen_text: similar-looking or similar-sounding letters swapped by text recognition or speech-to-text, or right-to-left text whose words came out in the wrong order. Keep correct names, brands and wording. Correcting a recognition error is not translating: the language rule above still decides the language of the output.
+"""
+
+
+QUANTITY_RULES = """\
+- A percentage written after a product name goes in "notes", never in "quantity", only when it clearly describes the product's composition (fat, alcohol, cocoa: cream 35%, cheese 9%). Any other percentage, such as "salt 2% of the flour", stays as written in "notes" with "quantity" empty.
+- Never reconstruct an amount you are not sure of: leave "quantity" and "unit" empty.
+"""
+
+
+STEP_CLEAN_RULES = """\
+- Drop greetings, sign-offs and calls to action from the steps. A tip that belongs to a step is appended to that step, never a step of its own.
+"""
+
+
+YIELD_RULES = """\
+- "servings" (integer): the number of portions the recipe makes as written. When the sources don't say, estimate it from the amounts. Use 0 only when that is impossible.
+- "recipeYield" is display text in {target_lang} that you write for the yield (e.g. "4 servings", "12 cookies", "one loaf"). Use "" when unknown, never a placeholder.
+"""
+
+
 def get_recipe_system_prompt() -> str:
     target_lang = _get_target_lang()
     language_rule = _language_rule(target_lang)
@@ -442,9 +476,10 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
+- "servings" (integer; 0 if unknown)
 - "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": <whole seconds where this step starts in the video, or -1> }})
 - "start_s": audio_transcript may begin each line with a time marker [mm:ss] (or [h:mm:ss]). Give each step the marker of the line where the cook starts doing or saying that step, in whole seconds (e.g. [01:05] is 65). Use -1 when audio_transcript has no markers or you cannot tell. Never guess a time from the order of steps alone.
-
+{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULES.format(target_lang=target_lang)}
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
   {{
@@ -466,11 +501,11 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., קצוץ / chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
+{SPELLING_RULES}{QUANTITY_RULES}{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
 
 General rules:
 - Keep instructions chronological; one step per object.
-{STEP_SECTION_RULES}- Only output the JSON object (no explanations).
+{STEP_CLEAN_RULES}{STEP_SECTION_RULES}- Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 """
 
@@ -499,8 +534,9 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
+- "servings" (integer; 0 if unknown)
 - "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": -1 }})
-
+{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULES.format(target_lang=target_lang)}
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
   {{
@@ -520,11 +556,11 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
+{QUANTITY_RULES}{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
 
 General rules:
 - Keep instructions chronological; one step per object.
-{STEP_SECTION_RULES}- If structured_recipe has HowToSection entries in recipeInstructions, use each section's name as the section of its steps.
+{STEP_CLEAN_RULES}{STEP_SECTION_RULES}- If structured_recipe has HowToSection entries in recipeInstructions, use each section's name as the section of its steps.
 - Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 - If the input already contains Schema.org data, preserve accurate numeric quantities — do not invent or alter them.
@@ -542,21 +578,24 @@ done, answer with a short note; a later step writes the JSON.
 """
 
 
-def get_yield_nutrition_prompt(*, with_tools: bool = False) -> str:
+def get_yield_nutrition_prompt(*, with_tools: bool = False, need_servings: bool = True) -> str:
     target_lang = _get_target_lang() or SOURCE_LANGUAGE
     addendum = YIELD_TOOLS_ADDENDUM if with_tools else ""
+    servings_line = ("- servings (number of portions; if unclear, infer a reasonable integer based on ingredient amounts)\n"
+                     if need_servings else "")
+    servings_rule = ("Servings 1–50 only. Output recipeYield in " + target_lang + "."
+                     if need_servings else 'The servings are already known: return "servings": 0 and "recipeYield": "".')
     shape_intro = ("A later step returns a JSON object shaped like this:" if with_tools
                    else "Return a single valid JSON object with:")
     return f"""You are a culinary timing assistant.
 Given a recipe's ingredients and instructions, estimate:
-- servings (number of portions; if unclear, infer a reasonable integer based on ingredient amounts)
-- prepTime, cookTime, totalTime as ISO-8601 durations
+{servings_line}- prepTime, cookTime, totalTime as ISO-8601 durations
 Leave every nutrition field as "". Do not guess macros; another step looks those up from ingredients.
 Assumptions must be realistic; if an item is truly unclear, leave it out.
 {shape_intro}
 {{
   "servings": <int>,
-  "recipeYield": "<string in {target_lang}, e.g., '4 מנות' for Hebrew or '4 servings' for English>",
+  "recipeYield": "<short display text for the yield in {target_lang}>",
   "prepTime": "PT15M",
   "cookTime": "PT30M",
   "totalTime": "PT45M",
@@ -573,5 +612,5 @@ Assumptions must be realistic; if an item is truly unclear, leave it out.
   }}
 }}
 Time values must be in ISO 8601 duration format (e.g., "PT30M" for 30 minutes, "PT1H" for 1 hour, "PT1H30M" for 1 hour 30 minutes). Use "" if unknown.
-Servings 1–50 only. Output recipeYield in {target_lang}.
+{servings_rule}
 {addendum}"""
