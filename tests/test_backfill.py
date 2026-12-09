@@ -602,3 +602,17 @@ def test_retries_exit_nonzero_and_count_toward_the_failure_streak(tmp_path, monk
     assert backfill.main(["import", path, "--ids", ids[0]]) == 1
     assert "Run the same command again" in capsys.readouterr().err
     assert row(ids[0])["backfill_version"] is None
+
+
+
+def test_an_applied_backfill_moves_the_recipe_revision_on(tmp_path):
+    """A swap's pending undo must see the backfill as a later change."""
+    from kitchen.recipes import _revision
+
+    rid = save()
+    with db.connect() as conn:
+        before = _revision(conn, rid)
+    report = import_file(tmp_path, {rid: {"servings": 4, "keywords": ["Cake"], "facts": [fact(0)]}})
+    assert report["summary"] == {"applied": 1}
+    with db.connect() as conn:
+        assert _revision(conn, rid) == before + 1

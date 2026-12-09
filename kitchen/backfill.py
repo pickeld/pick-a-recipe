@@ -66,7 +66,7 @@ from chef_tools import ToolRun
 from kitchen import db
 from nutrition import NUTRIENT_KEYS, local_only, match_food
 from kitchen.recipes import (
-    _refresh_fts, _schema_nutrition_numbers, _set_tags, _write_nutrition, compute_nutrition,
+    _refresh_fts, _schema_nutrition_numbers, _set_tags, _write_nutrition, bump_revision, compute_nutrition,
 )
 from recipe_schema import Servings, _require_every_property, to_openai_json_schema, valid_servings
 
@@ -405,6 +405,9 @@ def apply_plan(conn, snap: dict, plan: dict, version: str) -> None:
                 _write_nutrition(conn, rid, ingredients, servings, schema)
     if plan["tags"]:
         _refresh_fts(conn, rid)
+    if plan["servings"] or plan["tags"] or plan["facts"]:
+        # A swap's pending undo must not put back what this run just changed.
+        bump_revision(conn, rid)
     conn.execute("UPDATE recipes SET backfill_version = ? WHERE id = ?", (version, rid))
 
 
