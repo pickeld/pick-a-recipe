@@ -261,6 +261,21 @@ def round_decimal(value: float) -> float:
     return shown if shown or value <= 0 else float(f"{value:.1g}")  # never turn something into 0
 
 
+def round_decimal_range(low: float, high: float) -> tuple[float, float]:
+    """Both ends as format_decimal shows them, finer when that rounding would make them equal.
+
+    "451-452 g" must not read "450-450 g": the ends of a real range stay apart.
+    """
+    a, b = round_decimal(low), round_decimal(high)
+    if a != b or high <= low:
+        return a, b
+    for places in (0, 1, 2):
+        a, b = round(low, places), round(high, places)
+        if a != b:
+            return a, b
+    return low, high
+
+
 def format_decimal(value: float) -> str:
     rounded = round_decimal(value)
     return plain_number(rounded)
@@ -280,6 +295,11 @@ def format_amount(value: float, unit: str) -> str:
 def format_quantity(quantity: Quantity, unit: str) -> str:
     if not quantity.known:
         return ""
+    from units import canonicalize_unit
+
+    if quantity.max is not None and canonicalize_unit(unit) in ("g", "ml"):
+        low, high = round_decimal_range(quantity.value, quantity.max)  # type: ignore[arg-type]
+        return plain_number(low) + "–" + plain_number(high)
     text = format_amount(quantity.value, unit)  # type: ignore[arg-type]
     if quantity.max is not None:
         text += "–" + format_amount(quantity.max, unit)

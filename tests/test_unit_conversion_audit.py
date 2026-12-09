@@ -414,3 +414,21 @@ def test_a_gallon_of_water_weighs_3840_g_in_nutrition():
 
     assert quantity_to_grams("1", "gallon", density_g_per_ml=1.0) == pytest.approx(3840)
     assert quantity_to_grams("1", "cup", density_g_per_ml=1.0) == pytest.approx(240)
+
+
+@pytest.mark.parametrize("low, high, shown", [
+    (451, 452, "451–452"), (450, 500, "450–500"), (1200, 1210, "1200–1210"), (3.04, 3.06, "3–3.1"),
+])
+def test_display_rounding_never_collapses_a_metric_range(low, high, shown):
+    from kitchen.quantities import Quantity, format_quantity
+
+    assert format_quantity(Quantity(low, high), "g") == shown
+
+
+def test_an_exported_metric_range_keeps_both_ends():
+    from kitchen import export_units
+
+    converted = export_units._convert("1-1.01", "lb", "1-1.01 lb", "metric")
+    assert (converted.low, converted.high) == (455, 460)
+    tight = export_units._convert("16-16.1", "oz", "16-16.1 oz", "metric")
+    assert tight.high is not None and tight.high > tight.low

@@ -92,3 +92,6 @@ quarts unknown.
 - Shopping stores unrounded values; the unit is still the one `from_base` picks
   (kg or l above ~1000), because the web shows the stored unit as is.
 - Round-trip tests compare formatted text in both directions.
+
+Parent check: metric ranges could still collapse after display rounding ("451-452 g" read "450–450").
+`round_decimal_range` keeps the ends apart with finer precision, on the page and in exports.

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from kitchen.convert import convert_range, convert_temperatures
 from kitchen.ingredients import split_quantity_unit
-from kitchen.quantities import parse_quantity, plain_number, round_decimal
+from kitchen.quantities import parse_quantity, plain_number, round_decimal, round_decimal_range
 from units import canonicalize_unit, unit_family
 
 _CONVERTED = ("metric", "us")
@@ -84,13 +84,15 @@ def _convert(quantity: object, unit: object, raw: object, system: str) -> _Conve
     low, high, target = convert_range(parsed.value, parsed.max, amount_unit, system)  # type: ignore[arg-type]
     if target == canonical and abs(low - parsed.value) < 1e-9:  # type: ignore[operator]
         return None
-    low = _round(low, target)
+    if high is not None and target in ("g", "ml") and high > low:
+        low, high = round_decimal_range(low, high)
+    else:
+        low = _round(low, target)
+        high = _round(high, target) if high is not None else None
     if low <= 0:
         return None
-    if high is not None:
-        high = _round(high, target)
-        if high <= low:
-            high = None
+    if high is not None and high <= low:
+        high = None
     text = _number(low) + (f"-{_number(high)}" if high is not None else "")
     return _Converted(text, target, low, high, _as_written(quantity, amount_text, amount_unit, raw))
 
