@@ -9,7 +9,7 @@ export type Sort = (typeof SORTS)[number]
 export const SOURCE_KINDS = ['video', 'web', 'upload', 'manual', 'import', 'ai'] as const
 export type SourceKind = (typeof SOURCE_KINDS)[number]
 
-/** The stored rules; the server answers with every key (and still a `kosher` one the web ignores). */
+/** The stored rules; the server answers with every key; keys the web does not know are ignored. */
 export interface SmartFilter {
   q: string
   tags: string[]

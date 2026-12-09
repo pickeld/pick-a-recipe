@@ -25,4 +25,4 @@ unchanged; the apps wrap the web UI and gain the removal with it).
 `npm run build`, `npm run lint`, `npm test`, `npx playwright test e2e/events e2e/smart-collections`, final grep.
 
 ## Changes from the plan
-None.
+The final grep also matches the one `kosher: 'dairy'` in `smart-collections.test.ts`: the test that a stored rule the web no longer has is ignored needs the key.
