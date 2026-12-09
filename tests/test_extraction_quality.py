@@ -194,6 +194,10 @@ def test_an_explicit_unknown_never_reads_the_display_text(tmp_path, monkeypatch)
     assert unknown["base_servings"] is None and unknown["yield_text"] == "99 cookies"
     legacy = get_recipe(save_from_schema({**base, "recipeYield": "8 portions"}))
     assert legacy["base_servings"] == 8
+    # An imported document (a re-imported export, another app) keeps a count the model range excludes.
+    party = get_recipe(save_from_schema({**base, "servings": 60, "recipeYield": "60 servings"}))
+    assert party["base_servings"] == 60
+    assert get_recipe(save_from_schema({**base, "servings": "4"}))["base_servings"] == 4
 
 
 def test_photo_import_validates_servings():

@@ -93,3 +93,7 @@ unset target language names no language.
     when it describes the product's composition; the yield/timing fallback names no language and asks for servings
     only when the count is unknown.
   - `existing_tag_names` makes no empty DB file; `list_tags(limit=0)` returns no rows.
+
+Parent check after the second review: `save_from_schema` treats only an explicit `servings: 0` (or a
+bool) as unknown. Any other count that is not a model-range integer comes from an imported document
+(a re-imported export with 60 servings, another app's "4") and keeps the old parsing.

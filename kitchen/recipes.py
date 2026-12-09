@@ -672,12 +672,15 @@ def save_from_schema(
     description = " ".join(str(schema.get("description") or "").split())[:4000]
     yield_value = schema.get("recipeYield")
     yield_text = _first_text(yield_value) if not isinstance(yield_value, (int, float)) else str(yield_value)
-    if "servings" in schema:
-        # The model's integer or its explicit unknown: never parse its display text.
-        found = valid_servings(schema["servings"])
-        servings = float(found) if found else None
+    given = schema.get("servings")
+    if isinstance(given, bool) or (given == 0 and "servings" in schema):
+        # The model's explicit unknown: never parse its display text.
+        servings = None
+    elif valid_servings(given):
+        servings = float(given)
     else:
-        servings = parse_servings(yield_value)
+        # Imported documents (our own export, other apps) may carry any count.
+        servings = parse_servings(given) or parse_servings(yield_value)
     prep, cook, total = (str(schema.get(k) or "") for k in ("prepTime", "cookTime", "totalTime"))
     total_minutes = _minutes(total) or _minutes(prep, cook)
     source_url = str(schema.get("url") or "")[:2000]
