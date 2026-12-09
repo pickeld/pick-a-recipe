@@ -478,6 +478,10 @@ _SCRIPT = """
     import database, mobile_auth, passwords, job_intake, video_upload
     import app as app_module
     from app import app
+    import werkzeug.test
+    # Werkzeug's random multipart boundary is 71 or 72 characters in about one body of
+    # 600, over the 70 that RFC 2046 allows and video_upload.receive refuses.
+    werkzeug.test.random = lambda: 0.5
 
     app.config['TESTING'] = True
     database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
@@ -588,6 +592,10 @@ _ORIGIN_SCRIPT = """
     import database, mobile_auth, passwords, video_upload
     import app as app_module
     from app import app
+    import werkzeug.test
+    # Werkzeug's random multipart boundary is 71 or 72 characters in about one body of
+    # 600, over the 70 that RFC 2046 allows and video_upload.receive refuses.
+    werkzeug.test.random = lambda: 0.5
 
     app.config['TESTING'] = True
     database.claim_first_local_admin('admin', passwords.hash_password('a properly long passphrase'))
