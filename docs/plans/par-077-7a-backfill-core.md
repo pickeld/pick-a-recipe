@@ -12,7 +12,7 @@ stacked on this:
 | Mode | Where the answers come from |
 | --- | --- |
 | `export --out FILE` | none: writes, per recipe, what the model would get (name, description, ingredient rows with their index, steps, current servings and tags, the library's `existing_tags`), plus the JSON schemas of the answers (`BackfillAnswer` for servings and keywords, `IngredientFacts` from grounding) and the two prompts |
-| `import FILE` | an admin's file `{recipe_id: {servings, keywords, facts: [IngredientFact...], spelling?}}`, made elsewhere with the same schemas and tools |
+| `import FILE` | an admin's file `{recipe_id: {servings, keywords, facts: [IngredientFact...], spelling?, manifest}}`, made elsewhere with the same schemas and tools; `manifest` is required, copied unchanged from the export |
 
 Flags: `--dry-run` (compute and report, write nothing), `--limit`, `--ids`, `--force` (redo recipes already done),
 `--max-failures N` (default 5 in a row), `--report FILE`.
@@ -49,7 +49,8 @@ import changes nothing. A recipe without an answer in the file stays unmarked. O
 
 ### Report
 
-Per recipe: status (`applied`, `dry_run`, `already_done`, `no_answer`, `failed`), changed fields, servings before
+Per recipe: status (`applied`, `dry_run`, `already_done`, `no_answer`, `stale`, `retry`, `failed`, `not_found`),
+changed fields, servings before
 and after, tags added, facts stored, kcal per serving and coverage before and after, dropped entries with the
 reason, spelling applied and suggested.
 
@@ -111,3 +112,19 @@ Review of the first version (PAR-077 7a blockers):
 - **Private files.** `write_private_json`: a new `O_CREAT|O_EXCL|O_NOFOLLOW` 0600 temp file beside the target, fsync,
   `os.replace`, removed on failure. Used for the export and the report.
 - The CLI exits 1 when the run stopped or any recipe failed.
+
+Second review (PAR-077 7a hardening):
+
+- **Only the validated lookup leaves the server.** Every nutrition recompute (the preview's estimate and the
+  writer after servings or facts change) runs inside `nutrition.local_only()`. A recipe whose row name is no plain
+  words (or whose file `food_en` was rejected) no longer sends that name to Open Food Facts when only its servings
+  are filled: rows without facts are costed from the local table. The per-row lookup in validation is the only
+  path that may send a query.
+- **A lookup that could not be made is not a miss.** `chef_tools._lookup` already tells a real miss (`not found`,
+  cached) from a spent budget, a network error or a timeout (`budget spent or lookup failed`, not cached); a
+  `ToolRun` past its deadline answers `out of time`. After waiting up to 90 s for the budget, a still retryable
+  lookup leaves the whole recipe unmarked (`backfill_version` unset), writes nothing for it and reports `retry`;
+  a real miss still drops the entry and applies the rest. `retry` counts toward the `--max-failures` streak, so a
+  network outage stops the run, and any `retry` makes the CLI exit 1 with a "run the same command again" note.
+- Tests block every socket (`connect`, `create_connection`, `getaddrinfo`) and fake Open Food Facts at
+  `url_safety.safe_get`, so a query that would leave the server is recorded instead.

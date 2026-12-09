@@ -29,7 +29,10 @@ ratings and any edited text. Spelling fixes are suggestions only: the schema has
 no revision or edit marker that proves a recipe was never edited (``updated_at``
 has second resolution and no history), so nothing applies them automatically.
 A recipe done under a ``backfill_version`` is skipped next time (``--force``
-redoes it), so a run can be stopped and resumed.
+redoes it), so a run can be stopped and resumed. A recipe whose lookup could not
+be made now (Open Food Facts budget, network error, timeout) is reported
+``retry`` and left unmarked, unlike a real miss. Only those validated per-row
+lookups may leave the server: every nutrition recompute uses the local table.
 """
 
 from __future__ import annotations
@@ -61,7 +64,7 @@ from ingredient_grounding import (
 from chef import MAX_EXISTING_TAGS, MAX_TAG_LENGTH, canonical_tags
 from chef_tools import ToolRun
 from kitchen import db
-from nutrition import NUTRIENT_KEYS, match_food
+from nutrition import NUTRIENT_KEYS, local_only, match_food
 from kitchen.recipes import (
     _refresh_fts, _schema_nutrition_numbers, _set_tags, _write_nutrition, compute_nutrition,
 )
@@ -81,11 +84,12 @@ MAX_SPELLING_ENTRIES = 200
 MAX_REPORT_DROPPED = 50
 MAX_FOOD_NAME = 60
 # One server-side lookup waits this long for Open Food Facts' request budget
-# (nutrition._SearchBudget skips rather than sleeps) before the entry is dropped.
+# (nutrition._SearchBudget skips rather than sleeps) before the recipe is left for the next run (``retry``).
 LOOKUP_PATIENCE_S = 90.0
 LOOKUP_RETRY_S = 6.0
 LOOKUP_TIMEOUT_S = 20.0
-_BUDGET_REASON = "budget spent or lookup failed"
+# What chef_tools._lookup answers when no request was made or it failed (not cached), unlike a real miss.
+_RETRY_REASON = "budget spent or lookup failed"
 MIN_SPELLING_SIMILARITY = 0.7
 CALORIES = NUTRIENT_KEYS[0]
 _sleep: Callable[[float], None] = time.sleep
@@ -232,15 +236,29 @@ def plain_food_name(value: Any) -> str | None:
     return name
 
 
+class LookupRetry(Exception):
+    """A server-side lookup could not be made now (budget spent, network error, timeout): not a miss."""
+
+
+def _retryable(result: dict) -> bool:
+    return result.get("reason") == _RETRY_REASON or result.get("error") == "out of time"
+
+
 def _lookup_for(entry: dict, food: str, sleep: Callable[[float], None]) -> dict:
-    """The entry with the server's own lookup of ``entry["food_en"]``, waiting for the request budget."""
+    """The entry with the server's own lookup of ``entry["food_en"]``, waiting for the request budget.
+
+    Raises ``LookupRetry`` when the lookup still cannot be made once the patience is spent: the recipe is
+    left for the next run instead of being applied without the fact.
+    """
     patience = time.monotonic() + LOOKUP_PATIENCE_S
     while True:
         run = ToolRun(max_calls=2, max_lookups=1, deadline=time.monotonic() + LOOKUP_TIMEOUT_S,
                       foods={entry["index"]: food})
         result = run.call("lookup_food_nutrition", {"index": str(entry["index"]), "food": entry["food_en"]})
-        if result.get("reason") != _BUDGET_REASON or time.monotonic() + LOOKUP_RETRY_S >= patience:
+        if not _retryable(result):
             return _with_lookup_values(entry, run)
+        if time.monotonic() + LOOKUP_RETRY_S >= patience:
+            raise LookupRetry("nutrition lookup unavailable")
         sleep(LOOKUP_RETRY_S)
 
 
@@ -354,7 +372,8 @@ def plan_recipe(snap: dict, *, servings: Any, keywords: Any, facts: dict[int, di
 def _estimate(snap: dict, plan: dict) -> dict | None:
     rows = [{**row, **({"facts": plan["facts"][i]} if i in plan["facts"] else {})}
             for i, row in enumerate(snap["ingredients"])]
-    return compute_nutrition(rows, plan["servings"] or snap["servings"])
+    with local_only():
+        return compute_nutrition(rows, plan["servings"] or snap["servings"])
 
 
 def apply_plan(conn, snap: dict, plan: dict, version: str) -> None:
@@ -377,10 +396,13 @@ def apply_plan(conn, snap: dict, plan: dict, version: str) -> None:
             schema = json.loads(snap["schema_json"] or "{}")
         except ValueError:
             schema = {}
+        schema = schema if isinstance(schema, dict) else {}
         # The writer keeps manual nutrition and, with no estimate, falls back to the source's own block
         # (per serving, total for the new servings). With neither it would delete: leave what is stored.
-        if compute_nutrition(ingredients, servings) or _schema_nutrition_numbers(schema if isinstance(schema, dict) else {}):
-            _write_nutrition(conn, rid, ingredients, servings, schema if isinstance(schema, dict) else {})
+        # Row names are not validated lookup targets: the recompute uses the local table only.
+        with local_only():
+            if compute_nutrition(ingredients, servings) or _schema_nutrition_numbers(schema):
+                _write_nutrition(conn, rid, ingredients, servings, schema)
     if plan["tags"]:
         _refresh_fts(conn, rid)
     conn.execute("UPDATE recipes SET backfill_version = ? WHERE id = ?", (version, rid))
@@ -413,10 +435,12 @@ def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | Non
 
     ``answer_for(snapshot, existing_tags)`` returns ``{servings, keywords, facts, manifest, dropped?,
     spelling?}`` where ``facts`` are already validated, ``manifest`` is the one the answer was made for
-    (``manifest_of`` of the snapshot the model saw), or None for no answer. Lookups happen inside it, before
-    any lock is taken. The recipe is then read again under ``BEGIN IMMEDIATE`` and written only when it still
-    matches the manifest; otherwise the result is ``stale`` and nothing is written (``force`` does not change
-    that). A dry run uses a read-only connection and the same check without the lock.
+    (``manifest_of`` of the snapshot the model saw), ``{"retry": True}`` when a lookup could not be made now
+    (the result is ``retry``, nothing written, the recipe stays unmarked), or None for no answer. Lookups
+    happen inside it, before any lock is taken; the nutrition recompute after it uses the local table only.
+    The recipe is then read again under ``BEGIN IMMEDIATE`` and written only when it still matches the
+    manifest; otherwise the result is ``stale`` and nothing is written (``force`` does not change that).
+    A dry run uses a read-only connection and the same check without the lock.
     """
     opener = db.connect_readonly if dry_run else db.connect
     with opener() as conn:
@@ -428,6 +452,9 @@ def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | Non
         answer = answer_for(snap, _existing_tags(conn))
         if answer is None:
             return {"id": recipe_id, "name": snap["name"], "status": "no_answer"}
+        if answer.get("retry"):
+            return {"id": recipe_id, "name": snap["name"], "status": "retry",
+                    "reason": "a nutrition lookup could not be made now (budget, network or timeout): run again"}
         stale = {"id": recipe_id, "name": snap["name"], "status": "stale",
                  "reason": "recipe changed since the export (or is not in it): export again"}
         if answer.get("stale"):
@@ -497,7 +524,10 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
         manifest = raw.get("manifest")
         if not _is_current(manifest, snap):  # before any lookup leaves the server
             return {"stale": True}
-        facts, dropped = validate_file_facts(raw.get("facts"), snap)
+        try:
+            facts, dropped = validate_file_facts(raw.get("facts"), snap)
+        except LookupRetry:
+            return {"retry": True}
         return {"servings": raw.get("servings"), "keywords": raw.get("keywords"), "facts": facts,
                 "dropped": dropped, "spelling": raw.get("spelling"), "manifest": manifest}
 
@@ -507,13 +537,13 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
 
 def run(recipe_ids: list[str], answer_for: Callable[[dict, list[str]], Answer | None], *, dry_run: bool,
         force: bool = False, max_failures: int = 5, version: str = BACKFILL_VERSION) -> dict:
-    """Process recipes in order; stop after ``max_failures`` failures in a row."""
+    """Process recipes in order; stop after ``max_failures`` failures (or retries) in a row."""
     results: list[dict] = []
     streak, stopped = 0, False
     for rid in recipe_ids:
         try:
             result = process(rid, answer_for, dry_run=dry_run, version=version, force=force)
-            streak = 0
+            streak = streak + 1 if result["status"] == "retry" else 0
         except Exception as exc:
             logger.warning("[Backfill] %s failed: %s", rid, type(exc).__name__)
             result = {"id": rid, "status": "failed", "error": type(exc).__name__}
@@ -561,6 +591,9 @@ def _print_report(report: dict, path: str | None) -> None:
     if report["summary"].get("stale"):
         print("Stale answers were not applied: the recipe changed after the export. Export again.",
               file=sys.stderr)
+    if report["summary"].get("retry"):
+        print("Some recipes were left unmarked: a nutrition lookup could not be made now (Open Food Facts"
+              " budget, network or timeout). Run the same command again later.", file=sys.stderr)
     if path:
         print(f"Full report (recipe names inside, do not commit): {path}")
 
@@ -607,7 +640,7 @@ def main(argv: list[str] | None = None) -> int:
     ids = ids[:args.limit] if args.limit else ids
     report = run(ids, answer_for, dry_run=args.dry_run, force=args.force, max_failures=args.max_failures)
     _print_report(report, args.report)
-    return 1 if report["stopped"] or report["summary"].get("failed") else 0
+    return 1 if report["stopped"] or report["summary"].get("failed") or report["summary"].get("retry") else 0
 
 
 if __name__ == "__main__":

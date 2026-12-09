@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import sys
 
 import pytest
@@ -17,6 +18,33 @@ from chef_tools import _lookup  # noqa: E402
 ZERO = {"kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "fiber_g": 0, "sugar_g": 0,
         "sodium_mg": 0, "cholesterol_mg": 0}
 FRUIT = (50.0, 1.0, 0.5, 12.0, 2.0, 8.0, 3.0, 0.0)
+REAL_SEARCH = nutrition._search_open_food_facts
+
+
+def off_answers(monkeypatch, answer):
+    """Open Food Facts as the outbound request sees it: the hits it answers, or the error it raises.
+
+    Returns the queries that left; nothing reaches a socket.
+    """
+    import url_safety
+
+    asked = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"hits": answer}
+
+    def safe_get(_session, _url, params=None, **_kwargs):
+        asked.append(params["q"])
+        if isinstance(answer, Exception):
+            raise answer
+        return Response()
+
+    monkeypatch.setattr(url_safety, "safe_get", safe_get)
+    return asked
 
 
 def fact(index, **changes):
@@ -34,8 +62,19 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "_initialized_for", None)
     monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: False)
     monkeypatch.setattr(backfill, "LOOKUP_PATIENCE_S", 0)
+    monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget())
     nutrition._off_cache.clear()
     db.migrate()
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("network access in a test")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
 
 
 def save(name="Cake", **schema):
@@ -149,8 +188,10 @@ def test_looked_up_sources_take_the_servers_figures_and_drop_when_it_finds_none(
     assert report["recipes"][0]["dropped"] == []
 
     other = save("Other")
-    monkeypatch.setattr(nutrition, "_search_open_food_facts", lambda food, deadline=None: None)
+    monkeypatch.setattr(nutrition, "_search_open_food_facts", REAL_SEARCH)
+    off_answers(monkeypatch, [])  # Open Food Facts answers, with no product: a real miss
     report = import_file(tmp_path, {other: {"facts": [claim, fact(0, nutrition_source="open_food_facts")]}})
+    assert report["summary"] == {"applied": 1}
     assert stored_facts(other)[1]["per_100g"] is None
     reasons = {d["index"]: d["reason"] for d in report["recipes"][0]["dropped"]}
     assert set(reasons) == {0, 1} and "server lookup" in reasons[1]
@@ -442,3 +483,122 @@ def test_private_files_are_fresh_exclusive_and_replaced_atomically(tmp_path, mon
     assert json.loads(target.read_text()) == {"a": 1}
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["out.json", "decoy.txt", ".out.json.tmp",
                                                                  "out.json.tmp"])
+
+
+# ===== PAR-077 7a hardening: what leaves the server, and when a lookup is retried =====
+
+def save_unknown(food="zzq fruit 7"):
+    """A recipe whose only food the table does not know, and whose name is no plain words."""
+    return recipes.save_from_schema({
+        "name": "Mystery", "recipeInstructions": ["Mix."],
+        "recipeIngredients": [{"food": food, "quantity": "100", "unit": "g", "notes": "", "raw": f"100 g {food}",
+                               "section": ""}]})
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_the_nutrition_recompute_after_filling_servings_sends_nothing(tmp_path, monkeypatch, dry_run):
+    rid = save_unknown()
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    asked = off_answers(monkeypatch, [])
+    claim = fact(0, food_en="zzq fruit 7", nutrition_source="open_food_facts", amount=100, grams=100)
+    report = import_file(tmp_path, {rid: {"servings": 4, "facts": [claim]}}, dry_run=dry_run)
+    assert report["summary"] == {"dry_run" if dry_run else "applied": 1}
+    assert report["recipes"][0]["servings"]["after"] == 4
+    assert asked == []  # neither the rejected food_en nor the stored ingredient name left the server
+
+
+def test_only_the_validated_lookup_sends_a_query(tmp_path, monkeypatch):
+    rid = save()
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    asked = off_answers(monkeypatch, [])
+    claim = fact(1, food_en="dragon fruit", nutrition_source="open_food_facts", amount=100, grams=100)
+    report = import_file(tmp_path, {rid: {"servings": 4, "facts": [claim]}})
+    assert report["summary"] == {"applied": 1} and row(rid)["servings"] == 4
+    assert asked == ["dragon fruit"]  # the recompute did not look "dragonfruit" up afterwards
+
+
+def answer_with_a_lookup(rid):
+    return {rid: {"servings": 4, "keywords": ["fruit"], "facts": [
+        fact(0), fact(1, food_en="dragon fruit", nutrition_source="open_food_facts", amount=100, grams=100)]}}
+
+
+def assert_untouched(rid, before):
+    assert (row(rid), stored_facts(rid), nutrition_of(rid), tags_of(rid)) == before
+    assert row(rid)["backfill_version"] is None
+
+
+@pytest.mark.parametrize("failure", ["budget", "network", "timeout"])
+def test_a_retryable_lookup_failure_leaves_the_recipe_for_later(tmp_path, monkeypatch, failure):
+    import requests
+
+    rid = save()
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    if failure == "budget":
+        monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget(limit=0))
+        asked = off_answers(monkeypatch, [])
+    else:
+        asked = off_answers(monkeypatch, requests.ConnectionError("down") if failure == "network"
+                            else requests.Timeout("slow"))
+    before = (row(rid), stored_facts(rid), nutrition_of(rid), tags_of(rid))
+    report = import_file(tmp_path, answer_with_a_lookup(rid))
+    assert report["summary"] == {"retry": 1}
+    assert report["recipes"][0]["status"] == "retry" and "facts_stored" not in report["recipes"][0]
+    assert_untouched(rid, before)
+    assert len(asked) == (0 if failure == "budget" else 1)
+    # Nothing was cached either: the next run asks again and, once Open Food Facts answers, applies.
+    assert nutrition._off_cache == {}
+
+
+def test_a_retryable_failure_in_a_dry_run_is_reported_as_retry(tmp_path, monkeypatch):
+    rid = save()
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget(limit=0))
+    assert import_file(tmp_path, answer_with_a_lookup(rid), dry_run=True)["summary"] == {"retry": 1}
+
+
+def test_the_lookup_waits_for_the_budget_before_giving_up(tmp_path, monkeypatch):
+    rid = save()
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(backfill, "LOOKUP_PATIENCE_S", 30)
+    monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget(limit=0))
+    clock = [1000.0]
+    monkeypatch.setattr(backfill.time, "monotonic", lambda: clock[0])
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock[0] += seconds
+        if len(waits) == 2:  # the budget frees up
+            monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget())
+
+    monkeypatch.setattr(backfill, "_sleep", sleep)
+    off_answers(monkeypatch, [])
+    report = import_file(tmp_path, answer_with_a_lookup(rid))
+    assert waits == [backfill.LOOKUP_RETRY_S] * 2
+    assert report["summary"] == {"applied": 1}  # a real miss after the wait: applied without that fact
+    assert report["recipes"][0]["dropped"][0]["index"] == 1
+
+
+def test_a_real_no_match_is_applied_and_the_fact_dropped(tmp_path, monkeypatch):
+    rid = save()
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    off_answers(monkeypatch, [{"product_name": "Something else", "nutriments": {"energy-kcal_100g": 10}}])
+    report = import_file(tmp_path, answer_with_a_lookup(rid))
+    assert report["summary"] == {"applied": 1} and row(rid)["backfill_version"] == backfill.BACKFILL_VERSION
+    assert {d["index"]: d["reason"] for d in report["recipes"][0]["dropped"]} == {
+        1: "server lookup found no matching figures"}
+
+
+def test_retries_exit_nonzero_and_count_toward_the_failure_streak(tmp_path, monkeypatch, capsys):
+    ids = [save(f"Cake {n}") for n in range(4)]
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget(limit=0))
+    data = {}
+    for rid in ids:
+        data.update(answer_with_a_lookup(rid))
+    report = import_file(tmp_path, data, max_failures=2)
+    assert report["stopped"] and report["summary"] == {"retry": 2}
+    path = answers_file(tmp_path, stamp(data))
+    assert backfill.main(["import", path, "--ids", ids[0]]) == 1
+    assert "Run the same command again" in capsys.readouterr().err
+    assert row(ids[0])["backfill_version"] is None
