@@ -252,5 +252,55 @@ class ProviderErrorTextStaysOutOfLogsTests(unittest.TestCase):
         self.assertNotIn(self.SECRET, "\n".join(logs.output))
 
 
+class SanitizedErrorsChainNothingTests(unittest.TestCase):
+    """A sanitized error keeps the provider error's type and status, and no cause or context with its body."""
+
+    SECRET = "sk-live-DUMMYCREDENTIAL456"
+
+    def _error(self, status):
+        return _FakeStatusError(f"Error code: {status} - {{'error': 'bad key {self.SECRET}'}}", status)
+
+    def _assert_clean(self, exc, status):
+        import traceback
+
+        self.assertNotIn(self.SECRET, "".join(traceback.format_exception(exc)))
+        self.assertIsNone(exc.__cause__)
+        self.assertIsNone(exc.__context__)
+        self.assertIn(f"_FakeStatusError (HTTP {status})", str(exc))
+
+    def _raised(self, status, expected, *, deadline=None, fallbacks=()):
+        def call(model):
+            raise self._error(status)
+
+        with patch("llm_resilience.time.sleep"), patch.dict(FALLBACK_MODELS, {"openai": list(fallbacks)}):
+            with self.assertRaises(expected) as raised:
+                call_with_model_fallback("openai", "m1", call, deadline=deadline)
+        return raised.exception
+
+    def test_a_429_near_the_deadline(self):
+        import time
+
+        from llm_resilience import DeadlineExceeded
+
+        self._assert_clean(self._raised(429, DeadlineExceeded, deadline=time.monotonic() + 1), 429)
+
+    def test_retries_spent_on_every_model(self):
+        self._assert_clean(self._raised(503, ModelUnavailableError, fallbacks=["m2"]), 503)
+        self._assert_clean(self._raised(429, ModelUnavailableError), 429)
+
+    def test_every_model_gone(self):
+        self._assert_clean(self._raised(404, ModelUnavailableError, fallbacks=["m2"]), 404)
+
+    def test_the_tool_loops_transient_retry(self):
+        from llm_resilience import _call_with_transient_retry, _TransientExhausted
+
+        def call(model):
+            raise self._error(429)
+
+        with patch("llm_resilience.time.sleep"), self.assertRaises(_TransientExhausted) as raised:
+            _call_with_transient_retry(call, "m1", "openai")
+        self._assert_clean(raised.exception, 429)
+
+
 if __name__ == "__main__":
     unittest.main()

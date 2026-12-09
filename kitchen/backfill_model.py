@@ -195,7 +195,7 @@ def model_answer(session: Any, recipe: dict, *, spelling: bool = False, grounded
         alive()
         grounding = _grounding_recipe(rows)
         count = try_ground_ingredients(grounding, session, limits=(tools_seconds, total_seconds),
-                                       max_tokens=max_tokens, deadline=deadline)
+                                       max_tokens=max_tokens, deadline=deadline, strict=True)
         if count is None:
             raise GroundingFailed("the grounding pass did not return an answer")
         for row in rows:

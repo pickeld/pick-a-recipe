@@ -88,3 +88,29 @@ Review of the first version (PAR-077 7b blockers and fixes):
   total limits to it with the new `deadline` argument); a stage that would start after it raises `DeadlineExceeded`.
 - **Private writes.** The answers file goes through 7a's `write_private_json` (exclusive 0600 temp file, atomic
   replace, cleanup on failure) instead of a fixed `.tmp` name.
+
+Second review (PAR-077 7b hardening):
+
+- **Sanitized errors chain nothing.** `_call_with_transient_retry` records `describe_error` of a transient error
+  inside its `except` block and raises `DeadlineExceeded` and `_TransientExhausted` after it, `from None`, so neither
+  has a `__cause__` or `__context__` holding the provider's body (a 429 near the deadline used to print it in the
+  traceback). `call_with_model_fallback` keeps only the description of the last failure and raises
+  `ModelUnavailableError` `from None`. Tests check `traceback.format_exception` of every sanitized error for a dummy
+  credential, including the tool loop's own transient retry.
+- **A partial grounding pass is retryable in the backfill.** `try_ground_ingredients(strict=True)`, used only by
+  `model_answer`, returns `None` when the tool session raised (a provider error or timeout) or ended at its deadline
+  (a call refused with `out of time`, or the tool time used up), not only when the structured call failed. `answer`
+  writes no entry and exits 1; `run` reports 7a's `retry` status (no `backfill_version`, counted toward
+  `--max-failures`, exit 1) for `GroundingFailed` and `DeadlineExceeded`. Interactive imports keep the best-effort
+  behaviour: without `strict` the structured call still runs on whatever the tools returned.
+- **Lookup targets are validated before they are sent.** `ToolRun.call` applies the file path's rule to every tool
+  lookup, in the backfill and in interactive grounding and the yield step: a row the table knows is looked up only as
+  its canonical food; any other name must be plain words (`chef_tools.plain_food_name`, moved from `kitchen.backfill`:
+  1-60 characters, letters with their marks, spaces, hyphens, apostrophes), or the call answers an error and nothing
+  leaves the server. A model that copied a recipe note into the argument gets that error and can retry with a plain
+  name. `_ToolLog` logs the tool name, the argument count and whether it failed, never the arguments.
+- Tests block every socket and fake Open Food Facts at `url_safety.safe_get`, recording the queries that would leave.
+
+Open: a lookup the tool loop could not make (spent Open Food Facts budget) is still answered as a miss inside the
+loop, and the model estimates; `import` re-does the lookup on the server, waiting for the budget. Making it retryable in
+`answer` would fail every recipe with more unknown foods than one minute's budget.

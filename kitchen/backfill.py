@@ -49,7 +49,6 @@ import secrets
 import sqlite3
 import sys
 import time
-import unicodedata
 from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -64,7 +63,7 @@ from ingredient_grounding import (
     get_grounding_prompt,
 )
 from chef import MAX_EXISTING_TAGS, MAX_TAG_LENGTH, canonical_tags
-from chef_tools import ToolRun
+from chef_tools import ToolRun, plain_food_name
 from kitchen import db
 from nutrition import NUTRIENT_KEYS, local_only, match_food
 from kitchen.recipes import (
@@ -85,7 +84,6 @@ MAX_FACT_ENTRIES = 200
 MAX_KEYWORDS = 50
 MAX_SPELLING_ENTRIES = 200
 MAX_REPORT_DROPPED = 50
-MAX_FOOD_NAME = 60
 # One server-side lookup waits this long for Open Food Facts' request budget
 # (nutrition._SearchBudget skips rather than sleeps) before the recipe is left for the next run (``retry``).
 LOOKUP_PATIENCE_S = 90.0
@@ -221,23 +219,6 @@ def build_export(conn, recipe_ids: list[str]) -> dict:
 
 
 # ===== Validating answers =====
-
-def plain_food_name(value: Any) -> str | None:
-    """A file's ``food_en`` as plain words, or None: it leaves the server in a search, so it is checked first.
-
-    1 to 60 characters of letters in any script (with their marks), single spaces, hyphens and
-    apostrophes; no digits, no punctuation, no URLs.
-    """
-    if not isinstance(value, str):
-        return None
-    name = " ".join(value.split())
-    if not 1 <= len(name) <= MAX_FOOD_NAME or not any(c.isalpha() for c in name):
-        return None
-    for char in name:
-        if not (char.isalpha() or char in " -'\u2019" or unicodedata.category(char).startswith("M")):
-            return None
-    return name
-
 
 class LookupRetry(Exception):
     """A server-side lookup could not be made now (budget spent, network error, timeout): not a miss."""
@@ -441,8 +422,9 @@ def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | Non
 
     ``answer_for(snapshot, existing_tags)`` returns ``{servings, keywords, facts, manifest, dropped?,
     spelling?}`` where ``facts`` are already validated, ``manifest`` is the one the answer was made for
-    (``manifest_of`` of the snapshot the model saw), ``{"retry": True}`` when a lookup could not be made now
-    (the result is ``retry``, nothing written, the recipe stays unmarked), or None for no answer. Lookups
+    (``manifest_of`` of the snapshot the model saw), ``{"retry": True, "reason"?}`` when a lookup or the model
+    step could not finish now (the result is ``retry``, nothing written, the recipe stays unmarked), or None
+    for no answer. Lookups
     happen inside it, before any lock is taken; the nutrition recompute after it uses the local table only.
     The recipe is then read again under ``BEGIN IMMEDIATE`` and written only when it still matches the
     manifest; otherwise the result is ``stale`` and nothing is written (``force`` does not change that).
@@ -459,8 +441,8 @@ def process(recipe_id: str, answer_for: Callable[[dict, list[str]], Answer | Non
         if answer is None:
             return {"id": recipe_id, "name": snap["name"], "status": "no_answer"}
         if answer.get("retry"):
-            return {"id": recipe_id, "name": snap["name"], "status": "retry",
-                    "reason": "a nutrition lookup could not be made now (budget, network or timeout): run again"}
+            return {"id": recipe_id, "name": snap["name"], "status": "retry", "reason": answer.get("reason") or
+                    "a nutrition lookup could not be made now (budget, network or timeout): run again"}
         stale = {"id": recipe_id, "name": snap["name"], "status": "stale",
                  "reason": "recipe changed since the export (or is not in it): export again"}
         if answer.get("stale"):
@@ -548,7 +530,8 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
 def provider_answers(provider_id: str | None = None) -> Callable[[dict, list[str]], Answer | None]:
     """Answers from a configured provider: the extraction's servings and tags call, then grounding."""
     from ai_providers import AiSession, load_providers
-    from kitchen.backfill_model import model_answer
+    from kitchen.backfill_model import GroundingFailed, model_answer
+    from llm_resilience import DeadlineExceeded
 
     provider = None
     if provider_id:
@@ -560,7 +543,11 @@ def provider_answers(provider_id: str | None = None) -> Callable[[dict, list[str
     def answer_for(snap: dict, existing: list[str]) -> Answer | None:
         recipe = export_recipe(snap, existing)
         have = {i for i, row in enumerate(snap["ingredients"]) if facts_from_row(row)}
-        return model_answer(session, recipe, grounded=have)  # carries the manifest of this snapshot
+        try:
+            return model_answer(session, recipe, grounded=have)  # carries the manifest of this snapshot
+        except (GroundingFailed, DeadlineExceeded) as exc:
+            logger.warning("[Backfill] %s left for the next run: %s", snap["id"], type(exc).__name__)
+            return {"retry": True, "reason": "the model step failed or ran out of time: run again"}
 
     return answer_for
 
@@ -622,8 +609,9 @@ def _print_report(report: dict, path: str | None) -> None:
         print("Stale answers were not applied: the recipe changed after the export. Export again.",
               file=sys.stderr)
     if report["summary"].get("retry"):
-        print("Some recipes were left unmarked: a nutrition lookup could not be made now (Open Food Facts"
-              " budget, network or timeout). Run the same command again later.", file=sys.stderr)
+        print("Some recipes were left unmarked: a nutrition lookup or the model step could not finish now"
+              " (Open Food Facts budget, network, provider error or timeout). Run the same command again later.",
+              file=sys.stderr)
     if path:
         print(f"Full report (recipe names inside, do not commit): {path}")
 

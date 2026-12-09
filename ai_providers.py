@@ -991,10 +991,6 @@ _IMAGE_CALLS: dict[str, Callable] = {
 # until it answers without asking or the turn cap is reached. Only the
 # records are returned; the caller makes its own structured call afterwards.
 
-def _short_args(args: dict) -> str:
-    return ", ".join(f"{k}={str(v)[:40]!r}" for k, v in list(args.items())[:4])
-
-
 _TOOL_ARG_CHARS = 120
 _TOOL_ARG_KEYS = 8
 _TOOL_NAME_CHARS = 64
@@ -1048,7 +1044,8 @@ class _ToolLog:
                 result = handler(args)
             except Exception as exc:
                 result = {"error": type(exc).__name__}
-        logger.info("[AI] Tool %s(%s)%s", name, _short_args(args),
+        # Arguments are model output and can carry recipe text: never logged.
+        logger.info("[AI] Tool %s (%d argument(s))%s", name, len(args),
                     " -> error" if "error" in result else "")
         self.records.append({"tool": name, "args": args, "result": result})
         return result

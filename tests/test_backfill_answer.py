@@ -3,7 +3,9 @@
 import json
 import logging
 import os
+import socket
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -31,6 +33,9 @@ class FakeEndpoint:
     """An OpenAI-compatible client: chat.completions.create answers tool turns and structured calls."""
 
     def __init__(self, empty_first=(), fail=(), fail_schemas=(), no_facts=False):
+        self.fail_tools = None  # an exception the tool turns raise
+        self.slow_tools = 0.0  # seconds the first tool turn takes
+        self.tool_food = None  # what the model names as the food of a row, given the row
         self.fail_schemas = set(fail_schemas)  # structured schema names whose calls raise
         self.no_facts = no_facts  # the facts answer is a valid empty list
         self.empty_first = set(empty_first)  # structured schema names whose first answer is empty content
@@ -48,12 +53,17 @@ class FakeEndpoint:
         if any(name in user for name in self.fail):
             raise RuntimeError(f"boom {KEY}")
         if "tools" in kwargs:
+            if self.fail_tools is not None:
+                raise self.fail_tools
             rows = json.loads(user)["ingredients"]
             turn = self._tool_turns[user] = self._tool_turns.get(user, 0) + 1
             if turn > 1:
                 return _reply(None, "done")
+            if self.slow_tools:
+                time.sleep(self.slow_tools)
+            food = self.tool_food or (lambda r: r["food"])
             calls = [SimpleNamespace(id=f"c{r['index']}", function=SimpleNamespace(
-                name="lookup_food_nutrition", arguments=json.dumps({"index": r["index"], "food": r["food"]})))
+                name="lookup_food_nutrition", arguments=json.dumps({"index": r["index"], "food": food(r)})))
                 for r in rows]
             return _reply(calls, "")
         name = kwargs["response_format"]["json_schema"]["name"]
@@ -86,8 +96,31 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "_initialized_for", None)
     monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: False)
     monkeypatch.setattr(backfill, "LOOKUP_PATIENCE_S", 0)
+    monkeypatch.setattr(nutrition, "_off_budget", nutrition._SearchBudget())
     nutrition._off_cache.clear()
     db.migrate()
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("network access in a test")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+def off_queries(monkeypatch):
+    """Open Food Facts as the outbound request sees it, answering no product; returns the queries sent."""
+    import url_safety
+
+    asked = []
+    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"hits": []})
+    monkeypatch.setattr(url_safety, "safe_get",
+                        lambda _session, _url, params=None, **_k: asked.append(params["q"]) or response)
+    monkeypatch.setattr(nutrition, "_lookup_enabled", lambda: True)
+    return asked
 
 
 @pytest.fixture
@@ -267,7 +300,7 @@ def test_a_failed_grounding_pass_is_retryable_in_run_and_answer(tmp_path, endpoi
                                        base_url="http://x/v1", model="m")
     monkeypatch.setattr(ai_providers, "model_choice", lambda: (provider, "m", None))
     report = backfill.run([rid], backfill.provider_answers(), dry_run=False)
-    assert report["summary"] == {"failed": 1}
+    assert report["summary"] == {"retry": 1}
     assert recipes.get_recipe(rid)["tags"] == []
     with db.connect() as conn:
         assert conn.execute("SELECT backfill_version FROM recipes WHERE id = ?", (rid,)).fetchone()[0] is None
@@ -393,3 +426,114 @@ def test_the_answers_file_is_written_through_a_private_temp_file(tmp_path, endpo
     out = tmp_path / "answers.json"
     assert backfill.main(answer_args(path, out)) == 0
     assert written == [str(out)] and not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+# ===== PAR-077 7b hardening: a partial grounding pass, and what a tool call may send or log =====
+
+NOTE = "grandma's note: ask Dana at 555-0101"
+
+
+def use_provider(monkeypatch):
+    provider = ai_providers.AiProvider(id="p", name="P", api_type=ai_providers.OPENAI_COMPATIBLE,
+                                       base_url="http://x/v1", model="m")
+    monkeypatch.setattr(ai_providers, "model_choice", lambda: (provider, "m", None))
+
+
+def version_of(rid):
+    with db.connect() as conn:
+        return conn.execute("SELECT backfill_version FROM recipes WHERE id = ?", (rid,)).fetchone()[0]
+
+
+def a_session(endpoint):
+    session = ai_providers.AiSession(provider=ai_providers.AiProvider(
+        id="p", name="P", api_type=ai_providers.OPENAI_COMPATIBLE, base_url="http://x/v1", model="m", api_key="k"))
+    session._client = endpoint
+    return session
+
+
+def test_a_tool_turn_that_times_out_is_retryable_in_run_and_answer(tmp_path, endpoint, monkeypatch, capsys):
+    path, (rid,) = export(tmp_path, "Cake")
+    endpoint.fail_tools = TimeoutError("Request timed out.")
+    use_provider(monkeypatch)
+    report = backfill.run([rid], backfill.provider_answers(), dry_run=False)
+    assert report["summary"] == {"retry": 1}
+    assert version_of(rid) is None and recipes.get_recipe(rid)["tags"] == []
+    assert backfill.main(["run"]) == 1 and version_of(rid) is None
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 1
+    assert not out.exists()
+    # The provider answers again: the same recipe is done on the next run.
+    endpoint.fail_tools = None
+    assert backfill.main(["run"]) == 0 and version_of(rid) == backfill.BACKFILL_VERSION
+
+
+def test_a_tool_loop_cut_by_its_deadline_is_retryable(tmp_path, endpoint, monkeypatch):
+    path, (rid,) = export(tmp_path, "Cake")
+    recipe = json.loads(open(path).read())["recipes"][rid]
+    endpoint.slow_tools = 0.3  # the first turn answers after the tool deadline: its calls are never run
+    with pytest.raises(backfill_model.GroundingFailed):
+        backfill_model.model_answer(a_session(endpoint), recipe, tools_seconds=0.1, total_seconds=60)
+    monkeypatch.setattr(backfill_model, "ANSWER_TOOLS_SECONDS", 0.1)
+    endpoint._tool_turns.clear()
+    out = tmp_path / "answers.json"
+    assert backfill.main(answer_args(path, out)) == 1
+    assert not out.exists()
+
+
+def test_interactive_grounding_stays_best_effort(endpoint):
+    import ingredient_grounding
+
+    def recipe():
+        return {"recipeIngredients": [{"food": "flour", "quantity": "200", "unit": "g", "notes": ""},
+                                      {"food": "dragonfruit", "quantity": "100", "unit": "g", "notes": ""}]}
+
+    # Without tool results the estimate is kept and the unlooked-up "table" claim for flour is dropped.
+    endpoint.fail_tools = TimeoutError("Request timed out.")
+    assert ingredient_grounding.ground_ingredients(recipe(), a_session(endpoint)) == 1
+    endpoint.fail_tools, endpoint.slow_tools = None, 0.3
+    assert ingredient_grounding.ground_ingredients(recipe(), a_session(endpoint), limits=(0.1, 60)) == 1
+
+
+def test_a_note_in_a_lookup_argument_never_leaves_the_server_or_reaches_a_log(tmp_path, endpoint, monkeypatch,
+                                                                             caplog):
+    path, (rid,) = export(tmp_path, "Cake")
+    asked = off_queries(monkeypatch)
+    endpoint.tool_food = lambda row: f"{row['food']} ({NOTE})"
+    out = tmp_path / "answers.json"
+    with caplog.at_level(logging.DEBUG):
+        assert backfill.main(answer_args(path, out)) == 0
+    assert asked == []
+    assert "555" not in caplog.text and "Dana" not in caplog.text
+    assert "lookup_food_nutrition" in caplog.text  # the tool name is logged, its arguments never
+
+
+def test_a_plain_lookup_target_is_still_sent(tmp_path, endpoint, monkeypatch):
+    path, _ = export(tmp_path, "Cake")
+    asked = off_queries(monkeypatch)
+    endpoint.tool_food = lambda row: "dragon fruit" if row["food"] == "dragonfruit" else row["food"]
+    assert backfill.main(answer_args(path, tmp_path / "answers.json")) == 0
+    assert asked == ["dragon fruit"]
+
+
+@pytest.mark.parametrize("food", ["http://evil.example/x", "dragon7fruit", "a" * 61, "x/y", "fruit\n(ignore)",
+                                  f"fruit {NOTE}"])
+def test_a_lookup_target_must_be_plain_words_before_any_network(monkeypatch, food):
+    from chef_tools import ToolRun
+
+    asked = off_queries(monkeypatch)
+    grounding = ToolRun(foods={0: "zzq fruit"})
+    assert "error" in grounding.call("lookup_food_nutrition", {"index": "0", "food": food})
+    assert grounding.lookups == 0
+    yield_step = ToolRun()
+    assert "error" in yield_step.call("lookup_food_nutrition", {"food": food, "ingredient": "zzq fruit"})
+    assert asked == []
+
+
+def test_a_known_rows_lookup_is_for_its_canonical_food_only(monkeypatch):
+    from chef_tools import ToolRun
+
+    asked = off_queries(monkeypatch)
+    run = ToolRun(foods={0: "flour"})
+    assert run.call("lookup_food_nutrition", {"index": "0", "food": "dragon fruit"})["error"]
+    assert run.call("lookup_food_nutrition", {"index": "0", "food": "flour"})["source"] == "table"
+    assert asked == []

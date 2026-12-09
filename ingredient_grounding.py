@@ -191,9 +191,15 @@ def _with_lookup_values(entry: dict, run: ToolRun) -> dict:
     return {**entry, "per_100g": {_TOOL_KEYS[k]: v for k, v in values.items()} if values else None}
 
 
+def _cut_short(records: list[dict], tools_end: float) -> bool:
+    """Whether the tool session ended at its deadline: a call was refused for time, or the time is gone."""
+    return time.monotonic() >= tools_end or any(
+        isinstance(r.get("result"), dict) and r["result"].get("error") == "out of time" for r in records)
+
+
 def try_ground_ingredients(
     recipe: dict, session: Any, *, limits: tuple[float, float] = (TOOLS_SECONDS, TOTAL_SECONDS),
-    max_tokens: int | None = None, deadline: float | None = None,
+    max_tokens: int | None = None, deadline: float | None = None, strict: bool = False,
 ) -> int | None:
     """Attach validated ``facts`` to the rows of ``recipe["recipeIngredients"]``. Never raises.
 
@@ -204,6 +210,10 @@ def try_ground_ingredients(
     backfill, which no one waits for, gives more time and a ``max_tokens`` that leaves
     room for a reasoning model. ``deadline`` (``time.monotonic()``) caps both, so a caller
     with one budget for several stages shares it.
+
+    ``strict`` (the backfill) also fails the pass when the tool session failed or was cut
+    by its deadline, since the answer would rest on partial tool results; an interactive
+    import keeps going without them.
     """
     tools_seconds, total_seconds = limits
     rows = _ingredient_rows(recipe)
@@ -225,7 +235,12 @@ def try_ground_ingredients(
         )
     except Exception as exc:
         logger.warning("[Grounding] Tools skipped: %s", type(exc).__name__)
+        if strict:
+            return None
         payload["tool_results"] = []
+    if strict and _cut_short(payload["tool_results"], tools_end):
+        logger.warning("[Grounding] Tools stopped at their deadline: the pass is retried later")
+        return None
     facts: dict[int, dict] | None = None
     for attempt in range(MAX_ATTEMPTS):
         try:
