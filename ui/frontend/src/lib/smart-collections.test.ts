@@ -10,7 +10,6 @@ const FULL: LibraryFilter = {
   maxTime: 30,
   tagStates: { Italian: 'include', Dinner: 'include', Spicy: 'exclude' },
   excludeFoods: ['mushrooms'],
-  kosher: 'dairy',
   minRating: 4,
   creator: 'Nonna Kitchen',
   source: 'video',
@@ -24,7 +23,6 @@ describe('toSmartFilter', () => {
       exclude_tags: ['Spicy'],
       exclude_ingredients: ['mushrooms'],
       max_minutes: 30,
-      kosher: 'dairy',
       min_rating: 4,
       favorites: true,
       creator: 'Nonna Kitchen',
@@ -52,12 +50,18 @@ describe('fromSmartFilter', () => {
     assert.deepEqual(fromSmartFilter(toSmartFilter(FULL)), { ...FULL, q: 'pasta' })
     assert.deepEqual(fromSmartFilter(toSmartFilter(EMPTY_FILTER)), EMPTY_FILTER)
   })
+
+  it('ignores a rule the web no longer has, as in a collection saved before', () => {
+    const stored = { ...toSmartFilter(FULL), kosher: 'dairy' }
+    assert.deepEqual(fromSmartFilter(stored), { ...FULL, q: 'pasta' })
+    assert.equal(describeRules(stored).length, 11)
+  })
 })
 
 describe('describeRules', () => {
   it('lists each rule, and the sort only when it is not the default', () => {
     assert.deepEqual(describeRules(toSmartFilter(FULL)).map((r) => r.key), [
-      'q', 'tag', 'tag', 'excludeTag', 'excludeIngredient', 'favorites', 'minRating', 'kosher', 'source', 'creator', 'maxMinutes', 'sort',
+      'q', 'tag', 'tag', 'excludeTag', 'excludeIngredient', 'favorites', 'minRating', 'source', 'creator', 'maxMinutes', 'sort',
     ])
     assert.deepEqual(describeRules(toSmartFilter(EMPTY_FILTER)), [])
   })

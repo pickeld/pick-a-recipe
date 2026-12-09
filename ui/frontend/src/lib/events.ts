@@ -1,8 +1,8 @@
 /**
- * Event menus (kitchen/events.py): grouping dishes by course, the guest
- * stepper's bounds, and the kosher warnings the detail page shows.
+ * Event menus (kitchen/events.py): grouping dishes by course and the guest
+ * stepper's bounds.
  */
-import type { Course, EventDish, KosherCheck, Localized } from './kitchen.ts'
+import type { Course, EventDish, Localized } from './kitchen.ts'
 
 export const COURSES: Course[] = ['starter', 'fish', 'soup', 'main', 'side', 'salad', 'dessert', 'drinks', 'other']
 export const MIN_GUESTS = 1
@@ -40,29 +40,4 @@ export function groupByCourse(courses: Course[], dishes: EventDish[]): CourseGro
   const loose = sorted.filter((d) => !d.course)
   if (loose.length) groups.push({ course: null, dishes: loose })
   return groups
-}
-
-export type KosherNotice =
-  | { kind: 'conflict' }
-  | { kind: 'unknown'; count: number }
-  | { kind: 'againstExpect'; count: number }
-
-/**
- * What the page warns about, most serious first. Only meat with dairy (or a
- * mixed dish) is a conflict; unknown dishes are named as unchecked, never
- * treated as parve.
- */
-export function kosherNotices(check: KosherCheck | undefined): KosherNotice[] {
-  if (!check) return []
-  const out: KosherNotice[] = []
-  if (check.conflict) out.push({ kind: 'conflict' })
-  if (check.against_expect.length) out.push({ kind: 'againstExpect', count: check.against_expect.length })
-  if (check.unknown.length) out.push({ kind: 'unknown', count: check.unknown.length })
-  return out
-}
-
-/** The dishes behind a conflict, to mark on the menu. */
-export function conflictingDishes(check: KosherCheck | undefined): Set<number> {
-  if (!check?.conflict) return new Set()
-  return new Set([...check.mixed, ...(check.meat.length && check.dairy.length ? [...check.meat, ...check.dairy] : [])])
 }

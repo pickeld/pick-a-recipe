@@ -148,7 +148,6 @@ def list_kwargs(stored: dict) -> dict:
         "exclude_tags": stored["exclude_tags"],
         "exclude_ingredients": stored["exclude_ingredients"],
         "max_minutes": stored["max_minutes"],
-        "kosher_value": stored["kosher"],
         "min_rating": stored["min_rating"],
         "favorites_only": stored["favorites"],
         "creator": stored["creator"],

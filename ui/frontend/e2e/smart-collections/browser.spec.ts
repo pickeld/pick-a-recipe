@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '../fixtures.ts'
 
 const RULES = {
-  q: '', tags: [], exclude_tags: [], exclude_ingredients: [], max_minutes: null, kosher: null,
+  q: '', tags: [], exclude_tags: [], exclude_ingredients: [], max_minutes: null,
   min_rating: 4, favorites: false, creator: null, source_kind: 'video', sort: 'rating',
 }
 
@@ -78,6 +78,14 @@ test('saves the current filter as a smart collection and opens it on its rules',
     const last = calls.listed.at(-1)
     return last && [last.get('collection'), last.get('min_rating'), last.get('source'), last.get('sort')]
   }).toEqual(['7', null, null, 'rating'])
+})
+
+test('an old link with a kosher filter keeps its other filters and drops that one', async ({ page }) => {
+  const calls = await stubLibrary(page)
+  await page.goto('/library?kosher=dairy&min_rating=4')
+  await expect.poll(() => calls.listed.at(-1)?.get('min_rating')).toBe('4')
+  expect(calls.listed.some((p) => p.has('kosher'))).toBe(false)
+  await expect(page).not.toHaveURL(/kosher/)
 })
 
 test('a link opens a smart collection in its own order, and its rules can be edited and it deleted', async ({ page }) => {
