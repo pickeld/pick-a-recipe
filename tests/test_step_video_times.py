@@ -163,6 +163,7 @@ def _chef(segments, duration=None, steps=MODEL_STEPS):
                     segments=segments, duration_s=duration)
     chef._call_llm = MagicMock(return_value=_extraction(steps))
     chef._enrich_yield_and_nutrition = lambda recipe: recipe
+    chef._ground_ingredients = lambda recipe: recipe
     return chef
 
 

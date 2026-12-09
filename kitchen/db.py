@@ -328,6 +328,27 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # A smart collection's saved library filter (kitchen/smart.py), as JSON.
     # NULL for a manual collection, whose recipes are in collection_recipes.
     ("collections", "filter", "TEXT"),
+    # What the model said about an ingredient line after weighing it with the
+    # nutrition tools (ingredient_facts.py); all NULL for a line without
+    # grounding or edited since. grams is the weight of the whole line,
+    # grams_basis one of stated/converted/typical_piece/package/estimated/unknown,
+    # food_en a generic English name, per_100g a JSON object of the eight
+    # nutrients, nutrition_source table/open_food_facts/estimate/none, unit_code
+    # the unit of fact_amount/fact_amount_max in the model's fixed vocabulary.
+    ("recipe_ingredients", "grams", "REAL"),
+    ("recipe_ingredients", "grams_basis", "TEXT"),
+    ("recipe_ingredients", "food_en", "TEXT"),
+    ("recipe_ingredients", "per_100g", "TEXT"),
+    ("recipe_ingredients", "nutrition_source", "TEXT"),
+    ("recipe_ingredients", "unit_code", "TEXT"),
+    ("recipe_ingredients", "fact_amount", "REAL"),
+    ("recipe_ingredients", "fact_amount_max", "REAL"),
+    # Share (0..1) of the recipe's weighed grams that has nutrition, and how
+    # many lines were costed from the table/Open Food Facts or estimated by
+    # the model. NULL for nutrition saved before this existed or pinned by hand.
+    ("recipe_nutrition", "coverage", "REAL"),
+    ("recipe_nutrition", "looked_up", "INTEGER"),
+    ("recipe_nutrition", "estimated", "INTEGER"),
 ]
 
 

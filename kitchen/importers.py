@@ -130,6 +130,13 @@ def clean_schema(schema: dict) -> dict:
         "nutrition", "url", "inLanguage", "servings",
     )
     out = {k: schema[k] for k in keep if k in schema}
+    # Facts are the server's own, added after cleaning (ingredient_grounding); a source never brings them.
+    for key in ("recipeIngredients", "recipeIngredient"):
+        if isinstance(out.get(key), list):
+            out[key] = [
+                {k: v for k, v in r.items() if k != "facts"} if isinstance(r, dict) else r
+                for r in out[key]
+            ]
     for key in ("prepTime", "cookTime", "totalTime"):
         if key in out:
             out[key] = text_duration(out[key])
@@ -540,11 +547,20 @@ def _session():
         raise ImportFailed(f"No AI provider is configured: {exc}") from exc
 
 
+def _grounded(schema: dict, session) -> dict:
+    """The model weighs the imported ingredients (best effort; see ingredient_grounding)."""
+    from ingredient_grounding import ground_ingredients
+
+    ground_ingredients(schema, session)
+    return schema
+
+
 def from_photos(paths: list[str]) -> dict:
     from recipe_schema import RecipeExtraction, to_openai_json_schema
 
+    session = _session()
     try:
-        text = _session().complete_json_with_images(
+        text = session.complete_json_with_images(
             _VISION_PROMPT, paths, schema_name="recipe_extraction",
             json_schema=to_openai_json_schema(RecipeExtraction), schema_model=RecipeExtraction, detail="high",
         )
@@ -552,7 +568,7 @@ def from_photos(paths: list[str]) -> dict:
         raise
     except Exception as exc:
         raise ImportFailed(f"The AI provider could not read the photos: {type(exc).__name__}") from exc
-    return _extraction_to_schema(text)
+    return _grounded(_extraction_to_schema(text), session)
 
 
 def pdf_text(data: bytes, max_pages: int = 20) -> str:
@@ -574,8 +590,9 @@ def from_pdf(data: bytes) -> dict:
     text = pdf_text(data)
     if len(text) < 40:
         raise ImportFailed("This PDF has no text layer (it is probably a scan). Import it as photos instead.")
+    session = _session()
     try:
-        answer = _session().complete_json(
+        answer = session.complete_json(
             _TEXT_PROMPT, text, schema_name="recipe_extraction",
             json_schema=to_openai_json_schema(RecipeExtraction), schema_model=RecipeExtraction,
         )
@@ -583,4 +600,4 @@ def from_pdf(data: bytes) -> dict:
         raise
     except Exception as exc:
         raise ImportFailed(f"The AI provider could not read the PDF: {type(exc).__name__}") from exc
-    return _extraction_to_schema(answer)
+    return _grounded(_extraction_to_schema(answer), session)

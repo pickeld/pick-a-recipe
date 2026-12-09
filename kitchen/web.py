@@ -20,6 +20,7 @@ from kitchen.recipes import RecipeConflict, RecipeInvalid, RecipeNotFound
 logger = setup_logger(__name__)
 
 _current_user: Callable[[], str | None] = lambda: None
+_current_account: Callable[[], str | None] = lambda: None
 _is_admin: Callable[[], bool] = lambda: False
 _socketio: Any = None
 
@@ -38,6 +39,14 @@ def current_user() -> str:
     if not user:
         raise KitchenError("Authentication required", 401)
     return user
+
+
+def current_account() -> str:
+    """The signed-in account's stable id; the username when the app gave no lookup.
+
+    A username can be freed by a deletion and taken by someone else; an account id cannot.
+    """
+    return _current_account() or current_user()
 
 
 def is_admin() -> bool:
@@ -140,9 +149,11 @@ def _register_errors(bp: Blueprint) -> None:
 
 
 def init_app(app: Flask, *, socketio: Any, current_user: Callable[[], str | None],
-             is_admin: Callable[[], bool], start_backfill: bool = True) -> None:
-    global _current_user, _is_admin, _socketio
+             is_admin: Callable[[], bool], start_backfill: bool = True,
+             current_account: Callable[[], str | None] | None = None) -> None:
+    global _current_user, _current_account, _is_admin, _socketio
     _current_user = current_user
+    _current_account = current_account or (lambda: None)
     _is_admin = is_admin
     _socketio = socketio
 

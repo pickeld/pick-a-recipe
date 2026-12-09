@@ -20,12 +20,14 @@ import json
 import math
 import re
 import threading
+import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Callable
 
 from helpers import setup_logger
-from llm_resilience import _call_with_transient_retry, call_with_model_fallback
+from llm_resilience import DeadlineExceeded, _call_with_transient_retry, call_with_model_fallback
 from recipe_schema import extract_json, to_gemini_json_schema
 
 logger = setup_logger(__name__)
@@ -470,6 +472,8 @@ class AiSession:
         # one on the provider record.
         validate(replace(self.provider, model=self.model), require_key=False)
         self._client: Any = None
+        # A time.monotonic() value set by _time_limit for the requests made inside it.
+        self._deadline: float | None = None
         logger.info("[AI] Using %s", describe(replace(self.provider, model=self.model)))
 
     # -- client ------------------------------------------------------------
@@ -484,6 +488,41 @@ class AiSession:
 
     @property
     def client(self) -> Any:
+        """The SDK client for the next request.
+
+        Under a ``_time_limit`` it makes one attempt that may take the time
+        left and no more: the SDK's own retries would outlast it. Gemini has
+        no per-client options; its requests get the time in their config.
+        """
+        client = self._base_client
+        left = self._time_left()
+        if left is None or self.api_type == GEMINI:
+            return client
+        return client.with_options(timeout=left, max_retries=0)
+
+    @contextmanager
+    def _time_limit(self, deadline: float | None):
+        """Requests made inside never start or run past ``deadline`` (``time.monotonic()``)."""
+        previous = self._deadline
+        if deadline is not None and previous is not None:
+            deadline = min(deadline, previous)
+        self._deadline = previous if deadline is None else deadline
+        try:
+            yield
+        finally:
+            self._deadline = previous
+
+    def _time_left(self) -> float | None:
+        """Seconds before the deadline, None without one. ``DeadlineExceeded`` once it has passed."""
+        if self._deadline is None:
+            return None
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise DeadlineExceeded("deadline passed")
+        return left
+
+    @property
+    def _base_client(self) -> Any:
         """The vendor SDK client, built on first use.
 
         Lazily, so importing this module does not require every SDK to be
@@ -493,24 +532,36 @@ class AiSession:
             return self._client
         provider = self.provider
         if provider.api_type == OPENAI:
-            from openai import OpenAI
-            kwargs: dict[str, Any] = {"api_key": provider.api_key or "not-configured"}
+            from openai import DefaultHttpxClient, OpenAI
+            kwargs: dict[str, Any] = {"api_key": provider.api_key or "not-configured",
+                                      "http_client": self._http_client(DefaultHttpxClient)}
             if provider.base_url:
                 kwargs["base_url"] = provider.base_url
             self._client = OpenAI(**kwargs)
         elif provider.api_type == OPENAI_COMPATIBLE:
-            from openai import OpenAI
+            from openai import DefaultHttpxClient, OpenAI
             self._client = OpenAI(
                 api_key=provider.api_key or "not-configured",
                 base_url=provider.base_url,
                 default_headers=dict(_OPENAI_COMPATIBLE_HEADERS),
+                http_client=self._http_client(DefaultHttpxClient),
             )
         elif provider.api_type == GEMINI:
             from google import genai
-            self._client = genai.Client(api_key=provider.api_key)
+            from google.genai import types
+            try:
+                import httpx2 as httpx_module
+            except ImportError:  # pragma: no cover - older SDK installs
+                import httpx as httpx_module
+            self._client = genai.Client(
+                api_key=provider.api_key,
+                # The SDK's own client follows redirects; this one does too, except under a deadline.
+                http_options=types.HttpOptions(
+                    httpx_client=self._http_client(httpx_module.Client, follow_redirects=True)),
+            )
         elif provider.api_type == ANTHROPIC:
             try:
-                from anthropic import Anthropic
+                from anthropic import Anthropic, DefaultHttpxClient
             except ImportError as exc:  # pragma: no cover - dependency guard
                 raise ProviderConfigError(
                     "The 'anthropic' package is not installed, so an Anthropic "
@@ -519,11 +570,27 @@ class AiSession:
                 ) from exc
             self._client = Anthropic(
                 api_key=provider.api_key,
+                http_client=self._http_client(DefaultHttpxClient),
                 **({"base_url": provider.base_url} if provider.base_url else {}),
             )
         else:  # pragma: no cover - validate() rejects this first
             raise ProviderConfigError(f"Unknown API type {provider.api_type!r}.")
         return self._client
+
+    def _http_client(self, base: type, **client_kwargs: Any) -> Any:
+        """The SDK's own HTTP client, following no redirect under a ``_time_limit``.
+
+        A redirect is a second request the time left was never computed for.
+        """
+        session = self
+
+        class _Client(base):  # type: ignore[misc, valid-type]
+            def send(self, request, **kwargs):
+                if session._deadline is not None:
+                    kwargs["follow_redirects"] = False
+                return super().send(request, **kwargs)
+
+        return _Client(**client_kwargs)
 
     # -- calls -------------------------------------------------------------
     def _run(self, call: Callable[[str], str]) -> str:
@@ -532,7 +599,10 @@ class AiSession:
             self.api_type, self.model, call,
             persist_model=self._remember_model,
             provider_label=self.provider.label,
+            deadline=self._deadline,
         )
+        # An answer that arrives after the deadline is not one, and its model is not kept.
+        self._time_left()
         self.model = used_model
         return result
 
@@ -543,7 +613,7 @@ class AiSession:
         otherwise be swapped out and the swap written to config, and a mid-loop
         switch would replay one model's reasoning items to another.
         """
-        return _call_with_transient_retry(call, self.model, self.api_type)
+        return _call_with_transient_retry(call, self.model, self.api_type, self._deadline)
 
     def _remember_model(self, model: str) -> None:
         """Write a model that worked back to where the failing one was set."""
@@ -572,16 +642,21 @@ class AiSession:
         json_schema: dict[str, Any] | None = None,
         schema_model: type | None = None,
         max_tokens: int | None = None,
+        deadline: float | None = None,
     ) -> str:
         """A text prompt answered as JSON conforming to the given schema.
 
         ``max_tokens`` caps the answer (reasoning included, where the model
-        reasons); None leaves each dialect's default.
+        reasons); None leaves each dialect's default. With a ``deadline``
+        (``time.monotonic()``) no request starts after it, each one may take
+        only the time left, and an answer that arrives later raises
+        ``DeadlineExceeded``.
         """
-        return self._run(lambda model: _TEXT_CALLS[self.api_type](
-            self, model, system_prompt, user_content,
-            schema_name, json_schema, schema_model, max_tokens,
-        ))
+        with self._time_limit(deadline):
+            return self._run(lambda model: _TEXT_CALLS[self.api_type](
+                self, model, system_prompt, user_content,
+                schema_name, json_schema, schema_model, max_tokens,
+            ))
 
     def complete_json_with_images(
         self,
@@ -631,19 +706,29 @@ class AiSession:
         *,
         max_turns: int = 4,
         max_calls: int = 40,
+        deadline: float | None = None,
     ) -> list[dict]:
         """Let the model call ``tools`` until it answers without one.
 
         ``tools`` use the Anthropic shape (name, description, input_schema)
         and are converted per dialect. Each model turn runs on this session's
         model with transient retries only: no model fallback, and any other
-        error propagates. Stops after ``max_turns`` model turns. Handlers get
-        string arguments trimmed to ``_TOOL_ARG_CHARS``. Returns
-        ``[{tool, args, result}]``; past ``max_calls`` calls are not run and
-        are summed up in one last record.
+        error propagates. Stops after ``max_turns`` model turns. With a
+        ``deadline`` (``time.monotonic()``) no turn and no tool call starts
+        after it, each turn may take only the time left, and a turn that fails
+        once it has passed ends the loop with the calls already made. Handlers
+        get string arguments trimmed to ``_TOOL_ARG_CHARS``. Returns
+        ``[{tool, args, result}]``; calls past ``max_calls`` or the deadline
+        are not run and are summed up in last records.
         """
-        log = _ToolLog(handlers, max_calls)
-        _TOOL_LOOPS[self.api_type](self, system_prompt, user_content, tools, log, max_turns)
+        log = _ToolLog(handlers, max_calls, deadline)
+        try:
+            with self._time_limit(deadline):
+                _TOOL_LOOPS[self.api_type](self, system_prompt, user_content, tools, log, max_turns)
+        except Exception:
+            if not log.expired():
+                raise
+            logger.info("[AI] Tool loop stopped at its deadline")
         return log.finish()
 
 
@@ -751,13 +836,26 @@ def _gemini_config(schema_model, max_tokens=None):
     )
 
 
+def _gemini_timed(session, config):
+    """``config`` with the time left as its HTTP timeout, under a deadline."""
+    left = session._time_left()
+    if left is None:
+        return config
+    from google.genai import types
+
+    http = types.HttpOptions(timeout=max(1, int(left * 1000)))
+    if config is None:
+        return types.GenerateContentConfig(http_options=http)
+    return config.model_copy(update={"http_options": http})
+
+
 def _gemini_text(session, model, system_prompt, user_content,
                  schema_name, json_schema, schema_model, max_tokens=None) -> str:
     kwargs: dict[str, Any] = {
         "model": model,
         "contents": f"{system_prompt}\n\n{user_content}",
     }
-    generate_config = _gemini_config(schema_model, max_tokens)
+    generate_config = _gemini_timed(session, _gemini_config(schema_model, max_tokens))
     if generate_config is not None:
         kwargs["config"] = generate_config
     resp = session.client.models.generate_content(**kwargs)
@@ -918,13 +1016,23 @@ def _clean_args(args: Any) -> dict[str, str]:
 class _ToolLog:
     """Runs the model's tool calls and keeps a bounded record of them."""
 
-    def __init__(self, handlers: dict[str, Callable[[dict], dict]], max_calls: int) -> None:
+    def __init__(self, handlers: dict[str, Callable[[dict], dict]], max_calls: int,
+                 deadline: float | None = None) -> None:
         self.handlers = handlers
         self.max_calls = max_calls
+        self.deadline = deadline
         self.records: list[dict] = []
         self.dropped = 0
+        self.late = 0
+
+    def expired(self) -> bool:
+        """Whether the caller's deadline has passed (checked before each turn and each call)."""
+        return self.deadline is not None and time.monotonic() >= self.deadline
 
     def execute(self, name: Any, args: Any) -> dict:
+        if self.expired():
+            self.late += 1
+            return {"error": "out of time"}
         if len(self.records) >= self.max_calls:
             self.dropped += 1
             return {"error": "limit reached"}
@@ -949,6 +1057,10 @@ class _ToolLog:
                         self.max_calls, self.dropped)
             self.records.append({"tool": "", "args": {},
                                  "result": {"error": "limit reached", "dropped": self.dropped}})
+        if self.late:
+            logger.info("[AI] Tool calls after the deadline: %d not run", self.late)
+            self.records.append({"tool": "", "args": {},
+                                 "result": {"error": "out of time", "not_run": self.late}})
         return self.records
 
 
@@ -969,6 +1081,8 @@ def _anthropic_tools(session, system_prompt, user_content, tools, log: _ToolLog,
                      max_turns) -> None:
     messages: list[dict] = [{"role": "user", "content": user_content}]
     for _turn in range(max_turns):
+        if log.expired():
+            break
         history = list(messages)
         resp = session._run_pinned(lambda model: session.client.messages.create(
             model=model,
@@ -1012,6 +1126,8 @@ def _openai_tools(session, system_prompt, user_content, tools, log: _ToolLog,
         {"role": "user", "content": user_content},
     ]
     for _turn in range(max_turns):
+        if log.expired():
+            break
         history = list(items)
         resp = session._run_pinned(lambda model: session.client.responses.create(
             model=model, input=history, tools=specs,
@@ -1043,6 +1159,8 @@ def _compatible_tools(session, system_prompt, user_content, tools, log: _ToolLog
         {"role": "user", "content": user_content},
     ]
     for _turn in range(max_turns):
+        if log.expired():
+            break
         history = list(messages)
         resp = session._run_pinned(lambda model: session.client.chat.completions.create(
             model=model, messages=history, tools=specs,
@@ -1091,9 +1209,11 @@ def _gemini_tools(session, system_prompt, user_content, tools, log: _ToolLog,
         types.Content(role="user", parts=[types.Part.from_text(text=user_content)]),
     ]
     for _turn in range(max_turns):
+        if log.expired():
+            break
         history = list(contents)
         resp = session._run_pinned(lambda model: session.client.models.generate_content(
-            model=model, contents=history, config=generate_config,
+            model=model, contents=history, config=_gemini_timed(session, generate_config),
         ))
         calls = list(resp.function_calls or [])
         if not calls:

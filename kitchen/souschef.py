@@ -440,14 +440,16 @@ Every step needs text and section ("" unless the dish has separate components; t
 component it prepares, with the steps in cooking order).
 Give realistic quantities. servings is an integer: the number of portions the recipe makes. recipeYield is display text
 in {language} for it, like "4 servings". datePublished may be "".
-keywords are 3 to 6 short tags in {language} (meal type, main ingredients, cuisine).
+keywords are 3 to 6 short tags in {language} (meal type, main ingredients, cuisine). "existing_tags" lists the
+tags already in the library, most used first: when one means the same as a tag you want, return it spelled exactly as
+listed. Create a new tag only when none of them fits.
 Write name, description, steps, foods, notes and sections (of ingredients and steps) in {language}.
 """
 
 
 def invent(*, username: str | None, on_hand: list[str], message: str = "",
            diets: list[str] | None = None, max_minutes: int | None = None) -> dict:
-    from chef import postprocess_recipe
+    from chef import canonical_tags, existing_tag_names, postprocess_recipe
     from recipe_schema import RecipeExtraction, recipe_dict_from_extraction
 
     have = [h for h in on_hand if str(h).strip()][:60]
@@ -461,9 +463,10 @@ def invent(*, username: str | None, on_hand: list[str], message: str = "",
             " ORDER BY COALESCE(m.favorite, 0) DESC, COALESCE(m.rating, 0) DESC, r.created_at DESC LIMIT 15",
             (username or "",),
         )]
+    existing = existing_tag_names()
     payload = {
         "on_hand": have, "message": message[:1000],
-        "style": {"tags": tags, "dishes": names},
+        "style": {"tags": tags, "dishes": names}, "existing_tags": existing,
         "constraints": {"diets": diets or [], "max_minutes": max_minutes},
     }
     answer = _ask(_INVENT_PROMPT.format(language=_language()), payload, RecipeExtraction)
@@ -473,7 +476,102 @@ def invent(*, username: str | None, on_hand: list[str], message: str = "",
     draft = postprocess_recipe(recipe_dict_from_extraction(answer), "")
     draft.pop("video", None)
     draft.pop("url", None)
+    draft["keywords"] = canonical_tags(draft.get("keywords") or [], existing)
     return draft
+
+
+# What the library reads from a draft the browser sent. Everything else (facts, nutrition, tags,
+# category, cuisine, anything the editor never shows) is dropped before anything is stored.
+_DRAFT_FIELDS = ("@context", "@type", "name", "description", "recipeYield", "keywords", "prepTime",
+                 "cookTime", "totalTime", "inLanguage", "datePublished")
+_ROW_FIELDS = ("food", "quantity", "unit", "notes", "raw", "section")
+_STEP_FIELDS = ("text", "section")
+
+
+def _clean_draft(draft: dict) -> dict:
+    """An allowlisted copy of ``draft`` with the ingredients as the import's structured, fact-free rows.
+
+    Both shapes the editor can send (structured rows, raw-only rows, or Schema.org's plain
+    ``recipeIngredient`` strings) go through the library's own reading of a row
+    (``normalize_ingredients``) and the import's last cleanup (``postprocess_recipe``), so the
+    same recipe has the same rows, and so the same facts and nutrition, however it arrived.
+    """
+    from chef import postprocess_recipe
+    from kitchen.recipes import normalize_ingredients
+    from recipe_schema import valid_servings
+
+    out: dict[str, Any] = {k: draft[k] for k in _DRAFT_FIELDS if k in draft}
+    for key in ("name", "description", "recipeYield", "prepTime", "cookTime", "totalTime", "inLanguage",
+                "datePublished"):
+        if key in out and not isinstance(out[key], str):
+            del out[key]
+    out["keywords"] = [k for k in draft["keywords"] if isinstance(k, str)] \
+        if isinstance(draft.get("keywords"), list) else []
+    rows = normalize_ingredients(draft)
+    optional = {(r["section"].casefold(), r["food"].casefold()) for r in rows if r["optional"]}
+    cleaned = postprocess_recipe({"recipeIngredients": [{k: r[k] for k in _ROW_FIELDS} for r in rows]}, "")
+    out["recipeIngredients"] = [
+        {**{k: v for k, v in r.items() if k in _ROW_FIELDS},
+         **({"optional": True} if (r["section"].casefold(), r["food"].casefold()) in optional else {})}
+        for r in cleaned["recipeIngredients"]
+    ]
+    out["recipeIngredient"] = cleaned["recipeIngredient"]
+    steps = draft.get("recipeInstructions")
+    out["recipeInstructions"] = [
+        {k: v for k, v in s.items() if k in _STEP_FIELDS} if isinstance(s, dict) else s
+        for s in steps if isinstance(s, (str, dict))
+    ] if isinstance(steps, list) else steps if isinstance(steps, str) else []
+    if "servings" in draft:
+        # Only the model's own kind of count (an int from 1 to 50) is a count; any other value is
+        # an explicit unknown, never parsed. A draft without the key (the editor drops it when the
+        # user retypes the yield) has its servings read from the user's yield text, as always.
+        out["servings"] = valid_servings(draft["servings"]) or 0
+    return out
+
+
+def ground_draft(draft: dict) -> dict:
+    """Prepare the final, user-edited draft for the library, like an import's last step.
+
+    Returns a new, allowlisted draft (see ``_clean_draft``). Facts are the server's: any a browser
+    sent are dropped, and every row is weighed afresh, so an edited line never keeps old facts.
+    Tags take the library's spelling. When grounding is unavailable or fails the recipe is saved
+    without facts, costed from the local table alone (nothing is looked up online). The rows
+    carry facts only when the caller saves with ``trusted_facts=True``.
+    """
+    from ai_providers import AiSession
+    from chef import _servings_of, canonical_tags, existing_tag_names, ground_recipe, set_schema_nutrition
+    from ingredient_grounding import SAVE_LIMITS
+    from nutrition import local_only
+
+    draft = _clean_draft(draft)
+    draft["keywords"] = canonical_tags(draft["keywords"], existing_tag_names())
+    try:
+        session = AiSession()
+    except Exception as exc:
+        logger.info("[Sous Chef] Draft saved ungrounded: %s", type(exc).__name__)
+        session = None
+    grounded = ground_recipe(draft, session, limits=SAVE_LIMITS) if session else 0
+    if not grounded:
+        with local_only():
+            set_schema_nutrition(draft)
+    if _servings_of(draft) is None:
+        draft.pop("nutrition", None)
+    return draft
+
+
+def save_draft(draft: dict, *, created_by: str | None) -> str:
+    """Ground ``draft`` and store it; the new recipe's id.
+
+    The grounding tools (the model's lookups) run first, outside the local-only scope. Storing
+    recomputes nutrition, and that is local-table-only, so a save never reaches Open Food Facts
+    or its cache, whether grounding worked, failed or timed out.
+    """
+    from kitchen.recipes import save_from_schema
+    from nutrition import local_only
+
+    grounded = ground_draft(draft)
+    with local_only():
+        return save_from_schema(grounded, created_by=created_by, source_kind="ai", trusted_facts=True)
 
 
 _SUBSTITUTE_PROMPT = """You are Sous Chef. Suggest up to 3 substitutes for "food" in home cooking.
