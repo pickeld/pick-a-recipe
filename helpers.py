@@ -422,6 +422,28 @@ STEP_SECTION_RULES = """\
 """
 
 
+TAG_RULES = """\
+- "keywords" (array of 3 to 6 short tags in {target_lang}): the course or meal type (e.g. dessert, main course), the main ingredients, a named key product or flavour, and the cuisine when it is clear. Add a diet tag (vegetarian, vegan, gluten-free) only when every ingredient allows it. No kosher categories, no hashtags, no creator names.
+- If the input has "existing_tags", reuse one of them (spelled as listed) whenever it fits; add a new tag only when none does.
+"""
+
+
+SPELLING_RULES = """\
+- On-screen text and transcripts may contain recognition errors. Similar letters get swapped (e.g. ג/כ, ע/ה/א, ח/כ, ט/ת, ס/ש, ק/כ), and right-to-left lines may come out with their numbers and words in the wrong order. Write every food, unit, name and step as a cook would spell it. Never change an amount and never invent an ingredient.
+- A percentage such as 9% is a fat or strength note and goes in "notes", never in "quantity". Keep a written unit (e.g. גרם, ג׳, מ"ל) as the "unit".
+"""
+
+
+STEP_CLEAN_RULES = """\
+- Drop greetings, sign-offs and calls to action from the steps (e.g. בתיאבון, "follow for more", "don't forget to like"). A tip or variation that belongs to a step is appended to that step, never a step of its own.
+"""
+
+
+YIELD_RULE = """\
+- "recipeYield" is "" when the sources give no number of servings. Never write a placeholder such as "number of servings".
+"""
+
+
 def get_recipe_system_prompt() -> str:
     target_lang = _get_target_lang()
     language_rule = _language_rule(target_lang)
@@ -444,7 +466,7 @@ Required fields:
 - "recipeYield" (string; empty if unknown)
 - "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": <whole seconds where this step starts in the video, or -1> }})
 - "start_s": audio_transcript may begin each line with a time marker [mm:ss] (or [h:mm:ss]). Give each step the marker of the line where the cook starts doing or saying that step, in whole seconds (e.g. [01:05] is 65). Use -1 when audio_transcript has no markers or you cannot tell. Never guess a time from the order of steps alone.
-
+{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULE}
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
   {{
@@ -466,11 +488,11 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., קצוץ / chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
+{SPELLING_RULES}{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
 
 General rules:
 - Keep instructions chronological; one step per object.
-{STEP_SECTION_RULES}- Only output the JSON object (no explanations).
+{STEP_CLEAN_RULES}{STEP_SECTION_RULES}- Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 """
 
@@ -500,7 +522,7 @@ Required fields:
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
 - "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": -1 }})
-
+{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULE}
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
   {{
@@ -520,11 +542,11 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
+{SPELLING_RULES}{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
 
 General rules:
 - Keep instructions chronological; one step per object.
-{STEP_SECTION_RULES}- If structured_recipe has HowToSection entries in recipeInstructions, use each section's name as the section of its steps.
+{STEP_CLEAN_RULES}{STEP_SECTION_RULES}- If structured_recipe has HowToSection entries in recipeInstructions, use each section's name as the section of its steps.
 - Only output the JSON object (no explanations).
 - ALL TEXT MUST BE IN {target_lang}.
 - If the input already contains Schema.org data, preserve accurate numeric quantities — do not invent or alter them.

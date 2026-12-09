@@ -13,7 +13,7 @@ import unicodedata
 from collections import Counter
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 # ISO-8601 durations that actually show up on recipes (PT15M, PT1H30M, P1DT2H).
 _ISO8601_DURATION = re.compile(
@@ -125,7 +125,9 @@ class Ingredient(BaseModel):
 class RecipeExtraction(BaseModel):
     """Structured payload from the recipe-normalization LLM call."""
 
-    model_config = ConfigDict(extra="forbid")
+    # Like Ingredient.section: the default only helps providers that don't enforce
+    # the schema; every schema still requires keywords.
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     is_recipe: bool
     rejection_reason: str
     name: str
@@ -134,6 +136,7 @@ class RecipeExtraction(BaseModel):
     recipeYield: str
     recipeInstructions: list[HowToStep]
     recipeIngredients: list[Ingredient]
+    keywords: list[str] = Field(default_factory=list)
 
 
 class NutritionEstimate(BaseModel):
@@ -613,6 +616,22 @@ def output_filter_nutrition_bounds(nutrition: dict) -> dict:
     return sanitize_nutrition_fields(nutrition)
 
 
+def _recipe_is_hebrew(recipe: dict) -> bool:
+    """The target language is Hebrew, or (no target) the recipe's own text is."""
+    from config import config
+
+    target = (config.TARGET_LANGUAGE or "").strip().casefold()
+    if target:
+        return target_script(target) == "hebrew"
+    steps = recipe.get("recipeInstructions") or []
+    text = " ".join(
+        [str(recipe.get("name") or "")]
+        + [str(s.get("text") if isinstance(s, dict) else s) for s in steps[:3]]
+    )
+    counts = Counter(script for script in map(_letter_script, text) if script)
+    return bool(counts) and counts.most_common(1)[0][0] == "hebrew"
+
+
 def apply_yield_nutrition_guardrails(
     recipe: dict,
     estimate: YieldNutritionEstimate,
@@ -629,7 +648,7 @@ def apply_yield_nutrition_guardrails(
     if need_yield:
         ry = (estimate.recipeYield or "").strip()
         if not ry and servings is not None:
-            ry = f"{servings} servings"
+            ry = f"{servings} מנות" if _recipe_is_hebrew(recipe) else f"{servings} servings"
         if ry:
             recipe["recipeYield"] = str(ry)
 

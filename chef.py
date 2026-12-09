@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -26,6 +27,7 @@ from recipe_schema import (
 )
 from chef_tools import CHEF_TOOLS, MAX_CALLS, ToolRun
 from kitchen.ingredients import split_quantity_unit
+from kitchen.quantities import parse_quantity
 from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition, nutrition_from_estimate
 from units import normalize_ingredient_units
 
@@ -84,6 +86,7 @@ def build_recipe_user_payload(
     previous_attempt_error: str | None = None,
     linked_recipe: dict | None = None,
     creator_comments: list[str] | None = None,
+    existing_tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Packet Chef sends the model. On-screen text outranks audio on conflict.
 
@@ -138,6 +141,8 @@ def build_recipe_user_payload(
             f"For ingredients it does not list, prefer {fallback}. "
             "Never invent a quantity or unit; use empty strings if not clearly present."
         )
+    if existing_tags:
+        payload["existing_tags"] = list(existing_tags)
     if previous_attempt_error:
         payload["previous_attempt_error"] = previous_attempt_error
         payload["correction_hint"] = (
@@ -145,6 +150,40 @@ def build_recipe_user_payload(
             "Do not invent quantities to make the recipe look complete."
         )
     return payload
+
+
+def _has_number(text: str) -> bool:
+    return bool(re.search(r"\d", text)) or parse_quantity(text).known
+
+
+MAX_EXISTING_TAGS = 100
+MAX_TAGS = 6
+MAX_TAG_LENGTH = 40
+
+
+def existing_tag_names() -> list[str]:
+    """The library's tag names, most used first, for the model to reuse; [] when unavailable."""
+    try:
+        from kitchen.recipes import list_tags
+
+        return [t["name"] for t in list_tags()][:MAX_EXISTING_TAGS]
+    except Exception as exc:
+        logger.info("[Chef] Existing tags unavailable: %s", type(exc).__name__)
+        return []
+
+
+def canonical_tags(tags: list[str], existing: list[str]) -> list[str]:
+    """Trim, cap, dedupe and spell each tag like the library tag it matches case-insensitively."""
+    known = {name.casefold(): name for name in existing}
+    out: list[str] = []
+    for tag in tags or []:
+        tag = " ".join(str(tag).split())[:MAX_TAG_LENGTH].strip()
+        if not tag:
+            continue
+        tag = known.get(tag.casefold(), tag)
+        if tag.casefold() not in {t.casefold() for t in out}:
+            out.append(tag)
+    return out[:MAX_TAGS]
 
 
 def postprocess_recipe(data: dict, source_url: str | None) -> dict:
@@ -245,7 +284,9 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
 
     data["recipeInstructions"] = clean_steps(data.get("recipeInstructions") or [])
 
-    if not str(data.get("recipeYield") or "").strip():
+    # "מספר מנות" ("number of servings") is a placeholder, not a yield: dropping it
+    # lets the estimate run instead of treating the recipe as one serving size.
+    if not _has_number(str(data.get("recipeYield") or "")):
         data.pop("recipeYield", None)
 
     return data
@@ -384,6 +425,7 @@ class Chef:
 
     def create_recipe(self, *, source_url: str | None = None, max_retries: int = 3) -> dict:
         logger.info("[AI Recipe] Starting recipe creation from transcription...")
+        existing = existing_tag_names()
         payload = build_recipe_user_payload(
             source_url=source_url or self.source_url,
             description=self.description,
@@ -391,6 +433,7 @@ class Chef:
             visual_text=self.visual_text,
             linked_recipe=self.linked_recipe,
             creator_comments=self.creator_comments,
+            existing_tags=existing,
         )
 
         extraction = self._extract_recipe(
@@ -401,6 +444,7 @@ class Chef:
         recipe = self._postprocess_recipe(
             recipe_dict_from_extraction(extraction), source_url
         )
+        recipe["keywords"] = canonical_tags(recipe.get("keywords") or [], existing)
         recipe["recipeInstructions"] = bound_step_times(
             recipe["recipeInstructions"], self.duration_s, timed=bool(self.timed_transcript),
         )
@@ -442,6 +486,10 @@ class Chef:
         if page_text:
             payload["page_text"] = page_text
 
+        existing = existing_tag_names()
+        if existing:
+            payload["existing_tags"] = existing
+
         extraction = self._extract_recipe(
             get_web_recipe_system_prompt(),
             json.dumps(payload, ensure_ascii=False),
@@ -450,6 +498,7 @@ class Chef:
         recipe = self._postprocess_recipe(
             recipe_dict_from_extraction(extraction), source_url
         )
+        recipe["keywords"] = canonical_tags(recipe.get("keywords") or [], existing)
         # A web page has no video to point into.
         recipe["recipeInstructions"] = bound_step_times(recipe["recipeInstructions"], None, timed=False)
         logger.info(
