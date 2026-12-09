@@ -2,7 +2,7 @@
 
 Recipes saved before the model weighed ingredients have no tags, often no
 servings and only table-based nutrition. This job brings them up to date without
-fetching a video again. Two modes share one validation path:
+fetching a video again. Modes share one validation path:
 
 * ``export``: write the exact inputs a model would get, and the schemas of its
   answers, to a JSON file. The file holds recipe text: never commit it.
@@ -21,8 +21,10 @@ fetching a video again. Two modes share one validation path:
   recipe inside ``BEGIN IMMEDIATE`` and writes nothing when the digest differs
   (``stale``: export again). ``--force`` never bypasses this.
 
-The model step itself is not here: the answers are made elsewhere, from the
-export, with the same prompts and schemas.
+* ``run``: the same pipeline with a configured AI provider.
+* ``answer``: the model step on another machine (``kitchen.backfill_model``): reads
+  an export, asks an OpenAI-compatible endpoint, writes the answers file ``import``
+  validates. It needs no kitchen database and applies nothing.
 
 Never overwritten: manual nutrition, servings already set, existing tags, notes,
 ratings and any edited text. Spelling fixes are suggestions only: the schema has
@@ -538,6 +540,26 @@ def file_answers(path: str) -> Callable[[dict, list[str]], Answer | None]:
     return answer_for
 
 
+def provider_answers(provider_id: str | None = None) -> Callable[[dict, list[str]], Answer | None]:
+    """Answers from a configured provider: the extraction's servings and tags call, then grounding."""
+    from ai_providers import AiSession, load_providers
+    from kitchen.backfill_model import model_answer
+
+    provider = None
+    if provider_id:
+        provider = next((p for p in load_providers() if p.id == provider_id), None)
+        if provider is None:
+            raise ValueError(f"no AI provider with id {provider_id!r}")
+    session = AiSession(provider=provider)
+
+    def answer_for(snap: dict, existing: list[str]) -> Answer | None:
+        recipe = export_recipe(snap, existing)
+        have = {i for i, row in enumerate(snap["ingredients"]) if facts_from_row(row)}
+        return model_answer(session, recipe, grounded=have)
+
+    return answer_for
+
+
 def run(recipe_ids: list[str], answer_for: Callable[[dict, list[str]], Answer | None], *, dry_run: bool,
         force: bool = False, max_failures: int = 5, version: str = BACKFILL_VERSION) -> dict:
     """Process recipes in order; stop after ``max_failures`` failures (or retries) in a row."""
@@ -617,8 +639,27 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--dry-run", action="store_true",
                      help="compute and report, store nothing; needs an already migrated database, opened"
                           " read-only (still looks foods up on Open Food Facts)")
+    run_cmd = sub.add_parser("run", parents=[common], help="ask the configured AI provider")
+    run_cmd.add_argument("--provider", help="provider id (default: the selected provider)")
+    run_cmd.add_argument("--dry-run", action="store_true",
+                         help="compute and report, store nothing; the database is opened read-only and must be"
+                              " migrated; the provider is still called")
+    ans = sub.add_parser("answer", help="make the answers file from an export, on another machine (no database)")
+    ans.add_argument("export", help="the file `export` wrote")
+    ans.add_argument("--out", required=True, help="answers file `import` reads (recipe text inside; never commit)")
+    ans.add_argument("--base-url", required=True, help="OpenAI-compatible endpoint, e.g. http://host:8317/v1")
+    ans.add_argument("--model", required=True)
+    ans.add_argument("--api-key-env", default="CLIPROXY_API_KEY", help="environment variable holding the API key")
+    ans.add_argument("--limit", type=int)
+    ans.add_argument("--ids", nargs="+", help="recipe ids to answer")
+    ans.add_argument("--resume", action="store_true", help="skip recipes already in the output file")
+    ans.add_argument("--spelling", action="store_true", help="also ask for spelling suggestions (never applied)")
+    ans.add_argument("--max-failures", type=int, default=5, help="stop after this many failures in a row")
     args = parser.parse_args(argv)
 
+    if args.mode == "answer":
+        from kitchen.backfill_model import answer_command
+        return answer_command(args)
     read_only = args.mode == "export" or args.dry_run
     if not read_only:
         db.migrate()
@@ -637,9 +678,10 @@ def main(argv: list[str] | None = None) -> int:
     except sqlite3.OperationalError as exc:
         print(f"Cannot open the database read-only: {exc}", file=sys.stderr)
         return 2
-    answer_for = file_answers(args.file)
-    wanted = set(answer_for.ids)  # type: ignore[attr-defined]
-    ids = [rid for rid in ids if rid in wanted]
+    answer_for = file_answers(args.file) if args.mode == "import" else provider_answers(args.provider)
+    if args.mode == "import":
+        wanted = set(answer_for.ids)  # type: ignore[attr-defined]
+        ids = [rid for rid in ids if rid in wanted]
     ids = ids[:args.limit] if args.limit else ids
     report = run(ids, answer_for, dry_run=args.dry_run, force=args.force, max_failures=args.max_failures)
     _print_report(report, args.report)

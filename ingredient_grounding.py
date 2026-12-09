@@ -193,11 +193,14 @@ def _with_lookup_values(entry: dict, run: ToolRun) -> dict:
 
 def ground_ingredients(
     recipe: dict, session: Any, *, limits: tuple[float, float] = (TOOLS_SECONDS, TOTAL_SECONDS),
+    max_tokens: int | None = None,
 ) -> int:
     """Attach validated ``facts`` to the rows of ``recipe["recipeIngredients"]``.
 
     ``session`` is an AiSession. Never raises. Returns how many rows got facts.
-    ``limits`` is (tool seconds, total seconds).
+    ``limits`` is (tool seconds, total seconds). An import waits for the defaults;
+    the backfill, which no one waits for, gives more time and a ``max_tokens`` that
+    leaves room for a reasoning model.
     """
     tools_seconds, total_seconds = limits
     rows = _ingredient_rows(recipe)
@@ -223,7 +226,7 @@ def ground_ingredients(
             text = session.complete_json(
                 get_grounding_prompt(), json.dumps(payload, ensure_ascii=False),
                 schema_name="ingredient_facts", json_schema=INGREDIENT_FACTS_JSON_SCHEMA,
-                schema_model=IngredientFacts, deadline=started + total_seconds,
+                schema_model=IngredientFacts, max_tokens=max_tokens, deadline=started + total_seconds,
             )
             # The whole answer must match the schema; single bad entries are dropped below.
             answer = IngredientFacts.model_validate_json(text, strict=True).model_dump()
