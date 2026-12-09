@@ -28,18 +28,41 @@ test('on a recipe the chat is about it, and a swap is applied with Undo', async 
   expect(seen.swaps).toHaveLength(1)
   expect(seen.swaps[0].url).toBe('/api/kitchen/recipes/a/ingredients/2/swap')
   expect(seen.swaps[0].body).toEqual({
-    expected: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: '' },
+    expected: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: '', raw: '50 g butter, melted', optional: false, scalable: true },
     replacement: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: '' },
   })
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(card.getByRole('button', { name: 'Apply: replace butter with olive oil' })).toBeEnabled()
-  expect(seen.swaps).toHaveLength(2)
-  expect(seen.swaps[1].body).toEqual({
-    expected: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: '' },
-    replacement: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: '', raw: '50 g butter, melted' },
-    links: [0],
+  expect(seen.swaps).toHaveLength(1)
+  expect(seen.undos).toEqual([{ url: '/api/kitchen/recipes/a/ingredients/2/swap/undo', body: { token: 'tok-1' } }])
+})
+
+test('an Undo after the recipe changed says so and leaves the swap in place', async ({ page }) => {
+  const seen = await stubRecipeChat(page, () => ({ json: { reply: 'Olive oil works.', proposals: [SWAP] } }))
+  await page.goto('/library/a')
+  await open(page)
+  await page.getByRole('button', { name: 'Replace an ingredient' }).click()
+  await page.getByTestId('souschef-proposal').getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('button', { name: 'Applied' })).toBeDisabled()
+  seen.revisions.a += 1
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByText("Can't undo: the recipe changed after the swap.")).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Applied' })).toBeDisabled()
+  expect(seen.undos).toHaveLength(1)
+})
+
+test('identical rows in different sections are told apart', async ({ page }) => {
+  const inSection = (section: string, id: number) => ({
+    ...SWAP, ingredient_id: id, source: { ...SWAP.source, section }, replacement: { ...SWAP.replacement, section },
   })
+  await stubRecipeChat(page, () => ({ json: { reply: 'Both can be oil.', proposals: [inSection('Crust', 2), inSection('Filling', 3)] } }))
+  await page.goto('/library/a')
+  await open(page)
+  await page.getByRole('button', { name: 'Replace an ingredient' }).click()
+  await expect(page.getByTestId('souschef-proposal-section')).toHaveText(['Section: Crust', 'Section: Filling'])
+  await expect(page.getByRole('button', { name: 'Apply: replace butter (Crust) with olive oil' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apply: replace butter (Filling) with olive oil' })).toBeVisible()
 })
 
 test('a recipe opened by its slug is written to by its id', async ({ page }) => {

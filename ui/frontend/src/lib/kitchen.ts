@@ -636,6 +636,9 @@ export const kitchen = {
     request<RecipeChatReply>(`${K}/recipes/${encodeURIComponent(id)}/ai/chat`, { method: 'POST', json: body, signal }),
   swapIngredient: (id: string, ingredientId: number, body: SwapBody) =>
     request<SwapResult>(`${K}/recipes/${encodeURIComponent(id)}/ingredients/${ingredientId}/swap`, { method: 'POST', json: body }),
+  undoSwap: (id: string, ingredientId: number, token: string) =>
+    request<{ recipe: Recipe; revision: number }>(
+      `${K}/recipes/${encodeURIComponent(id)}/ingredients/${ingredientId}/swap/undo`, { method: 'POST', json: { token } }),
   linkSteps: (id: string) =>
     request<{ updated: number }>(`${K}/recipes/${encodeURIComponent(id)}/ai/link-steps`, { method: 'POST' }),
 

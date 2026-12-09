@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { askLanguage } from '@/lib/ask-step'
 import { kitchen, type Recipe } from '@/lib/kitchen'
 import {
-  CHAT_MESSAGE_MAX, canSend, chatFailure, chatHistory, cleanMessage, differsFromStored, ingredientLine, swapBody, undoBody,
+  CHAT_MESSAGE_MAX, canSend, chatFailure, chatHistory, cleanMessage, differsFromStored, ingredientLine, swapBody, undoFailure,
   type SwapProposal,
 } from '@/lib/recipe-chat'
 import { Button } from '@/components/ui/button'
@@ -110,12 +110,17 @@ export function SousChefRecipeChat({ recipeId: routeId, open, onClose, onLibrary
         action: {
           label: t('souschef.recipe.undo'),
           onClick: () => {
-            kitchen.swapIngredient(key, proposal.swap.ingredient_id, undoBody(result)).then(
+            kitchen.undoSwap(key, proposal.swap.ingredient_id, result.undo_token).then(
               () => {
                 refresh()
                 mark(key, turnIndex, proposalIndex, 'idle')
               },
-              (err) => toast.error(chatFailure(err) === 'conflict' ? t('souschef.recipe.undoConflict') : errorText(err)),
+              (err) => {
+                const why = undoFailure(err)
+                toast.error(why === 'changed' ? t('souschef.recipe.undoChanged')
+                  : why === 'expired' ? t('souschef.recipe.undoExpired') : errorText(err))
+                refresh()
+              },
             )
           },
         },
@@ -193,6 +198,11 @@ export function SousChefRecipeChat({ recipeId: routeId, open, onClose, onLibrary
               </div>
               {tu.proposals.map((p, j) => (
                 <Card key={j} className="gap-2 p-3" data-testid="souschef-proposal">
+                  {p.swap.source.section && (
+                    <p className="text-xs font-medium text-muted-foreground" dir="auto" data-testid="souschef-proposal-section">
+                      {t('souschef.recipe.section', { section: p.swap.source.section })}
+                    </p>
+                  )}
                   <p className="flex flex-wrap items-center gap-x-2 text-sm" dir="auto">
                     <span className="text-muted-foreground line-through">{ingredientLine(p.swap.source)}</span>
                     <ArrowRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />
@@ -202,7 +212,9 @@ export function SousChefRecipeChat({ recipeId: routeId, open, onClose, onLibrary
                   {p.status !== 'applied' && <p className="text-xs text-muted-foreground">{t('souschef.recipe.note')}</p>}
                   <Button
                     size="sm" variant={p.status === 'applied' ? 'secondary' : 'default'} disabled={p.status !== 'idle'} className="justify-self-start"
-                    aria-label={p.status === 'idle' ? t('souschef.recipe.applyFood', { old: p.swap.source.food, food: p.swap.replacement.food }) : undefined}
+                    aria-label={p.status !== 'idle' ? undefined : p.swap.source.section
+                      ? t('souschef.recipe.applyFoodIn', { old: p.swap.source.food, food: p.swap.replacement.food, section: p.swap.source.section })
+                      : t('souschef.recipe.applyFood', { old: p.swap.source.food, food: p.swap.replacement.food })}
                     onClick={() => void apply(i, j)}
                   >
                     {p.status === 'applied' ? <><Check className="size-4" />{t('souschef.recipe.done')}</>

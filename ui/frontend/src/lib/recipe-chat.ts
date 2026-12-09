@@ -1,7 +1,8 @@
 /**
  * Sous Chef's recipe mode: the pure parts, so node tests can reach them.
- * The requests are `kitchen.chatRecipe` and `kitchen.swapIngredient`; the model returns structured swaps and the
- * server validates them and applies one only while the row still reads as the card shows it.
+ * The requests are `kitchen.chatRecipe`, `kitchen.swapIngredient` and `kitchen.undoSwap`; the model returns structured
+ * swaps and the server validates them, applies one only while the row still reads as the card shows it, and keeps
+ * what it replaced for an undo while nothing else in the recipe changes.
  */
 import { ApiError } from './api.ts'
 import type { Recipe } from './kitchen.ts'
@@ -10,7 +11,7 @@ import type { Recipe } from './kitchen.ts'
 export const CHAT_MESSAGE_MAX = 400
 export const CHAT_HISTORY_TURNS = 8
 
-/** The fields the swap endpoint compares, and the replacement carries. */
+/** The fields a replacement carries. */
 export interface RowFields {
   food: string
   quantity: string
@@ -19,8 +20,11 @@ export interface RowFields {
   section: string
 }
 
+/** The row as stored: every field the swap endpoint compares before it overwrites them. */
 export interface StoredRow extends RowFields {
   raw: string
+  optional: boolean
+  scalable: boolean
 }
 
 /** One swap, bound to the exact row the model saw: `source` is that row as stored. */
@@ -40,14 +44,13 @@ export interface RecipeChatReply {
 
 export interface SwapResult {
   recipe: Recipe
-  previous: StoredRow & { links: number[] }
-  applied: StoredRow
+  undo_token: string
+  revision: number
 }
 
 export interface SwapBody {
-  expected: RowFields
-  replacement: RowFields & { raw?: string }
-  links?: number[]
+  expected: StoredRow
+  replacement: RowFields
 }
 
 /**
@@ -80,19 +83,20 @@ export function ingredientLine(i: { quantity: string; unit: string; food: string
   return i.notes ? `${line}, ${i.notes}` : line
 }
 
-const fields = (row: RowFields): RowFields => ({
-  food: row.food, quantity: row.quantity, unit: row.unit, notes: row.notes, section: row.section,
-})
-
 /** Apply: the row must still be the one the card shows. */
 export function swapBody(p: SwapProposal): SwapBody {
-  return { expected: fields(p.source), replacement: fields(p.replacement) }
+  const { food, quantity, unit, notes, section, raw, optional, scalable } = p.source
+  const r = p.replacement
+  return {
+    expected: { food, quantity, unit, notes, section, raw, optional, scalable },
+    replacement: { food: r.food, quantity: r.quantity, unit: r.unit, notes: r.notes, section: r.section },
+  }
 }
 
-/** Undo: the swapped row must still be what the swap wrote; it gets back its text and its step links. */
-export function undoBody(result: SwapResult): SwapBody {
-  const { links, raw, ...before } = result.previous
-  return { expected: fields(result.applied), replacement: { ...fields(before), raw }, links }
+/** Why an undo was refused: the recipe changed since the swap, or the undo expired (10 minutes, or a restart). */
+export function undoFailure(err: unknown): 'changed' | 'expired' | 'error' {
+  if (!(err instanceof ApiError) || err.status !== 409) return 'error'
+  return err.code === 'undo_expired' ? 'expired' : 'changed'
 }
 
 /** What went wrong with a chat request. 503 says "not configured" only with that code; any other 5xx or a dropped connection is transient. */

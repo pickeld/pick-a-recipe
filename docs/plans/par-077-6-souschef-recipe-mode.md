@@ -74,8 +74,7 @@ Review of the first 6a found problems; the stack changed as follows.
   (anything else; try again). The web shows the existing "needs an AI provider" message only for the first.
 - The shared rate-limit test alternates chat and ask-step calls.
 - Web, step 6b: a card shows the source row the chat returned, not cached page data. Apply sends
-  `{expected: source, replacement}` and Undo `{expected: applied, replacement: previous, links}` to the single-row
-  endpoint, using the resolved `recipe.id` (never the URL slug). A pending action disables its button; a 409 marks the
+  `{expected: source, replacement}` to the single-row endpoint, using the resolved `recipe.id` (never the URL slug). A pending action disables its button; a 409 marks the
   card "Out of date" and says the ingredient changed (an Undo that conflicts says so and leaves the row as it is).
 - Before Apply a card says that steps naming the old ingredient aren't rewritten and hand-entered nutrition stays.
 - When the page shows scaled servings or converted units (read from the page's active recipe query), replies say
@@ -127,6 +126,9 @@ Third review, fixed in this thread:
 - Not changed: with the SDK's own debug logging switched on (`OPENAI_LOG=debug`), the OpenAI SDK logs
   request payloads for every call, private ones included. That is an operator debug setting, off by
   default; leave it off in production.
+- Web, step 6b: Undo sends the swap's `undo_token` to `.../swap/undo` and carries no row data. A 409 `recipe_changed`
+  says the recipe changed after the swap, so it can't be undone; `undo_expired` says the swap can no longer be undone.
+  Both leave the card applied. A card names its row's section ("Section: Crust"), and so does Apply's `aria-label`.
 
 Rebased onto the nutrition stack (#417):
 - A swapped row is a new food, so it loses every per-ingredient fact column (`FACT_COLUMNS`: grams, the

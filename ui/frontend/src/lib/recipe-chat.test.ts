@@ -4,10 +4,12 @@ import { describe, it } from 'node:test'
 import { ApiError } from './api.ts'
 import {
   CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, canSend, chatFailure, chatHistory, differsFromStored, ingredientLine, recipeModeId, swapBody,
-  undoBody, type SwapProposal, type SwapResult,
+  undoFailure, type SwapProposal,
 } from './recipe-chat.ts'
 
-const butter = { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter', raw: '50 g butter, melted' }
+const butter = {
+  food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter', raw: '50 g butter, melted', optional: false, scalable: true,
+}
 
 const swap: SwapProposal = {
   kind: 'swap', ingredient_id: 7, ingredient_position: 1, source: butter, why: 'Dairy free',
@@ -50,23 +52,18 @@ describe('swapping one row', () => {
     assert.equal(ingredientLine(butter), '50 g butter, melted')
     assert.equal(ingredientLine(swap.replacement), '3 tbsp olive oil')
   })
-  it('apply expects the row the card shows and sends the replacement, without raw', () => {
+  it('apply expects every field of the row the card shows and sends the replacement', () => {
     assert.deepEqual(swapBody(swap), {
-      expected: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter' },
+      expected: butter,
       replacement: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter' },
     })
   })
-  it('undo expects what the swap wrote and gives back the old text and links', () => {
-    const result: SwapResult = {
-      recipe: {} as SwapResult['recipe'],
-      applied: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter', raw: '3 tbsp olive oil' },
-      previous: { ...butter, links: [0, 2] },
-    }
-    assert.deepEqual(undoBody(result), {
-      expected: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter' },
-      replacement: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter', raw: '50 g butter, melted' },
-      links: [0, 2],
-    })
+  it('an undo the server refuses says why', () => {
+    assert.equal(undoFailure(new ApiError(409, 'x', 'recipe_changed')), 'changed')
+    assert.equal(undoFailure(new ApiError(409, 'x', 'undo_expired')), 'expired')
+    assert.equal(undoFailure(new ApiError(409, 'x')), 'changed')
+    assert.equal(undoFailure(new ApiError(500, 'x')), 'error')
+    assert.equal(undoFailure(new TypeError('Failed to fetch')), 'error')
   })
 })
 
