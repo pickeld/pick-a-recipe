@@ -7,8 +7,8 @@ import { saveWithRetry } from '@/lib/save-draft'
 import type { StepLike } from '@/lib/step-sections'
 import type { SmartFilter, SourceKind } from '@/lib/smart-collections'
 import type { RecipeTranslation, TranslationInfo, TranslationLanguage } from '@/lib/translation'
+import type { HistoryTurn, RecipeChatReply, SwapBody, SwapResult } from '@/lib/recipe-chat'
 import { recipeExportUrl, type RecipeExportFormat } from '@/lib/recipe-exports'
-import type { HistoryTurn, RecipeChatReply } from '@/lib/recipe-chat'
 
 // ===== Types =====
 
@@ -197,17 +197,7 @@ export interface RecipePatch {
 }
 
 /** A plain line, or a line under a section heading. */
-export type IngredientInput = string | {
-  raw: string
-  section: string
-  /** A full row, as an applied swap or its undo sends it; the server rebuilds raw when it is empty. */
-  food?: string
-  quantity?: string
-  unit?: string
-  notes?: string
-  optional?: boolean
-  scalable?: boolean
-}
+export type IngredientInput = string | { raw: string; section: string }
 export type StepInput = string | { text: string; section: string }
 
 export interface Collection {
@@ -644,6 +634,8 @@ export const kitchen = {
     })}`, { method: 'POST', json: body, signal }),
   chatRecipe: (id: string, body: { message: string; history: HistoryTurn[]; lang: 'en' | 'he' }, signal?: AbortSignal) =>
     request<RecipeChatReply>(`${K}/recipes/${encodeURIComponent(id)}/ai/chat`, { method: 'POST', json: body, signal }),
+  swapIngredient: (id: string, ingredientId: number, body: SwapBody) =>
+    request<SwapResult>(`${K}/recipes/${encodeURIComponent(id)}/ingredients/${ingredientId}/swap`, { method: 'POST', json: body }),
   linkSteps: (id: string) =>
     request<{ updated: number }>(`${K}/recipes/${encodeURIComponent(id)}/ai/link-steps`, { method: 'POST' }),
 

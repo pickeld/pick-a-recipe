@@ -1,20 +1,35 @@
 /**
  * Sous Chef's recipe mode: the pure parts, so node tests can reach them.
- * The request itself is `kitchen.chatRecipe`; the model returns structured swaps and the server validates them.
+ * The requests are `kitchen.chatRecipe` and `kitchen.swapIngredient`; the model returns structured swaps and the
+ * server validates them and applies one only while the row still reads as the card shows it.
  */
-import type { Ingredient, IngredientInput } from './kitchen.ts'
+import { ApiError } from './api.ts'
+import type { Recipe } from './kitchen.ts'
 
 /** The server refuses longer messages with 400. */
 export const CHAT_MESSAGE_MAX = 400
 export const CHAT_HISTORY_TURNS = 8
 
+/** The fields the swap endpoint compares, and the replacement carries. */
+export interface RowFields {
+  food: string
+  quantity: string
+  unit: string
+  notes: string
+  section: string
+}
+
+export interface StoredRow extends RowFields {
+  raw: string
+}
+
+/** One swap, bound to the exact row the model saw: `source` is that row as stored. */
 export interface SwapProposal {
   kind: 'swap'
+  ingredient_id: number
   ingredient_position: number
-  new_food: string
-  new_quantity: string
-  new_unit: string
-  new_notes: string
+  source: StoredRow
+  replacement: RowFields
   why: string
 }
 
@@ -23,12 +38,25 @@ export interface RecipeChatReply {
   proposals: SwapProposal[]
 }
 
+export interface SwapResult {
+  recipe: Recipe
+  previous: StoredRow & { links: number[] }
+  applied: StoredRow
+}
+
+export interface SwapBody {
+  expected: RowFields
+  replacement: RowFields & { raw?: string }
+  links?: number[]
+}
+
 /**
- * The recipe a path is about: /library/:id, or a sub-route of it other than the editor (a swap would
- * land under unsaved edits) and cook mode (which has its own step question). Null elsewhere.
+ * The recipe a path is about: /library/:id. Not its sub-routes: the editor (a swap would land under unsaved
+ * edits), cook mode (it has its own step question) and the plan dialog (the browser opens it as a modal that covers
+ * the bubble; a direct load or a native sheet has no use for recipe mode). Null elsewhere.
  */
 export function recipeModeId(pathname: string): string | null {
-  const m = /^\/library\/([^/]+)(?:\/(plan))?\/?$/.exec(pathname)
+  const m = /^\/library\/([^/]+)\/?$/.exec(pathname)
   if (!m) return null
   try {
     return decodeURIComponent(m[1])
@@ -52,37 +80,37 @@ export function ingredientLine(i: { quantity: string; unit: string; food: string
   return i.notes ? `${line}, ${i.notes}` : line
 }
 
-export function proposalLine(p: SwapProposal): string {
-  return ingredientLine({ quantity: p.new_quantity, unit: p.new_unit, food: p.new_food, notes: p.new_notes })
+const fields = (row: RowFields): RowFields => ({
+  food: row.food, quantity: row.quantity, unit: row.unit, notes: row.notes, section: row.section,
+})
+
+/** Apply: the row must still be the one the card shows. */
+export function swapBody(p: SwapProposal): SwapBody {
+  return { expected: fields(p.source), replacement: fields(p.replacement) }
 }
 
-/** The stored ingredients as editor rows, so a PATCH with them changes nothing. */
-export function ingredientInputs(ingredients: Ingredient[]): Exclude<IngredientInput, string>[] {
-  return ingredients.map((i) => ({
-    raw: i.raw, section: i.section, food: i.food, quantity: i.quantity, unit: i.unit, notes: i.notes,
-    optional: i.optional, scalable: i.scalable,
-  }))
+/** Undo: the swapped row must still be what the swap wrote; it gets back its text and its step links. */
+export function undoBody(result: SwapResult): SwapBody {
+  const { links, raw, ...before } = result.previous
+  return { expected: fields(result.applied), replacement: { ...fields(before), raw }, links }
 }
 
-/**
- * The list with the proposed swap applied, or null when the recipe no longer matches the proposal
- * (the position is gone or holds another food than `expectedFood`, the food shown on the card).
- * The new row keeps its section and optional flag; its raw text and scalability are rebuilt by the server.
- */
-export function applySwap(ingredients: Ingredient[], p: SwapProposal, expectedFood: string): IngredientInput[] | null {
-  const old = ingredients[p.ingredient_position]
-  if (!old || old.food !== expectedFood) return null
-  const rows = ingredientInputs(ingredients)
-  rows[p.ingredient_position] = {
-    raw: '', section: old.section, food: p.new_food, quantity: p.new_quantity, unit: p.new_unit, notes: p.new_notes,
-    optional: old.optional,
-  }
-  return rows
+/** What went wrong with a chat request. 503 says "not configured" only with that code; any other 5xx or a dropped connection is transient. */
+export type ChatFailure = 'unavailable' | 'busy' | 'conflict' | 'transient' | 'error'
+
+export function chatFailure(err: unknown): ChatFailure {
+  if (!(err instanceof ApiError)) return 'transient'
+  if (err.status === 429) return 'busy'
+  if (err.status === 409) return 'conflict'
+  if (err.status === 503 && err.code === 'ai_not_configured') return 'unavailable'
+  return err.status >= 500 ? 'transient' : 'error'
 }
 
-/** What an Undo sends: the list as it was before the swap. */
-export function undoRows(before: Ingredient[]): IngredientInput[] {
-  return ingredientInputs(before)
+/** Whether a page's recipe is shown scaled or converted, so its amounts are not the stored ones. */
+export function differsFromStored(shown: Pick<Recipe, 'units' | 'servings' | 'base_servings'> | undefined): boolean {
+  if (!shown) return false
+  if (shown.units !== 'original') return true
+  return shown.servings != null && shown.base_servings != null && shown.servings !== shown.base_servings
 }
 
 export interface HistoryTurn { role: 'user' | 'assistant'; text: string }

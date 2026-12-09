@@ -1,27 +1,29 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, ChefHat, Check, Library, RotateCcw, Send, X } from 'lucide-react'
+import { ArrowRight, ChefHat, Check, Library, Loader2, RotateCcw, Send, X } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { askFailure, askLanguage } from '@/lib/ask-step'
-import { kitchen, type Ingredient } from '@/lib/kitchen'
+import { askLanguage } from '@/lib/ask-step'
+import { kitchen, type Recipe } from '@/lib/kitchen'
 import {
-  CHAT_MESSAGE_MAX, applySwap, canSend, chatHistory, cleanMessage, ingredientLine, proposalLine, undoRows, type SwapProposal,
+  CHAT_MESSAGE_MAX, canSend, chatFailure, chatHistory, cleanMessage, differsFromStored, ingredientLine, swapBody, undoBody,
+  type SwapProposal,
 } from '@/lib/recipe-chat'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { errorText } from '@/components/kitchen/bits'
 
-interface Proposal { swap: SwapProposal; oldFood: string; oldLine: string; applied: boolean }
+type Status = 'idle' | 'pending' | 'applied' | 'stale'
+interface Proposal { swap: SwapProposal; status: Status }
 type Turn = { role: 'user'; text: string } | { role: 'assistant'; reply: string; proposals: Proposal[] }
 
 const NONE: Turn[] = []
 const STARTERS = ['replace', 'vegetarian', 'pairing', 'ahead'] as const
 
 /** Sous Chef about one recipe: questions, and ingredient swaps the user applies one by one, with Undo. */
-export function SousChefRecipeChat({ recipeId, open, onClose, onLibrary }: {
+export function SousChefRecipeChat({ recipeId: routeId, open, onClose, onLibrary }: {
   recipeId: string
   open: boolean
   onClose: () => void
@@ -29,20 +31,32 @@ export function SousChefRecipeChat({ recipeId, open, onClose, onLibrary }: {
 }) {
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
-  // The stored recipe, not a scaled or converted view: what a proposal and an Undo are written against.
-  const recipeKey = ['kitchen', 'recipe', recipeId, null, 'original']
+  // The stored recipe, not a scaled or converted view: what a proposal is written against. The route may
+  // name it by slug; every request below uses its id.
   const { data: recipe } = useQuery({
-    queryKey: recipeKey,
-    queryFn: () => kitchen.getRecipe(recipeId, { servings: null, units: 'original' }),
+    queryKey: ['kitchen', 'recipe', routeId, null, 'original'],
+    queryFn: () => kitchen.getRecipe(routeId, { servings: null, units: 'original' }),
   })
-  // One conversation per recipe, kept while the bubble stays mounted.
+  const id = recipe?.id ?? null
+  // Whether the page behind the bubble shows other amounts than the stored ones.
+  const shownDiffers = useSyncExternalStore(
+    (notify) => qc.getQueryCache().subscribe(notify),
+    () => qc.getQueryCache().findAll({ queryKey: ['kitchen', 'recipe', routeId], type: 'active' })
+      .some((q) => (q.queryKey[3] !== null || q.queryKey[4] !== 'original') && differsFromStored(q.state.data as Recipe | undefined)),
+  )
+  // One conversation and one draft per recipe, kept while the bubble stays mounted.
   const [convos, setConvos] = useState<Record<string, Turn[]>>({})
-  const [message, setMessage] = useState('')
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const turns = convos[recipeId] ?? NONE
-  const setTurns = (id: string, fn: (prev: Turn[]) => Turn[]) => setConvos((c) => ({ ...c, [id]: fn(c[id] ?? []) }))
+  const turns = (id && convos[id]) || NONE
+  const message = (id && drafts[id]) || ''
+  const setTurns = (key: string, fn: (prev: Turn[]) => Turn[]) => setConvos((c) => ({ ...c, [key]: fn(c[key] ?? []) }))
+  const setMessage = (text: string) => id && setDrafts((d) => ({ ...d, [id]: text }))
+  const basis = recipe && shownDiffers
+    ? recipe.base_servings ? t('souschef.recipe.basis', { count: recipe.base_servings }) : t('souschef.recipe.basisPlain')
+    : null
 
   useEffect(() => {
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -50,66 +64,71 @@ export function SousChefRecipeChat({ recipeId, open, onClose, onLibrary }: {
   }, [turns, busy])
   useEffect(() => {
     if (open) inputRef.current?.focus()
-  }, [open, recipeId])
+  }, [open, id])
 
   const ask = async (raw: string) => {
     const text = cleanMessage(raw)
-    if (busy || !canSend(text)) return
-    const id = recipeId
+    if (!id || busy || !canSend(text)) return
     const history = chatHistory((convos[id] ?? []).map((tu) => (tu.role === 'user' ? tu : { role: 'assistant' as const, reply: tu.reply })))
     setBusy(true)
-    setMessage('')
+    setDrafts((d) => ({ ...d, [id]: '' }))
     setTurns(id, (prev) => [...prev, { role: 'user', text }])
     try {
       const result = await kitchen.chatRecipe(id, { message: text, history, lang: askLanguage(i18n.language) })
-      const ingredients = recipe?.ingredients ?? []
-      const proposals = result.proposals.flatMap((swap): Proposal[] => {
-        const old = ingredients[swap.ingredient_position]
-        return old ? [{ swap, oldFood: old.food, oldLine: ingredientLine(old), applied: false }] : []
-      })
-      setTurns(id, (prev) => [...prev, { role: 'assistant', reply: result.reply, proposals }])
+      setTurns(id, (prev) => [...prev, { role: 'assistant', reply: result.reply, proposals: result.proposals.map((swap) => ({ swap, status: 'idle' })) }])
     } catch (err) {
-      const failure = askFailure(err)
-      toast.error(failure === 'unavailable' ? t('souschef.unavailable') : failure === 'busy' ? t('souschef.recipe.busy') : errorText(err))
+      const failure = chatFailure(err)
+      toast.error(failure === 'unavailable' ? t('souschef.unavailable')
+        : failure === 'busy' ? t('souschef.recipe.busy')
+          : failure === 'error' ? errorText(err) : t('souschef.recipe.transient'))
     } finally {
       setBusy(false)
     }
   }
 
-  const patch = async (rows: Parameters<typeof kitchen.updateRecipe>[1]['ingredients']) => {
-    await kitchen.updateRecipe(recipeId, { ingredients: rows })
-    void qc.invalidateQueries({ queryKey: ['kitchen', 'recipe', recipeId] })
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['kitchen', 'recipe', routeId] })
     void qc.invalidateQueries({ queryKey: ['kitchen', 'recipes'] })
   }
 
+  const mark = (key: string, turnIndex: number, proposalIndex: number, status: Status) =>
+    setTurns(key, (prev) => prev.map((tu, i) => (i === turnIndex && tu.role === 'assistant'
+      ? { ...tu, proposals: tu.proposals.map((p, j) => (j === proposalIndex ? { ...p, status } : p)) }
+      : tu)))
+
   const apply = async (turnIndex: number, proposalIndex: number) => {
-    const turn = turns[turnIndex]
-    if (turn?.role !== 'assistant') return
-    const proposal = turn.proposals[proposalIndex]
+    const key = id
+    const turn = key ? convos[key]?.[turnIndex] : undefined
+    const proposal = turn?.role === 'assistant' ? turn.proposals[proposalIndex] : undefined
+    if (!key || !proposal || proposal.status !== 'idle') return
+    mark(key, turnIndex, proposalIndex, 'pending')
     try {
-      // The newest stored list, so a swap never overwrites an edit made since the card was shown.
-      const before: Ingredient[] = (await kitchen.getRecipe(recipeId, { servings: null, units: 'original' })).ingredients
-      const rows = applySwap(before, proposal.swap, proposal.oldFood)
-      if (!rows) {
-        toast.error(t('souschef.recipe.changed'))
-        return
-      }
-      await patch(rows)
-      const id = recipeId
-      const mark = (applied: boolean) => setTurns(id, (prev) => prev.map((tu, i) => (i === turnIndex && tu.role === 'assistant'
-        ? { ...tu, proposals: tu.proposals.map((p, j) => (j === proposalIndex ? { ...p, applied } : p)) }
-        : tu)))
-      mark(true)
-      toast.success(t('souschef.recipe.applied', { old: proposal.oldFood, food: proposal.swap.new_food }), {
+      const result = await kitchen.swapIngredient(key, proposal.swap.ingredient_id, swapBody(proposal.swap))
+      refresh()
+      mark(key, turnIndex, proposalIndex, 'applied')
+      toast.success(t('souschef.recipe.applied', { old: proposal.swap.source.food, food: proposal.swap.replacement.food }), {
         action: {
           label: t('souschef.recipe.undo'),
           onClick: () => {
-            patch(undoRows(before)).then(() => mark(false), (err) => toast.error(errorText(err)))
+            kitchen.swapIngredient(key, proposal.swap.ingredient_id, undoBody(result)).then(
+              () => {
+                refresh()
+                mark(key, turnIndex, proposalIndex, 'idle')
+              },
+              (err) => toast.error(chatFailure(err) === 'conflict' ? t('souschef.recipe.undoConflict') : errorText(err)),
+            )
           },
         },
       })
     } catch (err) {
-      toast.error(errorText(err))
+      if (chatFailure(err) === 'conflict') {
+        mark(key, turnIndex, proposalIndex, 'stale')
+        toast.error(t('souschef.recipe.conflict'))
+        refresh()
+      } else {
+        mark(key, turnIndex, proposalIndex, 'idle')
+        toast.error(errorText(err))
+      }
     }
   }
 
@@ -135,7 +154,7 @@ export function SousChefRecipeChat({ recipeId, open, onClose, onLibrary }: {
         </Button>
         <Button
           variant="ghost" size="icon" className="size-8" disabled={!turns.length || busy}
-          aria-label={t('souschef.newChat')} title={t('souschef.newChat')} onClick={() => setTurns(recipeId, () => [])}
+          aria-label={t('souschef.newChat')} title={t('souschef.newChat')} onClick={() => id && setTurns(id, () => [])}
         >
           <RotateCcw className="size-4" />
         </Button>
@@ -151,39 +170,51 @@ export function SousChefRecipeChat({ recipeId, open, onClose, onLibrary }: {
             <p className="max-w-xs text-sm">{t('souschef.recipe.intro')}</p>
             <div className="flex flex-wrap justify-center gap-2">
               {STARTERS.map((key) => (
-                <Button key={key} size="sm" variant="outline" disabled={!recipe} onClick={() => void ask(t(`souschef.recipe.starters.${key}`))}>
+                <Button key={key} size="sm" variant="outline" disabled={!recipe || busy} onClick={() => void ask(t(`souschef.recipe.starters.${key}`))}>
                   {t(`souschef.recipe.starters.${key}`)}
                 </Button>
               ))}
             </div>
           </div>
         )}
-        {turns.map((tu, i) => (tu.role === 'user' ? (
-          <div key={i} className="flex justify-end">
-            <p className="max-w-[85%] rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground" dir="auto">{tu.text}</p>
-          </div>
-        ) : (
-          <div key={i} className="grid gap-2">
-            <div className="flex gap-2">
-              <ChefHat className="mt-0.5 size-5 shrink-0 text-primary" />
-              <p className="whitespace-pre-line text-sm" dir="auto" data-testid="souschef-reply">{tu.reply}</p>
+        <div aria-live="polite" className="space-y-4" data-testid="souschef-log">
+          {turns.map((tu, i) => (tu.role === 'user' ? (
+            <div key={i} className="flex justify-end">
+              <p className="max-w-[85%] rounded-2xl bg-primary px-3 py-2 text-sm text-primary-foreground" dir="auto">{tu.text}</p>
             </div>
-            {tu.proposals.map((p, j) => (
-              <Card key={j} className="gap-2 p-3" data-testid="souschef-proposal">
-                <p className="flex flex-wrap items-center gap-x-2 text-sm" dir="auto">
-                  <span className="text-muted-foreground line-through">{p.oldLine}</span>
-                  <ArrowRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />
-                  <span className="font-medium">{proposalLine(p.swap)}</span>
-                </p>
-                {p.swap.why && <p className="text-xs text-muted-foreground" dir="auto">{p.swap.why}</p>}
-                <Button size="sm" variant={p.applied ? 'secondary' : 'default'} disabled={p.applied} className="justify-self-start" onClick={() => void apply(i, j)}>
-                  {p.applied ? <><Check className="size-4" />{t('souschef.recipe.done')}</> : t('souschef.recipe.apply')}
-                </Button>
-              </Card>
-            ))}
-          </div>
-        )))}
-        {busy && <p className="animate-pulse text-sm text-muted-foreground">{t('souschef.thinking')}</p>}
+          ) : (
+            <div key={i} className="grid gap-2">
+              <div className="flex gap-2">
+                <ChefHat className="mt-0.5 size-5 shrink-0 text-primary" />
+                <div className="grid gap-1">
+                  <p className="whitespace-pre-line text-sm" dir="auto" data-testid="souschef-reply">{tu.reply}</p>
+                  {basis && <p className="text-xs text-muted-foreground" data-testid="souschef-basis">{basis}</p>}
+                </div>
+              </div>
+              {tu.proposals.map((p, j) => (
+                <Card key={j} className="gap-2 p-3" data-testid="souschef-proposal">
+                  <p className="flex flex-wrap items-center gap-x-2 text-sm" dir="auto">
+                    <span className="text-muted-foreground line-through">{ingredientLine(p.swap.source)}</span>
+                    <ArrowRight className="size-3.5 shrink-0 rtl:-scale-x-100" aria-hidden />
+                    <span className="font-medium">{ingredientLine(p.swap.replacement)}</span>
+                  </p>
+                  {p.swap.why && <p className="text-xs text-muted-foreground" dir="auto">{p.swap.why}</p>}
+                  {p.status !== 'applied' && <p className="text-xs text-muted-foreground">{t('souschef.recipe.note')}</p>}
+                  <Button
+                    size="sm" variant={p.status === 'applied' ? 'secondary' : 'default'} disabled={p.status !== 'idle'} className="justify-self-start"
+                    aria-label={p.status === 'idle' ? t('souschef.recipe.applyFood', { old: p.swap.source.food, food: p.swap.replacement.food }) : undefined}
+                    onClick={() => void apply(i, j)}
+                  >
+                    {p.status === 'applied' ? <><Check className="size-4" />{t('souschef.recipe.done')}</>
+                      : p.status === 'pending' ? <><Loader2 className="size-4 animate-spin" />{t('souschef.recipe.applying')}</>
+                        : p.status === 'stale' ? t('souschef.recipe.stale') : t('souschef.recipe.apply')}
+                  </Button>
+                </Card>
+              ))}
+            </div>
+          )))}
+        </div>
+        {busy && <p role="status" className="animate-pulse text-sm text-muted-foreground">{t('souschef.thinking')}</p>}
         <div ref={endRef} />
       </div>
 
@@ -203,6 +234,7 @@ export function SousChefRecipeChat({ recipeId, open, onClose, onLibrary }: {
           className="max-h-32 min-h-10 resize-none"
           placeholder={t('souschef.recipe.placeholder')}
           aria-label={t('souschef.recipe.placeholder')}
+          disabled={!recipe}
           dir="auto"
         />
         <Button type="submit" size="icon" disabled={busy || !canSend(message)} aria-label={t('souschef.send')}><Send className="rtl:-scale-x-100" /></Button>

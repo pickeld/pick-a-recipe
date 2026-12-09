@@ -1,34 +1,26 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type { Ingredient } from './kitchen.ts'
+import { ApiError } from './api.ts'
 import {
-  CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, applySwap, canSend, chatHistory, ingredientLine, proposalLine, recipeModeId, undoRows,
-  type SwapProposal,
+  CHAT_HISTORY_TURNS, CHAT_MESSAGE_MAX, canSend, chatFailure, chatHistory, differsFromStored, ingredientLine, recipeModeId, swapBody,
+  undoBody, type SwapProposal, type SwapResult,
 } from './recipe-chat.ts'
 
-const ing = (position: number, food: string, extra: Partial<Ingredient> = {}): Ingredient => ({
-  id: position + 1, position, section: '', food, quantity: '', unit: '', notes: '', raw: food, optional: false, scalable: true,
-  amount: null, amount_max: null, display_quantity: '', display_unit: '', ...extra,
-})
-
-const list = [
-  ing(0, 'flour', { quantity: '200', unit: 'g', raw: '200 g flour' }),
-  ing(1, 'butter', { quantity: '50', unit: 'g', notes: 'melted', raw: '50 g butter, melted', section: 'Batter', optional: true }),
-]
+const butter = { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter', raw: '50 g butter, melted' }
 
 const swap: SwapProposal = {
-  kind: 'swap', ingredient_position: 1, new_food: 'olive oil', new_quantity: '3', new_unit: 'tbsp', new_notes: '', why: 'Dairy free',
+  kind: 'swap', ingredient_id: 7, ingredient_position: 1, source: butter, why: 'Dairy free',
+  replacement: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter' },
 }
 
 describe('recipe mode route', () => {
-  it('is on a recipe page and its plan dialog', () => {
+  it('is on a recipe page', () => {
     assert.equal(recipeModeId('/library/abc'), 'abc')
     assert.equal(recipeModeId('/library/abc/'), 'abc')
-    assert.equal(recipeModeId('/library/abc/plan'), 'abc')
   })
-  it('is off in the library, cook mode, the editor and elsewhere', () => {
-    for (const p of ['/library', '/library/', '/library/abc/cook', '/library/abc/edit', '/', '/planner', '/s/abc', '/library/abc/x/y']) {
+  it('is off in the library, cook mode, the editor, the plan dialog and elsewhere', () => {
+    for (const p of ['/library', '/library/', '/library/abc/cook', '/library/abc/edit', '/library/abc/plan', '/', '/planner', '/s/abc', '/library/abc/x/y']) {
       assert.equal(recipeModeId(p), null, p)
     }
   })
@@ -53,26 +45,53 @@ describe('messages and history', () => {
   })
 })
 
-describe('applying a swap', () => {
-  it('shows ingredient and proposal lines', () => {
-    assert.equal(ingredientLine(list[1]), '50 g butter, melted')
-    assert.equal(proposalLine(swap), '3 tbsp olive oil')
+describe('swapping one row', () => {
+  it('shows ingredient lines', () => {
+    assert.equal(ingredientLine(butter), '50 g butter, melted')
+    assert.equal(ingredientLine(swap.replacement), '3 tbsp olive oil')
   })
-  it('replaces one row, keeps the rest and the section, drops the old raw text', () => {
-    const rows = applySwap(list, swap, 'butter')
-    assert.ok(rows)
-    assert.equal(rows.length, 2)
-    assert.deepEqual(rows[0], { raw: '200 g flour', section: '', food: 'flour', quantity: '200', unit: 'g', notes: '', optional: false, scalable: true })
-    assert.deepEqual(rows[1], { raw: '', section: 'Batter', food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', optional: true })
+  it('apply expects the row the card shows and sends the replacement, without raw', () => {
+    assert.deepEqual(swapBody(swap), {
+      expected: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter' },
+      replacement: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter' },
+    })
   })
-  it('refuses when the recipe changed under the card', () => {
-    assert.equal(applySwap(list, swap, 'margarine'), null)
-    assert.equal(applySwap(list, { ...swap, ingredient_position: 5 }, 'butter'), null)
-    assert.equal(applySwap([], swap, 'butter'), null)
+  it('undo expects what the swap wrote and gives back the old text and links', () => {
+    const result: SwapResult = {
+      recipe: {} as SwapResult['recipe'],
+      applied: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter', raw: '3 tbsp olive oil' },
+      previous: { ...butter, links: [0, 2] },
+    }
+    assert.deepEqual(undoBody(result), {
+      expected: { food: 'olive oil', quantity: '3', unit: 'tbsp', notes: '', section: 'Batter' },
+      replacement: { food: 'butter', quantity: '50', unit: 'g', notes: 'melted', section: 'Batter', raw: '50 g butter, melted' },
+      links: [0, 2],
+    })
   })
-  it('undo restores every row as it was', () => {
-    const before = undoRows(list)
-    assert.deepEqual(before[1], { raw: '50 g butter, melted', section: 'Batter', food: 'butter', quantity: '50', unit: 'g', notes: 'melted', optional: true, scalable: true })
-    assert.deepEqual(list[1].food, 'butter')
+})
+
+describe('failures', () => {
+  it('tells not configured from a transient 503', () => {
+    assert.equal(chatFailure(new ApiError(503, 'x', 'ai_not_configured')), 'unavailable')
+    assert.equal(chatFailure(new ApiError(503, 'The AI provider did not answer')), 'transient')
+    assert.equal(chatFailure(new ApiError(503, 'x', 'ai_failed')), 'transient')
+    assert.equal(chatFailure(new ApiError(502, 'x')), 'transient')
+    assert.equal(chatFailure(new TypeError('Failed to fetch')), 'transient')
+  })
+  it('knows the rate limit, a conflict and other refusals', () => {
+    assert.equal(chatFailure(new ApiError(429, 'x')), 'busy')
+    assert.equal(chatFailure(new ApiError(409, 'x', 'ingredient_changed')), 'conflict')
+    assert.equal(chatFailure(new ApiError(400, 'x')), 'error')
+  })
+})
+
+describe('the amounts the page shows', () => {
+  const stored = { units: 'original' as const, servings: 4, base_servings: 4 }
+  it('differ when scaled or converted', () => {
+    assert.equal(differsFromStored(stored), false)
+    assert.equal(differsFromStored({ ...stored, servings: 8 }), true)
+    assert.equal(differsFromStored({ ...stored, units: 'metric' }), true)
+    assert.equal(differsFromStored({ units: 'original', servings: null, base_servings: null }), false)
+    assert.equal(differsFromStored(undefined), false)
   })
 })
