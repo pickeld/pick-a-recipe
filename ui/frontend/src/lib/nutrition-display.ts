@@ -39,7 +39,8 @@ export function nutritionDisplay(n: Nutrition | null | undefined): NutritionDisp
   const pinned = n.source !== 'auto'
   const share = pinned ? null : nutritionShare(n)
   const level = nutritionLevelForShare(share)
-  const servingsMissing = !pinned && !(typeof n.servings === 'number' && n.servings > 0)
+  // Only an explicit null means unknown: a payload without the key (an older server, a cached page) keeps per-serving values.
+  const servingsMissing = !pinned && n.servings !== undefined && !(typeof n.servings === 'number' && n.servings > 0)
   const shown = level !== 'insufficient'
   return {
     level,

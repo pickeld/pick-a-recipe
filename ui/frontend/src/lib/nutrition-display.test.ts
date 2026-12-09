@@ -88,3 +88,10 @@ describe('countedShare', () => {
     assert.equal(countedShare({ ...base, source: 'manual' }), null)
   })
 })
+
+it('a payload without a servings key keeps per-serving values', () => {
+  const n = { per_serving: { calories: 412 }, total: { calories: 1648 }, matched: 1, usable: 1, source: 'auto', breakdown: [] }
+  const shown = nutritionDisplay(n as unknown as Nutrition)
+  assert.equal(shown?.showPerServing, true)
+  assert.equal(shown?.servingsMissing, false)
+})
