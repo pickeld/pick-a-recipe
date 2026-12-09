@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import sqlite3
+import threading
+import time
 import unicodedata
 import uuid
 from datetime import date
@@ -43,7 +46,14 @@ class RecipeInvalid(ValueError):
 
 
 class RecipeConflict(ValueError):
-    """The request is valid but the target's state refuses it (HTTP 409)."""
+    """The request is valid but the target's state refuses it (HTTP 409).
+
+    ``code`` tells a client why, when it needs to react to the reason.
+    """
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 # ===== Normalising incoming recipes =====
@@ -311,6 +321,10 @@ def _schema_nutrition_numbers(schema: dict) -> dict | None:
 def _write_nutrition(conn: sqlite3.Connection, recipe_id: str, ingredients: list[dict],
                      servings: float | None, schema: dict | None = None,
                      keep_manual: bool = True) -> None:
+    """Estimate from the ingredients; failing that, the numbers the imported page gave.
+
+    ``schema`` defaults to the stored one, so an edit keeps an imported nutrition block.
+    """
     if keep_manual:
         row = conn.execute(
             "SELECT source FROM recipe_nutrition WHERE recipe_id = ?", (recipe_id,)
@@ -337,6 +351,9 @@ def _write_nutrition(conn: sqlite3.Connection, recipe_id: str, ingredients: list
             ),
         )
         return
+    if schema is None:
+        stored = conn.execute("SELECT schema_json FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
+        schema = json.loads(stored["schema_json"] or "{}") if stored else {}
     fallback = _schema_nutrition_numbers(schema or {})
     if fallback:
         count = servings or 1
@@ -623,9 +640,15 @@ def _refresh_fts(conn: sqlite3.Connection, recipe_id: str) -> None:
 
 def _touch(conn: sqlite3.Connection, recipe_id: str) -> None:
     conn.execute(
-        "UPDATE recipes SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+        "UPDATE recipes SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),"
+        " revision = COALESCE(revision, 0) + 1 WHERE id = ?",
         (recipe_id,),
     )
+
+
+def bump_revision(conn: sqlite3.Connection, recipe_id: str) -> None:
+    """Move the recipe's revision on, for a write that leaves ``updated_at`` alone."""
+    conn.execute("UPDATE recipes SET revision = COALESCE(revision, 0) + 1 WHERE id = ?", (recipe_id,))
 
 
 def add_image(conn: sqlite3.Connection, recipe_id: str, filename: str, *, first: bool = False) -> str:
@@ -643,6 +666,7 @@ def add_image(conn: sqlite3.Connection, recipe_id: str, filename: str, *, first:
         "INSERT INTO recipe_images(id, recipe_id, filename, position) VALUES (?, ?, ?, ?)",
         (image_id, recipe_id, filename, position),
     )
+    bump_revision(conn, recipe_id)
     return image_id
 
 
@@ -844,6 +868,7 @@ def save_from_schema(
                 # Likewise one that did not reach the linked written recipe.
                 " based_on_url = COALESCE(?, based_on_url),"
                 " based_on_name = CASE WHEN ? IS NULL THEN based_on_name ELSE ? END,"
+                " revision = COALESCE(revision, 0) + 1,"
                 " updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
                 (name, _unique_slug(conn, name, recipe_id), description, servings, yield_text,
                  prep, cook, total, total_minutes, source_url, language,
@@ -982,6 +1007,174 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
         conn.commit()
 
 
+_SWAP_TEXT = ("food", "quantity", "unit", "notes", "section", "raw")
+_SWAP_FLAGS = ("optional", "scalable")
+SWAP_UNDO_TTL_S = 600
+_SWAP_UNDO_MAX = 500
+
+# Undo snapshots of swaps, by token. In memory: the server is one process, an undo only
+# lives a few minutes, and a restart losing one is acceptable.
+_swap_undo: dict[str, dict] = {}
+_swap_undo_lock = threading.Lock()
+
+
+def _reset_swap_undo() -> None:
+    with _swap_undo_lock:
+        _swap_undo.clear()
+
+
+def _swap_undo_entry(token: str) -> dict | None:
+    with _swap_undo_lock:
+        now = time.monotonic()
+        for key in [k for k, v in _swap_undo.items() if v["expires"] <= now]:
+            del _swap_undo[key]
+        return _swap_undo.get(token)
+
+
+def _drop_swap_undo(token: str) -> None:
+    with _swap_undo_lock:
+        _swap_undo.pop(token, None)
+
+
+def _expected_row(value: Any) -> dict:
+    if not isinstance(value, dict):
+        raise RecipeInvalid("expected must be an object")
+    for key in _SWAP_TEXT:
+        if not isinstance(value.get(key), str):
+            raise RecipeInvalid(f"expected.{key} must be text")
+    for key in _SWAP_FLAGS:
+        if not isinstance(value.get(key), bool):
+            raise RecipeInvalid(f"expected.{key} must be true or false")
+    return {k: value[k] for k in (*_SWAP_TEXT, *_SWAP_FLAGS)}
+
+
+def _replacement_row(value: Any) -> dict:
+    if not isinstance(value, dict):
+        raise RecipeInvalid("replacement must be an object")
+    for key in ("food", "quantity", "unit", "notes", *(k for k in ("section",) if k in value)):
+        if not isinstance(value.get(key), str):
+            raise RecipeInvalid(f"replacement.{key} must be text")
+    return value
+
+
+def _revision(conn: sqlite3.Connection, recipe_id: str) -> int:
+    return conn.execute("SELECT COALESCE(revision, 0) FROM recipes WHERE id = ?", (recipe_id,)).fetchone()[0]
+
+
+def swap_ingredient(recipe_id: str, ingredient_id: int, expected: Any, replacement: Any, *,
+                    username: str) -> dict:
+    """Replace one ingredient row if it still reads ``expected``; else RecipeConflict.
+
+    ``expected`` is every field the swap overwrites (food, quantity, unit, notes, section,
+    raw, optional, scalable). One transaction: compare, update the row in place (its id and
+    position stay) without its facts, re-link steps for this ingredient only (other links,
+    AI ones included, are kept), recompute nutrition as an edit does and refresh the search
+    index. The row with its facts, every step's links and the nutrition row as they were are
+    kept for ``undo_swap``.
+
+    Returns ``{"id": recipe id, "token": undo token, "revision": the recipe's new revision}``.
+    """
+    if isinstance(ingredient_id, bool) or not isinstance(ingredient_id, int):
+        raise RecipeInvalid("ingredient id must be a number")
+    expected = _expected_row(expected)
+    replacement = _replacement_row(replacement)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        recipe = conn.execute("SELECT id, servings FROM recipes WHERE id = ? OR slug = ?",
+                              (recipe_id, recipe_id)).fetchone()
+        if not recipe:
+            raise RecipeNotFound(recipe_id)
+        rid = recipe["id"]
+        row = conn.execute("SELECT * FROM recipe_ingredients WHERE id = ? AND recipe_id = ?",
+                           (ingredient_id, rid)).fetchone()
+        if not row:
+            raise RecipeConflict("That ingredient is no longer in the recipe", "ingredient_gone")
+        if any(row[k] != expected[k] for k in _SWAP_TEXT) or any(bool(row[k]) != expected[k] for k in _SWAP_FLAGS):
+            raise RecipeConflict("That ingredient changed since it was read", "ingredient_changed")
+        norm = normalize_ingredient(
+            {**replacement, "section": replacement.get("section", row["section"]), "optional": row["optional"]},
+            row["position"],
+        )
+        if not norm:
+            raise RecipeInvalid("Replacement needs a food")
+        steps = [dict(r) for r in conn.execute(
+            "SELECT id, position, text, ingredient_refs FROM recipe_steps WHERE recipe_id = ? ORDER BY position",
+            (rid,),
+        )]
+        nutrition = conn.execute("SELECT * FROM recipe_nutrition WHERE recipe_id = ?", (rid,)).fetchone()
+        snapshot = {"row": dict(row), "links": {s["id"]: s["ingredient_refs"] for s in steps},
+                    "nutrition": dict(nutrition) if nutrition else None}
+        # A new food: the old row's weight and nutrition facts do not describe it.
+        conn.execute(
+            "UPDATE recipe_ingredients SET section = ?, food = ?, quantity = ?, quantity_value = ?,"
+            " quantity_max = ?, unit = ?, notes = ?, raw = ?, scalable = ?, "
+            + ", ".join(f"{k} = NULL" for k in FACT_COLUMNS) + " WHERE id = ?",
+            (norm["section"], norm["food"], norm["quantity"], norm["quantity_value"], norm["quantity_max"],
+             norm["unit"], norm["notes"], norm["raw"], norm["scalable"], ingredient_id),
+        )
+        ingredients = [dict(r) for r in conn.execute(
+            "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (rid,)
+        )]
+        # Saved step links stay: the replacement takes the row's place, so a step that used the
+        # old ingredient now uses the new one. Re-linking from the words would match a twin row.
+        _write_nutrition(conn, rid, ingredients, recipe["servings"])
+        _touch(conn, rid)
+        _refresh_fts(conn, rid)
+        revision = _revision(conn, rid)
+        conn.commit()
+    token = secrets.token_urlsafe(18)
+    with _swap_undo_lock:
+        while len(_swap_undo) >= _SWAP_UNDO_MAX:
+            del _swap_undo[next(iter(_swap_undo))]
+        _swap_undo[token] = {**snapshot, "recipe_id": rid, "username": username, "revision": revision,
+                             "expires": time.monotonic() + SWAP_UNDO_TTL_S}
+    return {"id": rid, "token": token, "revision": revision}
+
+
+def undo_swap(recipe_id: str, ingredient_id: int, token: str, *, username: str) -> dict:
+    """Put back exactly what ``swap_ingredient`` replaced, if nothing changed since.
+
+    RecipeConflict ``undo_expired`` for a token that is unknown, expired, used, or not this
+    user's swap of this row; ``recipe_changed`` when any write moved the revision on since.
+    Returns ``{"id": recipe id, "revision": the recipe's new revision}``.
+    """
+    entry = _swap_undo_entry(token)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        recipe = conn.execute("SELECT id FROM recipes WHERE id = ? OR slug = ?",
+                              (recipe_id, recipe_id)).fetchone()
+        if not recipe:
+            raise RecipeNotFound(recipe_id)
+        rid = recipe["id"]
+        if not entry or (entry["recipe_id"], entry["row"]["id"], entry["username"]) != (rid, ingredient_id, username):
+            raise RecipeConflict("This swap can no longer be undone", "undo_expired")
+        if _revision(conn, rid) != entry["revision"]:
+            _drop_swap_undo(token)
+            raise RecipeConflict("The recipe changed since the swap", "recipe_changed")
+        row = entry["row"]
+        columns = [k for k in row if k != "id"]
+        conn.execute(
+            f"UPDATE recipe_ingredients SET {', '.join(f'{k} = ?' for k in columns)} WHERE id = ? AND recipe_id = ?",
+            (*(row[k] for k in columns), row["id"], rid),
+        )
+        for step_id, refs in entry["links"].items():
+            conn.execute("UPDATE recipe_steps SET ingredient_refs = ? WHERE id = ? AND recipe_id = ?",
+                         (refs, step_id, rid))
+        conn.execute("DELETE FROM recipe_nutrition WHERE recipe_id = ?", (rid,))
+        if entry["nutrition"]:
+            nutrition = entry["nutrition"]
+            conn.execute(
+                f"INSERT INTO recipe_nutrition({', '.join(nutrition)}) VALUES ({', '.join('?' for _ in nutrition)})",
+                tuple(nutrition.values()),
+            )
+        _touch(conn, rid)
+        _refresh_fts(conn, rid)
+        revision = _revision(conn, rid)
+        conn.commit()
+    _drop_swap_undo(token)
+    return {"id": rid, "revision": revision}
+
+
 def delete_recipe(recipe_id: str) -> None:
     with connect() as conn:
         files = [r["filename"] for r in conn.execute(
@@ -1020,6 +1213,7 @@ def set_cover_image(recipe_id: str, image_id: str) -> None:
         ordered = [image_id] + [i for i in ids if i != image_id]
         for pos, iid in enumerate(ordered):
             conn.execute("UPDATE recipe_images SET position = ? WHERE id = ?", (pos, iid))
+        bump_revision(conn, recipe_id)
         conn.commit()
 
 

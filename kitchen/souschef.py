@@ -22,7 +22,7 @@ from kitchen import foods as food_words
 from kitchen.aisles import food_key
 from kitchen.db import connect
 from kitchen.quantities import Quantity, format_quantity
-from kitchen.recipes import RecipeInvalid, RecipeNotFound, get_recipe, image_url
+from kitchen.recipes import RecipeConflict, RecipeInvalid, RecipeNotFound, bump_revision, get_recipe, image_url
 
 logger = setup_logger(__name__)
 
@@ -989,7 +989,14 @@ listed ingredient gets an empty list.
 
 
 def link_steps(recipe_id: str) -> int:
-    recipe = get_recipe(recipe_id)
+    from kitchen.recipes import _revision
+
+    with connect() as conn:
+        found = conn.execute("SELECT id FROM recipes WHERE id = ? OR slug = ?", (recipe_id, recipe_id)).fetchone()
+        if not found:
+            raise RecipeNotFound(recipe_id)
+        read_revision = _revision(conn, found["id"])
+    recipe = get_recipe(found["id"])
     positions = {i["position"] for i in recipe["ingredients"]}
     payload = {
         "ingredients": [{"position": i["position"], "food": i["food"]} for i in recipe["ingredients"]],
@@ -1000,6 +1007,11 @@ def link_steps(recipe_id: str) -> int:
     steps = {s["position"] for s in recipe["steps"]}
     updated = 0
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # The model answered about the recipe as read; an edit or an undo since then wins.
+        if _revision(conn, recipe["id"]) != read_revision:
+            conn.rollback()
+            raise RecipeConflict("The recipe changed while the steps were being linked", "recipe_changed")
         for link in answer.steps:
             if link.step not in steps:
                 continue
@@ -1009,6 +1021,8 @@ def link_steps(recipe_id: str) -> int:
                 (json.dumps(refs), recipe["id"], link.step),
             )
             updated += 1
+        if updated:
+            bump_revision(conn, recipe["id"])
         conn.commit()
     return updated
 

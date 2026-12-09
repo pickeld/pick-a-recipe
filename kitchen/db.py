@@ -349,6 +349,9 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("recipe_nutrition", "coverage", "REAL"),
     ("recipe_nutrition", "looked_up", "INTEGER"),
     ("recipe_nutrition", "estimated", "INTEGER"),
+    # A counter every write to a recipe moves on (recipes._touch, bump_revision), so a
+    # swap's undo can tell nothing else changed since. NULL counts as 0.
+    ("recipes", "revision", "INTEGER"),
 ]
 
 
