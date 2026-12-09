@@ -260,11 +260,15 @@ def clear_recent_logs() -> None:
 # HTTP Utilities
 # ==============================================================================
 
-def create_http_session() -> requests.Session:
-    """Create a requests session with retry logic and proper timeouts."""
+def create_http_session(retries: int = 3) -> requests.Session:
+    """Create a requests session with retry logic and proper timeouts.
+
+    ``retries=0`` makes one attempt: for a caller that counts requests (a
+    rate-limit budget) and cannot let the adapter send more than it counted.
+    """
     session = requests.Session()
     retry_strategy = Retry(
-        total=3,
+        total=retries,
         backoff_factor=0.5,
         status_forcelist=[500, 502, 503, 504],
     )

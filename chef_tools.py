@@ -8,6 +8,7 @@ lookups found, so the stored per-serving figures can use it.
 
 from __future__ import annotations
 
+import time
 from functools import partial
 from typing import Any, Callable
 
@@ -57,7 +58,7 @@ def _per_100g(values) -> dict:
     return {key: round(float(v), 1) for key, v in zip(NUTRIENT_KEYS, values)}
 
 
-def _lookup(food: str) -> tuple[dict, dict | None]:
+def _lookup(food: str, deadline: float | None = None) -> tuple[dict, dict | None]:
     """The tool result plus the food-table style record behind it, if found."""
     canon = match_food(food)
     if canon:
@@ -74,7 +75,7 @@ def _lookup(food: str) -> tuple[dict, dict | None]:
     key = _fold_food(food)
     with nutrition._off_cache_lock:
         cached = key in nutrition._off_cache
-    remote = nutrition._search_open_food_facts(food)
+    remote = nutrition._search_open_food_facts(food, deadline=deadline)
     if remote is not None:
         return {"found": True, "source": "open_food_facts",
                 "per_100g": _per_100g(remote)}, {"n": remote, "density": 1.0}
@@ -88,6 +89,7 @@ def _lookup(food: str) -> tuple[dict, dict | None]:
 
 def lookup_food_nutrition(
     food: str, ingredient: str, overrides: dict[str, dict[str, Any]] | None = None,
+    deadline: float | None = None,
 ) -> dict:
     """Look up per-100 g nutrition for a generic food name.
 
@@ -101,8 +103,9 @@ def lookup_food_nutrition(
 
     When ``overrides`` is given and the table does not match ``ingredient``,
     what was found is stored there under ``override_key(ingredient)``.
+    ``deadline`` (``time.monotonic()``) bounds the Open Food Facts request.
     """
-    result, record = _lookup(food)
+    result, record = _lookup(food, deadline)
     if overrides is not None and record is not None and not match_food(ingredient):
         key = override_key(ingredient)
         if key:
@@ -157,13 +160,18 @@ class ToolRun:
     match. They live only here, never in a process-wide cache, so one
     recipe's lookups cannot change another's figures.
 
-    Arguments arrive already trimmed by ``AiSession.run_tools``.
+    Arguments arrive already trimmed by ``AiSession.run_tools``. With a
+    ``deadline`` (``time.monotonic()``) a lookup may take only the time left.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_calls: int = MAX_CALLS, max_lookups: int = MAX_LOOKUPS,
+                 deadline: float | None = None) -> None:
         self.overrides: dict[str, dict[str, Any]] = {}
         self.calls = 0
         self.lookups = 0
+        self.max_calls = max_calls
+        self.max_lookups = max_lookups
+        self.deadline = deadline
 
     def handlers(self) -> dict[str, Callable[[dict], dict]]:
         return {name: partial(self.call, name) for name in _PARAMS}
@@ -171,10 +179,12 @@ class ToolRun:
     def call(self, name: str, args: Any) -> dict:
         if name not in _PARAMS:
             return {"error": "unknown tool"}
-        if self.calls >= MAX_CALLS:
+        if self.calls >= self.max_calls:
             return {"error": "limit reached"}
-        if name == "lookup_food_nutrition" and self.lookups >= MAX_LOOKUPS:
+        if name == "lookup_food_nutrition" and self.lookups >= self.max_lookups:
             return {"error": "limit reached"}
+        if self.deadline is not None and self.deadline <= time.monotonic():
+            return {"error": "out of time"}
         self.calls += 1
         raw = args if isinstance(args, dict) else {}
         params = {param: str(raw.get(param) or "") for param in _PARAMS[name]}
@@ -186,4 +196,4 @@ class ToolRun:
             return {"error": "food is required"}
         self.lookups += 1
         return lookup_food_nutrition(
-            params["food"], params["ingredient"] or params["food"], self.overrides)
+            params["food"], params["ingredient"] or params["food"], self.overrides, self.deadline)
