@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from helpers import parse_iso_duration, setup_logger
 from kitchen import images
-from kitchen.convert import convert_amount, convert_recipe_text
+from kitchen.convert import convert_range, convert_recipe_text
 from kitchen.db import connect
 from kitchen.ingredients import parse_ingredient_line
 from kitchen.quantities import Quantity, format_quantity, is_scalable, parse_quantity, scale
@@ -902,9 +902,7 @@ def _scaled_ingredient(row: sqlite3.Row | dict, factor: float, units: str) -> di
     amount, amount_max, display_unit = quantity.value, quantity.max, unit
     converted = False
     if quantity.known and units in ("metric", "us"):
-        amount, display_unit = convert_amount(quantity.value, unit, units)  # type: ignore[arg-type]
-        if quantity.max is not None:
-            amount_max, _ = convert_amount(quantity.max, unit, units)
+        amount, amount_max, display_unit = convert_range(quantity.value, quantity.max, unit, units)  # type: ignore[arg-type]
         converted = display_unit != unit or amount != quantity.value
     if quantity.known and (scaled or converted):
         display = format_quantity(Quantity(amount, amount_max), display_unit)

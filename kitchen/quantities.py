@@ -238,16 +238,23 @@ def format_fraction(value: float) -> str:
     return f"{whole}{glyph}" if whole else glyph
 
 
-def format_decimal(value: float) -> str:
+def round_decimal(value: float) -> float:
+    """``value`` as format_decimal shows it: nearest 10 from 1000, 5 from 100, whole from 10, tenths from 1."""
     if value >= 1000:
-        return str(int(round(value / 10) * 10))
+        return float(round(value / 10) * 10)
     if value >= 100:
-        return str(int(round(value / 5) * 5))
+        return float(round(value / 5) * 5)
     if value >= 10:
-        return str(int(round(value)))
+        return float(round(value))
     if value >= 1:
-        return _trim(value, 1)
-    return _trim(value, 2)
+        return round(value, 1)
+    shown = round(value, 2)
+    return shown if shown or value <= 0 else float(f"{value:.1g}")  # never turn something into 0
+
+
+def format_decimal(value: float) -> str:
+    rounded = round_decimal(value)
+    return _trim(rounded, 2 if rounded >= 0.01 else 6)
 
 
 def format_amount(value: float, unit: str) -> str:

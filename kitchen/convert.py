@@ -2,7 +2,18 @@
 
 Spoons stay spoons in both systems: they are the same size everywhere a recipe
 is likely to be read, and "15 ml salt" helps nobody. Counts and unknown units
-are never converted.
+are never converted. Sizes come from ``units.py`` (the US label measures: cup
+240 ml, ounce 28.35 g), so every path converts the same way.
+
+US amounts are rounded to what a cook measures with, so the returned number is
+the displayed number, within half a step: under 14 g and under 0.3 ml stay metric; ounces go in
+steps of 1/8 (under 1 oz), 1/4 (under 8) and 1/2, and a pound (from 0.97 lb)
+shows as lb in quarters when within 3%; volume under 15 ml is teaspoons (1/8 up
+to 1, then quarters), under 60 ml tablespoons (halves), and from 60 ml cups at
+1/4, 1/3, 1/2, 2/3 or 3/4. Below one cup, an amount no measuring cup matches
+within 3% reads in tablespoons ("10 tbsp", not "5/8 cup"). Volumes never turn
+into quarts or gallons: cups read the same in every recipe. Metric picks g/kg
+and ml/l by what the display rounds to, so 998 g reads "1 kg", never "1000 g".
 """
 
 from __future__ import annotations
@@ -15,14 +26,46 @@ from units import canonicalize_unit, unit_family
 
 SYSTEMS = ("original", "metric", "us")
 
+_MASS_OZ = unit_family("oz")[1]
 _US_SMALL_MASS_G = 14.0  # under half an ounce, grams read better than "0.2 oz"
+_US_UNITS = frozenset({"oz", "lb", "cup", "fl oz", "pint", "quart", "gallon"})
+_CUP_FRACTIONS = (0.0, 1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4, 1.0)
+_TSP_SMALL = (1 / 8, 1 / 4, 1 / 2, 3 / 4, 1.0)
+_CUP_TOLERANCE = 0.03  # a measuring cup within 3% stands in for the amount
+_LB_TOLERANCE = 0.03
+
+
+def _nearest(value: float, step: float) -> float:
+    return math.floor(value / step + 0.5) * step
+
+
+def _nearest_in(value: float, choices: tuple[float, ...]) -> float:
+    return min(choices, key=lambda c: abs(c - value))
+
+
+def _snap(value: float, unit: str) -> float:
+    """``value`` rounded to the steps a cook measures ``unit`` in."""
+    if unit == "tsp":
+        return _nearest_in(value, _TSP_SMALL) if value < 1 else _nearest(value, 1 / 4)
+    if unit == "tbsp":
+        return max(_nearest(value, 1 / 2), 1 / 2)
+    if unit == "cup":
+        whole = math.floor(value)
+        return whole + _nearest_in(value - whole, _CUP_FRACTIONS)
+    if unit == "oz":
+        return _nearest(value, 1 / 8 if value < 1 else 1 / 4 if value < 8 else 1 / 2)
+    if unit == "lb":
+        return max(_nearest(value, 1 / 4), 1 / 4)
+    return value
 
 
 def _metric(amount: float, family: str, size: float) -> tuple[float, str]:
     base = amount * size
+    # Pick the unit by what format_decimal shows: 998 ml rounds to 1000, which is "1 l".
+    big = round(base / 5) * 5 >= 1000
     if family == "mass":
-        return (base / 1000, "kg") if base >= 1000 else (base, "g")
-    return (base / 1000, "l") if base >= 1000 else (base, "ml")
+        return (base / 1000, "kg") if big else (base, "g")
+    return (base / 1000, "l") if big else (base, "ml")
 
 
 def _us(amount: float, family: str, size: float) -> tuple[float, str]:
@@ -30,13 +73,28 @@ def _us(amount: float, family: str, size: float) -> tuple[float, str]:
     if family == "mass":
         if base < _US_SMALL_MASS_G:
             return base, "g"
-        ounces = base / 28.35
-        return (ounces / 16, "lb") if ounces >= 16 else (ounces, "oz")
+        ounces = base / _MASS_OZ
+        pounds = ounces / 16
+        if pounds >= 1 - _LB_TOLERANCE:
+            quarters = max(_nearest(pounds, 1 / 4), 1.0)
+            if abs(quarters - pounds) / pounds <= _LB_TOLERANCE:
+                return quarters, "lb"
+            if ounces >= 32:
+                return _nearest(pounds, 1 / 8), "lb"
+        return _snap(ounces, "oz"), "oz"
+    if base < 0.3:  # under a sixteenth of a teaspoon: no spoon measures it
+        return base, "ml"
     if base < 15:
-        return base / 5, "tsp"
+        return _snap(base / 5, "tsp"), "tsp"
     if base < 60:
-        return base / 15, "tbsp"
-    return base / 240, "cup"
+        return _snap(base / 15, "tbsp"), "tbsp"
+    cups = base / 240
+    if cups < 1:
+        cup = _snap(cups, "cup")
+        if abs(cup - cups) / cups <= _CUP_TOLERANCE:
+            return cup, "cup"
+        return _snap(base / 15, "tbsp"), "tbsp"
+    return _snap(cups, "cup"), "cup"
 
 
 def convert_amount(amount: float, unit: str, system: str) -> tuple[float, str]:
@@ -51,9 +109,21 @@ def convert_amount(amount: float, unit: str, system: str) -> tuple[float, str]:
         return amount, canonical
     if system == "metric":
         return _metric(amount, family, size)
-    if canonical in ("oz", "lb", "cup", "fl oz", "pint", "quart", "gallon"):
+    if canonical in _US_UNITS:
         return amount, canonical
     return _us(amount, family, size)
+
+
+def convert_range(amount: float, high: float | None, unit: str, system: str) -> tuple[float, float | None, str]:
+    """``(low, high, unit)``: both ends of a range in the unit the lower end converts to."""
+    low, target = convert_amount(amount, unit, system)
+    if high is None:
+        return low, None, target
+    top, top_unit = convert_amount(high, unit, system)
+    if top_unit == target:
+        return low, top, target
+    base = high * unit_family(canonicalize_unit(unit))[1]
+    return low, _snap(base / unit_family(target)[1], target), target
 
 
 def to_base(amount: float, unit: str) -> tuple[float, str]:
@@ -74,10 +144,8 @@ def to_base(amount: float, unit: str) -> tuple[float, str]:
 
 def from_base(amount: float, family: str) -> tuple[float, str]:
     """Pick a readable unit for a summed base amount."""
-    if family == "mass":
-        return (amount / 1000, "kg") if amount >= 1000 else (amount, "g")
-    if family == "volume":
-        return (amount / 1000, "l") if amount >= 1000 else (amount, "ml")
+    if family in ("mass", "volume"):
+        return _metric(amount, family, 1)
     if family == "count":
         return amount, ""
     return amount, family.split(":", 1)[1] if ":" in family else ""

@@ -155,16 +155,16 @@ def test_scale_one_serving_from_three():
 def test_convert_to_metric():
     assert convert_amount(1, "cup", "metric") == (240, "ml")
     amount, unit = convert_amount(2, "lb", "metric")
-    assert unit == "g" and amount == pytest.approx(907.2)
+    assert unit == "g" and amount == pytest.approx(907.2)  # shown as 905
     assert convert_amount(5, "cups", "metric") == (1.2, "l")
     assert convert_amount(2, "tbsp", "metric") == (2, "tbsp")
 
 
 def test_convert_to_us():
     amount, unit = convert_amount(500, "g", "us")
-    assert unit == "lb" and amount == pytest.approx(1.1, abs=0.01)
-    amount, unit = convert_amount(100, "g", "us")
-    assert unit == "oz" and amount == pytest.approx(3.53, abs=0.01)
+    assert (amount, unit) == (17.5, "oz")  # 1.1 lb is not a quarter pound: ounces read better
+    assert convert_amount(450, "g", "us") == (1, "lb")
+    assert convert_amount(100, "g", "us") == (3.5, "oz")
     assert convert_amount(5, "g", "us") == (5, "g")
     assert convert_amount(480, "ml", "us") == (2, "cup")
     assert convert_amount(10, "ml", "us") == (2, "tsp")

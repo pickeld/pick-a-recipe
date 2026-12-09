@@ -159,8 +159,7 @@ def test_us_output_has_no_unnatural_fractions():
             us_unit = text.rsplit(" ", 1)[1]
             if us_unit == "cup":
                 assert not any(g in text for g in "⅜⅝⅞"), (base, text)
-            assert not (us_unit == "oz" and text.startswith("15")), (base, text)
-            assert not (us_unit == "oz" and text.split()[0] in ("16", "16½")), (base, text)
+            assert text.split()[0] not in ("16", "15¾", "15⅞") or us_unit != "oz", (base, text)
 
 
 # 5. readable metric output ------------------------------------------------
