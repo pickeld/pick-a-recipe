@@ -16,12 +16,11 @@ use the unit the lower end converts to.
 from __future__ import annotations
 
 import copy
-import math
 from dataclasses import dataclass
 
-from kitchen.convert import convert_amount, convert_temperatures
+from kitchen.convert import convert_range, convert_temperatures
 from kitchen.ingredients import split_quantity_unit
-from kitchen.quantities import parse_quantity
+from kitchen.quantities import parse_quantity, plain_number, round_decimal, round_decimal_range
 from units import canonicalize_unit, unit_family
 
 _CONVERTED = ("metric", "us")
@@ -46,13 +45,15 @@ class _Converted:
 
 
 def _round(value: float, unit: str) -> float:
-    if unit in ("g", "ml") and value >= 10:
-        return float(math.floor(value + 0.5))
-    return round(value, 2)
+    """The value the recipe page shows: display rounding for metric, exact for US steps."""
+    if unit in ("g", "ml"):
+        return round_decimal(value)
+    return value if unit not in ("kg", "l") else round(value, 2)
 
 
 def _number(value: float) -> str:
-    return f"{value:.2f}".rstrip("0").rstrip(".")
+    """Plain decimal text the targets parse: a third is 0.3333, never 0.33 and never 0 for a tiny amount."""
+    return plain_number(value, 4)
 
 
 def _as_written(quantity: str, split_quantity: str, unit: str, raw: str) -> str:
@@ -80,17 +81,18 @@ def _convert(quantity: object, unit: object, raw: object, system: str) -> _Conve
     family, size = unit_family(canonical)
     if not parsed.known or family not in ("mass", "volume") or canonical in ("tsp", "tbsp"):
         return None
-    low, target = convert_amount(parsed.value, amount_unit, system)  # type: ignore[arg-type]
+    low, high, target = convert_range(parsed.value, parsed.max, amount_unit, system)  # type: ignore[arg-type]
     if target == canonical and abs(low - parsed.value) < 1e-9:  # type: ignore[operator]
         return None
-    low = _round(low, target)
+    if high is not None and target in ("g", "ml") and high > low:
+        low, high = round_decimal_range(low, high)
+    else:
+        low = _round(low, target)
+        high = _round(high, target) if high is not None else None
     if low <= 0:
         return None
-    high = None
-    if parsed.max is not None:
-        high = _round(parsed.max * size / unit_family(target)[1], target)
-        if high <= low:
-            high = None
+    if high is not None and high <= low:
+        high = None
     text = _number(low) + (f"-{_number(high)}" if high is not None else "")
     return _Converted(text, target, low, high, _as_written(quantity, amount_text, amount_unit, raw))
 
