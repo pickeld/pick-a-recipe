@@ -1,5 +1,6 @@
 import json
-import re
+import sqlite3
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +16,7 @@ from recipe_schema import (
     YieldNutritionEstimate,
     apply_yield_nutrition_guardrails,
     bound_step_times,
+    clamp_servings,
     carry_step_times,
     clean_section,
     clean_steps,
@@ -27,7 +29,6 @@ from recipe_schema import (
 )
 from chef_tools import CHEF_TOOLS, MAX_CALLS, ToolRun
 from kitchen.ingredients import split_quantity_unit
-from kitchen.quantities import parse_quantity
 from nutrition import estimate_recipe_nutrition, lookup_recipe_nutrition, nutrition_from_estimate
 from units import normalize_ingredient_units
 
@@ -152,11 +153,7 @@ def build_recipe_user_payload(
     return payload
 
 
-def _has_number(text: str) -> bool:
-    return bool(re.search(r"\d", text)) or parse_quantity(text).known
-
-
-MAX_EXISTING_TAGS = 100
+MAX_EXISTING_TAGS = 150
 MAX_TAGS = 6
 MAX_TAG_LENGTH = 40
 
@@ -166,24 +163,41 @@ def existing_tag_names() -> list[str]:
     try:
         from kitchen.recipes import list_tags
 
-        return [t["name"] for t in list_tags()][:MAX_EXISTING_TAGS]
-    except Exception as exc:
+        return [t["name"] for t in list_tags(limit=MAX_EXISTING_TAGS)]
+    except sqlite3.Error as exc:
         logger.info("[Chef] Existing tags unavailable: %s", type(exc).__name__)
         return []
 
 
+def _tag_key(tag: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", str(tag)).split()).casefold()
+
+
 def canonical_tags(tags: list[str], existing: list[str]) -> list[str]:
-    """Trim, cap, dedupe and spell each tag like the library tag it matches case-insensitively."""
-    known = {name.casefold(): name for name in existing}
+    """Validate the model's tags: trim, drop empties, cap the length and count, dedupe.
+
+    A tag equal to a library tag after NFC, whitespace and case normalization takes
+    the stored spelling (first in most-used order). No fuzzy matching.
+    """
+    known: dict[str, str] = {}
+    for name in existing:
+        known.setdefault(_tag_key(name), name)
     out: list[str] = []
-    for tag in tags or []:
-        tag = " ".join(str(tag).split())[:MAX_TAG_LENGTH].strip()
-        if not tag:
+    seen: set[str] = set()
+    for tag in tags if isinstance(tags, list) else []:
+        text = " ".join(unicodedata.normalize("NFC", str(tag)).split())[:MAX_TAG_LENGTH].strip()
+        key = _tag_key(text)
+        if not key or key in seen:
             continue
-        tag = known.get(tag.casefold(), tag)
-        if tag.casefold() not in {t.casefold() for t in out}:
-            out.append(tag)
+        seen.add(key)
+        out.append(known.get(key, text))
     return out[:MAX_TAGS]
+
+
+def _valid_servings(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return clamp_servings(value)
 
 
 def postprocess_recipe(data: dict, source_url: str | None) -> dict:
@@ -284,10 +298,12 @@ def postprocess_recipe(data: dict, source_url: str | None) -> dict:
 
     data["recipeInstructions"] = clean_steps(data.get("recipeInstructions") or [])
 
-    # "מספר מנות" ("number of servings") is a placeholder, not a yield: dropping it
-    # lets the estimate run instead of treating the recipe as one serving size.
-    if not _has_number(str(data.get("recipeYield") or "")):
-        data.pop("recipeYield", None)
+    # The model's integer, or unknown (0, out of bounds): the estimate fills it in.
+    servings = _valid_servings(data.get("servings"))
+    if servings is None:
+        data.pop("servings", None)
+    else:
+        data["servings"] = servings
 
     return data
 
@@ -332,6 +348,9 @@ def apply_confirmed_recipe(existing: dict, patch: dict) -> dict:
         merged["description"] = str(patch.get("description") or "").strip()
     if "recipeYield" in patch:
         merged["recipeYield"] = str(patch.get("recipeYield") or "").strip()
+        if merged["recipeYield"] != str((existing or {}).get("recipeYield") or "").strip():
+            # The user retyped the yield: it replaces the model's number too.
+            merged.pop("servings", None)
     if "recipeIngredients" in patch:
         if not isinstance(patch["recipeIngredients"], list):
             raise RecipeEditError("Ingredients must be a list")
@@ -570,7 +589,7 @@ class Chef:
         )
 
     def _enrich_yield_and_nutrition(self, recipe: dict) -> dict:
-        need_yield = not str(recipe.get("recipeYield") or "").strip()
+        need_yield = _valid_servings(recipe.get("servings")) is None
         need_prep_time = not str(recipe.get("prepTime") or "").strip()
         need_cook_time = not str(recipe.get("cookTime") or "").strip()
         need_total_time = not str(recipe.get("totalTime") or "").strip()

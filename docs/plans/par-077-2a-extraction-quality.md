@@ -11,34 +11,49 @@ Production library, 93 Hebrew recipes (92 from videos):
 - OCR/speech-to-text slips: "200% כבינה" for "200 גרם גבינה 9%", "הוגת כבינה היפנית" for "עוגת גבינה
   יפנית"; creator calls to action and tips stored as steps.
 
-## Changes
+## Approach
 
-1. Tags at extraction
-   - `RecipeExtraction.keywords: list[str]` (default `[]` like `Ingredient.section`; `_require_every_property`
-     makes every schema require it). `recipe_dict_from_extraction` already passes it on as the schema.org
-     `keywords`, which `kitchen/recipes.py::_tag_names` stores as tags.
-   - Video and web prompts: 3 to 6 short tags in the recipe language (course, main ingredients, named key
-     product or flavour, cuisine when clear; a diet tag only when every ingredient allows it; no kosher
-     categories, hashtags or creator names).
-   - `existing_tags` (library tag names, most used first, at most 100, from `kitchen.recipes.list_tags`, `[]`
-     when the kitchen DB is unavailable) goes in the video and web payloads, with a reuse rule. After
-     extraction `chef.canonical_tags` trims, caps at 40 characters, matches existing names
-     case-insensitively, dedupes and caps at 6.
-   - Exporters: Tandoor reads `keywords` already. Mealie's exporter has no tags support at all (see open
-     questions).
-2. Hebrew/OCR spelling: prompt rule (swapped similar letters, RTL order slips; write as a cook would spell,
-   never change an amount or invent an ingredient; a percentage is a note, a written unit stays the unit).
-3. Steps: prompt rule only (drop greetings, sign-offs, calls to action; append a tip to its step).
-4. Servings
-   - `postprocess_recipe` drops a `recipeYield` with no digit and no number word (`kitchen.quantities`
-     parser), so the estimate runs.
-   - Prompt: `recipeYield` is "" when sources give no number.
-   - `apply_yield_nutrition_guardrails` fallback is `"{n} מנות"` when the recipe is Hebrew (target language
-     `he`, or no target language and the recipe's own text is Hebrew), else `"{n} servings"`.
-   - Saving "4 מנות" already gives servings 4 (`parse_servings` reads the digit); covered by a test.
+The extraction model returns the data already structured; our code only validates it (types, bounds, caps,
+exact spelling against stored names). No parser interprets free text the model wrote.
 
-Out of scope: deterministic Hebrew food-name correction, nutrition guard and matching, tag backfill,
-re-import of existing recipes.
+1. Tags chosen by the model
+   - `RecipeExtraction.keywords: list[str]` (default `[]`, but every generated schema requires it).
+     `recipe_dict_from_extraction` passes it on as the schema.org `keywords`, which
+     `kitchen/recipes.py::_tag_names` stores as tags.
+   - `existing_tags` (library tag names, most used first, at most 150, `LIMIT` in SQL; `[]` on a missing DB or
+     table, only `sqlite3.Error` is caught) goes in the video and web payloads.
+   - Prompt: 3 to 6 tags in the recipe language (course, main ingredients, named key product or flavour,
+     cuisine when clear; a diet tag only when every ingredient allows it); reuse an `existing_tags` entry
+     spelled exactly when one means the same, a new tag only when confident none fits; no hashtags, creator
+     names or religious dietary categories.
+   - `chef.canonical_tags` validates: trim, drop empties, cap 40 characters and 6 tags, dedupe, and a tag equal
+     to a library tag after NFC, whitespace and case normalization takes the stored spelling. No fuzzy match.
+   - Privacy: tag names now go to the AI provider on imports; `ui/privacy_page.py` (en and he) and
+     `docs/store/privacy-policy.md` say so.
+2. Servings from the model
+   - `RecipeExtraction.servings: int` (0 = the sources give no number), required in every schema.
+     `recipeYield` is display text the model writes in the recipe language, "" when unknown.
+   - `postprocess_recipe` keeps `servings` only when it is an int in 1..50 (`clamp_servings`); else the key is
+     dropped. The key is named `servings` because `kitchen/recipes.py::save_from_schema` already reads
+     `schema["servings"]` before parsing `recipeYield`, and `helpers.extract_servings` (nutrition, Tandoor,
+     Mealie exporter) now reads it first too. Recipes from other importers have no such key: unchanged.
+   - `_enrich_yield_and_nutrition`: `need_yield` means "no valid servings integer"; the estimate then sets
+     `servings` and fills `recipeYield` only when its text is empty. The deterministic yield guard and the
+     language-detection fallback text are gone.
+   - Preview confirmation never touches the yield; when the user retypes it, the model's `servings` is dropped
+     so the text they typed wins.
+3. Prompt rules (narrowed after review)
+   - Spelling: only clear recognition errors in `audio_transcript` and `on_screen_text` (swapped similar
+     letters, right-to-left words in the wrong order); keep correct names, brands and wording; never
+     translate. Video prompt only.
+   - A percentage after a product name goes in notes, never quantity; a ratio stays in notes with quantity
+     empty; never reconstruct an amount that is not certain.
+   - Steps: drop greetings, sign-offs and calls to action; append a tip to its step.
+   - With no target language the prompts name no language.
+4. Sous Chef invent uses the same schema and gets the `servings` instruction.
+
+Out of scope: deterministic food-name correction, nutrition guard and matching, tag backfill, re-import,
+how other importers derive servings.
 
 ## Parity
 
@@ -48,11 +63,21 @@ No new user-visible strings.
 
 ## Tests
 
-`tests/test_extraction_quality.py`: schema and mapping, tag canonicalization and fail-soft, `existing_tags`
-in video and web payloads, placeholder yield dropped and the estimate triggered, Hebrew/English fallback
-text, "4 מנות" save, prompt rule content.
+`tests/test_extraction_quality.py`: schema and mapping for `servings` and `keywords`, tag validation, `existing_tags`
+(payloads, SQL limit, no DB), servings bounds and the estimate, the integer beating the yield text on save and in
+nutrition, preview confirmation, prompt rules. Also the privacy page (en, he) and a multi-language check that an
+unset target language names no language.
 
 ## Changes from the plan
 
-- The golden fixtures need no update: `keywords` has a default, so fixtures without it still validate.
-- `kitchen/souschef.py::_INVENT_PROMPT` also asks for keywords, since invented recipes share the schema.
+- The golden fixtures need no update: `keywords` and `servings` have defaults, so fixtures without them validate.
+- Review findings on the first version (deterministic yield guard, language-detected yield text, fuzzy-ish tag
+  matching, broad spelling and percentage rules, a Hebrew-only letter list in the prompt) led to the owner decision
+  below.
+- Owner decision: our own parsers must not interpret what the model wrote. The model returns `servings` and tags
+  in the final form, and the code validates only. The yield guard, the fallback yield text and the stash of
+  parser-based review fixes were dropped.
+- `list_tags` gained an optional `limit`, applied in SQL.
+- The existing test that expected no model call with `recipeYield="2"` now passes `servings=2` too.
+- Parity: server-only; both apps get it through the WebView. The apps open `/privacy` in the browser (server
+  rendered), so the privacy text change needs no native change.

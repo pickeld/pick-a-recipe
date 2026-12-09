@@ -674,7 +674,7 @@ class ChefGroundingToolsTests(unittest.TestCase):
 
         self.chef.session.run_tools = _run_tools
         recipe = self.chef._enrich_yield_and_nutrition(self._recipe(
-            recipeYield="2", prepTime="PT5M", cookTime="PT10M", totalTime="PT15M"))
+            recipeYield="2", servings=2, prepTime="PT5M", cookTime="PT10M", totalTime="PT15M"))
         self.assertEqual(self.llm_payloads, [])
         self.assertIn("nutrition", recipe)
 

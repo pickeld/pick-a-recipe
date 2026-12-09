@@ -101,6 +101,10 @@ class PrivacyPageTests(unittest.TestCase):
                 if kind == 'ul':
                     self.assertEqual(len(e), len(h))
 
+    def test_import_sends_tag_names_to_the_ai_provider(self):
+        for lang, phrase in (('en', 'names of the tags in your library'), ('he', 'שמות התגיות שבספרייה')):
+            self.assertIn(phrase, repr(privacy_page.CONTENT[lang]))
+
     def test_no_push_claims_while_push_is_deferred(self):
         # The MVP ships without push; the policy must not describe a relay.
         for lang in ('en', 'he'):

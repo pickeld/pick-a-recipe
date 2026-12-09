@@ -322,7 +322,7 @@ def parse_nutrition_value(value: str | None) -> float:
 
 
 def extract_servings(recipe_data: dict) -> int:
-    """Extract numeric servings from recipeYield field.
+    """Servings of an extracted recipe (its validated "servings" integer), else the number in recipeYield.
     
     Args:
         recipe_data: Recipe dictionary containing 'recipeYield' field.
@@ -330,6 +330,9 @@ def extract_servings(recipe_data: dict) -> int:
     Returns:
         Integer number of servings, defaults to 1 if not found.
     """
+    given = recipe_data.get("servings")
+    if isinstance(given, int) and not isinstance(given, bool) and 1 <= given <= 50:
+        return given
     ry = recipe_data.get("recipeYield") or ""
     m = re.search(r"(\d+(?:[.,]\d+)?)", str(ry))
     if m:
@@ -423,24 +426,30 @@ STEP_SECTION_RULES = """\
 
 
 TAG_RULES = """\
-- "keywords" (array of 3 to 6 short tags in {target_lang}): the course or meal type (e.g. dessert, main course), the main ingredients, a named key product or flavour, and the cuisine when it is clear. Add a diet tag (vegetarian, vegan, gluten-free) only when every ingredient allows it. No kosher categories, no hashtags, no creator names.
-- If the input has "existing_tags", reuse one of them (spelled as listed) whenever it fits; add a new tag only when none does.
+- "keywords" (array of 3 to 6 tags in {target_lang}): the course or meal type, the main ingredients, a named key product or flavour, and the cuisine when it is clear. Add a diet tag only when every ingredient allows it. No hashtags, no creator names, no religious dietary categories.
+- "existing_tags" lists the tags already in the library, most used first. When an entry means the same thing as a tag you want, return it spelled exactly as listed. Create a new tag only when you are confident none of them fits.
 """
 
 
 SPELLING_RULES = """\
-- On-screen text and transcripts may contain recognition errors. Similar letters get swapped (e.g. ג/כ, ע/ה/א, ח/כ, ט/ת, ס/ש, ק/כ), and right-to-left lines may come out with their numbers and words in the wrong order. Write every food, unit, name and step as a cook would spell it. Never change an amount and never invent an ingredient.
-- A percentage such as 9% is a fat or strength note and goes in "notes", never in "quantity". Keep a written unit (e.g. גרם, ג׳, מ"ל) as the "unit".
+- Fix only clear recognition errors in audio_transcript and on_screen_text: similar-looking or similar-sounding letters swapped by text recognition or speech-to-text, or right-to-left text whose words came out in the wrong order. Keep correct names, brands and wording. Never translate.
+"""
+
+
+QUANTITY_RULES = """\
+- A percentage written after a product name (cheese 9%, cream 35%) describes the product: put it in "notes", never in "quantity". A ratio such as "salt 2% of the flour" stays as written in "notes" with "quantity" empty.
+- Never reconstruct an amount you are not sure of: leave "quantity" and "unit" empty.
 """
 
 
 STEP_CLEAN_RULES = """\
-- Drop greetings, sign-offs and calls to action from the steps (e.g. בתיאבון, "follow for more", "don't forget to like"). A tip or variation that belongs to a step is appended to that step, never a step of its own.
+- Drop greetings, sign-offs and calls to action from the steps. A tip that belongs to a step is appended to that step, never a step of its own.
 """
 
 
-YIELD_RULE = """\
-- "recipeYield" is "" when the sources give no number of servings. Never write a placeholder such as "number of servings".
+YIELD_RULES = """\
+- "servings" (integer): the number of portions the recipe makes as written. When the sources don't say, estimate it from the amounts. Use 0 only when that is impossible.
+- "recipeYield" is display text in {target_lang} that you write for the yield (e.g. "4 servings", "12 cookies", "one loaf"). Use "" when unknown, never a placeholder.
 """
 
 
@@ -464,9 +473,10 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
+- "servings" (integer; 0 if unknown)
 - "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": <whole seconds where this step starts in the video, or -1> }})
 - "start_s": audio_transcript may begin each line with a time marker [mm:ss] (or [h:mm:ss]). Give each step the marker of the line where the cook starts doing or saying that step, in whole seconds (e.g. [01:05] is 65). Use -1 when audio_transcript has no markers or you cannot tell. Never guess a time from the order of steps alone.
-{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULE}
+{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULES.format(target_lang=target_lang)}
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
   {{
@@ -488,7 +498,7 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., קצוץ / chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-{SPELLING_RULES}{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
+{SPELLING_RULES}{QUANTITY_RULES}{SECTION_RULES}  - Take section headings from whichever source has them (usually description), even when quantities come from on_screen_text.
 
 General rules:
 - Keep instructions chronological; one step per object.
@@ -521,8 +531,9 @@ Required fields:
 - "description" (1–2 short sentences)
 - "datePublished" (ISO 8601)
 - "recipeYield" (string; empty if unknown)
+- "servings" (integer; 0 if unknown)
 - "recipeInstructions" (array of objects: {{ "text": "<step>", "section": "<heading of the block of steps this step belongs to, in {target_lang} (e.g. Sauce, Marinate, Assembly), or empty string>" , "start_s": -1 }})
-{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULE}
+{TAG_RULES.format(target_lang=target_lang)}{YIELD_RULES.format(target_lang=target_lang)}
 Ingredients:
 - "recipeIngredients" (array of objects). Each item MUST be:
   {{
@@ -542,7 +553,7 @@ Ingredients:
   - Preserve numeric ranges literally, e.g., "3-4".
   - Put prep words (e.g., chopped, melted, room temperature) into "notes".
   - "raw" should be the complete ingredient line for display purposes.
-{SPELLING_RULES}{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
+{QUANTITY_RULES}{SECTION_RULES}  - In page_text, headings are short lines with no quantity above their items. Take sections from page_text even when structured_recipe lists the ingredients as one flat list.
 
 General rules:
 - Keep instructions chronological; one step per object.

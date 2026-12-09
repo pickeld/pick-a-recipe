@@ -1223,13 +1223,14 @@ def _like_escape(text: str) -> str:
     return str(text).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").strip()
 
 
-def list_tags() -> list[dict]:
+def list_tags(limit: int | None = None) -> list[dict]:
     with connect() as conn:
         return [
             {"name": r["name"], "count": r["n"]}
             for r in conn.execute(
                 "SELECT t.name, COUNT(rt.recipe_id) AS n FROM tags t JOIN recipe_tags rt"
-                " ON rt.tag_id = t.id GROUP BY t.id ORDER BY n DESC, t.name COLLATE NOCASE"
+                " ON rt.tag_id = t.id GROUP BY t.id ORDER BY n DESC, t.name COLLATE NOCASE LIMIT ?",
+                (limit if limit else -1,),
             )
         ]
 

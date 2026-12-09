@@ -75,7 +75,8 @@ To do its work, the server contacts other services. Your admin chooses which:
 - **The sites you link to.** To import a recipe, the server downloads the
   video or page at the link you submit.
 - **AI providers.** The server sends page text, video transcripts, video
-  frames or whole videos, and Sous Chef questions with matching recipes, to
+  frames or whole videos, the names of the tags in your library (so imports
+  reuse them), and Sous Chef questions with matching recipes, to
   the AI provider your admin set up (for example OpenAI, Google Gemini,
   Anthropic, OpenRouter, or a model on the admin's own machine). If your admin
   turns it on, audio is sent there for transcription instead of being

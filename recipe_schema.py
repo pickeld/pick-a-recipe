@@ -125,8 +125,8 @@ class Ingredient(BaseModel):
 class RecipeExtraction(BaseModel):
     """Structured payload from the recipe-normalization LLM call."""
 
-    # Like Ingredient.section: the default only helps providers that don't enforce
-    # the schema; every schema still requires keywords.
+    # Like Ingredient.section: the defaults on servings and keywords only help
+    # providers that don't enforce the schema; every schema still requires them.
     model_config = ConfigDict(extra="forbid", json_schema_extra=_require_every_property)
     is_recipe: bool
     rejection_reason: str
@@ -134,6 +134,7 @@ class RecipeExtraction(BaseModel):
     description: str
     datePublished: str
     recipeYield: str
+    servings: int = 0
     recipeInstructions: list[HowToStep]
     recipeIngredients: list[Ingredient]
     keywords: list[str] = Field(default_factory=list)
@@ -616,22 +617,6 @@ def output_filter_nutrition_bounds(nutrition: dict) -> dict:
     return sanitize_nutrition_fields(nutrition)
 
 
-def _recipe_is_hebrew(recipe: dict) -> bool:
-    """The target language is Hebrew, or (no target) the recipe's own text is."""
-    from config import config
-
-    target = (config.TARGET_LANGUAGE or "").strip().casefold()
-    if target:
-        return target_script(target) == "hebrew"
-    steps = recipe.get("recipeInstructions") or []
-    text = " ".join(
-        [str(recipe.get("name") or "")]
-        + [str(s.get("text") if isinstance(s, dict) else s) for s in steps[:3]]
-    )
-    counts = Counter(script for script in map(_letter_script, text) if script)
-    return bool(counts) and counts.most_common(1)[0][0] == "hebrew"
-
-
 def apply_yield_nutrition_guardrails(
     recipe: dict,
     estimate: YieldNutritionEstimate,
@@ -646,11 +631,11 @@ def apply_yield_nutrition_guardrails(
     servings = clamp_servings(estimate.servings)
 
     if need_yield:
+        if servings is not None:
+            recipe["servings"] = servings
         ry = (estimate.recipeYield or "").strip()
-        if not ry and servings is not None:
-            ry = f"{servings} מנות" if _recipe_is_hebrew(recipe) else f"{servings} servings"
-        if ry:
-            recipe["recipeYield"] = str(ry)
+        if ry and not str(recipe.get("recipeYield") or "").strip():
+            recipe["recipeYield"] = ry
 
     if need_prep_time:
         prep = sanitize_duration(estimate.prepTime)
