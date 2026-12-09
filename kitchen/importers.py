@@ -130,6 +130,13 @@ def clean_schema(schema: dict) -> dict:
         "nutrition", "url", "inLanguage", "servings",
     )
     out = {k: schema[k] for k in keep if k in schema}
+    # Facts are the server's own, attached after cleaning; a source never brings them.
+    for key in ("recipeIngredients", "recipeIngredient"):
+        if isinstance(out.get(key), list):
+            out[key] = [
+                {k: v for k, v in r.items() if k != "facts"} if isinstance(r, dict) else r
+                for r in out[key]
+            ]
     for key in ("prepTime", "cookTime", "totalTime"):
         if key in out:
             out[key] = text_duration(out[key])

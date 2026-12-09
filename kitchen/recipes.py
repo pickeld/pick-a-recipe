@@ -425,6 +425,102 @@ def _write_ingredients(conn: sqlite3.Connection, recipe_id: str, ingredients: li
         )
 
 
+def _editor_line(item: Any) -> tuple[str, str] | None:
+    """The (text, section) of a line as the browser editor sends it, else None.
+
+    The editor sends plain strings, or ``{raw, section}`` once the recipe has
+    sections. A structured row (with a ``food``) is not an editor line.
+    """
+    if isinstance(item, str):
+        return " ".join(item.split()), ""
+    if isinstance(item, dict) and not item.get("food") and item.get("raw"):
+        return " ".join(str(item["raw"]).split()), str(item.get("section") or "")
+    return None
+
+
+def _match_unchanged_lines(items: list[Any], stored: list[dict]) -> list[dict | None]:
+    """For each editor line, the stored row it still is, one to one.
+
+    First the rows with the same text and section. Then a line whose heading
+    alone changed: the one stored row left with its text, when exactly one
+    line left has that text too; the row comes back under the line's section.
+    """
+    def text(row: dict) -> str:
+        return " ".join(str(row["raw"] or "").split())
+
+    lines = [_editor_line(item) for item in items]
+    pool = list(stored)
+    out: list[dict | None] = []
+    for line in lines:
+        found = next((r for r in pool if line and (text(r), r["section"] or "") == line), None)
+        if found is not None:
+            pool.remove(found)
+        out.append(found)
+    left = [line[0] for line, found in zip(lines, out) if line and found is None]
+    for n, (line, found) in enumerate(zip(lines, out)):
+        if not line or found is not None or left.count(line[0]) != 1:
+            continue
+        candidates = [r for r in pool if text(r) == line[0]]
+        if len(candidates) == 1:
+            pool.remove(candidates[0])
+            out[n] = {**candidates[0], "section": line[1][:120]}
+    return out
+
+
+def _stored_row(row: dict, position: int) -> dict:
+    """A stored ingredient row as a normalized one, structure and facts kept."""
+    keys = ("section", "food", "quantity", "quantity_value", "quantity_max", "unit", "notes",
+            "raw", "optional", "scalable")
+    return {"position": position, **{k: row[k] for k in keys}, "facts": facts_from_row(row)}
+
+
+def carry_facts(previous: list[tuple[dict, dict | None]], rows: list[dict]) -> None:
+    """Give each of ``rows`` the facts of the ``(row, facts)`` of ``previous`` it still is.
+
+    A row is unchanged when its food, quantity, unit and notes are; any other
+    row gets no facts. One to one: first within the same section, rows
+    without facts included, so a row never takes the facts of its removed
+    twin under another heading; then across sections only when one row on
+    each side has those fields (a line moved under another heading).
+    """
+    pool = list(previous)
+    waiting = []
+    for row in rows:
+        n = next((i for i, (old, _) in enumerate(pool)
+                  if _line_key(old) == _line_key(row) and _section(old) == _section(row)), None)
+        if n is None:
+            waiting.append(row)
+        elif facts := pool.pop(n)[1]:
+            row["facts"] = facts
+    for row in waiting:
+        key = _line_key(row)
+        found = [i for i, (old, _) in enumerate(pool) if _line_key(old) == key]
+        if len(found) == 1 and sum(_line_key(r) == key for r in waiting) == 1:
+            if facts := pool.pop(found[0])[1]:
+                row["facts"] = facts
+
+
+def reattach_facts(previous: list, rows: list) -> list:
+    """``rows`` from a client, without any ``facts`` it sent, plus the facts of ``previous``.
+
+    ``previous`` is a server-held list of rows (a staged import). A row of
+    ``rows`` gets the facts of the unchanged row there (``carry_facts``);
+    every other row gets none.
+    """
+    clean = [{k: v for k, v in r.items() if k != "facts"} if isinstance(r, dict) else r for r in rows]
+    carry_facts([(r, check_fact(r.get("facts"))) for r in previous if isinstance(r, dict)],
+                [r for r in clean if isinstance(r, dict)])
+    return clean
+
+
+def _line_key(row: dict) -> tuple[str, ...]:
+    return tuple(" ".join(str(row.get(k) or "").split()) for k in ("food", "quantity", "unit", "notes"))
+
+
+def _section(row: dict) -> str:
+    return " ".join(str(row.get("section") or "").split())
+
+
 _HEBREW_PREFIXES = "והבלכמש"
 
 
@@ -819,11 +915,26 @@ def update_recipe(recipe_id: str, patch: dict) -> None:
         if "ingredients" in patch:
             if not isinstance(patch["ingredients"], list):
                 raise RecipeInvalid("Ingredients must be a list")
+            stored = [dict(r) for r in conn.execute(
+                "SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,)
+            )]
+            # The editor sends each line's text back. A line whose text and section are
+            # unchanged is the stored row, whatever the parser would make of its words.
+            same = _match_unchanged_lines(patch["ingredients"], stored)
             ingredients = []
-            for item in patch["ingredients"]:
-                norm = normalize_ingredient(item, len(ingredients))
-                if norm:
-                    ingredients.append(norm)
+            reused: set[int] = set()
+            for item, same_row in zip(patch["ingredients"], same):
+                if same_row:
+                    reused.add(len(ingredients))
+                    ingredients.append(_stored_row(same_row, len(ingredients)))
+                else:
+                    norm = normalize_ingredient(item, len(ingredients))
+                    if norm:
+                        ingredients.append(norm)
+            used = {m["id"] for m in same if m}
+            left = [r for r in stored if r["id"] not in used]
+            carry_facts([(r, facts_from_row(r)) for r in left],
+                        [i for n, i in enumerate(ingredients) if n not in reused])
             _write_ingredients(conn, recipe_id, ingredients)
         if ingredients is None:
             ingredients = [dict(r) for r in conn.execute(

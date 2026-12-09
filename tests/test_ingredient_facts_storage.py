@@ -1,4 +1,4 @@
-"""Per-ingredient facts in the library: storage, the API, exports and nutrition."""
+"""Per-ingredient facts in the library: storage, the API, exports, edits and staged imports."""
 
 import json
 import os
@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import nutrition  # noqa: E402
-from kitchen import db, images, recipes  # noqa: E402
+from kitchen import db, images, import_api, importers, recipes  # noqa: E402
 
 FLOUR = {"kcal": 364, "protein_g": 10.3, "fat_g": 1, "carbs_g": 76.3, "fiber_g": 2.7,
          "sugar_g": 0.3, "sodium_mg": 2, "cholesterol_mg": 0}
@@ -213,3 +213,155 @@ def test_manual_nutrition_without_servings_is_still_exported_per_serving(kitchen
     recipes.set_manual_nutrition(recipe_id, {"calories": 350})
     assert recipes.recipe_to_schema(recipe_id)["nutrition"]["calories"] == "350 kcal"
     assert [i["calories"] for i in recipes.list_recipes()["items"] if i["id"] == recipe_id] == [350]
+
+
+# ===== Library edits and staged imports =====
+
+def _editor_payload(recipe_id, **changes):
+    """What the browser editor sends on save: every field, the ingredients as the lines it displayed."""
+    r = recipes.get_recipe(recipe_id)
+    return {
+        "name": r["name"], "description": r["description"], "servings": r["base_servings"],
+        "prep_time": "", "cook_time": "", "total_time": "", "source_url": "", "tags": r["tags"],
+        "ingredients": [i["raw"] for i in r["ingredients"]],
+        "steps": [s["text"] for s in r["steps"]], **changes,
+    }
+
+
+def test_a_staged_override_cannot_bring_facts_and_keeps_unchanged_rows_facts(kitchen):
+    # What the server staged: cleaned of any source's facts, then grounded (the facts are its own).
+    staged = {**importers.clean_schema(_schema()), "recipeIngredients": _schema()["recipeIngredients"]}
+    assert all("facts" not in r for r in importers.clean_schema(_schema())["recipeIngredients"])
+    browser_rows = [
+        {"food": "קמח", "quantity": "200", "unit": "g", "notes": "", "raw": "200 g קמח", "facts": fact(grams=1, amount=1)},
+        {"food": "כבינה", "quantity": "300", "unit": "", "notes": "", "raw": "300 כבינה", "facts": CHEESE},
+    ]
+    merged = import_api.apply_override(staged, {"recipeIngredients": browser_rows, "name": "Mine"})
+    flour, cheese = merged["recipeIngredients"]
+    assert flour["facts"]["grams"] == 200          # the staged row's fact, not the browser's
+    assert "facts" not in cheese                   # edited: no fact, the browser's claim ignored
+    untouched = import_api.apply_override(staged, {"name": "Renamed"})
+    assert [r["facts"]["grams"] for r in untouched["recipeIngredients"] if r.get("facts")] == [200, 200, 250]
+
+
+def test_a_rename_only_save_from_the_browser_keeps_every_line_and_its_facts(kitchen):
+    recipe_id = _save()
+    recipes.update_recipe(recipe_id, _editor_payload(recipe_id, name="עוגה חדשה"))
+    with db.connect() as conn:
+        sugar = conn.execute("SELECT * FROM recipe_ingredients WHERE recipe_id = ? AND position = 2",
+                             (recipe_id,)).fetchone()
+    # The words "1 package sugar" would parse as food "package sugar" and no unit.
+    assert (sugar["food"], sugar["unit"], sugar["grams"]) == ("sugar", "package", 250)
+    assert _grams(recipe_id)[:3] == [200, 200, 250]
+    assert recipes.get_recipe(recipe_id)["nutrition"]["breakdown"][2]["source"] == "table"
+
+
+def test_the_browser_payload_with_sections_matches_by_text_and_section(kitchen):
+    schema = _schema()
+    schema["recipeIngredients"][0]["section"] = "Dough"
+    recipe_id = _save(schema)
+    lines = [{"raw": i["raw"], "section": i["section"]} for i in recipes.get_recipe(recipe_id)["ingredients"]]
+    recipes.update_recipe(recipe_id, _editor_payload(recipe_id, ingredients=lines))
+    assert _grams(recipe_id)[:3] == [200, 200, 250]
+    # Moved under another heading, the line is still its stored row.
+    lines[0] = {"raw": lines[0]["raw"], "section": "Other"}
+    recipes.update_recipe(recipe_id, _editor_payload(recipe_id, ingredients=lines))
+    assert recipes.get_recipe(recipe_id)["ingredients"][0]["section"] == "Other"
+    assert _grams(recipe_id)[:3] == [200, 200, 250]
+
+
+def test_editing_a_line_clears_only_that_lines_facts(kitchen):
+    recipe_id = _save()
+    lines = [i["raw"] for i in recipes.get_recipe(recipe_id)["ingredients"]]
+    lines[1] = "300 כבינה"
+    recipes.update_recipe(recipe_id, _editor_payload(recipe_id, ingredients=lines))
+    assert _grams(recipe_id)[:3] == [200, None, 250]
+    got = recipes.get_recipe(recipe_id)["nutrition"]
+    assert got["breakdown"][0]["source"] == "table" and got["breakdown"][1]["matched"] is False
+
+
+def test_a_structured_patch_row_keeps_facts_only_from_an_unchanged_stored_row(kitchen):
+    recipe_id = _save()
+    rows = [{"food": i["food"], "quantity": i["quantity"], "unit": i["unit"], "notes": i["notes"],
+             "facts": fact(grams=1, amount=1)} for i in recipes.get_recipe(recipe_id)["ingredients"]]
+    rows[3]["quantity"] = "2"
+    recipes.update_recipe(recipe_id, {"ingredients": rows})
+    assert _grams(recipe_id) == [200, 200, 250, None]
+
+
+def test_renaming_a_heading_keeps_its_lines_and_their_facts(kitchen):
+    """Only the section changed: each line is still the stored row, structure and facts included."""
+    schema = _schema()
+    for row_ in schema["recipeIngredients"][:3]:
+        row_["section"] = "Dough"
+    recipe_id = _save(schema)
+    lines = [{"raw": i["raw"], "section": "Pastry" if i["section"] == "Dough" else i["section"]}
+             for i in recipes.get_recipe(recipe_id)["ingredients"]]
+    recipes.update_recipe(recipe_id, _editor_payload(recipe_id, ingredients=lines))
+    got = recipes.get_recipe(recipe_id)["ingredients"]
+    assert [i["section"] for i in got] == ["Pastry", "Pastry", "Pastry", ""]
+    assert (got[2]["food"], got[2]["unit"]) == ("sugar", "package")
+    assert _grams(recipe_id) == [200, 200, 250, None]
+
+
+def test_a_heading_rename_with_the_same_line_in_two_sections_matches_each_once(kitchen):
+    schema = _schema()
+    rows = schema["recipeIngredients"]
+    rows[:] = [{**rows[2], "section": "Filling"}, {**rows[2], "section": "Frosting",
+                                                   "facts": {**SUGAR, "grams": 500}}]
+    recipe_id = _save(schema)
+    # Filling is renamed to Cream; Frosting stays: Frosting's line matches exactly, Cream gets the other.
+    lines = [{"raw": "1 package sugar", "section": "Cream"}, {"raw": "1 package sugar", "section": "Frosting"}]
+    recipes.update_recipe(recipe_id, _editor_payload(recipe_id, ingredients=lines))
+    assert _grams(recipe_id) == [250, 500]
+    assert [i["section"] for i in recipes.get_recipe(recipe_id)["ingredients"]] == ["Cream", "Frosting"]
+
+
+def _two_sections():
+    """The same line under two headings, with different weights: Filling 250 g, Frosting 500 g."""
+    sugar = _schema()["recipeIngredients"][2]
+    return [{**sugar, "section": "Filling"}, {**sugar, "section": "Frosting", "facts": {**SUGAR, "grams": 500}}]
+
+
+def test_a_staged_override_that_drops_one_of_two_identical_lines_keeps_the_others_facts(kitchen):
+    staged = {**importers.clean_schema(_schema()), "recipeIngredients": _two_sections()}
+    frosting = {k: v for k, v in _two_sections()[1].items() if k != "facts"}
+    merged = import_api.apply_override(staged, {"recipeIngredients": [frosting]})
+    assert merged["recipeIngredients"][0]["facts"]["grams"] == 500
+
+
+def test_a_structured_edit_that_drops_one_of_two_identical_lines_keeps_the_others_facts(kitchen):
+    schema = _schema()
+    schema["recipeIngredients"] = _two_sections()
+    recipe_id = _save(schema)
+    frosting = {k: v for k, v in _two_sections()[1].items() if k != "facts"}
+    recipes.update_recipe(recipe_id, {"ingredients": [{**frosting, "food": "sugar"}]})
+    assert _grams(recipe_id) == [500]
+
+
+def _frosting_without_facts():
+    """Filling 250 g, and the same line under Frosting with no facts."""
+    filling, frosting = _two_sections()
+    return [filling, {k: v for k, v in frosting.items() if k != "facts"}]
+
+
+def test_a_staged_override_that_drops_the_weighed_line_gives_its_twin_without_facts_nothing(kitchen):
+    staged = {**importers.clean_schema(_schema()), "recipeIngredients": _frosting_without_facts()}
+    merged = import_api.apply_override(staged, {"recipeIngredients": [_frosting_without_facts()[1]]})
+    assert "facts" not in merged["recipeIngredients"][0]
+
+
+def test_a_structured_edit_that_drops_the_weighed_line_gives_its_twin_without_facts_nothing(kitchen):
+    schema = _schema()
+    schema["recipeIngredients"] = _frosting_without_facts()
+    recipe_id = _save(schema)
+    assert _grams(recipe_id) == [250, None]
+    recipes.update_recipe(recipe_id, {"ingredients": [_frosting_without_facts()[1]]})
+    assert _grams(recipe_id) == [None]
+
+
+def test_a_line_moved_under_another_heading_still_carries_its_facts(kitchen):
+    staged = {**importers.clean_schema(_schema()), "recipeIngredients": _two_sections()[:1]}
+    moved = {k: v for k, v in _two_sections()[0].items() if k != "facts"}
+    merged = import_api.apply_override(staged, {"recipeIngredients": [{**moved, "section": "Cream"}]})
+    assert merged["recipeIngredients"][0]["facts"]["grams"] == 250
