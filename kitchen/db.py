@@ -20,6 +20,7 @@ import urllib.parse
 from contextlib import contextmanager
 from typing import Iterator
 
+import tenancy
 from config import DATA_DIR, DB_FILE
 from helpers import setup_logger
 
@@ -28,12 +29,25 @@ logger = setup_logger(__name__)
 IMAGES_DIR = os.path.join(DATA_DIR, "images")
 
 _init_lock = threading.Lock()
-_initialized_for: str | None = None
+# The database files already migrated in this process (None: none yet).
+_initialized_for: set[str] | None = None
+
+
+def db_file() -> str:
+    """The kitchen database for the tenant in effect (the default one without a tenant)."""
+    tenant = tenancy.current()
+    return DB_FILE if tenant is None else tenancy.kitchen_db_file(tenant)
+
+
+def images_dir() -> str:
+    """Where the tenant in effect keeps recipe images."""
+    tenant = tenancy.current()
+    return IMAGES_DIR if tenant is None else tenancy.images_dir(tenant)
 
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(DB_FILE, timeout=10)
+    conn = sqlite3.connect(db_file(), timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
@@ -49,7 +63,7 @@ def connect_readonly() -> Iterator[sqlite3.Connection]:
 
     Raises ``sqlite3.OperationalError`` when the file does not exist.
     """
-    uri = "file:" + urllib.parse.quote(os.path.abspath(DB_FILE)) + "?mode=ro"
+    uri = "file:" + urllib.parse.quote(os.path.abspath(db_file())) + "?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 5000")
@@ -448,9 +462,10 @@ def migrate() -> int:
     """Apply pending migrations. Safe to call from several threads and boots."""
     global _initialized_for
     with _init_lock:
-        if _initialized_for == DB_FILE:
+        path = db_file()
+        if _initialized_for and path in _initialized_for:
             return len(MIGRATIONS)
-        os.makedirs(IMAGES_DIR, exist_ok=True)
+        os.makedirs(images_dir(), exist_ok=True)
         with connect() as conn:
             version = current_version(conn)
             conn.commit()
@@ -471,7 +486,7 @@ def migrate() -> int:
                 version = target
             _add_missing_columns(conn)
             _drop_removed_columns(conn)
-        _initialized_for = DB_FILE
+        _initialized_for = (_initialized_for or set()) | {path}
         return version
 
 
