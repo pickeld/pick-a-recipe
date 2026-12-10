@@ -4141,6 +4141,21 @@ admin_devices.init_app(
 # before the catch-all below, which has to stay last.
 import extensions  # noqa: E402
 
+
+def _extension_sign_in(sub: str, *, username: str, email: str | None = None) -> dict:
+    """Sign the current request's browser in as the account identified by `sub`.
+
+    For an extension that authenticates people itself (a verified email, say).
+    The account is created on first use and is never an admin; `sub` is its
+    stable identity, the way an OIDC subject is, so it must not be reused for
+    anyone else. Returns the account row.
+    """
+    account = upsert_oidc_user(sub, username, email=email, is_admin=False)
+    _establish_session(account['username'], user_id=account['id'])
+    return account
+
+
+app.extensions['par'] = extensions.Services(sign_in=_extension_sign_in)
 extensions.load_extensions(app)
 
 

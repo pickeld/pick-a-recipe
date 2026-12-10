@@ -3,7 +3,8 @@
 A deployment lists importable modules in `PAR_EXTENSIONS` (comma separated).
 Each module must define `init_app(app, hooks)`. `app` is the Flask app, to
 register blueprints on; `hooks` is the shared `Hooks` registry, to subscribe
-callbacks. With the variable unset nothing is imported and every hook point is
+callbacks. `app.extensions['par']` is a `Services` object with the few calls
+an extension needs from the app (`sign_in`). With the variable unset nothing is imported and every hook point is
 a no-op, so a self-hosted install behaves exactly as without this file.
 
 The public project ships no extension. Anything that needs this (accounts,
@@ -66,6 +67,17 @@ class Hooks:
 
 
 hooks = Hooks()
+
+
+class Services:
+    """What the app lends an extension, at `app.extensions['par']`.
+
+    Kept to the few calls an extension cannot make without reaching into the
+    app's private functions, so those can change without breaking it.
+    """
+
+    def __init__(self, *, sign_in: Callable[..., dict]) -> None:
+        self.sign_in = sign_in
 
 
 def configured_modules(raw: str | None = None) -> list[str]:

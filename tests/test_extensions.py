@@ -136,6 +136,34 @@ def test_extension_route_beats_the_spa_catch_all(tmp_path):
     assert out == {'status': 200, 'body': {'ok': True}}
 
 
+def test_extension_can_sign_a_browser_in(tmp_path):
+    (tmp_path / 'par_ext_signin.py').write_text(textwrap.dedent('''
+        from flask import jsonify
+
+        def init_app(app, hooks):
+            @app.route('/ext/signin', methods=['POST'])
+            def signin():
+                user = app.extensions['par'].sign_in(
+                    'email:someone@example.com', username='u_abc123',
+                    email='Someone@Example.com')
+                return jsonify({'username': user['username']})
+    '''))
+    proc = run('''
+        import app as ui_app
+        client = ui_app.app.test_client()
+        before = client.get('/api/me').status_code
+        signed = client.post('/ext/signin').get_json()
+        me = client.get('/api/me')
+        emit(before=before, signed=signed, status=me.status_code,
+             me=me.get_json() and {k: me.get_json().get(k) for k in ('user', 'is_admin')})
+    ''', PAR_EXTENSIONS='par_ext_signin', PYTHONPATH=str(tmp_path), AUTH_MODE='oidc')
+    out = result(proc)
+    assert out['before'] == 401
+    assert out['signed'] == {'username': 'u_abc123'}
+    assert out['status'] == 200
+    assert out['me'] == {'user': 'u_abc123', 'is_admin': False}
+
+
 def test_app_refuses_to_start_when_an_extension_is_missing():
     proc = run('import app', PAR_EXTENSIONS='par_ext_does_not_exist')
     assert proc.returncode != 0
