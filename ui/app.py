@@ -4136,6 +4136,13 @@ admin_devices.init_app(
     auth_log=auth_log,
 )
 
+# Optional extensions named in PAR_EXTENSIONS (none by default). They add routes
+# and hook callbacks; see extensions.py. Loaded after every explicit route and
+# before the catch-all below, which has to stay last.
+import extensions  # noqa: E402
+
+extensions.load_extensions(app)
+
 
 # ===== SPA Catch-All Route =====
 # Must be registered AFTER every explicit route so those keep precedence.

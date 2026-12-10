@@ -109,6 +109,7 @@ selected.
 | `PUBLIC_URL` | The address users reach the app at, e.g. `https://recipes.example.com`. Used for the OIDC callback, share links and the same-origin check | derived from the request |
 | `TRUST_PROXY` | Honour `X-Forwarded-*` headers from a reverse proxy | `true` |
 | `FLASK_DEBUG` | Enable debug mode | `false` |
+| `PAR_EXTENSIONS` | Comma-separated Python modules to load at startup, each with `init_app(app, hooks)` (see `ui/extensions.py`). The project ships none; a missing or broken module stops startup | none |
 | `MAX_CONCURRENT_JOBS` | Parallel extraction workers (1–16) | `3` (or Settings value) |
 | `AUTH_MODE` | `local` for accounts stored by this app, or `oidc` for SSO ([details](authentication.md)) | `local` |
 | `AUTH_LOCAL_USERNAME` | Prefills the username field on the setup page | `admin` |
