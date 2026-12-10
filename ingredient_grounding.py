@@ -69,7 +69,8 @@ class IngredientFact(BaseModel):
     unit: Literal["g", "kg", "ml", "l", "tsp", "tbsp", "cup", "fl_oz", "oz", "lb",
                   "piece", "pinch", "none"]
     grams: float
-    grams_basis: Literal["stated", "converted", "typical_piece", "package", "estimated", "unknown"]
+    grams_basis: Literal["stated", "converted", "typical_piece", "package", "estimated", "unknown",
+                         "negligible"]
     food_en: str
     per_100g: Per100g
     nutrition_source: Literal["table", "open_food_facts", "estimate", "none"]
@@ -96,12 +97,17 @@ Each ingredient has an "index"; answer for every index you were given.
   can, bunch, tub or box), pinch, none (no unit was written, even when an amount was: "200
   cheese" is amount 200, unit none). amount_max is the top of a range such as "2-3", otherwise
   0. amount is 0 when there is no quantity.
-- grams: the weight of the whole line in grams, 0 only when it cannot be known (a pinch or
-  "to taste" may be 0). For a range, weigh the top of it (amount_max). A line in g, kg, oz or lb
+- grams: the weight of the whole line in grams. When a line has no amount but is a main
+  ingredient of the dish (meat, fish, dairy, grains, bread, fats, sauces, sugar and the like),
+  estimate a realistic amount for the recipe as written (grams_basis estimated); never leave
+  it at 0. Only salt, pepper, spices, herbs as garnish, water and "to taste" lines may be 0. For a range, weigh the top of it (amount_max). A line in g, kg, oz or lb
   must weigh what it says; a pinch is at most 5 g.
 - grams_basis: stated (the line is a weight), converted (volume turned into grams with
   convert_to_grams), typical_piece (a count of items at a typical weight each), package (a pack
-  unit at a typical pack weight), estimated (anything else you judged), unknown (grams is 0).
+  unit at a typical pack weight), estimated (anything else you judged, including a realistic amount for a main ingredient that
+  has none), negligible (grams is 0: salt, pepper, spices, herbs as garnish, water and "to
+  taste" lines whose weight does not matter for nutrition), unknown (grams is 0: a line that
+  matters but even an estimate makes no sense).
 - food_en: a plain generic English name for the food: letters and spaces only, never a brand,
   digits or a percentage (cheese 9% is "white cheese", 35% cream is "heavy cream"). For table or
   open_food_facts, the food that lookup was for: the name you looked up, or its matched_food.

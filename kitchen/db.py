@@ -348,7 +348,7 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # What the model said about an ingredient line after weighing it with the
     # nutrition tools (ingredient_facts.py); all NULL for a line without
     # grounding or edited since. grams is the weight of the whole line,
-    # grams_basis one of stated/converted/typical_piece/package/estimated/unknown,
+    # grams_basis one of stated/converted/typical_piece/package/estimated/unknown/negligible,
     # food_en a generic English name, per_100g a JSON object of the eight
     # nutrients, nutrition_source table/open_food_facts/estimate/none, unit_code
     # the unit of fact_amount/fact_amount_max in the model's fixed vocabulary.

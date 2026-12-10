@@ -450,3 +450,11 @@ def test_approval_with_unknown_servings_looks_nothing_up(off_searches):
     recipe = {"name": "Cake", "servings": 0, "recipeIngredients": rows, "recipeInstructions": [{"text": "Mix."}]}
     assert "nutrition" not in apply_confirmed_recipe(recipe, {"name": "Cake again"})
     assert off_searches == []
+
+
+def test_prompt_asks_for_estimates_on_amountless_mains_and_negligible_seasonings():
+    from ingredient_grounding import INGREDIENT_FACTS_JSON_SCHEMA, get_grounding_prompt
+    for tools in (True, False):
+        prompt = get_grounding_prompt(with_tools=tools)
+        assert "negligible" in prompt and "main ingredient" in prompt and "realistic amount" in prompt
+    assert "negligible" in str(INGREDIENT_FACTS_JSON_SCHEMA)
