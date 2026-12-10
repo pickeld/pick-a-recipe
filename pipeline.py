@@ -31,6 +31,12 @@ from web_recipe_fetcher import is_video_url, fetch_web_recipe, download_image
 logger = setup_logger(__name__)
 
 
+# Asked once the source's length is known and before the costly work:
+# gate(kind, seconds) returns None to go on, or a message that fails the job.
+# kind is "video" or "page"; seconds is None when unknown (always for a page).
+Gate = Callable[[str, "float | None"], "str | None"]
+
+
 class ProgressReporter(Protocol):
     def is_cancelled(self) -> bool: ...
     def update(self, stage: str, message: str, percent: int, video_title: str | None = None) -> None: ...
@@ -111,6 +117,12 @@ def _video_seconds(transcriber: Transcriber) -> float | None:
         return None
 
 
+def _info_seconds(item: dict) -> float | None:
+    """The length yt-dlp reports, or None (a live stream, or a site that omits it)."""
+    value = item.get("duration")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
 def run_extraction_pipeline(
     url: str,
     reporter: ProgressReporter,
@@ -121,6 +133,7 @@ def run_extraction_pipeline(
     skip_upload: bool = False,
     local_video: LocalVideo | None = None,
     username: str | None = None,
+    gate: Gate | None = None,
 ) -> PipelineResult:
     """Run the full download → transcribe → recipe pipeline.
 
@@ -162,6 +175,11 @@ def run_extraction_pipeline(
             if reporter.is_cancelled():
                 return PipelineResult(error="cancelled")
 
+            if gate is not None:
+                refusal = gate("video", _info_seconds(item))
+                if refusal:
+                    return PipelineResult(error=refusal)
+
             reporter.update("download", "Downloading video...", 20)
             vid_id, video_path = downloader._download_video()
             if vid_id is None:
@@ -174,6 +192,10 @@ def run_extraction_pipeline(
             return PipelineResult(error="cancelled")
 
         transcriber = Transcriber(video_path)
+        if gate is not None and local_video is not None:
+            refusal = gate("video", _video_seconds(transcriber))
+            if refusal:
+                return PipelineResult(error=refusal)
         recipe_lang = config.TARGET_LANGUAGE or "source"
         # Off means ignore audio entirely, including a transcription left over
         # from an earlier run. Writing an empty cache here would also stick:
@@ -390,6 +412,7 @@ def run_web_recipe_pipeline(
     preview: PreviewWaiter | None = None,
     skip_upload: bool = False,
     username: str | None = None,
+    gate: Gate | None = None,
 ) -> PipelineResult:
     """Run the fetch → parse → normalise → upload pipeline for a recipe web page."""
     stats = stats or PipelineStats()
@@ -400,6 +423,11 @@ def run_web_recipe_pipeline(
 
         if reporter.is_cancelled():
             return PipelineResult(error="cancelled")
+
+        if gate is not None:
+            refusal = gate("page", None)
+            if refusal:
+                return PipelineResult(error=refusal)
 
         reporter.update("info", "Fetching recipe page...", 10)
         web_data = fetch_web_recipe(url)
@@ -535,6 +563,7 @@ def run_url_pipeline(
     preview: PreviewWaiter | None = None,
     skip_upload: bool = False,
     username: str | None = None,
+    gate: Gate | None = None,
 ) -> PipelineResult:
     """Auto-detect URL type and route to the appropriate pipeline."""
     try:
@@ -550,6 +579,7 @@ def run_url_pipeline(
             preview=preview,
             skip_upload=skip_upload,
             username=username,
+            gate=gate,
         )
     return run_web_recipe_pipeline(
         url,
@@ -559,6 +589,7 @@ def run_url_pipeline(
         preview=preview,
         skip_upload=skip_upload,
         username=username,
+        gate=gate,
     )
 
 
