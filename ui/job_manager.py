@@ -28,6 +28,7 @@ from typing import Dict, List, Optional, Callable, TYPE_CHECKING
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import extensions
 from config import config
 from helpers import setup_logger
 from database import (
@@ -242,6 +243,8 @@ class JobManager:
                 'reason': reason,
             }
             self._emit_to_rooms(f'job_{new_state}', payload, job_id)
+            if new_state in TERMINAL_STATES:
+                extensions.hooks.notify('job.ended', job_id=job_id, status=new_state)
             logger.info(
                 'job %s %s -> %s%s',
                 job_id,
