@@ -164,6 +164,29 @@ def test_extension_can_sign_a_browser_in(tmp_path):
     assert out['me'] == {'user': 'u_abc123', 'is_admin': False}
 
 
+def test_an_extension_can_sign_the_operator_in_as_admin_and_only_when_it_says_so(tmp_path):
+    (tmp_path / 'par_ext_admin.py').write_text(textwrap.dedent('''
+        from flask import jsonify, request
+
+        def init_app(app, hooks):
+            @app.route('/ext/signin', methods=['POST'])
+            def signin():
+                admin = request.json.get('admin', False)
+                app.extensions['par'].sign_in('email:' + request.json['who'], username=request.json['who'],
+                                              is_admin=admin)
+                return jsonify({})
+    '''))
+    proc = run('''
+        import app as ui_app
+        def me(body):
+            client = ui_app.app.test_client()
+            client.post('/ext/signin', json=body)
+            return client.get('/api/me').get_json()['is_admin']
+        emit(plain=me({'who': 'someone'}), admin=me({'who': 'owner', 'admin': True}))
+    ''', PAR_EXTENSIONS='par_ext_admin', PYTHONPATH=str(tmp_path), AUTH_MODE='oidc')
+    assert result(proc) == {'plain': False, 'admin': True}
+
+
 def test_app_refuses_to_start_when_an_extension_is_missing():
     proc = run('import app', PAR_EXTENSIONS='par_ext_does_not_exist')
     assert proc.returncode != 0
