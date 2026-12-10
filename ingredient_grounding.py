@@ -102,7 +102,8 @@ Each ingredient has an "index"; answer for every index you were given.
 - grams_basis: stated (the line is a weight), converted (volume turned into grams with
   convert_to_grams), typical_piece (a count of items at a typical weight each), package (a pack
   unit at a typical pack weight), estimated (anything else you judged), unknown (grams is 0).
-- food_en: a plain generic English name for the food, never a brand. For table or
+- food_en: a plain generic English name for the food: letters and spaces only, never a brand,
+  digits or a percentage (cheese 9% is "white cheese", 35% cream is "heavy cream"). For table or
   open_food_facts, the food that lookup was for: the name you looked up, or its matched_food.
 - nutrition_source: table or open_food_facts when lookup_food_nutrition for this ingredient's
   index found it there, estimate when you give a realistic per-100 g estimate yourself, none

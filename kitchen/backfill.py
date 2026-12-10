@@ -106,8 +106,9 @@ class BackfillAnswer(BaseModel):
 ANSWER_JSON_SCHEMA = to_openai_json_schema(BackfillAnswer)
 
 _PROMPT = """You complete the record of a recipe saved in a library. Answer with JSON.
-- "servings": the number of portions the recipe makes, an integer from 1 to 50, or 0 when the
-  recipe does not let you tell. Never guess a number the ingredients and steps do not support.
+- "servings": the number of portions the recipe makes, an integer from 1 to 50. When the recipe
+  doesn't say, estimate it from the amounts of the ingredients, as a cook would. 0 only when there
+  is nothing to estimate from (no amounts at all).
 """ + TAG_RULES
 
 
