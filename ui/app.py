@@ -25,6 +25,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import requests
 from dotenv import load_dotenv
+from contextlib import contextmanager
 from flask import Flask, abort, render_template, request, redirect, url_for, session, flash, jsonify, make_response, g, send_from_directory
 from flask_socketio import SocketIO, disconnect, emit, join_room, leave_room
 
@@ -69,6 +70,7 @@ from job_manager import (
     prune_artifact_dirs,
 )
 import extensions
+import tenancy
 from uploaders import (
     TARGET_LABELS, upload_recipe_to_targets, upload_to_target,
     get_enabled_targets, format_targets,
@@ -755,6 +757,54 @@ class _RedactHandoffCode(logging.Filter):
 
 
 logging.getLogger('werkzeug').addFilter(_RedactHandoffCode())
+
+
+def _tenant_of(username: str | None) -> str | None:
+    """The tenant id an extension assigns to this account, or None: the default data.
+
+    An extension answers `tenant.resolve(username)` with an id for its own
+    accounts and None for the others, whose data stays in the default place.
+    """
+    if not username or not extensions.hooks.has('tenant.resolve'):
+        return None
+    tenant_id = extensions.hooks.first('tenant.resolve', username=username)
+    if tenant_id is not None and not tenancy.valid_id(tenant_id):
+        raise ValueError(f'tenant.resolve returned an invalid id {tenant_id!r}')
+    return tenant_id
+
+
+@contextmanager
+def _tenant_scope(username: str | None):
+    """Run work for `username` against that account's tenant (background jobs)."""
+    if not tenancy.is_strict():
+        yield
+        return
+    with tenancy.use(_tenant_of(username)):
+        yield
+
+
+@app.before_request
+def _enter_tenant():
+    """In a multi-tenant deployment, put each signed-in request in its tenant."""
+    if not tenancy.is_strict():
+        return None
+    identity = _current_identity()
+    if identity is not None:
+        g._tenant_token = tenancy.enter(_tenant_of(identity['username']))
+    return None
+
+
+@app.teardown_request
+def _leave_tenant(_exc):
+    token = g.pop('_tenant_token', None)
+    if token is not None:
+        tenancy.leave(token)
+
+
+@app.errorhandler(tenancy.TenantRequired)
+def _no_tenant(_exc):
+    """Kitchen data asked for with nobody signed in (a public share link, say)."""
+    return jsonify({'error': 'Not found'}), 404
 
 
 def _admit_job(user_id: str | None, url: str | None, kind: str) -> None:
@@ -3895,6 +3945,13 @@ def _build_preview_payload(upload: dict) -> dict:
 
 
 def resume_upload_job(job_id: str, jm) -> None:
+    """Upload-phase worker, run against the job owner's tenant."""
+    job = get_job(job_id)
+    with _tenant_scope(job.get('user_id') if job else None):
+        _resume_upload_job(job_id, jm)
+
+
+def _resume_upload_job(job_id: str, jm) -> None:
     """Upload-phase worker: push an approved artifact to its targets."""
     upload = get_pending_upload_by_job(job_id)
     job = get_job(job_id)
@@ -3948,6 +4005,13 @@ def _job_gate(job_id: str, user: str | None):
 
 
 def process_video_job(job_id, jm):
+    """Background task for a job, run against its owner's tenant."""
+    job = get_job(job_id)
+    with _tenant_scope(job.get('user_id') if job else None):
+        _process_video_job(job_id, jm)
+
+
+def _process_video_job(job_id, jm):
     """Background task — delegates to shared pipeline module."""
     from pipeline import (
         PipelineStats,
@@ -4191,6 +4255,9 @@ def _extension_sign_in(sub: str, *, username: str, email: str | None = None) -> 
 
 app.extensions['par'] = extensions.Services(sign_in=_extension_sign_in)
 extensions.load_extensions(app)
+# An extension that assigns tenants makes the kitchen fail closed: work with no
+# tenant chosen raises instead of reading the default data (tenancy.py).
+tenancy.set_strict(extensions.hooks.has('tenant.resolve'))
 
 
 # ===== SPA Catch-All Route =====
