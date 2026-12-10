@@ -2814,6 +2814,8 @@ def api_auth_status():
         'setup_required': _setup_required(),
         'mobile_auth_enabled': mobile_auth.mobile_auth_enabled(),
         'auth_disabled': False,
+        # An extension serves the email code sign-in (the web login page shows it).
+        'email_auth': bool(app.extensions['par'].features.get('email_auth')),
     })
 
 

@@ -121,6 +121,10 @@ class Services:
 
     def __init__(self, *, sign_in: Callable[..., dict]) -> None:
         self.sign_in = sign_in
+        # What an extension adds that clients should know about, reported by
+        # /api/auth/status. `email_auth`: it serves the email code sign-in at
+        # /cloud/auth/request and /cloud/auth/verify (the login page shows it).
+        self.features: dict[str, bool] = {}
 
 
 def configured_modules(raw: str | None = None) -> list[str]:

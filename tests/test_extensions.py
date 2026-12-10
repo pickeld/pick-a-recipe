@@ -168,3 +168,19 @@ def test_app_refuses_to_start_when_an_extension_is_missing():
     proc = run('import app', PAR_EXTENSIONS='par_ext_does_not_exist')
     assert proc.returncode != 0
     assert 'PAR_EXTENSIONS' in proc.stderr
+
+
+def test_auth_status_reports_email_auth_only_when_an_extension_turns_it_on(tmp_path):
+    (tmp_path / 'par_ext_email.py').write_text(textwrap.dedent('''
+        def init_app(app, hooks):
+            app.extensions['par'].features['email_auth'] = True
+    '''))
+    off = result(run('''
+        import app as ui_app
+        emit(value=ui_app.app.test_client().get('/api/auth/status').get_json()['email_auth'])
+    '''))
+    on = result(run('''
+        import app as ui_app
+        emit(value=ui_app.app.test_client().get('/api/auth/status').get_json()['email_auth'])
+    ''', PAR_EXTENSIONS='par_ext_email', PYTHONPATH=str(tmp_path)))
+    assert (off['value'], on['value']) == (False, True)
