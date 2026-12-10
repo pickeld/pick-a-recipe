@@ -24,7 +24,8 @@ from nutrition import (
 )
 
 UNITS = ("g", "kg", "ml", "l", "tsp", "tbsp", "cup", "fl_oz", "oz", "lb", "piece", "pinch", "none")
-GRAMS_BASES = ("stated", "converted", "typical_piece", "package", "estimated", "unknown")
+GRAMS_BASES = ("stated", "converted", "typical_piece", "package", "estimated", "unknown",
+               "negligible")
 NUTRITION_SOURCES = ("table", "open_food_facts", "estimate", "none")
 
 # Per 100 g, in the order of nutrition.NUTRIENT_KEYS. The upper bounds are what
@@ -123,7 +124,7 @@ def check_fact(raw: Any) -> dict | None:
     if unit not in UNITS or basis not in GRAMS_BASES or source not in NUTRITION_SOURCES:
         return None
     # A weight has to say where it came from.
-    if grams > 0 and basis == "unknown":
+    if grams > 0 and basis in ("unknown", "negligible"):
         return None
     # A line written as a weight (or a pinch) cannot weigh something else.
     if not _grams_agree(unit, amount, amount_max, grams):
@@ -219,13 +220,15 @@ def estimate_nutrition(ingredients: list[dict], servings: float | None) -> dict 
     "coverage", "looked_up", "estimated", "ingredients"}`` (kcal, g, mg), or
     None when nothing could be weighed and costed. ``coverage`` is the share of
     the weighed ingredients' grams, estimated weights included, that has
-    nutrition: None when no weight is known. ``looked_up`` counts lines costed
+    nutrition, capped by the share of the lines that matter (everything but
+    ``negligible`` ones) that were weighed and costed, so a main ingredient left
+    at 0 g lowers it: None when no weight is known. ``looked_up`` counts lines costed
     from the table or Open Food Facts, ``estimated`` those the model estimated.
     ``ingredients`` is the per-line breakdown (index, food, matched, grams,
     kcal, source, grams_basis).
     """
     total = _zero()
-    usable = matched = looked_up = estimated = 0
+    usable = matched = looked_up = estimated = negligible = 0
     weighed = covered = 0.0
     breakdown: list[dict[str, Any]] = []
     for index, item in enumerate(ingredients):
@@ -244,6 +247,9 @@ def estimate_nutrition(ingredients: list[dict], servings: float | None) -> dict 
             per_100g = dict(zip(PER_100G_KEYS, resolved[1]["n"])) if resolved else None
             source = ("table" if match_food(food) else "open_food_facts") if resolved else "none"
             basis = "converted" if grams else "unknown"
+        if basis == "negligible":
+            negligible += 1
+            line["grams_basis"] = basis
         if grams > 0:
             weighed += grams
             line.update(grams=round(grams, 1), grams_basis=basis)
@@ -265,10 +271,15 @@ def estimate_nutrition(ingredients: list[dict], servings: float | None) -> dict 
     # Both figures come from the unrounded sum, never one from the other's rounding.
     exact = dict(zip(NUTRIENT_KEYS, total))
     known = bool(servings and servings > 0)
+    # Weight share alone lets unweighed main lines drop out of the denominator.
+    mattering = usable - negligible
+    coverage = None
+    if weighed:
+        coverage = min(covered / weighed, matched / mattering if mattering else 1.0)
     return {
         "total": {k: round(v, 1) for k, v in exact.items()},
         "per_serving": {k: round(v / servings, 1) for k, v in exact.items()} if known else None,
         "matched": matched, "usable": usable, "servings": servings if known else None,
-        "coverage": round(covered / weighed, 3) if weighed else None,
+        "coverage": round(coverage, 3) if coverage is not None else None,
         "looked_up": looked_up, "estimated": estimated, "ingredients": breakdown,
     }

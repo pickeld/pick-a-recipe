@@ -185,8 +185,9 @@ def test_lines_without_facts_fall_back_to_the_table(offline):
     got = estimate_nutrition(rows, 2)
     assert got["total"]["calories"] == 728 + 387
     assert got["matched"] == 2 and got["usable"] == 3
-    # The unknown food has a weight but no nutrition: it lowers coverage.
-    assert got["coverage"] == pytest.approx(300 / 305, abs=0.001)
+    # The unknown food has a weight but no nutrition: it lowers coverage. By weight
+    # that is 300/305, by line 2/3; coverage is the lower (PAR-077).
+    assert got["coverage"] == pytest.approx(2 / 3, abs=0.001)
     assert [b["matched"] for b in got["ingredients"]] == [True, True, False]
 
 
@@ -202,8 +203,9 @@ def test_coverage_counts_estimated_weights_and_lines_without_nutrition():
 
 
 def test_a_zero_gram_line_is_not_counted_as_costed():
+    # Salt is "negligible" (PAR-077): it neither adds nutrition nor lowers coverage.
     rows = [row("flour", check_fact(fact())), row("pinch of salt", check_fact(
-        fact(amount=1, unit="pinch", grams=0, grams_basis="unknown")))]
+        fact(amount=1, unit="pinch", grams=0, grams_basis="negligible")))]
     got = estimate_nutrition(rows, 1)
     assert got["coverage"] == 1 and got["total"]["calories"] == 728
     assert (got["matched"], got["looked_up"], got["estimated"], got["usable"]) == (1, 1, 0, 2)
@@ -216,3 +218,38 @@ def test_a_valid_fact_still_validates_when_read_back():
     kept = check_fact(raw)
     assert kept is not None
     assert check_fact({**raw, **{k: kept[k] for k in ("amount", "amount_max", "grams")}}) == kept
+
+
+def _zero_line(food, basis):
+    return row(food, check_fact(fact(unit="none", grams=0, grams_basis=basis, nutrition_source="none")))
+
+
+def test_unweighed_main_lines_lower_coverage_and_hide_the_number():
+    # The PAR-077 curry: one weighed line, five mains the model left at 0 g.
+    rows = [row("rice", check_fact(fact(grams=200)))] + [
+        _zero_line(f, "unknown") for f in ("chicken", "yogurt", "ghee", "tomato paste", "paratha")]
+    got = estimate_nutrition(rows, 4)
+    assert got["coverage"] == pytest.approx(1 / 6, abs=0.001) and got["coverage"] < 0.4
+
+
+def test_negligible_lines_do_not_lower_coverage_but_unknown_ones_do():
+    base = [row("rice", check_fact(fact(grams=200)))]
+    assert estimate_nutrition(base + [_zero_line("salt", "negligible")], 1)["coverage"] == 1
+    assert estimate_nutrition(base + [_zero_line("salt", "unknown")], 1)["coverage"] == 0.5
+
+
+def test_estimated_mains_count_as_covered():
+    rows = [row("rice", check_fact(fact(grams=200))), row("chicken", check_fact(
+        fact(unit="none", grams=400, grams_basis="estimated", nutrition_source="estimate"))),
+        _zero_line("salt", "negligible")]
+    assert estimate_nutrition(rows, 4)["coverage"] == 1
+
+
+def test_a_table_line_that_is_not_weighed_lowers_the_line_share(offline):
+    rows = [row("flour", check_fact(fact())), row("sugar", None, "", "")]
+    assert estimate_nutrition(rows, 2)["coverage"] == 0.5
+
+
+def test_negligible_is_valid_only_at_zero_grams():
+    assert check_fact(fact(unit="none", grams=0, grams_basis="negligible", nutrition_source="none"))
+    assert check_fact(fact(unit="none", grams=5, grams_basis="negligible", nutrition_source="none")) is None
