@@ -272,6 +272,16 @@ key to both files.
 
 About 600 changed lines or fewer, excluding generated code. Split larger work.
 
+## Open source and the paid cloud
+
+This repo is the open-source app; the paid cloud is a private repo (`pickeld/pick-a-recipe-cloud`)
+that builds on it through generic extension seams (`ui/extensions.py`, `tenancy.py`; see
+[docs/cloud.md](docs/cloud.md)). Never add billing, ads, cloud secrets or product names to this repo.
+A change to a seam, a hook payload, `/api/auth/status` or the job pipeline hooks must keep the private
+repo's tests green: run `PAR_PUBLIC_REPO=<this checkout> python -m pytest tests admin/server/tests`
+there, and say in the PR that you did. If the cloud needs something this repo lacks, add a generic seam
+here rather than forking. Self-hosted behaviour must not change when no extension is loaded.
+
 ## Where things are documented
 
 - Server setup: [README.md](README.md) ("Manual Installation")
