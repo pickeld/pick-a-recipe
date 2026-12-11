@@ -79,6 +79,8 @@ export default defineConfig({
           // Server-rendered public pages; the SPA shell has no such routes.
           /^\/account-deletion/,
           /^\/privacy(?:[/?#]|$)/,
+          // The operator's admin console is served by another service under this path.
+          /^\/_manage(?:[/?#]|$)/,
         ],
         // No runtimeCaching: API answers, /auth and /socket.io go straight to the
         // network. Cache Storage cannot vary on the session cookie, so the worker
