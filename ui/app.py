@@ -2814,6 +2814,8 @@ def api_auth_status():
         'setup_required': _setup_required(),
         'mobile_auth_enabled': mobile_auth.mobile_auth_enabled(),
         'auth_disabled': False,
+        # An extension serves the email code sign-in (the web login page shows it).
+        'email_auth': bool(app.extensions['par'].features.get('email_auth')),
     })
 
 
@@ -4240,15 +4242,17 @@ admin_devices.init_app(
 # and hook callbacks; see extensions.py. Loaded after every explicit route and
 # before the catch-all below, which has to stay last.
 
-def _extension_sign_in(sub: str, *, username: str, email: str | None = None) -> dict:
+def _extension_sign_in(sub: str, *, username: str, email: str | None = None,
+                       is_admin: bool = False) -> dict:
     """Sign the current request's browser in as the account identified by `sub`.
 
     For an extension that authenticates people itself (a verified email, say).
-    The account is created on first use and is never an admin; `sub` is its
-    stable identity, the way an OIDC subject is, so it must not be reused for
-    anyone else. Returns the account row.
+    The account is created on first use; `sub` is its stable identity, the way
+    an OIDC subject is, so it must not be reused for anyone else. `is_admin`
+    is for the operator's own accounts only: it grants the settings pages, and
+    is re-applied at every sign-in. Returns the account row.
     """
-    account = upsert_oidc_user(sub, username, email=email, is_admin=False)
+    account = upsert_oidc_user(sub, username, email=email, is_admin=is_admin)
     _establish_session(account['username'], user_id=account['id'])
     return account
 

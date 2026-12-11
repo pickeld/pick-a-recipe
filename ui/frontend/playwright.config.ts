@@ -20,6 +20,11 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--host-resolver-rules=MAP lan.test 127.0.0.1'] } },
     },
     {
+      name: 'email-sign-in',
+      testMatch: 'email-sign-in.spec.ts',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
       name: 'app-mode',
       testMatch: 'app-mode.spec.ts',
       use: { ...devices['Pixel 7'], userAgent: devices['Pixel 7'].userAgent + APP_UA_SUFFIX },
