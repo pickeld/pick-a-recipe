@@ -1,0 +1,116 @@
+"""Extension loader: lets a separate package add behaviour without forking.
+
+A deployment lists importable modules in `PAR_EXTENSIONS` (comma separated).
+Each module must define `init_app(app, hooks)`. `app` is the Flask app, to
+register blueprints on; `hooks` is the shared `Hooks` registry, to subscribe
+callbacks. `app.extensions['par']` is a `Services` object with the few calls
+an extension needs from the app (`sign_in`). With the variable unset nothing is imported and every hook point is
+a no-op, so a self-hosted install behaves exactly as without this file.
+
+The public project ships no extension. Anything that needs this (accounts,
+billing, tenancy) lives outside this repository.
+
+A listed module that cannot be imported, or has no `init_app`, stops startup.
+Skipping it would leave a deployment running without the limits it relies on.
+"""
+
+import importlib
+import logging
+import os
+from collections.abc import Callable
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+ENV_VAR = 'PAR_EXTENSIONS'
+
+
+class ExtensionError(RuntimeError):
+    """A configured extension could not be loaded."""
+
+
+class Hooks:
+    """Named callback lists. Hook points call `emit` or `first`; nothing else.
+
+    Names are plain strings owned by the code that calls them, so a hook point
+    can be added without touching this class. Callbacks run in registration
+    order. An exception from a callback propagates to the hook point, which
+    decides whether it is fatal.
+    """
+
+    def __init__(self) -> None:
+        self._callbacks: dict[str, list[Callable[..., Any]]] = {}
+
+    def on(self, name: str, callback: Callable[..., Any]) -> None:
+        if not callable(callback):
+            raise TypeError(f'hook {name!r}: callback is not callable')
+        self._callbacks.setdefault(name, []).append(callback)
+
+    def has(self, name: str) -> bool:
+        return bool(self._callbacks.get(name))
+
+    def emit(self, name: str, **payload: Any) -> None:
+        """Call every callback for `name` with the payload as keywords."""
+        for callback in list(self._callbacks.get(name, ())):
+            callback(**payload)
+
+    def first(self, name: str, **payload: Any) -> Any:
+        """Return the first answer that is not None, or None.
+
+        Later callbacks do not run once one answers, so an answer is a veto.
+        """
+        for callback in list(self._callbacks.get(name, ())):
+            answer = callback(**payload)
+            if answer is not None:
+                return answer
+        return None
+
+
+hooks = Hooks()
+
+
+class Services:
+    """What the app lends an extension, at `app.extensions['par']`.
+
+    Kept to the few calls an extension cannot make without reaching into the
+    app's private functions, so those can change without breaking it.
+    """
+
+    def __init__(self, *, sign_in: Callable[..., dict]) -> None:
+        self.sign_in = sign_in
+
+
+def configured_modules(raw: str | None = None) -> list[str]:
+    """Module names from `PAR_EXTENSIONS`, in order, without blanks or repeats."""
+    if raw is None:
+        raw = os.environ.get(ENV_VAR, '')
+    names: list[str] = []
+    for part in raw.split(','):
+        name = part.strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def load_extensions(app, registry: Hooks | None = None, modules: list[str] | None = None) -> list[str]:
+    """Import each configured module and call its `init_app(app, hooks)`.
+
+    Returns the names loaded. Call it once, after the app's own routes and
+    before the SPA catch-all route, so an extension's routes win over the
+    catch-all while the app's explicit routes keep precedence.
+    """
+    registry = hooks if registry is None else registry
+    names = configured_modules() if modules is None else modules
+    loaded: list[str] = []
+    for name in names:
+        try:
+            module = importlib.import_module(name)
+        except Exception as exc:
+            raise ExtensionError(f'{ENV_VAR}: cannot import {name!r}: {exc}') from exc
+        init = getattr(module, 'init_app', None)
+        if not callable(init):
+            raise ExtensionError(f'{ENV_VAR}: {name!r} has no init_app(app, hooks)')
+        init(app, registry)
+        loaded.append(name)
+        logger.info('extension loaded: %s', name)
+    return loaded
