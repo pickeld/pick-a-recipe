@@ -262,6 +262,28 @@ JWT. Both shells follow the same contract:
 - With `SESSION_COOKIE_SECURE` on, a server reached over plain HTTP never gets
   the cookie back, so the handoff fails; the 30 s rule bounds the retries.
 
+## Management page
+
+The operator of the paid cloud has a management console at `pick-a-recipe.com/_manage` (a separate
+service; source in the private repo `pickeld/pick-a-recipe-cloud`, folder `admin/`). It is read-only
+and sees a sanitized snapshot, never the live databases.
+
+Every new feature, in this repo or the cloud one, is discussed with the owner before the PR opens:
+should the management page show it? That means a metric, a per-user field, a chart, an alert, or a
+control (disable, grant, delete). The PR description says the outcome in one line, either
+"Management page: not needed, because ..." or "Management page: shows X, tracked in <PR or card>".
+
+When the answer is yes, decide with the owner:
+
+- what is added to the snapshot (`par_cloud/export.py` in the cloud repo), which carries counts,
+  dates, sources and sites only, never keys, tokens, passwords, push data, recipe contents, titles or
+  full links;
+- whether the data exists today or needs a new event (for example cost per import);
+- for a control: it goes through a narrow internal API in `par_cloud` and is written to the audit
+  log, never by editing customer data from the console.
+
+A feature that only affects a self-hosted install has no cloud page to show: say so in one line.
+
 ## Localization
 
 Every new user-visible string, web or native, ships in English and Hebrew.
