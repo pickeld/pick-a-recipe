@@ -13,6 +13,8 @@ from datetime import datetime
 from contextlib import contextmanager
 from typing import Optional, List, Dict, Any, Callable, Iterable
 
+import extensions
+
 # Import defaults from config module to avoid duplication
 from config import DEFAULT_CONFIG
 
@@ -1066,6 +1068,11 @@ def update_job_progress(job_id: str, status: str, progress: int,
         return cursor.rowcount > 0
 
 
+def _job_ended(job_id: str, status: str) -> None:
+    """Tell extensions a job reached a terminal state (see extensions.py)."""
+    extensions.hooks.notify('job.ended', job_id=job_id, status=status)
+
+
 def fail_job(job_id: str, error_message: str) -> bool:
     """Mark a job as failed."""
     with get_db() as conn:
@@ -1076,7 +1083,10 @@ def fail_job(job_id: str, error_message: str) -> bool:
             WHERE id = ?
         ''', (error_message, job_id))
         conn.commit()
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    if changed:
+        _job_ended(job_id, 'failed')
+    return changed
 
 
 def cancel_job(job_id: str) -> bool:
@@ -1089,7 +1099,10 @@ def cancel_job(job_id: str) -> bool:
             WHERE id = ?
         ''', (job_id,))
         conn.commit()
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    if changed:
+        _job_ended(job_id, 'cancelled')
+    return changed
 
 
 def complete_job(job_id: str) -> bool:
@@ -1102,7 +1115,10 @@ def complete_job(job_id: str) -> bool:
             WHERE id = ?
         ''', (job_id,))
         conn.commit()
-        return cursor.rowcount > 0
+        changed = cursor.rowcount > 0
+    if changed:
+        _job_ended(job_id, 'completed')
+    return changed
 
 
 def delete_job(job_id: str) -> bool:
@@ -1693,6 +1709,7 @@ def sweep_stale_leases(*, max_attempts: int = 3,
                        backoff_base_seconds: int = 60) -> Dict[str, int]:
     """Requeue running jobs whose worker lease lapsed; fail repeat losers."""
     requeued = given_up = 0
+    gave_up_ids: list[str] = []
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
@@ -1731,7 +1748,10 @@ def sweep_stale_leases(*, max_attempts: int = 3,
                     WHERE id = ?
                 ''', (attempts, row['id']))
                 given_up += 1
+                gave_up_ids.append(row['id'])
         conn.commit()
+    for job_id in gave_up_ids:
+        _job_ended(job_id, 'failed')
     return {'requeued': requeued, 'failed': given_up}
 
 

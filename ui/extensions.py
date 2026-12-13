@@ -22,6 +22,19 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Hook points the app calls (keyword payloads):
+#   job.admit(user, url, kind)          before a job is created; kind is 'url' or
+#                                       'upload' (url is None before an upload
+#                                       arrives). Raise JobRefused to refuse.
+#   job.measured(job_id, user, kind, seconds)
+#                                       once the length is known and before the
+#                                       costly work; kind is 'video' or 'page',
+#                                       seconds None when unknown (always for a
+#                                       page). Raise JobRefused to fail the job.
+#   job.ended(job_id, status)           a job reached completed, failed,
+#                                       cancelled or expired. May fire more than
+#                                       once for one job: handle it idempotently.
+
 ENV_VAR = 'PAR_EXTENSIONS'
 
 
@@ -29,8 +42,20 @@ class ExtensionError(RuntimeError):
     """A configured extension could not be loaded."""
 
 
+class JobRefused(Exception):
+    """Raised by a `job.admit` or `job.measured` callback to refuse an import.
+
+    `message` is shown to the person; `code` is what a client branches on.
+    """
+
+    def __init__(self, message: str, *, code: str = 'refused', status: int = 402,
+                 retry_after: int | None = None) -> None:
+        super().__init__(message)
+        self.message, self.code, self.status, self.retry_after = message, code, status, retry_after
+
+
 class Hooks:
-    """Named callback lists. Hook points call `emit` or `first`; nothing else.
+    """Named callback lists. Hook points call `emit`, `notify` or `first`.
 
     Names are plain strings owned by the code that calls them, so a hook point
     can be added without touching this class. Callbacks run in registration
@@ -53,6 +78,18 @@ class Hooks:
         """Call every callback for `name` with the payload as keywords."""
         for callback in list(self._callbacks.get(name, ())):
             callback(**payload)
+
+    def notify(self, name: str, **payload: Any) -> None:
+        """Like `emit`, for events that report something already done.
+
+        A callback that raises is logged and the rest still run: the caller is
+        in the middle of finishing a job and must not fail because of it.
+        """
+        for callback in list(self._callbacks.get(name, ())):
+            try:
+                callback(**payload)
+            except Exception:
+                logger.exception('extension hook %s failed', name)
 
     def first(self, name: str, **payload: Any) -> Any:
         """Return the first answer that is not None, or None.

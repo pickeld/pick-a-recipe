@@ -68,6 +68,7 @@ from job_manager import (
     init_job_manager, get_job_manager, resolve_max_concurrent,
     prune_artifact_dirs,
 )
+import extensions
 from uploaders import (
     TARGET_LABELS, upload_recipe_to_targets, upload_to_target,
     get_enabled_targets, format_targets,
@@ -756,6 +757,21 @@ class _RedactHandoffCode(logging.Filter):
 logging.getLogger('werkzeug').addFilter(_RedactHandoffCode())
 
 
+def _admit_job(user_id: str | None, url: str | None, kind: str) -> None:
+    """Let extensions refuse an import before a job exists (hook job.admit)."""
+    extensions.hooks.emit('job.admit', user=user_id, url=url, kind=kind)
+
+
+@app.errorhandler(extensions.JobRefused)
+def _job_refused(exc: extensions.JobRefused):
+    """An extension refused an import: the same {error, code} shape as the other refusals."""
+    response = jsonify({'error': exc.message, 'code': exc.code})
+    response.status_code = exc.status
+    if exc.retry_after:
+        response.headers['Retry-After'] = str(exc.retry_after)
+    return response
+
+
 def _start_job_for_url(url: str, *, retry_from_history_id: int | None = None,
                        priority: int = 0, user_id: str | None = None,
                        on_created: Callable[[str], None] | None = None) -> dict:
@@ -765,6 +781,7 @@ def _start_job_for_url(url: str, *, retry_from_history_id: int | None = None,
     jm = get_job_manager()
     if user_id is None:
         user_id = _current_username()
+    _admit_job(user_id, url, 'upload' if video_upload.is_upload_url(url) else 'url')
     job_id = jm.create_new_job(
         url, retry_from_history_id=retry_from_history_id,
         priority=priority, user_id=user_id,
@@ -2130,6 +2147,12 @@ def create_upload_job():
     ticket, refusal = _intake_begin()
     if refusal is not None:
         return refusal
+    try:
+        # Before the body is read: a refused upload should not be sent first.
+        _admit_job(_current_username(), None, 'upload')
+    except extensions.JobRefused:
+        _intake_release(ticket)
+        raise
     try:
         video_upload.check_capacity()
     except video_upload.UploadRejected as exc:
@@ -3913,6 +3936,17 @@ def resume_upload_job(job_id: str, jm) -> None:
     jm.complete_job(job_id, recipe_data, image_path, final_target)
 
 
+def _job_gate(job_id: str, user: str | None):
+    """The pipeline's gate for this job: extensions may refuse it once its length is known."""
+    def gate(kind: str, seconds: float | None) -> str | None:
+        try:
+            extensions.hooks.emit('job.measured', job_id=job_id, user=user, kind=kind, seconds=seconds)
+        except extensions.JobRefused as exc:
+            return exc.message
+        return None
+    return gate
+
+
 def process_video_job(job_id, jm):
     """Background task — delegates to shared pipeline module."""
     from pipeline import (
@@ -3956,10 +3990,12 @@ def process_video_job(job_id, jm):
         )
 
     owner = job.get('user_id')
+    gate = _job_gate(job_id, owner) if extensions.hooks.has('job.measured') else None
     if video_upload.is_upload_url(job['url']):
-        result = video_upload.run_job(job, reporter, stats=stats, preview=preview, username=owner)
+        result = video_upload.run_job(job, reporter, stats=stats, preview=preview, username=owner, gate=gate)
     else:
-        result = run_url_pipeline(job['url'], reporter, stats=stats, preview=preview, username=owner)
+        result = run_url_pipeline(job['url'], reporter, stats=stats, preview=preview, username=owner,
+                                  gate=gate)
 
     if result.awaiting_approval:
         # Slot-free approval: worker returns; the slot is now free and the
@@ -4139,8 +4175,6 @@ admin_devices.init_app(
 # Optional extensions named in PAR_EXTENSIONS (none by default). They add routes
 # and hook callbacks; see extensions.py. Loaded after every explicit route and
 # before the catch-all below, which has to stay last.
-import extensions  # noqa: E402
-
 
 def _extension_sign_in(sub: str, *, username: str, email: str | None = None) -> dict:
     """Sign the current request's browser in as the account identified by `sub`.
