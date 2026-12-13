@@ -344,12 +344,29 @@ export const api = {
       setup_required: boolean
       mobile_auth_enabled: boolean
       auth_disabled: boolean
+      /** An extension serves the email code sign-in. */
+      email_auth?: boolean
     }>('/api/auth/status'),
 
   localLogin: (username: string, password: string) =>
     request<{ user: string; is_admin: boolean }>('/auth/local/login', {
       method: 'POST',
       json: { username, password },
+      handle401: true,
+    }),
+
+  /** Ask for a sign-in code by email. A first sign-in creates the account. */
+  emailCodeRequest: (email: string) =>
+    request<{ ok: true; resend_in: number; code_length: number }>('/cloud/auth/request', {
+      method: 'POST',
+      json: { email },
+      handle401: true,
+    }),
+
+  emailCodeVerify: (email: string, code: string) =>
+    request<{ ok: true; new_account: boolean; free_import: string }>('/cloud/auth/verify', {
+      method: 'POST',
+      json: { email, code },
       handle401: true,
     }),
 

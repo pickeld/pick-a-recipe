@@ -178,6 +178,7 @@ python main.py --no-upload "https://www.youtube.com/watch?v=VIDEO_ID"   # print 
 | [Configuration](docs/configuration.md) | Settings, AI providers, nutrition, every environment variable, push notifications |
 | [Authentication](docs/authentication.md) | Local accounts and admins, single sign-on (OIDC) with provider examples, mobile app sign-in |
 | [Deployment](docs/deployment.md) | The Docker image and its tags, building from source, how yt-dlp stays current |
+| [Open source and the cloud](docs/cloud.md) | What this repo contains and what the paid cloud adds, the extension seams, and how a change flows between them |
 | [Mobile apps](docs/mobile.md) | The Android and iOS apps, the session contract, release lanes |
 | [Troubleshooting](docs/troubleshooting.md) | Instagram downloads and other known issues |
 | [Web UI](ui/README.md) | Frontend architecture and development |
