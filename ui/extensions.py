@@ -31,6 +31,12 @@ logger = logging.getLogger(__name__)
 #                                       costly work; kind is 'video' or 'page',
 #                                       seconds None when unknown (always for a
 #                                       page). Raise JobRefused to fail the job.
+#   tenant.resolve(username)            which tenant a signed-in account's data
+#                                       belongs to: return an id (letters,
+#                                       digits, - and _, up to 64) or None for
+#                                       the default data. Any callback for this
+#                                       hook makes the kitchen fail closed (see
+#                                       tenancy.py). Use `first`, not `emit`.
 #   job.ended(job_id, status)           a job reached completed, failed,
 #                                       cancelled or expired. May fire more than
 #                                       once for one job: handle it idempotently.

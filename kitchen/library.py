@@ -6,6 +6,7 @@ import base64
 import json
 import threading
 
+import tenancy
 from helpers import setup_logger
 from kitchen import db, recipes
 
@@ -92,7 +93,9 @@ def start_backfill_thread() -> threading.Thread:
     """Run the backfill without holding up the server start."""
     def run() -> None:
         try:
-            backfill_from_history()
+            # The default data: this copies the operator's own history.
+            with tenancy.use(None):
+                backfill_from_history()
         except Exception as exc:
             logger.warning("[Kitchen] history backfill failed: %s", exc)
 

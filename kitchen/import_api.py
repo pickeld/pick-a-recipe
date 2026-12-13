@@ -8,6 +8,7 @@ may run them, and they run as a background job.
 
 from __future__ import annotations
 
+import contextvars
 import os
 import secrets
 import tempfile
@@ -370,8 +371,10 @@ def remote_import(kind: str):
             "id": job_id, "kind": kind, "status": "running", "total": len(ids), "done": 0,
             "imported": 0, "skipped": 0, "failed": [], "user": current_user(), "finished": None,
         }
+    # The thread starts with an empty context: carry the request's tenant into it.
     threading.Thread(
-        target=_run_remote, args=(job_id, kind, ids, on_duplicate, current_user()),
+        target=contextvars.copy_context().run,
+        args=(_run_remote, job_id, kind, ids, on_duplicate, current_user()),
         name=f"kitchen-import-{kind}", daemon=True,
     ).start()
     return jsonify({"job_id": job_id}), 202

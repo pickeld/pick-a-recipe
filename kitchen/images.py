@@ -11,6 +11,7 @@ import os
 import uuid
 
 from helpers import setup_logger
+import tenancy
 from kitchen.db import IMAGES_DIR
 
 logger = setup_logger(__name__)
@@ -72,12 +73,19 @@ def prepare_image_bytes(data: bytes) -> bytes:
     return _reencode(data)
 
 
+def _root() -> str:
+    """The image folder of the tenant in effect (the default one without a tenant)."""
+    tenant = tenancy.current()
+    return IMAGES_DIR if tenant is None else tenancy.images_dir(tenant)
+
+
 def store_image_bytes(data: bytes) -> str:
     """Validate, re-encode and store. Returns the stored filename."""
     encoded = prepare_image_bytes(data)
-    os.makedirs(IMAGES_DIR, exist_ok=True)
+    root = _root()
+    os.makedirs(root, exist_ok=True)
     filename = f"{uuid.uuid4().hex}.jpg"
-    with open(os.path.join(IMAGES_DIR, filename), "wb") as fh:
+    with open(os.path.join(root, filename), "wb") as fh:
         fh.write(encoded)
     return filename
 
@@ -100,8 +108,8 @@ def image_path(filename: str) -> str | None:
     """Absolute path for a stored filename, refusing anything outside IMAGES_DIR."""
     if not filename or os.path.basename(filename) != filename or not filename.endswith(".jpg"):
         return None
-    full = os.path.realpath(os.path.join(IMAGES_DIR, filename))
-    root = os.path.realpath(IMAGES_DIR)
+    root = os.path.realpath(_root())
+    full = os.path.realpath(os.path.join(root, filename))
     if os.path.dirname(full) != root or not os.path.isfile(full):
         return None
     return full
