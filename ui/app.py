@@ -173,28 +173,14 @@ def _web_build() -> str:
         return digest
 
 
-@app.route('/manifest.json')
-def serve_manifest():
-    dist_manifest = os.path.join(FRONTEND_DIST, 'manifest.webmanifest')
-    if os.path.exists(dist_manifest):
-        response = make_response(send_from_directory(FRONTEND_DIST, 'manifest.webmanifest'))
-        response.headers['Content-Type'] = 'application/manifest+json'
-        response.headers['Cache-Control'] = 'public, max-age=3600'
-        return response
-    response = make_response(app.send_static_file('manifest.json'))
-    response.headers['Content-Type'] = 'application/manifest+json'
-    response.headers['Cache-Control'] = 'public, max-age=3600'
-    return response
-
 @app.route('/sw.js')
-def serve_sw():
-    dist_sw = os.path.join(FRONTEND_DIST, 'sw.js')
-    if os.path.exists(dist_sw):
-        response = make_response(send_from_directory(FRONTEND_DIST, 'sw.js'))
-        response.headers['Content-Type'] = 'application/javascript'
-        response.headers['Service-Worker-Allowed'] = '/'
-        response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-        return response
+def serve_retired_sw():
+    """A worker that removes itself, for browsers that installed the old PWA.
+
+    Their registered worker re-checks this URL, finds this script and replaces
+    itself with it; see static/sw.js. Always the static copy: no build ships a
+    worker any more.
+    """
     response = make_response(app.send_static_file('sw.js'))
     response.headers['Content-Type'] = 'application/javascript'
     response.headers['Service-Worker-Allowed'] = '/'
@@ -959,7 +945,7 @@ def tasks_page():
 
 @app.route('/share', methods=['GET', 'POST'])
 def share():
-    """Handle shared URLs from PWA share_target.
+    """Handle a shared link or text sent to /share.
     
     NOTE: This route intentionally does NOT require login so that Android's
     share_target can POST data before authentication. The URL is saved to

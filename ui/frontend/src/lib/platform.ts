@@ -436,7 +436,7 @@ export const platform = {
 
   haptic: { play: playHaptic },
 
-  /** The app's own notifications (bridge level 3). The browser's web push stays in lib/push.ts. */
+  /** The app's own notifications (bridge level 3). */
   push: {
     isAvailable: nativePush,
     status: appPushStatus,

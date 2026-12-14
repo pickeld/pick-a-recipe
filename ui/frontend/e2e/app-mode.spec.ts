@@ -58,20 +58,25 @@ test.describe('with an expired session', () => {
   })
 })
 
-test('removes a worker left from browser use, reloading once', async ({ page }) => {
+test('removes a worker left from browser use, reloading once', async ({ page, context }) => {
+  // The site ships no worker any more, so a stand-in plays the one an earlier version left behind.
+  await context.route(/\/legacy-sw\.js$/, (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: "self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim())); self.addEventListener('fetch', () => {})",
+    }))
   // A static file, not the SPA, so the app's own cleanup cannot run here.
   await page.goto('/favicon-96x96.png')
   await page.evaluate(async () => {
-    await navigator.serviceWorker.register('/sw.js')
+    await navigator.serviceWorker.register('/legacy-sw.js')
     await navigator.serviceWorker.ready
     if (!navigator.serviceWorker.controller) {
       await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }))
     }
     await (await caches.open('unrelated')).put('/unrelated', new Response('kept'))
+    await (await caches.open('workbox-precache-v2-https://x/')).put('/index.html', new Response('shell'))
     await (await caches.open('par-img-v1:somebody')).put('/api/kitchen/images/i1', new Response('jpeg'))
   })
-  const seeded = await page.evaluate(() => caches.keys())
-  expect(seeded.some((name) => name.startsWith('workbox-precache-'))).toBe(true)
 
   const loads: string[] = []
   page.on('load', () => loads.push(page.url()))

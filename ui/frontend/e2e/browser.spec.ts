@@ -28,7 +28,7 @@ async function stubExecCommand(page: Page): Promise<void> {
 const lanOrigin = (baseURL: string | undefined) => String(baseURL).replace('127.0.0.1', 'lan.test')
 const copied = (page: Page) => page.evaluate(() => window.__copied)
 
-test('the browser keeps the sidebar, the header and the PWA worker', async ({ page }) => {
+test('the browser keeps the sidebar and the header, and runs no service worker', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Pick-a-Recipe' })).toBeVisible()
   await expect(page.locator('[data-slot="sidebar"]').first()).toBeVisible()
@@ -36,7 +36,8 @@ test('the browser keeps the sidebar, the header and the PWA worker', async ({ pa
   await expect(page.locator('a[href="/logout"]')).toBeVisible()
   await expect(page.locator('html')).not.toHaveClass(/native-app/)
 
-  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated')
+  expect(await page.evaluate(() => navigator.serviceWorker.controller)).toBeNull()
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0)
   expect(await page.evaluate(() => window.__sent)).toEqual([])
 })
 
@@ -294,95 +295,4 @@ test('emptying a shopping list asks first, and does nothing when the user cancel
   await page.getByRole('menuitem', { name: 'Empty this list' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Empty this list' }).click()
   await expect.poll(() => cleared).toEqual([{ list_id: 1, all: true }])
-})
-
-test.describe('the PWA worker', () => {
-  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
-  const imageCache = (page: Page) => `par-img-v1:${new URL(page.url()).origin}|cook`
-  const cachedPaths = (page: Page, cache: string) =>
-    page.evaluate(async (name) => (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname), cache)
-
-  /** Loads the library once the worker controls the page, with the confirmed user already known to it. */
-  async function openUnderWorker(page: Page) {
-    await page.goto('/library')
-    // Installing the precache can take longer than an expect.poll under load.
-    await page.evaluate(async () => {
-      await navigator.serviceWorker.ready
-      if (!navigator.serviceWorker.controller) {
-        await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }))
-      }
-    })
-    await expect.poll(async () => Object.keys(await offlineStore(page))).toContain(`par:scope:${new URL(page.url()).origin}`)
-    await page.reload()
-  }
-
-  test.beforeEach(async ({ context }) => {
-    await context.route(/\/api\/kitchen\/recipes(\?.*)?$/, (route) =>
-      route.fulfill({ json: { items: [{ ...recipe('a'), image_url: '/api/kitchen/images/i1' }], total: 1, limit: 24, offset: 0 } }))
-    await context.route(/\/api\/kitchen\/images\/i1$/, (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
-  })
-
-  test('reloads offline with the saved library and this user’s cached recipe images', async ({ page, context }) => {
-    await openUnderWorker(page)
-    await expect.poll(() => cachedPaths(page, imageCache(page))).toEqual(['/api/kitchen/images/i1'])
-    await expect.poll(() => persistedQueries(page)).toContain('Recipe A')
-
-    await context.setOffline(true)
-    const image = page.waitForResponse((response) => response.url().endsWith('/api/kitchen/images/i1'))
-    await page.reload()
-    await expect(page.getByRole('heading', { name: 'Recipe A' })).toBeVisible()
-    const served = await image
-    expect([served.status(), served.fromServiceWorker()]).toEqual([200, true])
-  })
-
-  test('keeps no API answer and leaves sign-in routes to the network', async ({ page, context }) => {
-    await context.route(/\/(auth|api\/mobile)\//, (route) => route.fulfill({ json: { ok: true } }))
-    await openUnderWorker(page)
-    const viaWorker: string[] = []
-    page.on('response', (response) => {
-      const { pathname } = new URL(response.url())
-      if (response.fromServiceWorker() && /^\/(api|auth)\//.test(pathname) && !pathname.startsWith('/api/kitchen/images/')) viaWorker.push(pathname)
-    })
-    await page.evaluate(async (paths) => {
-      for (const path of paths) await fetch(path)
-    }, ['/api/kitchen/recipes', '/api/kitchen/shopping/lists', '/api/me', '/api/mobile/web-session', '/auth/app-session?code=c1&next=/', '/auth/refresh'])
-    const handoff = await page.goto('/auth/app-session?code=c2&next=/')
-    expect([handoff?.fromServiceWorker(), await handoff?.json()]).toEqual([false, { ok: true }])
-
-    await page.goto('/library')
-    const cached = await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async (name) =>
-      (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname)))).flat())
-    expect(cached.filter((path) => /^\/(api|auth)\//.test(path) && !path.startsWith('/api/kitchen/images/'))).toEqual([])
-    expect(viaWorker).toEqual([])
-  })
-
-  test('does not keep an image that arrives after a purge', async ({ page, context }) => {
-    let release = () => {}
-    const held = new Promise<void>((resolve) => (release = resolve))
-    let reached = false
-    await context.route(/\/api\/kitchen\/images\/slow$/, async (route) => {
-      reached = true
-      await held
-      await route.fulfill({ contentType: 'image/png', body: PNG })
-    })
-    await openUnderWorker(page)
-    // Settled, so the page's own identity check cannot write the scope back after the test removes it.
-    await page.waitForLoadState('networkidle')
-    const fetching = page.evaluate(() => fetch('/api/kitchen/images/slow').then((response) => response.status))
-    await expect.poll(() => reached).toBe(true)
-    // What a purge does to the worker's view, without leaving the page.
-    await page.evaluate((key) => new Promise<void>((resolve, reject) => {
-      const opened = indexedDB.open('pick-a-recipe', 1)
-      opened.onsuccess = () => {
-        const tx = opened.result.transaction('kv', 'readwrite')
-        tx.objectStore('kv').delete(key)
-        tx.oncomplete = () => resolve()
-        tx.onabort = () => reject(tx.error)
-      }
-    }), `par:scope:${new URL(page.url()).origin}`)
-    release()
-    expect(await fetching).toBe(200)
-    await page.waitForLoadState('networkidle')
-    expect(await cachedPaths(page, imageCache(page))).not.toContain('/api/kitchen/images/slow')
-  })
 })

@@ -9,7 +9,7 @@ A modern web interface for the Pick-a-Recipe video recipe extractor.
 - 📊 **Real-time Progress** - Watch the extraction process with live updates
 - ⚙️ **Configuration Management** - Save all settings through the web interface
 - 🎨 **shadcn/ui design system** — dark-first theming with light mode, React + Tailwind v4
-- 📱 **PWA** — installable, Android share-target, web push notifications
+- 📱 **Native apps** — Android and iOS apps wrap this web UI; the site itself is not an installable PWA and sends no web push
 
 ## Architecture
 
@@ -20,12 +20,12 @@ to the legacy Jinja templates in `templates/` when no build exists, so older
 deployments keep working without Node.
 
 Caching of the build: `index.html` and every route that serves it are sent
-with `Cache-Control: no-cache`, so a browser or a mobile WebView without a
-service worker revalidates the shell on each load. Files in `dist/assets/`
+with `Cache-Control: no-cache`, so a browser or a mobile WebView
+revalidates the shell on each load. Files in `dist/assets/`
 named the way Vite names them, `<name>-<8-char base64url hash>.<ext>` (for
 example `index-Cym_ksCI.js`), are sent as
 `public, max-age=31536000, immutable`. Every other file in `dist/`, such as
-`push-sw.js`, `workbox-*.js` or `manifest.webmanifest`, gets `no-cache`. The
+`favicon.ico`, gets `no-cache`. The
 match is on the name pattern alone, so do not add a `public/assets/` folder:
 its files would land in `dist/assets/` unhashed, and one named like
 `logo-original.svg` would be cached for a year. If you change

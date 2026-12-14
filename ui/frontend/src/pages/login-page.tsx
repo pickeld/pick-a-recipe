@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Download, TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import { api } from '@/lib/api'
 import {
   CODE_LENGTH,
@@ -14,48 +14,6 @@ import { BrandLogo } from '@/components/brand-logo'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-
-type BeforeInstallPromptEvent = Event & {
-  prompt: () => Promise<{ outcome: 'accepted' | 'dismissed' }>
-}
-
-function useInstallPrompt() {
-  const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null)
-  const [installed, setInstalled] = useState(false)
-
-  useEffect(() => {
-    const onPrompt = (e: Event) => {
-      setDeferredPrompt(e as BeforeInstallPromptEvent)
-    }
-    const onInstalled = () => {
-      setInstalled(true)
-      setDeferredPrompt(null)
-    }
-    window.addEventListener('beforeinstallprompt', onPrompt)
-    window.addEventListener('appinstalled', onInstalled)
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onPrompt)
-      window.removeEventListener('appinstalled', onInstalled)
-    }
-  }, [])
-
-  const install = async () => {
-    if (!deferredPrompt) return
-    const { outcome } = await deferredPrompt.prompt()
-    if (outcome === 'accepted') {
-      setDeferredPrompt(null)
-    }
-  }
-
-  const isIosSafari = /iphone|ipad|ipod/i.test(navigator.userAgent) &&
-    /safari/i.test(navigator.userAgent) &&
-    !/(chrome|crios|fxios)/i.test(navigator.userAgent)
-
-  const showInstall = !installed && !isIosSafari && deferredPrompt !== null
-
-  return { showInstall, install }
-}
 
 function ErrorNotice({ message }: { message: string }) {
   return (
@@ -155,9 +113,6 @@ function EmailCodeForm() {
         <Button type="submit" size="lg" className="w-full" disabled={busy}>
           {busy ? 'Sending…' : 'Email me a code'}
         </Button>
-        <p className="text-center text-xs text-muted-foreground">
-          New here? Enter your email and we will create your account. No password needed.
-        </p>
       </form>
     )
   }
@@ -300,8 +255,6 @@ export function LoginPage() {
     retry: false,
   })
 
-  const { showInstall, install } = useInstallPrompt()
-
   const ssoEnabled = data?.sso_enabled ?? true
   const ssoProviderName = data?.sso_provider_name || 'SSO'
   const localAuth = data?.local_auth_enabled ?? false
@@ -365,18 +318,6 @@ export function LoginPage() {
                   to use local accounts instead.
                 </span>
               </div>
-            )}
-
-            {showInstall && (
-              <Button
-                variant="secondary"
-                size="lg"
-                className="w-full"
-                onClick={() => void install()}
-              >
-                <Download />
-                Install App
-              </Button>
             )}
           </CardContent>
         </Card>

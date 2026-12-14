@@ -55,7 +55,7 @@ export const persistKey = (scope: string) => `rq:v1:${scope}`
 export const scopedKey = (scope: string, name: string) => `${scope}|${name}`
 export const lastUserKey = (origin: string) => `par:lastUser:${origin}`
 export const purgeMarkerKey = (origin: string) => `par:purge:${origin}`
-/** The confirmed user's scope, which the service worker names its image cache after (public/offline-sw.js). */
+/** The confirmed user's scope. The retired service worker named its image cache after it; nothing reads it now. */
 export const imageScopeKey = (origin: string) => `par:scope:${origin}`
 
 type KeyStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
@@ -183,7 +183,7 @@ export async function purgeOffline({ kv, storage, caches, origin, token, user, k
   await Promise.all([kv.purge(what, purgeMarkerKey(origin), token), dropCaches(caches)])
 }
 
-// The service worker's runtime caches cannot vary on the session cookie, so they go too.
+// Caches left by the retired service worker cannot vary on the session cookie, so they go too.
 async function dropCaches(caches: PurgeTarget['caches']): Promise<void> {
   try {
     const names = (await caches?.keys()) ?? []
