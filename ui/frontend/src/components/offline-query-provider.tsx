@@ -99,8 +99,6 @@ export function OfflineQueryProvider({ client, children }: { client: QueryClient
     rememberLastUser(identity.user)
     const next = await activateScope(idbStore, ORIGIN, identity.user)
     if (await adoptLegacy(next).then(() => true, () => false)) settled.current = next
-    // If both the purge above and this write fail, the service worker keeps the previous scope's image
-    // cache name until the next successful announce. Image responses only, keyed by URL; accepted as rare.
     void announceScope(next)
     activeRef.current = next
     setActive(next)

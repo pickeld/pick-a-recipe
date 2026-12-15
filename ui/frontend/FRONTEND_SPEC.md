@@ -61,7 +61,7 @@ Both `navigator` overrides relax only bare `navigator`. Override entries are not
 | `src/pages/tasks-page.tsx` | `ui/templates/tasks.html` + `ui/static/js/tasks.js` |
 | `src/pages/settings-page.tsx` | `ui/templates/settings.html` (+ its inline script) |
 
-Read those files before implementing. Preserve every user-visible capability (batch input limits of 50, polling fallbacks, confirm flows, admin-only controls, share-target auto-start via `sessionStorage` handoff, PWA install prompt on login page).
+Read those files before implementing. Preserve every user-visible capability (batch input limits of 50, polling fallbacks, confirm flows, admin-only controls, share-target auto-start via `sessionStorage` handoff).
 
 ## Shared components (owned by the home-page task)
 

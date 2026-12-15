@@ -1,5 +1,5 @@
 /**
- * Browser notifications and push subscription helpers.
+ * Browser notifications for the legacy templates.
  */
 window.PickARecipeNotifications = {
     async requestPermission() {
@@ -24,27 +24,6 @@ window.PickARecipeNotifications = {
             };
         } catch (e) {
             console.warn('Notification failed', e);
-        }
-    },
-
-    async subscribePush() {
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
-        try {
-            const reg = await navigator.serviceWorker.ready;
-            const sub = await reg.pushManager.subscribe({
-                userVisibleOnly: true,
-                applicationServerKey: null,
-            }).catch(() => null);
-            if (!sub) return false;
-            await fetch('/api/push/subscribe', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ subscription: sub.toJSON() }),
-            });
-            return true;
-        } catch (e) {
-            console.warn('Push subscribe failed', e);
-            return false;
         }
     },
 

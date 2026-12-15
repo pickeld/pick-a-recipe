@@ -5,7 +5,7 @@ import en from '@/locales/en'
 import he from '@/locales/he'
 import { dirFor, initialLanguage, queryLanguage } from '@/lib/language'
 import { isNativeApp } from '@/lib/native/app-mode'
-import { syncPushLanguage } from '@/lib/push'
+import { platform } from '@/lib/platform'
 
 export { dirFor }
 
@@ -64,7 +64,8 @@ void i18n.use(initReactI18next).init({
 applyDocument(i18n.language)
 i18n.on('languageChanged', (lang) => {
   applyDocument(lang)
-  void syncPushLanguage(lang)
+  // The app holds this device's push subscription; a browser has none.
+  platform.push.syncLanguage(lang)
   save(lang)
 })
 

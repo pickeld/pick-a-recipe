@@ -3,14 +3,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { BellIcon } from 'lucide-react'
 
-import { ApiError } from '@/lib/api'
-import {
-  currentSubscription,
-  disablePush,
-  enablePush,
-  isPushSupported,
-  permissionState,
-} from '@/lib/push'
 import {
   Card,
   CardContent,
@@ -38,15 +30,14 @@ const APP_ERRORS = new Set([...SUBSCRIBE_ERRORS, 'permission_denied', 'push_unav
  * Per-device notification opt-in. Shown to every user, admin or not — this is
  * a personal preference, not instance configuration.
  *
- * In the app, its WebViews run no service worker, so the app's own push (bridge
- * level 3) takes over; an older app shows nothing.
+ * Only the app sends notifications (bridge level 3): a browser gets none, and
+ * an older app shows nothing.
  */
 export function NotificationsCard() {
-  if (!isNativeApp()) return <BrowserNotificationsCard />
-  return platform.push.isAvailable() ? <AppNotificationsCard /> : null
+  return isNativeApp() && platform.push.isAvailable() ? <AppNotificationsCard /> : null
 }
 
-/** The app owns this device's subscription; the state comes from the app, never from web push. */
+/** The app owns this device's subscription; the state comes from the app. */
 function AppNotificationsCard() {
   const { t, i18n } = useTranslation()
   const [status, setStatus] = useState<AppPushStatus | null>(null)
@@ -110,101 +101,6 @@ function AppNotificationsCard() {
           <p className={blocked && supported ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
             {!supported ? t('notifications.app.unsupported') : blocked ? t('notifications.app.blocked') : t('notifications.app.scope')}
           </p>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-/**
- * Subscriptions are per browser, not per account, so the state here is read
- * from the PushManager rather than the server: signing in elsewhere should not
- * make this device claim it is subscribed.
- */
-function BrowserNotificationsCard() {
-  const { t, i18n } = useTranslation()
-  const supported = isPushSupported()
-
-  const [subscribed, setSubscribed] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(supported)
-
-  const refresh = useCallback(async () => {
-    try {
-      setSubscribed((await currentSubscription()) !== null)
-    } catch {
-      setSubscribed(false)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!supported) return
-    void refresh()
-  }, [supported, refresh])
-
-  async function handleToggle(next: boolean) {
-    setBusy(true)
-    try {
-      if (next) {
-        await enablePush(i18n.language)
-        toast.success(t('notifications.browser.on'))
-      } else {
-        await disablePush()
-        toast.success(t('notifications.browser.off'))
-      }
-      await refresh()
-    } catch (err) {
-      if (err instanceof ApiError && SUBSCRIBE_ERRORS.has(err.message)) {
-        toast.error(t(`notifications.errors.${err.message}`))
-      } else {
-        toast.error(err instanceof Error ? err.message : t('notifications.browser.failed'))
-      }
-      // Re-read rather than assuming the toggle failed cleanly: permission may
-      // have been granted even though registering the endpoint did not finish.
-      await refresh()
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const blocked = permissionState() === 'denied'
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <BellIcon className="size-4" />
-          {t('notifications.app.title')}
-        </CardTitle>
-        <CardDescription>{t('notifications.browser.description')}</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4 max-w-md">
-          <Label htmlFor="push-toggle" className="font-normal">
-            {t('notifications.browser.toggle')}
-          </Label>
-          <Switch
-            id="push-toggle"
-            // aria-label: see the app switch above.
-            aria-label={t('notifications.browser.toggle')}
-            checked={subscribed}
-            disabled={!supported || blocked || busy || loading}
-            onCheckedChange={handleToggle}
-          />
-        </div>
-
-        {!supported && (
-          <p className="text-xs text-muted-foreground">{t('notifications.browser.unsupported')}</p>
-        )}
-
-        {supported && blocked && (
-          <p className="text-xs text-destructive">{t('notifications.browser.blocked')}</p>
-        )}
-
-        {supported && !blocked && (
-          <p className="text-xs text-muted-foreground">{t('notifications.browser.scope')}</p>
         )}
       </CardContent>
     </Card>

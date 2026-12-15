@@ -139,15 +139,13 @@ selected.
 
 Extraction takes minutes, so the useful signal — your recipe is saved, it
 failed, or it is waiting on you — lands after you have already closed the tab.
-Turn on **Settings → Notifications** in each browser you want notified, and the
-app pushes that signal to the OS.
+Turn on **Settings → Notifications** in the Android or iOS app on each device
+you want notified, and the server pushes that signal to the OS. The website
+itself is not a PWA and sends no browser push.
 
 Approvals are the ones worth enabling: they expire, and a missed one discards
 the extraction. That notification carries the deadline and is not delivered
 after the window closes.
-
-Requires HTTPS (or localhost) — browsers refuse push on plain HTTP. On iOS, add
-the app to the Home Screen first; Safari only allows push for installed PWAs.
 
 Nothing to configure: the server mints a VAPID key pair on first use and stores
 it in the database. Set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` to manage the
@@ -168,7 +166,7 @@ print('VAPID_PRIVATE_KEY=' + b64(
 "
 ```
 
-Changing the pair invalidates every existing subscription — each browser has to
+Changing the pair invalidates every existing subscription — each device has to
 re-enable notifications — so keep it out of source control and treat it like
 any other credential. A push relay answers `403 vapid_key_mismatch` for a
 subscription made with the old pair; the server logs it and keeps the row.

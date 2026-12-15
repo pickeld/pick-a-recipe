@@ -24,7 +24,7 @@ export const lastUser = () => readLastUser(localStore(), ORIGIN)
 export const rememberLastUser = (user: string) => rememberUser(localStore(), ORIGIN, user)
 export const adoptLegacy = (active: ActiveScope) => adoptLegacyShopping(idbStore, localStore(), active)
 
-/** Lets the service worker cache recipe images for this user; only once the server has confirmed them. */
+/** Records the confirmed user's scope, once the server has confirmed them (the retired service worker read it). */
 export const announceScope = (active: ActiveScope) =>
   writeScoped(idbStore, active, imageScopeKey(active.origin), active.scope).catch(() => false)
 

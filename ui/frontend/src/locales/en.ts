@@ -61,10 +61,6 @@ const en = {
     linkCopied: 'Link copied. Open it in your browser.',
     downloadFailed: 'The file could not be saved.',
   },
-  appUpdate: {
-    available: 'A new version of Pick-a-Recipe is available.',
-    reload: 'Reload',
-  },
   time: {
     hm: '{{h}} h {{m}} min',
     ...pl('h', '{{count}} h', '{{count}} h'),
@@ -946,16 +942,6 @@ const en = {
     bulkDeleteFailed: 'Bulk delete failed',
   },
   notifications: {
-    browser: {
-      description: 'Get told when a recipe finishes, fails, or is waiting for your approval — even with the app closed. Approvals expire, so this is the one worth having.',
-      toggle: 'Notify this browser',
-      on: 'Notifications on for this browser',
-      off: 'Notifications off for this browser',
-      failed: 'Could not change notifications',
-      unsupported: 'This browser does not support web notifications. On iOS, add the app to your Home Screen first.',
-      blocked: 'Notifications are blocked for this site. Re-allow them in your browser’s site settings, then reload.',
-      scope: 'Applies to this browser only — turn it on wherever you want to be notified.',
-    },
     app: {
       title: 'Notifications',
       description: 'Get told when a recipe finishes, fails, or is waiting for your approval, even with the app closed.',
@@ -975,12 +961,6 @@ const en = {
         push_endpoint_taken: 'This device’s subscription belongs to another account. Turn notifications off and on again.',
         push_store_failed: 'The server could not save this subscription. Try again in a moment.',
       },
-    },
-    errors: {
-      invalid_subscription: 'The server could not read this browser’s subscription. Try turning notifications on again.',
-      push_endpoint_not_allowed: 'This server does not send to this browser’s push service. Ask your admin to allow it.',
-      push_endpoint_taken: 'This browser’s subscription belongs to another account. Turn notifications off and on again.',
-      push_store_failed: 'The server could not save this subscription. Try again in a moment.',
     },
   },
   settings: {

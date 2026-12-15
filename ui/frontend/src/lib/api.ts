@@ -305,30 +305,6 @@ export const api = {
       { method: 'POST', json: payload },
     ),
 
-  // ===== Push notifications =====
-  pushVapidKey: () => request<{ key: string }>('/api/push/vapid-key'),
-
-  /** `lang` picks the language this device's notifications arrive in. */
-  pushSubscribe: (subscription: PushSubscriptionJSON, lang?: string) =>
-    request<{ status: string }>('/api/push/subscribe', {
-      method: 'POST',
-      json: { subscription, lang },
-    }),
-
-  /** Owner-only, and never a sign-in redirect: a language switch is best effort. */
-  pushLanguage: (endpoint: string, lang: string) =>
-    request<{ status: string }>('/api/push/language', {
-      method: 'POST',
-      json: { endpoint, lang },
-      handle401: true,
-    }),
-
-  pushUnsubscribe: (endpoint: string) =>
-    request<{ status: string }>('/api/push/unsubscribe', {
-      method: 'POST',
-      json: { endpoint },
-    }),
-
   // ===== Session =====
   me: () => request<import('@/types').SessionUser>('/api/me'),
   setRecipeUnits: (units: import('./kitchen').UnitSystem) =>
