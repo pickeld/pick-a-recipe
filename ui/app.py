@@ -187,6 +187,13 @@ def serve_retired_sw():
     response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     return response
 
+
+@app.route('/manifest.json')
+@app.route('/manifest.webmanifest')
+def retired_manifest():
+    """The site has no web app manifest any more; answer 404, not the SPA shell."""
+    return ('', 404)
+
 # Secret key for session cookies - MUST be persistent across restarts
 # Generate a stable key based on a file if FLASK_SECRET_KEY is not set
 def _get_or_create_secret_key():
@@ -487,7 +494,7 @@ def _bearer_identity() -> dict | None:
     family is live, and admin rights come from the account row, not the token.
 
     Cookie sessions take precedence everywhere; Bearer is only consulted when
-    no session exists, so the web/PWA path behaves exactly as before.
+    no session exists, so the web path behaves exactly as before.
     """
     if hasattr(g, '_mobile_identity'):
         return g._mobile_identity

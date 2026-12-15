@@ -53,7 +53,7 @@ steps, a dish photo and nutrition. Then it helps you plan the week and shop for 
 - 🧠 **Bring your own model**: OpenAI, Anthropic, Google Gemini, or any OpenAI-compatible endpoint (OpenRouter, Groq, a local Ollama or vLLM). Nothing is tied to one vendor.
 - 🔐 **Sign-in always on**: local accounts with Argon2id passwords, or single sign-on with any OpenID Connect provider (Authentik, Authelia, Keycloak, Pocket ID…).
 - 📤 **Optional export** to [Mealie](https://mealie.io/) or [Tandoor](https://tandoor.dev/), or to Cooklang and JSON files. Uploads and downloads use the units chosen in your account settings: a converted amount keeps the original in its note ("540 ml flour (2 1/4 cups)"), and spoons, counts and pinches stay as written. The library, pending approvals and history keep the recipe as written. A recipe uploaded by a job goes out in the units of the job's owner; a re-upload from history uses the sender's.
-- 📱 **Installable PWA** with a share target and push notifications, plus a native Android app (iOS on the way).
+- 📱 **Native Android app** with sharing and push notifications (iOS on the way).
 - 🌍 **English and Hebrew**, right-to-left layout included.
 - 🐳 **One container**, published for `linux/amd64` and `linux/arm64` (a Raspberry Pi 4 or 5 works).
 
@@ -158,9 +158,7 @@ Without `JWT_SECRET_KEY` the web app works, but the handshake reports
 ## 📱 On your phone
 
 - **Android**: install the native app from the APK on the [latest release](https://github.com/pickeld/pick-a-recipe/releases/latest) (Android 10 and later); a Google Play listing is on the way. It asks for your server's address on first launch. See [docs/mobile.md](docs/mobile.md).
-- **Any phone, as a PWA**: open your server in Chrome (Android) or Safari (iOS), then choose **Add to Home Screen**. Now **Share → Pick-a-Recipe** works straight from TikTok, Instagram or YouTube.
-
-PWA install and push notifications need HTTPS; `localhost` is the only exception.
+- **iOS**: the native app is on the way. Until then, use your server in the phone's browser.
 
 ## 💻 Command line
 
@@ -188,7 +186,7 @@ python main.py --no-upload "https://www.youtube.com/watch?v=VIDEO_ID"   # print 
 ## 🧱 Tech stack
 
 **Backend:** Python, Flask, Socket.IO, SQLite, yt-dlp, faster-whisper, FFmpeg ·
-**Web:** React, TypeScript, Vite, Tailwind CSS, shadcn/ui, PWA ·
+**Web:** React, TypeScript, Vite, Tailwind CSS, shadcn/ui ·
 **Mobile:** Kotlin (Android), Swift (iOS), sharing one server-delivered navigation contract
 
 <details>
@@ -207,7 +205,7 @@ pick-a-recipe/
 ├── kitchen/                 # Library, planner, shopping, events, Sous Chef
 ├── mealie.py, tandoor.py    # Optional recipe manager uploads
 ├── ui/                      # Flask app, API and auth
-│   └── frontend/            # React PWA
+│   └── frontend/            # React web app
 ├── mobile/                  # Android (Kotlin) and iOS (Swift) apps
 ├── contracts/               # Bridge and navigation contracts shared with the apps
 ├── push-relay/              # Optional push relay service

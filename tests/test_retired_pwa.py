@@ -33,10 +33,9 @@ _SCRIPT = """
 
     sw = client.get('/sw.js')
     manifest = client.get('/manifest.json')
-    emit(sw={'status': sw.status_code, 'body': sw.get_data(as_text=True),
+    emit(manifest_status=manifest.status_code, sw={'status': sw.status_code, 'body': sw.get_data(as_text=True),
              'type': sw.headers.get('Content-Type'), 'cache': sw.headers.get('Cache-Control'),
              'allowed': sw.headers.get('Service-Worker-Allowed')},
-         manifest_type=manifest.headers.get('Content-Type'),
          manifest_body=manifest.get_data(as_text=True))
 """
 
@@ -59,8 +58,7 @@ class RetiredPwaTests(unittest.TestCase):
         self.assertEqual(sw['allowed'], '/')
 
     def test_no_manifest(self):
-        # Whatever the catch-all answers, it is not a web app manifest.
-        self.assertNotIn('manifest', self.out['manifest_type'])
+        self.assertEqual(self.out['manifest_status'], 404)
         self.assertNotIn('{}', self.out['manifest_body'])
 
 

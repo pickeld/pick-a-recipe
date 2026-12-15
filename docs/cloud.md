@@ -6,7 +6,7 @@ Pick-a-Recipe is two things that must stay apart:
 
 | | Open source (this repo) | Paid cloud (private) |
 |---|---|---|
-| What | The whole app: import, library, planner, shopping, Sous Chef, cook mode, the PWA and the mobile apps | Accounts, tenants, the free import and later credits, the operator's management page |
+| What | The whole app: import, library, planner, shopping, Sous Chef, cook mode, the web app and the mobile apps | Accounts, tenants, the free import and later credits, the operator's management page |
 | Licence | MIT, free to self-host, no ads, no billing, no phone-home | Private. It builds on this repo without changing it |
 | Where | `pickeld/pick-a-recipe` | `pickeld/pick-a-recipe-cloud` (`par_cloud/`, `admin/`) |
 | Run by | You, on your own server | The owner, at pick-a-recipe.com |
