@@ -1083,7 +1083,14 @@ class ContractShapeTests(unittest.TestCase):
         texts = ("0x" + "F" * 5000, "0b" + "1" * 20000, "1" + ":59" * 3000)
         for text in texts:
             with self.subTest(text[:4]):
-                value = load_parity_yaml(f"v: {text}\n")["v"]
+                try:
+                    value = load_parity_yaml(f"v: {text}\n")["v"]
+                except yaml.constructor.ConstructorError as exc:
+                    # PyYAML 6.0.5+ caps base-60 places itself: a reported YAML
+                    # error (load_parity_file turns it into ValueError), not a crash.
+                    self.assertIn("exceeded maximum", str(exc))
+                    self.assertTrue(text.startswith("1:"))
+                    continue
                 with self.assertRaises(ValueError):
                     repr(value)
                 shown = f"<int of {value.bit_length()} bits>"
