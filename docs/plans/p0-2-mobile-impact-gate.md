@@ -174,8 +174,9 @@ PR body / owner steps: App impact **none**: enforcement and contributor docs onl
   PR after dispatching ci.yml, so a required `Mobile impact` check would block
   it. Do not make the check required until a follow-up PR gives
   mobile-impact.yml a `workflow_dispatch` path (no labels, base = main) and has
-  yt-dlp-update.yml dispatch and wait for it. Never add a same-named job to
-  ci.yml behind `if:`: a skipped required job counts as passing.
+  yt-dlp-update.yml dispatch and wait for it. This rollout workaround is now
+  obsolete: Dependabot opens normal PRs for yt-dlp bumps. Never add a
+  same-named job to ci.yml behind `if:`: a skipped required job counts as passing.
 - Known gaps (documented, not enforced): mobile-only branches inside shared
   functions such as `auth_callback`, mobile tables in ui/database.py, and
   `notify_user` callers outside ui/push.py.

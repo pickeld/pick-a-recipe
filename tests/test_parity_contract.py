@@ -1080,7 +1080,9 @@ class ContractShapeTests(unittest.TestCase):
         self.assertEqual(validate_parity(data), [])
 
     def test_huge_yaml_ints_are_reported_not_raised(self):
-        texts = ("0x" + "F" * 5000, "0b" + "1" * 20000, "1" + ":59" * 3000)
+        # Use numbers the loader accepts but Python cannot print. New PyYAML
+        # versions reject oversized base-60 numbers before validation.
+        texts = ("0x" + "F" * 5000, "0b" + "1" * 20000)
         for text in texts:
             with self.subTest(text[:4]):
                 value = load_parity_yaml(f"v: {text}\n")["v"]

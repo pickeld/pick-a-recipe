@@ -36,11 +36,9 @@
 # are pulled with the account's limit rather than the runner IP's, and the
 # registry steps retry a rate-limit refusal (scripts/registry-retry.sh).
 #
-# workflow_dispatch is the other way in. yt-dlp-update.yml dispatches it after
-# CI passed on its bump (its GITHUB_TOKEN push starts no workflows), and it is
-# the manual path for a redeploy or a rollback: give `sha` to deploy a specific
-# commit on main, or leave it empty for the tip. A dispatched run is not
-# checked against the tip, so a rollback is possible.
+# workflow_dispatch is the manual path for a redeploy or a rollback: give
+# `sha` to deploy a specific commit on main, or leave it empty for the tip.
+# A dispatched run is not checked against the tip, so a rollback is possible.
 #
 # `workflow_run` only fires for workflow files on the default branch, so this
 # trigger takes effect once this file is on main.
