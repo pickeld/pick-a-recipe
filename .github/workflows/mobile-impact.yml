@@ -4,10 +4,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
-  # The yt-dlp bot (yt-dlp-update.yml) pushes to main without a pull request.
-  # It dispatches this on its one-commit branch so that exact commit gets a
-  # Mobile impact result. A dispatched run checks the branch tip against its
-  # parent, with no labels.
+  # A manual run checks the branch tip against its parent, with no labels.
   workflow_dispatch:
 
 permissions:

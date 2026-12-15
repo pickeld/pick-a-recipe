@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read, compare and rewrite the yt-dlp pin in requirements.txt.
 
-Used by .github/workflows/yt-dlp-update.yml, which bumps the pin whenever
-yt-dlp publishes a release, and by the image smoke check in ci.yml.
+The image smoke check in ci.yml reads the pin with this module. Maintainers
+can also use the CLI to inspect or update the pin locally.
 
     yt_dlp_latest.py current                      print the pinned version
     yt_dlp_latest.py check --pypi-json FILE       print a newer release, or nothing

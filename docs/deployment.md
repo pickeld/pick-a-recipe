@@ -41,18 +41,15 @@ Published as [`pickeld/pick-a-recipe`](https://hub.docker.com/r/pickeld/pick-a-r
 ### yt-dlp updates
 
 `yt-dlp` is pinned in `requirements.txt`, so every image is built and tested
-with a known version. Don't bump it by hand:
-`.github/workflows/yt-dlp-update.yml` checks PyPI once a day, and when a new
-stable `yt-dlp` is out it commits `fix: update yt-dlp to X` on a
-`bot/yt-dlp-X` branch, runs CI and the Mobile impact check there, pushes that commit to main once CI
-passes, and then dispatches a release and a deploy. Nightly builds are ignored.
+with a known version. Dependabot (`.github/dependabot.yml`) checks PyPI daily
+at 06:17 UTC and opens a PR for a newer stable version. It does not push to
+`main` or merge its own PRs. Wait for CI (including both Docker image checks)
+and Mobile impact, then merge the `fix:` PR. A green CI run on `main` starts
+the normal release and deploy.
 
-- **Run it by hand** from Actions → *Update yt-dlp* → *Run workflow*. `dry_run`
-  is on by default and only reports what it would do; untick it for a real run.
-- **A failed bump**: CI's failed jobs are re-run once to rule out a flake. If
-  they fail again, the `bot/yt-dlp-X` branch stays behind with a link to the CI
-  run in the run summary. Later runs skip that version while the branch exists
-  but still try any newer `yt-dlp`; delete the branch to let X try again.
+- **Check for a bump now**: in GitHub, go to Insights → Dependency graph →
+  Dependabot and open the pip update jobs. If you already have an update PR,
+  use its checks to diagnose CI failures rather than deleting the branch.
 
 The container still upgrades `yt-dlp` when it starts (see the `Dockerfile`
 `CMD`), so it can run a newer version than the pin between image updates.

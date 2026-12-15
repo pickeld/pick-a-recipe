@@ -42,12 +42,8 @@
 # files that exist on the default branch — this file has no effect until it is
 # merged to main.
 #
-# yt-dlp-update.yml is the other caller. It pushes its yt-dlp bump to main
-# with GITHUB_TOKEN, and GitHub starts no workflows for such a push, so CI
-# never runs on main and the workflow_run above never fires. It dispatches
-# this workflow instead, passing the bump commit as `sha` once CI has passed
-# on it. Those commits are titled "fix: update yt-dlp to X" on purpose: a
-# ci: or chore: subject would count as housekeeping and publish nothing.
+# Dependabot's yt-dlp bumps use a fix: subject so that merging one through
+# normal CI on main ships a release instead of counting as housekeeping.
 name: Release
 
 on:
