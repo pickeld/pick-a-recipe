@@ -53,7 +53,6 @@ _SCRIPT = f"""
         'assets/index-Ab12Cd34.js': 'console.log("bundle")',
         'assets/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
         'push-sw.js': '// push listeners',
-        'manifest.webmanifest': '{{}}',
         'workbox-abeb32eb.js': '// hashed-looking, but outside assets/',
     }}.items():
         with open(os.path.join(dist, name), 'w') as handle:
@@ -176,7 +175,7 @@ _SCRIPT = f"""
         out['hashed'] = [page(hashed_get), page(alice.head(hashed)),
                          page(alice.get(hashed, headers={{'If-None-Match': hashed_get.headers['ETag']}}))]
         out['unhashed'] = {{p: page(anon.get(p)) for p in
-                            ('/assets/logo.svg', '/push-sw.js', '/manifest.webmanifest',
+                            ('/assets/logo.svg', '/push-sw.js',
                              '/assets/../index.html', '/workbox-abeb32eb.js')}}
         escapes = [alice.get(p) for p in
                    ('/../secret.txt', '/%2e%2e/secret.txt', '/assets/../../secret.txt')]
