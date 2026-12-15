@@ -269,9 +269,9 @@ jobs:
 
       - name: Check yt-dlp
         if: steps.changes.outputs.required == 'true'
-        # Nothing in the test suite drives yt-dlp for real, and this is the
-        # check yt-dlp-update.yml relies on before it releases a new version.
-        # It runs the yt-dlp baked into the image, before the startup upgrade
+        # Nothing in the test suite drives yt-dlp for real. This smoke check
+        # tests yt-dlp bumps in both image builds. It runs the yt-dlp baked
+        # into the image, before the startup upgrade
         # below can replace it: that must be the pinned version, accept the
         # options VideoDownloader passes it, and pass the app's own health
         # check. No network, so a flaky site cannot fail it.

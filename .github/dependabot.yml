@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: '17 6 * * *'
+    allow:
+      - dependency-name: yt-dlp
+    open-pull-requests-limit: 1
+    commit-message:
+      # Release skips housekeeping commits. Extractor fixes should ship.
+      prefix: 'fix:'
