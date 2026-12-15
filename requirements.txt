@@ -3,7 +3,7 @@
 # (.github/dependabot.yml) opens PRs for CI and review. The container still
 # upgrades past this pin on
 # startup (see the Dockerfile CMD).
-yt-dlp[curl-cffi]==2026.11.23
+yt-dlp[curl-cffi]==2026.12.12
 # Compares versions in scripts/yt_dlp_latest.py, which CI also runs inside the
 # image to check the yt-dlp it actually contains.
 packaging
