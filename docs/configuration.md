@@ -103,7 +103,7 @@ selected.
 |----------|-------------|---------|
 | `HOST` | Host to bind to | `0.0.0.0` |
 | `PORT` | Port to listen on | `5006` |
-| `FLASK_SECRET_KEY` | Secret key for session cookies. When unset, one is generated into `ui/.flask_secret_key`, which a new container does not keep, signing everyone out; set it explicitly in Docker | Auto-generated |
+| `FLASK_SECRET_KEY` | Optional override for the [session cookie key](deployment.md#session-key-storage). Blank settings and old example values use the stored key instead. | Auto-generated in `DATA_DIR/.flask_secret_key` |
 | `LOG_LEVEL` | `warning`, `info` or `debug` (restart after changing it) | `info` |
 | `DATA_DIR` | Where the SQLite database lives | `/app/data` in Docker |
 | `PUBLIC_URL` | The address users reach the app at, e.g. `https://recipes.example.com`. Used for the OIDC callback, share links and the same-origin check | derived from the request |

@@ -17,7 +17,7 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=5006
-      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-change-me-to-a-random-secret-key}
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}
     volumes:
       - pick-a-recipe-data:/app/data
       - pick-a-recipe-data:/tmp

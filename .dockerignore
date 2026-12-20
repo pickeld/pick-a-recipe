@@ -22,7 +22,9 @@ env
 # Project specific
 tmp/
 *.db
-.flask_secret_key
+**/.flask_secret_key
+**/.flask_secret_key.*
+portainer/stack.env.local*
 .env
 *.log
 

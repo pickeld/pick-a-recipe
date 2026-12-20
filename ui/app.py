@@ -41,6 +41,8 @@ import job_intake
 import video_upload
 import login_throttle
 import push
+from config import DATA_DIR
+from session_key import get_or_create_session_key
 from helpers import apply_log_level, setup_logger
 from database import (
     init_db, load_config, save_config,
@@ -194,31 +196,6 @@ def retired_manifest():
     """The site has no web app manifest any more; answer 404, not the SPA shell."""
     return ('', 404)
 
-# Secret key for session cookies - MUST be persistent across restarts
-# Generate a stable key based on a file if FLASK_SECRET_KEY is not set
-def _get_or_create_secret_key():
-    """Get secret key from env or generate and persist one."""
-    env_key = os.environ.get('FLASK_SECRET_KEY')
-    if env_key:
-        return env_key
-    
-    # Store the key in a file so it persists across restarts
-    key_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.flask_secret_key')
-    if os.path.exists(key_file):
-        with open(key_file, 'r') as f:
-            return f.read().strip()
-    
-    # Generate and save a new key
-    new_key = secrets.token_hex(32)
-    try:
-        with open(key_file, 'w') as f:
-            f.write(new_key)
-        os.chmod(key_file, 0o600)  # Restrict permissions
-    except (IOError, OSError):
-        pass  # If we can't write, still use the key for this session
-    return new_key
-
-
 # Health endpoints (intentionally unauthenticated so container/orchestrator
 # health probes can reach them). /healthz is a cheap liveness ping; /api/health
 # runs the yt-dlp + LLM checks and returns 200 when healthy, 503 otherwise.
@@ -264,7 +241,7 @@ def api_health():
     return _private_json({**summary, **report}, status)
 
 
-app.secret_key = _get_or_create_secret_key()
+app.secret_key = get_or_create_session_key(DATA_DIR)
 
 # Configure session cookie settings
 app.config['SESSION_COOKIE_HTTPONLY'] = True

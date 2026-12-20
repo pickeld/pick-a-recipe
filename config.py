@@ -10,7 +10,12 @@ from contextlib import contextmanager
 
 # Database file path - must match ui/database.py location
 DATA_DIR = os.environ.get('DATA_DIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data'))
-os.makedirs(DATA_DIR, exist_ok=True)
+try:
+    os.makedirs(DATA_DIR, exist_ok=True)
+except OSError as exc:
+    raise RuntimeError(
+        f'Cannot initialize DATA_DIR {DATA_DIR!r} for the database and FLASK_SECRET_KEY storage: {exc}'
+    ) from None
 DB_FILE = os.path.join(DATA_DIR, 'pick-a-recipe.db')
 
 # Legacy filenames from social_recipes / pick_a_recipe deployments on srv2

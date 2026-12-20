@@ -54,14 +54,34 @@ the normal release and deploy.
 The container still upgrades `yt-dlp` when it starts (see the `Dockerfile`
 `CMD`), so it can run a newer version than the pin between image updates.
 
+## Session key storage
+
+Leave `FLASK_SECRET_KEY` unset or blank to have Pick-a-Recipe generate a key in
+`DATA_DIR/.flask_secret_key`. Keep that directory across upgrades (the Docker
+examples mount it at `/app/data`) and protect its backups. The file must be
+owned by the app's user, have mode `0600` or `0400`, and not be a symlink. With
+no explicit override, startup stops if the file is unsafe or invalid, or if a
+new key cannot be saved. Fix the ownership or permissions, or restore the key
+from a trusted backup.
+
+A private, explicitly configured `FLASK_SECRET_KEY` still takes precedence.
+Old example values are ignored. If no key has been saved in `DATA_DIR` yet,
+the app reuses a valid owner-only key from `ui/.flask_secret_key` when that file
+is still available. If the old key can't be kept, browser and native WebView
+sessions may need a one-time sign-in. The separate native `JWT_SECRET_KEY` is
+unchanged.
+
 ## Maintainers: production on srv2 (Portainer)
 
-Production on srv2 is managed by **Portainer**. Add credentials to `portainer/stack.env.local`, then deploy:
+Production on srv2 is managed by **Portainer**. The deployment and migration
+scripts need `python3` on the host. Add credentials to `portainer/stack.env.local`,
+then deploy:
 
 ```bash
 cd /opt/pick-a-recipe
 cp portainer/stack.env portainer/stack.env.local
-# Edit stack.env.local: FLASK_SECRET_KEY, PORTAINER_URL and PORTAINER_API_KEY
+# Edit stack.env.local: PORTAINER_URL and PORTAINER_API_KEY
+# FLASK_SECRET_KEY is optional; keep an existing private value if already set.
 # (PORTAINER_USER / PORTAINER_PASSWORD still work as a fallback)
 
 ./scripts/portainer-migrate.sh
@@ -85,5 +105,5 @@ If you prefer to build the image yourself:
 git clone https://github.com/pickeld/pick-a-recipe.git
 cd pick-a-recipe
 docker build -t pick-a-recipe .
-docker run -p 5006:5006 -e FLASK_SECRET_KEY="your-secret" pick-a-recipe
+docker run -p 5006:5006 -v pick-a-recipe-data:/app/data pick-a-recipe
 ```

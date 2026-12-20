@@ -5,7 +5,7 @@
 # Requires Portainer credentials in portainer/stack.env.local:
 #   PORTAINER_URL=https://your-portainer-host:9443
 #   PORTAINER_API_KEY=ptr_...
-#   FLASK_SECRET_KEY=your-secret
+# FLASK_SECRET_KEY is optional; blank uses the key stored in the data volume.
 #
 # Usage: ./scripts/portainer-migrate.sh
 
@@ -21,7 +21,7 @@ if [[ ! -f "${ENV_LOCAL}" ]]; then
   exit 1
 fi
 
-# Load credentials (and FLASK_SECRET_KEY) without exporting secrets to child env unnecessarily
+# Load Portainer credentials. Do not load the key before migration updates the env file.
 while IFS= read -r line || [[ -n "${line}" ]]; do
   [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
   [[ "${line}" != *"="* ]] && continue
@@ -30,7 +30,7 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
   value="${value%%#*}"
   value="${value%"${value##*[![:space:]]}"}"
   case "${key}" in
-    PORTAINER_URL|PORTAINER_API_KEY|PORTAINER_TLS_HOST|PORTAINER_ENDPOINT_ID|PORTAINER_USER|PORTAINER_PASSWORD|FLASK_SECRET_KEY)
+    PORTAINER_URL|PORTAINER_API_KEY|PORTAINER_TLS_HOST|PORTAINER_ENDPOINT_ID|PORTAINER_USER|PORTAINER_PASSWORD)
       export "${key}=${value}"
       ;;
   esac
@@ -70,9 +70,15 @@ docker run --rm \
   -v "${REPO_ROOT}/portainer/stack.yml:/stack.yml:ro" \
   alpine sh -c "mkdir -p '${COMPOSE_DST}' && cp /stack.yml '${COMPOSE_DST}/docker-compose.yml'"
 
-grep '^FLASK_SECRET_KEY=' "${ENV_LOCAL}" | docker run --rm -i \
+# Compose prefers the shell environment over --env-file, so read the key
+# only from the post-migration file, not a possibly stale inherited override.
+unset FLASK_SECRET_KEY
+{ grep -E '^[[:space:]]*(export[[:space:]]+)?FLASK_SECRET_KEY[[:space:]]*=' "${ENV_LOCAL}" || [[ $? == 1 ]]; } \
+  | tail -n 1 | docker run --rm -i \
   -v /data/compose:/data/compose \
-  alpine sh -c "cat > '${COMPOSE_DST}/stack.env'"
+  alpine sh -c 'umask 077; tmp=$(mktemp "$1/stack.env.XXXXXX") || exit 1
+    trap '\''rm -f "$tmp"'\'' EXIT
+    cat > "$tmp" && mv -f "$tmp" "$1/stack.env"' sh "${COMPOSE_DST}"
 
 echo "[migrate] Starting stack from Portainer compose path..."
 docker compose -f "${REPO_ROOT}/portainer/stack.yml" -p "${PROJECT_NAME}" down 2>/dev/null || true
