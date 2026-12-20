@@ -16,7 +16,7 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=5006
-      - FLASK_SECRET_KEY=change-me-to-a-random-secret-key
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}
       # info by default. Set debug, restart, repeat the problem, and paste
       # `docker logs pick-a-recipe --since 30m` into a bug report.
       - LOG_LEVEL=info

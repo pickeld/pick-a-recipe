@@ -168,13 +168,14 @@ tmp/
 *.sqlite3
 
 # Portainer local secrets
-portainer/stack.env.local
+portainer/stack.env.local*
 
 # Bundled jq binary (auto-downloaded by portainer-deploy.sh)
 scripts/jq
 
 # Flask secret key (auto-generated for session persistence)
 .flask_secret_key
+.flask_secret_key.*
 
 # React SPA build artifacts
 ui/frontend/node_modules/

@@ -114,7 +114,6 @@ pick-a-recipe/
 docker run -d \
   --name pick-a-recipe \
   -p 5006:5006 \
-  -e FLASK_SECRET_KEY="your-secure-secret-key" \
   -v pick-a-recipe-data:/app/data \
   pickeld/pick-a-recipe:latest
 ```

@@ -82,7 +82,6 @@ You need Docker and an API key for a language model (or a local one, such as Oll
 docker run -d \
   --name pick-a-recipe \
   -p 5006:5006 \
-  -e FLASK_SECRET_KEY="$(openssl rand -hex 32)" \
   -v pick-a-recipe-data:/app/data \
   --restart unless-stopped \
   pickeld/pick-a-recipe:latest
@@ -106,7 +105,7 @@ services:
     ports:
       - "5006:5006"
     environment:
-      - FLASK_SECRET_KEY=change-me-to-a-random-secret-key
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}
       - LOG_LEVEL=info            # debug when a bug report needs every step
       # - JWT_SECRET_KEY=...      # needed for the mobile apps to sign in
     volumes:

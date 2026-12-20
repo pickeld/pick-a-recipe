@@ -70,30 +70,15 @@ for table in ('users', 'config', 'recipe_history', 'recipe_jobs'):
 conn.close()
 PY
 
-# Sync FLASK_SECRET_KEY from running container if stack.env.local is missing or default
-if docker ps --format '{{.Names}}' | grep -qx 'pick-a-recipe'; then
-  secret="$(docker inspect pick-a-recipe --format '{{range .Config.Env}}{{println .}}{{end}}' \
-    | sed -n 's/^FLASK_SECRET_KEY=//p' | head -1)"
-  if [[ -n "${secret}" ]]; then
-    mkdir -p "$(dirname "${ENV_LOCAL}")"
-    if [[ ! -f "${ENV_LOCAL}" ]] || grep -q '^FLASK_SECRET_KEY=change-me' "${ENV_LOCAL}" 2>/dev/null; then
-      {
-        echo "FLASK_SECRET_KEY=${secret}"
-        if [[ -f "${ENV_LOCAL}" ]]; then
-          grep -v '^FLASK_SECRET_KEY=' "${ENV_LOCAL}" || true
-        fi
-      } > "${ENV_LOCAL}.tmp"
-      mv "${ENV_LOCAL}.tmp" "${ENV_LOCAL}"
-      chmod 600 "${ENV_LOCAL}"
-      echo "[migrate-data] Updated FLASK_SECRET_KEY in portainer/stack.env.local"
-    fi
-  fi
-fi
+# Clean up old sample settings even when there is no running container.
+if docker ps --format '{{.Names}}' | grep -x 'pick-a-recipe' >/dev/null; then
+  docker inspect pick-a-recipe --format '{{json .Config.Env}}' \
+    | python3 "${REPO_ROOT}/scripts/migrate-session-key.py" "${ENV_LOCAL}"
 
-if docker ps --format '{{.Names}}' | grep -qx 'pick-a-recipe'; then
   echo "[migrate-data] Restarting pick-a-recipe to load migrated DB..."
   docker restart pick-a-recipe >/dev/null
   echo "[migrate-data] Done. Check http://$(hostname -I | awk '{print $1}'):5006"
 else
+  printf '[]\n' | python3 "${REPO_ROOT}/scripts/migrate-session-key.py" "${ENV_LOCAL}"
   echo "[migrate-data] Done (container not running — start stack to apply)."
 fi
